@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(target_os = "linux")]
 mod panes;
 
 const INK: u32 = 0x20382f;
@@ -29,7 +28,6 @@ pub struct Shell {
     error: String,
     trace: bool,
     last_trace: String,
-    #[cfg(target_os = "linux")]
     bench: panes::Bench,
 }
 
@@ -72,7 +70,6 @@ impl Shell {
             last_input: Instant::now(),
             error: String::new(),
             last_trace: String::new(),
-            #[cfg(target_os = "linux")]
             bench: panes::Bench::default(),
         }
     }
@@ -82,19 +79,19 @@ impl Shell {
             self.toggle_lock(cx);
             return;
         }
-        #[cfg(target_os = "linux")]
-        self.poll_engines(cx);
         let revision = self.core.revision();
-        if self.revision == revision {
-            return;
+        if self.revision != revision {
+            self.revision = revision;
+            self.sidebar = self.core.sidebar();
+            if self.selected().is_none() {
+                self.current.clear();
+                self.draft = None;
+            }
+            cx.notify();
         }
-        self.revision = revision;
-        self.sidebar = self.core.sidebar();
-        if self.selected().is_none() {
-            self.current.clear();
-            self.draft = None;
-        }
-        cx.notify();
+        // Remove closed tabs before GPUI draws this revision, even if the
+        // engine is frozen or the last pane disappeared.
+        self.poll_engines(cx);
     }
 
     fn selected(&self) -> Option<&Row> {
@@ -106,7 +103,6 @@ impl Shell {
         self.draft = None;
         self.current.clear();
         self.error.clear();
-        #[cfg(target_os = "linux")]
         self.bench.close(cx);
         let result = if self.sidebar.locked {
             self.core.unlock()
@@ -173,7 +169,6 @@ impl Shell {
         if self.sidebar.locked {
             return;
         }
-        #[cfg(target_os = "linux")]
         if self.bench.key(key, true) {
             return;
         }
@@ -269,7 +264,6 @@ impl Shell {
                             .child(detail.to_owned()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        #[cfg(target_os = "linux")]
                         this.bench.hide();
                         this.current = id.clone();
                         this.draft = None;
@@ -400,11 +394,6 @@ impl Shell {
             .child(self.inspector(cx))
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn work_area(&self, cx: &mut Context<Self>) -> Div {
-        self.editor(cx)
-    }
-
     fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div()
             .flex()
@@ -473,7 +462,6 @@ impl Shell {
                     );
                 if !row.folder {
                     let edits = div().flex().gap_2().flex_wrap();
-                    #[cfg(target_os = "linux")]
                     let edits = edits.child(self.test_button(row.split, cx));
                     panel = panel.child(
                         edits
@@ -496,12 +484,30 @@ impl Shell {
                 }
             }
         } else {
-            panel=panel.child(kicker("LIVE SIDEBAR TEST"))
-                .child(div().text_size(px(34.)).font_weight(FontWeight::SEMIBOLD).child(
-                    if self.sidebar.rows.is_empty(){"Open a test tab"}else{"Select a tab or folder"}))
-                .child(div().line_height(px(24.)).text_color(rgb(QUIET)).child(
-                    if self.sidebar.paired{"Each edit has a short ID. Look for the same ID on the other screens. Changes from another device leave your selection alone."}
-                    else{"This window saves edits on this device. Open a paired test profile to compare changes across devices."}));
+            let heading = if self.sidebar.rows.is_empty() {
+                "Open a test tab"
+            } else {
+                "Select a tab or folder"
+            };
+            let hint = if self.sidebar.paired {
+                "Each edit has a short ID. Look for the same ID on the other screens. Changes from another device leave your selection alone."
+            } else {
+                "Edits stay on this device. Open a paired test profile to compare changes across devices."
+            };
+            panel = panel
+                .child(kicker("LIVE SIDEBAR TEST"))
+                .child(
+                    div()
+                        .text_size(px(34.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(heading),
+                )
+                .child(
+                    div()
+                        .line_height(px(24.))
+                        .text_color(rgb(QUIET))
+                        .child(hint),
+                );
         }
         panel.child(
             div()
@@ -518,7 +524,14 @@ impl Shell {
                         .flex()
                         .gap_2()
                         .child(self.control(
-                            format!("Global · {}", self.sidebar.global_engine),
+                            format!(
+                                "Global · {}",
+                                if self.sidebar.global_engine == "Inherit" {
+                                    "Platform default"
+                                } else {
+                                    &self.sidebar.global_engine
+                                }
+                            ),
                             Edit::GlobalEngine,
                             cx,
                         ))
@@ -554,7 +567,6 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.last_input = Instant::now()),
             );
-        #[cfg(target_os = "linux")]
         let root = root.on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
             this.bench.key(&event.keystroke, false);
         }));
@@ -609,7 +621,6 @@ impl Render for Shell {
             .when(self.sidebar.conflicts > 0, |d| {
                 d.child(format!("{} conflicts", self.sidebar.conflicts))
             });
-        #[cfg(target_os = "linux")]
         let toolbar = toolbar.child(self.compare_button(cx));
         let toolbar = toolbar
             .child(chip("Lock").on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))));

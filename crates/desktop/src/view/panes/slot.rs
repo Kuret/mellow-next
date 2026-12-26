@@ -1,8 +1,8 @@
 use gpui::{App, Bounds, Pixels, RenderImage};
 use image::{Frame, RgbaImage};
+use mellow_host::{Host, Input, Mode, Size};
 use mellow_model::{Adapter, Blocking, Engine, Requirements, resolve};
 use mellow_session::{Row, Session};
-use mellow_wayland::{Host, Input, Size};
 use std::{
     cell::Cell,
     env,
@@ -25,6 +25,7 @@ pub(super) struct Choice {
     pub engine: Engine,
     pub isolated: bool,
     pub ubo: bool,
+    pub filtering: bool,
 }
 
 impl Choice {
@@ -32,13 +33,22 @@ impl Choice {
         Self {
             engine,
             isolated,
+            filtering: engine == Engine::Chromium && env::var_os("MELLOW_CEF_OSR").is_some(),
             ubo: engine == Engine::Gecko
                 && !isolated
                 && env::var_os("MELLOW_FIREFOX_UBO").is_some(),
         }
     }
-    fn binary(self) -> Option<PathBuf> {
+    pub fn offscreen(self) -> bool {
+        self.engine == Engine::Chromium && env::var_os("MELLOW_CEF_OSR").is_some()
+    }
+
+    pub fn binary(self) -> Option<PathBuf> {
+        if !cfg!(target_os = "linux") && !self.offscreen() {
+            return None;
+        }
         let path = match (self.engine, self.ubo) {
+            (Engine::Chromium, false) if self.offscreen() => "MELLOW_CEF_OSR",
             (Engine::Chromium, false) => "MELLOW_CEF",
             (Engine::Gecko, true) if !self.isolated => "MELLOW_FIREFOX_UBO",
             (Engine::Gecko, false) => "MELLOW_FIREFOX",
@@ -62,6 +72,8 @@ impl Choice {
                 isolated: true,
                 blocker: if c.ubo {
                     Blocking::FullUbo
+                } else if c.filtering {
+                    Blocking::BuiltIn
                 } else {
                     Blocking::None
                 },
@@ -84,28 +96,40 @@ impl Choice {
 
 struct Live {
     choice: Choice,
-    host: Host,
+    host: Box<dyn Host>,
     id: String,
     started: Instant,
+    hidden_since: Option<Instant>,
     persist: bool,
 }
 
 impl Live {
     fn new(session: &Session, choice: Choice, size: Size, persist: bool) -> anyhow::Result<Self> {
         let binary = choice.binary().ok_or_else(|| {
-            anyhow::anyhow!("Start the lab with scripts/linux-engines.sh to load this engine.")
+            anyhow::anyhow!(
+                "{} is unavailable. Check the helper path for this platform.",
+                name(choice.engine)
+            )
         })?;
         let page = if choice.ubo {
             session.ubo_check()?
         } else {
             session.page(choice.isolated)?
         };
-        let host = Host::launch(choice.engine, binary, page.url, size)?;
+        let mode = if choice.offscreen() {
+            Mode::Offscreen {
+                filtering: choice.filtering,
+            }
+        } else {
+            Mode::Wayland(choice.engine)
+        };
+        let host = mellow_host::launch(mode, binary, page.url, size)?;
         Ok(Self {
             choice,
             host,
             id: page.id,
             started: Instant::now(),
+            hidden_since: None,
             persist,
         })
     }
@@ -187,6 +211,19 @@ impl Slot {
     pub fn frozen(&self) -> bool {
         self.active.as_ref().is_some_and(|live| live.host.frozen())
     }
+    pub fn set_hidden(&mut self, hidden: bool) {
+        for live in self.active.iter_mut().chain(self.loading.iter_mut()) {
+            if hidden && !live.host.frozen() {
+                live.host.freeze(true);
+                live.hidden_since = Some(Instant::now());
+            } else if !hidden && let Some(since) = live.hidden_since.take() {
+                // A manual freeze must survive a round trip to the sidebar.
+                live.started += since.elapsed();
+                live.host.freeze(false);
+            }
+        }
+    }
+
     pub fn toggle_freeze(&self) {
         if let Some(live) = &self.active {
             live.host.freeze(!live.host.frozen())
@@ -214,7 +251,7 @@ impl Slot {
         self.message.clear();
     }
 
-    fn present(&mut self, frame: mellow_wayland::Frame, cx: &mut App) {
+    fn present(&mut self, frame: mellow_host::Frame, cx: &mut App) {
         let Some(pixels) =
             RgbaImage::from_raw(frame.size.width(), frame.size.height(), frame.pixels)
         else {

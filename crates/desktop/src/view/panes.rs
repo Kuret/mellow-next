@@ -1,6 +1,6 @@
 mod slot;
 use super::*;
-use mellow_wayland::{Engine, Input};
+use mellow_host::{Engine, Input};
 use slot::{Choice, Slot, name};
 
 #[derive(Default)]
@@ -19,6 +19,9 @@ impl Bench {
         self.focus = None;
     }
     pub fn hide(&mut self) {
+        for slot in &mut self.slots {
+            slot.set_hidden(true);
+        }
         self.visible = false;
         self.focus = None;
     }
@@ -124,6 +127,10 @@ impl Shell {
             }
             true
         });
+        if changed {
+            self.bench.focus = None;
+            cx.notify();
+        }
         if self.bench.slots.is_empty() {
             self.bench.hide();
             return;
@@ -169,7 +176,7 @@ impl Shell {
             };
             let Some(choice) = Choice::for_tab(row) else {
                 self.error =
-                    "Run scripts/linux-engines.sh to enable the local test engines.".into();
+                    "No engine helper found. Start the desktop lab with a configured host.".into();
                 cx.notify();
                 return;
             };
@@ -182,15 +189,37 @@ impl Shell {
         if self.bench.visible {
             self.bench.close(cx);
         } else if !self.bench.slots.is_empty() {
+            for slot in &mut self.bench.slots {
+                slot.set_hidden(false);
+            }
             self.bench.visible = true;
         } else {
-            self.launch(
-                vec![
-                    Slot::new(None, Choice::new(Engine::Chromium, false)),
-                    Slot::new(None, Choice::new(Engine::Gecko, false)),
-                ],
-                cx,
-            );
+            let chromium = Choice::new(Engine::Chromium, false);
+            let gecko = Choice::new(Engine::Gecko, false);
+            let mut available = vec![];
+            if chromium.binary().is_some() {
+                available.push(Slot::new(None, chromium));
+            }
+            if gecko.binary().is_some() {
+                available.push(Slot::new(None, gecko));
+            } else if chromium.offscreen() && !available.is_empty() {
+                available.push(Slot::new(
+                    None,
+                    Choice {
+                        filtering: false,
+                        ..chromium
+                    },
+                ));
+            }
+            if available.is_empty() {
+                self.error = if cfg!(target_os = "linux") {
+                    "Run scripts/desktop-lab.sh to load the test engines.".into()
+                } else {
+                    "Set MELLOW_CEF_OSR to the bundled Chromium helper and restart the lab.".into()
+                };
+            } else {
+                self.launch(available, cx);
+            }
         }
         cx.notify();
     }
@@ -213,9 +242,16 @@ impl Shell {
             ),
             Tool::Blocker => slot.start(
                 &self.core,
-                Choice {
-                    ubo: !choice.ubo,
-                    ..choice
+                if choice.offscreen() {
+                    Choice {
+                        filtering: !choice.filtering,
+                        ..choice
+                    }
+                } else {
+                    Choice {
+                        ubo: !choice.ubo,
+                        ..choice
+                    }
                 },
                 false,
                 cx,
@@ -352,6 +388,8 @@ impl Shell {
                 "Starting…"
             } else if choice.isolated {
                 "Isolated"
+            } else if choice.filtering {
+                "Built-in filter"
             } else if choice.ubo {
                 "uBlock Origin"
             } else {
@@ -361,7 +399,9 @@ impl Shell {
             let mut tools = div().flex().flex_wrap().gap_1().p_2();
             if slot.available() {
                 tools = tools
-                    .child(Self::tool_button(i, "Switch engine", Tool::Switch, cx))
+                    .when(choice.other().binary().is_some(), |buttons| {
+                        buttons.child(Self::tool_button(i, "Switch engine", Tool::Switch, cx))
+                    })
                     .child(Self::tool_button(
                         i,
                         if slot.frozen() { "Resume" } else { "Freeze" },
@@ -378,6 +418,18 @@ impl Shell {
                         Tool::Isolation,
                         cx,
                     ));
+                if choice.offscreen() {
+                    tools = tools.child(Self::tool_button(
+                        i,
+                        if choice.filtering {
+                            "Filter off"
+                        } else {
+                            "Filter on"
+                        },
+                        Tool::Blocker,
+                        cx,
+                    ));
+                }
                 if !choice.isolated && choice.engine == Engine::Gecko {
                     tools = tools.child(Self::tool_button(
                         i,
