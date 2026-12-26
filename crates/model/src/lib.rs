@@ -1,1 +1,520 @@
-//! Deterministic commands shared across clients, without any UI or engine dependencies.
+//! A deterministic model for a single privacy boundary. Revisions are editing operation IDs.
+//! The relay decides delivery order. Local time and renderer state are never inputs.
+mod engine;
+mod grid;
+
+pub use engine::*;
+pub use grid::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+pub use uuid::Uuid as Id;
+pub type Revision = Id;
+pub const HOME: Id = Id::nil();
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Field<T> {
+    pub value: T,
+    pub revision: Revision,
+}
+
+impl<T> Field<T> {
+    fn new(value: T, revision: Revision) -> Self {
+        Self { value, revision }
+    }
+    fn replace(&mut self, value: T, prior: Revision, revision: Revision) -> Result<(), Conflict> {
+        if prior != self.revision {
+            return Err(Conflict::Stale);
+        }
+        *self = Self::new(value, revision);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Parent {
+    Root(Id),
+    Recovered(Id),
+    Folder(Id),
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub space: Id,
+    pub parent: Parent,
+    pub before: Option<Id>,
+    pub after: Option<Id>,
+}
+
+impl Placement {
+    pub fn end(space: Id) -> Self {
+        Self {
+            space,
+            parent: Parent::Root(space),
+            before: None,
+            after: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub url: Field<String>,
+    pub engine: Field<Option<Engine>>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Item {
+    Tab(Tab),
+    Folder(Vec<Id>),
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub title: Field<String>,
+    pub parent: Field<Parent>,
+    pub item: Item,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Space {
+    pub engine: Field<Option<Engine>>,
+    pub roots: Vec<Id>,
+    pub recovered: Vec<Id>,
+}
+
+impl Space {
+    fn new(revision: Revision) -> Self {
+        Self {
+            engine: Field::new(None, revision),
+            roots: vec![],
+            recovered: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Target {
+    Global,
+    Space(Id),
+    Tab(Id),
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    NewSpace {
+        id: Id,
+    },
+    Open {
+        id: Id,
+        title: String,
+        url: String,
+        at: Placement,
+    },
+    Folder {
+        id: Id,
+        title: String,
+        at: Placement,
+    },
+    Move {
+        id: Id,
+        prior: Revision,
+        at: Placement,
+    },
+    Rename {
+        id: Id,
+        prior: Revision,
+        title: String,
+    },
+    Navigate {
+        id: Id,
+        prior: Revision,
+        url: String,
+    },
+    Close {
+        id: Id,
+    },
+    Engine {
+        target: Target,
+        prior: Revision,
+        requested: Option<Engine>,
+    },
+    Grid {
+        id: Id,
+        space: Id,
+        prior: Option<Revision>,
+        tree: Option<Pane>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Error, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Conflict {
+    #[error("The item is missing or closed.")]
+    Missing,
+    #[error("The ID is already in use.")]
+    Reused,
+    #[error("Another device changed this field.")]
+    Stale,
+    #[error("A folder cannot contain itself.")]
+    Cycle,
+    #[error("The layout has invalid or duplicate panes.")]
+    InvalidGrid,
+    #[error("The edit is invalid.")]
+    Invalid,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    pub global: Field<Option<Engine>>,
+    pub spaces: BTreeMap<Id, Space>,
+    pub nodes: BTreeMap<Id, Node>,
+    pub grids: BTreeMap<Id, Grid>,
+    pub closed: BTreeSet<Id>,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            global: Field::new(None, HOME),
+            spaces: [(HOME, Space::new(HOME))].into(),
+            nodes: BTreeMap::new(),
+            grids: BTreeMap::new(),
+            closed: BTreeSet::new(),
+        }
+    }
+}
+
+fn valid_title(title: &str) -> bool {
+    title.len() <= 1024 && !title.chars().any(char::is_control)
+}
+
+fn valid_url(value: &str) -> bool {
+    value.len() <= 8192
+        && !value.chars().any(char::is_control)
+        && url::Url::parse(value).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+}
+
+impl Model {
+    pub fn children(&self, parent: Parent) -> &[Id] {
+        match parent {
+            Parent::Root(id) => self.spaces.get(&id).map(|s| s.roots.as_slice()),
+            Parent::Recovered(id) => self.spaces.get(&id).map(|s| s.recovered.as_slice()),
+            Parent::Folder(id) => self.nodes.get(&id).and_then(|node| match &node.item {
+                Item::Folder(items) => Some(items.as_slice()),
+                _ => None,
+            }),
+        }
+        .unwrap_or_default()
+    }
+
+    fn children_mut(&mut self, parent: Parent) -> &mut Vec<Id> {
+        match parent {
+            Parent::Root(id) => &mut self.spaces.get_mut(&id).unwrap().roots,
+            Parent::Recovered(id) => &mut self.spaces.get_mut(&id).unwrap().recovered,
+            Parent::Folder(id) => match &mut self.nodes.get_mut(&id).unwrap().item {
+                Item::Folder(children) => children,
+                _ => unreachable!("checked folder"),
+            },
+        }
+    }
+
+    pub fn space_of(&self, mut id: Id) -> Option<Id> {
+        for _ in 0..self.nodes.len() {
+            match self.nodes.get(&id)?.parent.value {
+                Parent::Root(space) | Parent::Recovered(space) => return Some(space),
+                Parent::Folder(folder) => id = folder,
+            }
+        }
+        None
+    }
+
+    pub fn tab(&self, id: Id) -> Option<&Tab> {
+        match &self.nodes.get(&id)?.item {
+            Item::Tab(tab) => Some(tab),
+            _ => None,
+        }
+    }
+
+    pub fn requested(&self, id: Id) -> Option<Engine> {
+        let tab = self.tab(id)?;
+        tab.engine
+            .value
+            .or(self.spaces.get(&self.space_of(id)?)?.engine.value)
+            .or(self.global.value)
+    }
+
+    fn tab_mut(&mut self, id: Id) -> Result<&mut Tab, Conflict> {
+        match &mut self.nodes.get_mut(&id).ok_or(Conflict::Missing)?.item {
+            Item::Tab(tab) => Ok(tab),
+            _ => Err(Conflict::Invalid),
+        }
+    }
+
+    fn unused(&self, id: Id) -> Result<(), Conflict> {
+        if self.nodes.contains_key(&id)
+            || self.closed.contains(&id)
+            || self.grids.contains_key(&id)
+            || self.spaces.contains_key(&id)
+        {
+            return Err(Conflict::Reused);
+        }
+        Ok(())
+    }
+
+    fn destination(&self, at: Placement) -> Result<Parent, Conflict> {
+        if !self.spaces.contains_key(&at.space) {
+            return Err(Conflict::Missing);
+        }
+        match at.parent {
+            Parent::Root(id) | Parent::Recovered(id) if id == at.space => Ok(at.parent),
+            Parent::Folder(id) if self.closed.contains(&id) => Ok(Parent::Recovered(at.space)),
+            Parent::Folder(id)
+                if self.space_of(id) == Some(at.space)
+                    && matches!(self.nodes[&id].item, Item::Folder(_)) =>
+            {
+                Ok(at.parent)
+            }
+            _ => Err(Conflict::Invalid),
+        }
+    }
+
+    fn link(&mut self, id: Id, parent: Parent, at: Placement) {
+        let list = self.children_mut(parent);
+        let index = at
+            .before
+            .and_then(|b| list.iter().position(|v| *v == b))
+            .or_else(|| {
+                at.after
+                    .and_then(|a| list.iter().position(|v| *v == a).map(|n| n + 1))
+            })
+            .unwrap_or(list.len());
+        list.insert(index, id);
+    }
+
+    fn insert(
+        &mut self,
+        id: Id,
+        at: Placement,
+        title: &str,
+        item: Item,
+        rev: Revision,
+    ) -> Result<(), Conflict> {
+        self.unused(id)?;
+        if !valid_title(title) {
+            return Err(Conflict::Invalid);
+        }
+        let parent = self.destination(at)?;
+        self.nodes.insert(
+            id,
+            Node {
+                title: Field::new(title.into(), rev),
+                parent: Field::new(parent, rev),
+                item,
+            },
+        );
+        self.link(id, parent, at);
+        Ok(())
+    }
+
+    fn move_item(
+        &mut self,
+        id: Id,
+        prior: Revision,
+        at: Placement,
+        rev: Revision,
+    ) -> Result<(), Conflict> {
+        let current = &self.nodes.get(&id).ok_or(Conflict::Missing)?.parent;
+        if current.revision != prior {
+            return Err(Conflict::Stale);
+        }
+        let parent = self.destination(at)?;
+        let subtree = self.subtree(id);
+        if matches!(parent, Parent::Folder(other) if subtree.contains(&other)) {
+            return Err(Conflict::Cycle);
+        }
+        let from = current.value;
+        if self.space_of(id) != Some(at.space) {
+            self.prune_grids(&subtree, rev);
+        }
+        self.children_mut(from).retain(|v| *v != id);
+        self.link(id, parent, at);
+        self.nodes.get_mut(&id).unwrap().parent = Field::new(parent, rev);
+        Ok(())
+    }
+
+    fn close(&mut self, id: Id, rev: Revision) -> Result<(), Conflict> {
+        if self.closed.contains(&id) {
+            return Ok(());
+        }
+        let space = self.space_of(id).ok_or(Conflict::Missing)?;
+        let node = self.nodes.remove(&id).unwrap();
+        self.children_mut(node.parent.value).retain(|v| *v != id);
+        if let Item::Folder(children) = node.item {
+            for child in &children {
+                self.nodes.get_mut(child).unwrap().parent =
+                    Field::new(Parent::Recovered(space), rev);
+            }
+            self.children_mut(Parent::Recovered(space)).extend(children);
+        }
+        self.prune_grids(&[id].into(), rev);
+        self.closed.insert(id);
+        Ok(())
+    }
+}
+impl Model {
+    /// A rejected command must leave the entire model unchanged.
+    pub fn apply(&mut self, rev: Revision, command: &Command) -> Result<(), Conflict> {
+        if rev.is_nil() {
+            return Err(Conflict::Invalid);
+        }
+        match *command {
+            Command::NewSpace { id } => {
+                self.unused(id)?;
+                self.spaces.insert(id, Space::new(rev));
+            }
+            Command::Open {
+                id,
+                ref title,
+                ref url,
+                at,
+            } => {
+                if !valid_url(url) {
+                    return Err(Conflict::Invalid);
+                }
+                self.insert(
+                    id,
+                    at,
+                    title,
+                    Item::Tab(Tab {
+                        url: Field::new(url.clone(), rev),
+                        engine: Field::new(None, rev),
+                    }),
+                    rev,
+                )?;
+            }
+            Command::Folder { id, ref title, at } => {
+                self.insert(id, at, title, Item::Folder(vec![]), rev)?
+            }
+            Command::Move { id, prior, at } => self.move_item(id, prior, at, rev)?,
+            Command::Rename {
+                id,
+                prior,
+                ref title,
+            } => {
+                if !valid_title(title) {
+                    return Err(Conflict::Invalid);
+                }
+                self.nodes
+                    .get_mut(&id)
+                    .ok_or(Conflict::Missing)?
+                    .title
+                    .replace(title.clone(), prior, rev)?;
+            }
+            Command::Navigate { id, prior, ref url } => {
+                if !valid_url(url) {
+                    return Err(Conflict::Invalid);
+                }
+                self.tab_mut(id)?.url.replace(url.clone(), prior, rev)?;
+            }
+            Command::Close { id } => self.close(id, rev)?,
+            Command::Engine {
+                target,
+                prior,
+                requested,
+            } => {
+                let field = match target {
+                    Target::Global => &mut self.global,
+                    Target::Space(id) => {
+                        &mut self.spaces.get_mut(&id).ok_or(Conflict::Missing)?.engine
+                    }
+                    Target::Tab(id) => &mut self.tab_mut(id)?.engine,
+                };
+                field.replace(requested, prior, rev)?;
+            }
+            Command::Grid {
+                id,
+                space,
+                prior,
+                ref tree,
+            } => {
+                let existing = self.grids.get(&id);
+                if existing.map(|g| g.revision) != prior
+                    || existing.is_some_and(|g| g.space != space)
+                {
+                    return Err(Conflict::Stale);
+                }
+                if prior.is_none() {
+                    self.unused(id)?;
+                }
+                if let Some(tree) = tree {
+                    self.check_grid(id, space, tree)?;
+                    self.grids.insert(
+                        id,
+                        Grid {
+                            space,
+                            revision: rev,
+                            tree: tree.clone(),
+                        },
+                    );
+                } else {
+                    self.grids.remove(&id).ok_or(Conflict::Missing)?;
+                    self.closed.insert(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Check imported checkpoints before exposing their contents to a client.
+    pub fn validate(&self) -> Result<(), Conflict> {
+        if !self.spaces.contains_key(&HOME) {
+            return Err(Conflict::Invalid);
+        }
+        let mut visited = BTreeSet::new();
+        let mut parents: Vec<_> = self
+            .spaces
+            .keys()
+            .flat_map(|id| [Parent::Root(*id), Parent::Recovered(*id)])
+            .collect();
+        while let Some(parent) = parents.pop() {
+            for id in self.children(parent) {
+                if !visited.insert(*id)
+                    || self.closed.contains(id)
+                    || self.spaces.contains_key(id)
+                    || self.grids.contains_key(id)
+                {
+                    return Err(Conflict::Reused);
+                }
+                let node = self.nodes.get(id).ok_or(Conflict::Missing)?;
+                if node.parent.value != parent || !valid_title(&node.title.value) {
+                    return Err(Conflict::Invalid);
+                }
+                match &node.item {
+                    Item::Tab(tab) if !valid_url(&tab.url.value) => return Err(Conflict::Invalid),
+                    Item::Folder(_) => parents.push(Parent::Folder(*id)),
+                    _ => {}
+                }
+            }
+        }
+        if visited.len() != self.nodes.len()
+            || self
+                .spaces
+                .keys()
+                .any(|id| self.grids.contains_key(id) || self.closed.contains(id))
+        {
+            return Err(Conflict::Invalid);
+        }
+        for (&id, grid) in &self.grids {
+            if self.closed.contains(&id) {
+                return Err(Conflict::Reused);
+            }
+            self.check_grid(id, grid.space, &grid.tree)?;
+        }
+        Ok(())
+    }
+}

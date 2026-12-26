@@ -1,0 +1,283 @@
+use mellow_model::*;
+
+fn id(n: u128) -> Id {
+    Id::from_u128(n)
+}
+fn new(n: u128) -> Command {
+    Command::Open {
+        id: id(n),
+        title: "Page".into(),
+        url: "https://example.test/".into(),
+        at: Placement::end(HOME),
+    }
+}
+fn edit(model: &mut Model, rev: u128, command: Command) {
+    model.apply(id(rev), &command).unwrap();
+    model.validate().unwrap();
+}
+fn reject(model: &mut Model, command: Command, why: Conflict) {
+    let before = model.clone();
+    assert_eq!(model.apply(Id::new_v4(), &command), Err(why));
+    assert_eq!(model, &before);
+}
+
+#[test]
+fn competing_moves_cannot_make_cycles_and_deleted_parents_recover_children() {
+    let mut m = Model::default();
+    let at = Placement::end(HOME);
+    for n in 1..=2 {
+        edit(
+            &mut m,
+            n,
+            Command::Folder {
+                id: id(n),
+                title: "Folder".into(),
+                at,
+            },
+        );
+    }
+    let inside = |n| Placement {
+        parent: Parent::Folder(id(n)),
+        ..at
+    };
+    edit(
+        &mut m,
+        3,
+        Command::Move {
+            id: id(2),
+            prior: id(2),
+            at: inside(1),
+        },
+    );
+    reject(
+        &mut m,
+        Command::Move {
+            id: id(1),
+            prior: id(1),
+            at: inside(2),
+        },
+        Conflict::Cycle,
+    );
+    edit(&mut m, 4, Command::Close { id: id(1) });
+    edit(
+        &mut m,
+        5,
+        Command::Folder {
+            id: id(3),
+            title: "Offline".into(),
+            at: inside(1),
+        },
+    );
+    assert_eq!(m.children(Parent::Recovered(HOME)), [id(2), id(3)]);
+    reject(&mut m, new(1), Conflict::Reused);
+}
+
+#[test]
+fn field_edits_commute_and_late_navigations_cannot_resurrect() {
+    let mut m = Model::default();
+    edit(&mut m, 1, new(1));
+    edit(&mut m, 2, new(2));
+    let at = Placement {
+        before: Some(id(1)),
+        ..Placement::end(HOME)
+    };
+    edit(
+        &mut m,
+        3,
+        Command::Move {
+            id: id(2),
+            prior: id(2),
+            at,
+        },
+    );
+    assert_eq!(m.children(Parent::Root(HOME)), [id(2), id(1)]);
+    edit(
+        &mut m,
+        4,
+        Command::Rename {
+            id: id(2),
+            prior: id(2),
+            title: "Changed".into(),
+        },
+    );
+    reject(
+        &mut m,
+        Command::Rename {
+            id: id(2),
+            prior: id(2),
+            title: "Stale".into(),
+        },
+        Conflict::Stale,
+    );
+    let navigate = |url: &str| Command::Navigate {
+        id: id(2),
+        prior: id(2),
+        url: url.into(),
+    };
+    for url in [
+        "javascript:alert(0)",
+        "file:///etc/hosts",
+        "https://user:pass@example.test",
+        "about:config",
+    ] {
+        reject(&mut m, navigate(url), Conflict::Invalid);
+    }
+    edit(&mut m, 5, Command::Close { id: id(2) });
+    reject(
+        &mut m,
+        navigate("https://example.test/new"),
+        Conflict::Missing,
+    );
+    edit(&mut m, 6, Command::Close { id: id(2) });
+}
+
+fn tab(n: u128) -> Pane {
+    Pane::Tab {
+        pane: id(20 + n),
+        tab: id(n),
+    }
+}
+fn split(n: u128, first: Pane, second: Pane) -> Pane {
+    Pane::Split {
+        divider: id(n),
+        axis: Axis::Horizontal,
+        first_percent: 40,
+        first: Box::new(first),
+        second: Box::new(second),
+    }
+}
+
+#[test]
+fn layouts_are_atomic_unique_and_pruned_without_reusing_ids() {
+    let mut m = Model::default();
+    for n in 1..=4 {
+        edit(&mut m, n, new(n));
+    }
+    let grid = |n, tree| Command::Grid {
+        id: id(n),
+        space: HOME,
+        prior: None,
+        tree: Some(tree),
+    };
+    let pair = split(12, tab(1), tab(2));
+    edit(&mut m, 5, grid(5, split(13, pair.clone(), tab(3))));
+    reject(
+        &mut m,
+        grid(6, split(14, tab(1), tab(4))),
+        Conflict::InvalidGrid,
+    );
+    reject(
+        &mut m,
+        grid(6, split(15, tab(4), tab(4))),
+        Conflict::InvalidGrid,
+    );
+    edit(&mut m, 7, Command::Close { id: id(3) });
+    assert_eq!(m.grids[&id(5)].tree, pair);
+    reject(
+        &mut m,
+        Command::Grid {
+            id: id(5),
+            space: HOME,
+            prior: Some(id(5)),
+            tree: None,
+        },
+        Conflict::Stale,
+    );
+    edit(&mut m, 8, Command::Close { id: id(1) });
+    assert!(m.grids.is_empty());
+    reject(&mut m, grid(5, split(16, tab(2), tab(4))), Conflict::Reused);
+    assert_eq!(
+        m,
+        serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap()
+    );
+}
+
+#[test]
+fn inheritance_survives_fallback_and_space_moves() {
+    let mut m = Model::default();
+    edit(&mut m, 1, new(1));
+    edit(&mut m, 2, Command::NewSpace { id: id(2) });
+    let choice = |target, prior, requested| Command::Engine {
+        target,
+        prior,
+        requested,
+    };
+    edit(
+        &mut m,
+        3,
+        choice(Target::Global, HOME, Some(Engine::Chromium)),
+    );
+    edit(
+        &mut m,
+        4,
+        choice(Target::Space(HOME), HOME, Some(Engine::Gecko)),
+    );
+    edit(
+        &mut m,
+        5,
+        choice(Target::Tab(id(1)), id(1), Some(Engine::Chromium)),
+    );
+    assert_eq!(m.requested(id(1)), Some(Engine::Chromium));
+    edit(&mut m, 6, choice(Target::Tab(id(1)), id(5), None));
+    let ios = Adapter {
+        engine: Engine::WebKit,
+        isolated: true,
+        blocker: Blocking::BuiltIn,
+        isolated_extensions: false,
+    };
+    assert_eq!(
+        resolve(m.requested(id(1)), &[ios], Requirements::default())
+            .unwrap()
+            .engine,
+        Engine::WebKit
+    );
+    assert_eq!(m.requested(id(1)), Some(Engine::Gecko));
+    edit(
+        &mut m,
+        7,
+        Command::Move {
+            id: id(1),
+            prior: id(1),
+            at: Placement::end(id(2)),
+        },
+    );
+    assert_eq!(m.requested(id(1)), Some(Engine::Chromium));
+}
+
+#[test]
+fn isolation_never_falls_back_to_an_extension_with_shared_access() {
+    let shared = Adapter {
+        engine: Engine::Gecko,
+        isolated: true,
+        blocker: Blocking::FullUbo,
+        isolated_extensions: false,
+    };
+    let isolated = Adapter {
+        engine: Engine::WebKit,
+        blocker: Blocking::BuiltIn,
+        ..shared
+    };
+    let rules = Requirements {
+        isolated: true,
+        blocking: true,
+        full_ubo: false,
+    };
+    assert!(resolve(None, &[shared], rules).is_none());
+    assert_eq!(
+        resolve(Some(Engine::Gecko), &[shared, isolated], rules)
+            .unwrap()
+            .engine,
+        Engine::WebKit
+    );
+    assert!(
+        resolve(
+            None,
+            &[shared, isolated],
+            Requirements {
+                full_ubo: true,
+                ..rules
+            }
+        )
+        .is_none()
+    );
+}
