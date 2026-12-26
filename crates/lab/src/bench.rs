@@ -1,0 +1,263 @@
+use anyhow::{Context, Result, bail, ensure};
+use axum::serve::ListenerExt;
+use mellow_model::{Axis, Command, Engine, HOME, Id, Model, Pane, Parent, Placement, Target};
+use mellow_relay::{Log, traced_router};
+use mellow_sync::{Client, Connection, Snapshot};
+use serde_json::json;
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{net::TcpListener, sync::mpsc, time::timeout};
+
+const DEADLINE: Duration = Duration::from_secs(10);
+
+async fn until(client: &Client, test: impl Fn(&Snapshot) -> bool) -> Result<Arc<Snapshot>> {
+    let mut changes = client.subscribe();
+    let state = timeout(
+        DEADLINE,
+        changes.wait_for(|snap| test(snap) || matches!(snap.connection, Connection::Paused(_))),
+    )
+    .await
+    .context("Peer timeout.")??
+    .clone();
+    ensure!(test(&state), "Peer stopped at {:?}.", state.connection);
+    Ok(state)
+}
+
+fn id(n: u128) -> Id {
+    Id::from_u128(n)
+}
+fn sample(step: u64, view: &Model) -> (&'static str, Command) {
+    let root = Placement::end(HOME);
+    let nested = Placement {
+        parent: Parent::Folder(id(1)),
+        ..root
+    };
+    let inside = Placement {
+        parent: Parent::Folder(id(2)),
+        ..root
+    };
+    if step == 0 || step == 1 {
+        return (
+            "folder",
+            Command::Folder {
+                id: id(1 + step as u128),
+                at: if step == 0 { root } else { nested },
+                title: format!("Group {step}"),
+            },
+        );
+    }
+    let open = |n| {
+        (
+            "open",
+            Command::Open {
+                id: id(n),
+                title: format!("Tab {step}"),
+                url: format!("https://example.test/{step}"),
+                at: root,
+            },
+        )
+    };
+    if step < 5 {
+        return open(step as u128 + 1);
+    }
+    let slot = (step - 5) % 10;
+    let cycle = (step - 5) / 10;
+    let transient = 100 + cycle as u128;
+    let tab = id(3);
+    match slot {
+        0 => open(transient),
+        1 => (
+            "rename",
+            Command::Rename {
+                id: tab,
+                prior: view.nodes[&tab].title.revision,
+                title: format!("Edit {cycle}"),
+            },
+        ),
+        2 | 8 => (
+            "move",
+            Command::Move {
+                id: tab,
+                prior: view.nodes[&tab].parent.revision,
+                at: if slot == 2 {
+                    inside
+                } else {
+                    Placement {
+                        before: Some(id(5)),
+                        ..root
+                    }
+                },
+            },
+        ),
+        3 => (
+            "navigate",
+            Command::Navigate {
+                id: tab,
+                prior: view.tab(tab).unwrap().url.revision,
+                url: format!("https://changed.test/{cycle}"),
+            },
+        ),
+        4..=6 => {
+            let grid = id(1_000_000 + cycle as u128);
+            let tree = (slot != 6).then(|| Pane::Split {
+                divider: id(20),
+                axis: Axis::Horizontal,
+                first_percent: if slot == 4 { 40 } else { 60 },
+                first: Box::new(Pane::Tab { pane: id(21), tab }),
+                second: Box::new(Pane::Tab {
+                    pane: id(22),
+                    tab: id(4),
+                }),
+            });
+            (
+                "grid",
+                Command::Grid {
+                    id: grid,
+                    space: HOME,
+                    prior: view.grids.get(&grid).map(|g| g.revision),
+                    tree,
+                },
+            )
+        }
+        7 => (
+            "engine",
+            Command::Engine {
+                target: Target::Tab(tab),
+                prior: view.tab(tab).unwrap().engine.revision,
+                requested: if cycle.is_multiple_of(2) {
+                    Some(Engine::Gecko)
+                } else {
+                    None
+                },
+            },
+        ),
+        _ => ("close", Command::Close { id: id(transient) }),
+    }
+}
+
+fn percentile(values: &[u128], pct: usize) -> u128 {
+    values[(values.len() * pct).div_ceil(100) - 1]
+}
+
+pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
+    ensure!(
+        (2..=32).contains(&count) && actions > 0 && actions <= 1_000_000,
+        "Invalid run size."
+    );
+    let mut trace = BufWriter::new(File::create_new(path)?);
+    let stage = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = tempfile::tempdir_in(stage)?;
+    let mut relay = Log::create(&root.path().join("relay.sqlite"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    let profiles = super::profiles(&mut relay, &endpoint, count)?;
+    let (events, mut commits) = mpsc::channel(16);
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener.tap_io(|tcp| {
+                let _ = tcp.set_nodelay(true);
+            }),
+            traced_router(relay, Some(events)),
+        )
+        .await
+    });
+    let peers = profiles
+        .into_iter()
+        .enumerate()
+        .map(|(i, profile)| Client::start(&root.path().join(format!("{i}.sqlite")), profile))
+        .collect::<Result<Vec<_>>>()?;
+    for p in &peers {
+        until(p, |s| s.connection == Connection::Connected).await?;
+    }
+    let mut timings = Vec::new();
+    let start = Instant::now();
+    for step in 0..actions {
+        let sender = step as usize % count;
+        let (kind, command) = sample(step, peers[sender].snapshot().model.as_deref().unwrap());
+        let tick = Instant::now();
+        let op = peers[sender].edit(command)?;
+        let saved = tick.elapsed().as_micros();
+        let seq = step + 1;
+        let mut applied = vec![];
+        let result = timeout(DEADLINE, async {
+            let committed = commits.recv().await.context("Relay exited.")?;
+            ensure!(committed.op == op, "Unexpected operation.");
+            for p in &peers {
+                let snap = until(p, |s| s.applied == seq && s.pending == 0).await?;
+                ensure!(
+                    snap.last_edit == Some(op) && snap.conflicts == 0,
+                    "Unexpected rebase."
+                );
+                applied.push(snap.changed_at.duration_since(tick).as_micros());
+            }
+            Ok::<_, anyhow::Error>(committed)
+        })
+        .await;
+        let Ok(Ok(committed)) = result else {
+            writeln!(
+                trace,
+                "{}",
+                json!({"seq":seq,"sender":sender,"op":op,"failed":true,"elapsed_us":tick.elapsed().as_micros()})
+            )?;
+            trace.flush()?;
+            bail!("Action {seq} failed or timed out. The incomplete run cannot pass.");
+        };
+        let slowest = applied
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != sender)
+            .map(|(_, v)| *v)
+            .max()
+            .unwrap();
+        timings.push(slowest);
+        writeln!(
+            trace,
+            "{}",
+            json!({"seq":seq,"op":op,"edit":kind,"sender":sender,"local_us":saved,
+            "commit_us":committed.at.duration_since(tick).as_micros(),"sealed_bytes":committed.sealed_bytes,
+            "apply_us":applied,"slowest_peer_us":slowest})
+        )?;
+    }
+    trace.flush()?;
+    let reference = peers[0].snapshot();
+    reference.model.as_ref().unwrap().validate()?;
+    for peer in &peers {
+        ensure!(
+            peer.snapshot().model == reference.model,
+            "Clients diverged."
+        );
+        peer.checkpoint()?;
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    timings.sort_unstable();
+    println!(
+        "{}",
+        json!({"metric":"slowest_peer_model_apply","scope":"local_websocket_sqlite","clients":count,
+        "actions":actions,"seconds":seconds,"p50_us":percentile(&timings,50),"p95_us":percentile(&timings,95),
+        "p99_us":percentile(&timings,99),"worst_us":timings.last(),"one_second_misses":timings.iter().filter(|t|**t>=1_000_000).count()})
+    );
+    server.abort();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn workload_preserves_invariants() {
+        let mut model = Model::default();
+        for n in 0..105 {
+            let (_, command) = sample(n, &model);
+            model.apply(Id::new_v4(), &command).unwrap();
+            model.validate().unwrap();
+        }
+    }
+}

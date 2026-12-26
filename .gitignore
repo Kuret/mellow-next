@@ -10,3 +10,6 @@ xcuserdata/
 *.iml
 .idea/
 .DS_Store
+*.mellow.json
+*.sqlite
+*.sqlite-*

@@ -23,15 +23,28 @@ use tokio::{
 struct Relay {
     db: Arc<Mutex<Log>>,
     events: broadcast::Sender<Arc<Entry>>,
+    trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
+}
+
+pub struct CommitTrace {
+    pub op: Id,
+    pub at: std::time::Instant,
+    pub sealed_bytes: usize,
 }
 
 pub fn router(db: Log) -> Router {
+    traced_router(db, None)
+}
+
+/// The optional observer is for the in-process lab. Never let it delay a real write.
+pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>) -> Router {
     let (events, _) = broadcast::channel(128);
     Router::new()
         .route("/v1/live", get(upgrade))
         .with_state(Relay {
             db: Arc::new(Mutex::new(db)),
             events,
+            trace,
         })
 }
 
@@ -157,11 +170,18 @@ async fn session(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
                     Request::Push(envelope)=>{
                         let op=envelope.header.op;
                         let notify=relay.events.clone();
+                        let trace=relay.trace.clone();
                         let result=relay.with_log(move |db|{
                             let result=db.append(device,stream,envelope)?;
                             Ok(result.map(|committed| match committed {
                                 Commit::Fresh(entry)=>{
                                     let seq=entry.seq;
+                                    if let Some(trace) = trace {
+                                        let _ = trace.try_send(CommitTrace {
+                                            op, at: std::time::Instant::now(),
+                                            sealed_bytes: entry.envelope.sealed.len(),
+                                        });
+                                    }
                                     let _=notify.send(Arc::new(entry));
                                     seq
                                 }

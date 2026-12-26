@@ -1,0 +1,72 @@
+mod bench;
+use anyhow::{Result, bail, ensure};
+use mellow_relay::Log;
+use mellow_sync::{Binding, Key, Profile, validate_endpoint};
+use std::{
+    env,
+    fs::{DirBuilder, OpenOptions},
+    path::Path,
+};
+
+fn profiles(log: &mut Log, endpoint: &str, count: usize) -> Result<Vec<Profile>> {
+    validate_endpoint(endpoint)?;
+    let stream = log.add_stream()?;
+    let key = Key::generate();
+    (0..count)
+        .map(|_| {
+            let (device, token) = log.enroll(stream)?;
+            Ok(Profile {
+                binding: Binding { device, stream },
+                endpoint: endpoint.into(),
+                token,
+                key: key.encode(),
+            })
+        })
+        .collect()
+}
+
+fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
+    ensure!(
+        (2..=32).contains(&count),
+        "Choose between 2 and 32 devices."
+    );
+    validate_endpoint(endpoint)?;
+    let mut directory = DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+    }
+    directory.create(dir)?;
+    let mut db = Log::create(&dir.join("relay.sqlite"))?;
+    for (i, p) in profiles(&mut db, endpoint, count)?.into_iter().enumerate() {
+        let path = dir.join(format!("peer-{}.mellow.json", i + 1));
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.write(true).create_new(true).open(path)?;
+        serde_json::to_writer_pretty(&file, &p)?;
+        file.sync_all()?;
+    }
+    println!("Created {count} private test profiles. Use a different file on each device.");
+    Ok(())
+}
+
+#[tokio::main(worker_threads = 8)]
+async fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [cmd, dir, endpoint, count] if cmd == "init" => {
+            setup(Path::new(dir), endpoint, count.parse()?)
+        }
+        [cmd, count, actions, trace] if cmd == "bench" => {
+            bench::run(count.parse()?, actions.parse()?, Path::new(trace)).await
+        }
+        _ => bail!(
+            "Use mellow-lab init DIRECTORY ENDPOINT PEERS or bench PEERS ACTIONS TRACE.jsonl."
+        ),
+    }
+}

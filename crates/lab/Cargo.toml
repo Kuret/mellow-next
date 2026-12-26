@@ -1,0 +1,16 @@
+[package]
+name = "mellow-lab"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.8"
+mellow-model.workspace = true
+mellow-relay.workspace = true
+mellow-sync.workspace = true
+mellow-wire.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
