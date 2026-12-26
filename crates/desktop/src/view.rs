@@ -27,6 +27,7 @@ pub struct Shell {
     last_input: Instant,
     error: String,
     trace: bool,
+    importing: bool,
     last_trace: String,
     bench: panes::Bench,
 }
@@ -61,6 +62,7 @@ impl Shell {
             revision,
             name,
             trace,
+            importing: false,
             mark: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../../../artwork/mellow.svg").to_vec(),
@@ -95,6 +97,60 @@ impl Shell {
 
     fn selected(&self) -> Option<&Row> {
         self.sidebar.rows.iter().find(|row| row.id == self.current)
+    }
+
+    fn import(&mut self, cx: &mut Context<Self>) {
+        if self.importing || self.sidebar.locked || self.sidebar.paired {
+            return;
+        }
+        if !self.bench.is_empty() {
+            self.error = "End the engine check before importing a profile.".into();
+            cx.notify();
+            return;
+        }
+        self.importing = true;
+        self.error.clear();
+        cx.notify();
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import test profile".into()),
+        });
+        let core = self.core.clone();
+        let worker = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = async move {
+                let paths = selection.await??;
+                let Some(path) = paths.and_then(|mut items| items.pop()) else {
+                    return Ok::<_, anyhow::Error>(None);
+                };
+                worker.spawn(async move { core.import_file(&path).map(Some) }).await
+            }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.importing = false;
+                match result {
+                    Ok(Some(core)) => {
+                        if this.sidebar.locked && core.lock().is_err() {
+                            this.error = "Restart the lab to open the imported profile.".into();
+                            cx.notify();
+                            return;
+                        }
+                        this.bench.close(cx);
+                        this.current.clear();
+                        this.draft = None;
+                        this.last_trace.clear();
+                        let old = std::mem::replace(&mut this.core, core);
+                        cx.background_executor().spawn(async move { drop(old) }).detach();
+                        this.revision = this.core.revision();
+                        this.sidebar = this.core.sidebar();
+                    }
+                    Ok(None) => {}
+                    Err(_) => this.error = "Could not import this test profile. Check the file or start the lab with --profile.".into(),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn toggle_lock(&mut self, cx: &mut Context<Self>) {
@@ -135,6 +191,7 @@ impl Shell {
         value: String,
         cx: &mut Context<Self>,
     ) {
+        let source = Arc::downgrade(&self.core);
         let core = Arc::clone(&self.core);
         let write = cx
             .background_executor()
@@ -142,7 +199,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let result = write.await;
             let _ = this.update(cx, |this, cx| {
-                if this.sidebar.locked {
+                if this.sidebar.locked || !source.ptr_eq(&Arc::downgrade(&this.core)) {
                     return;
                 }
                 match result {
@@ -360,6 +417,16 @@ impl Shell {
                                 d.child(format!("· {} pending", self.sidebar.pending))
                             }),
                     )
+                    .when(!self.sidebar.paired, |d| {
+                        d.child(
+                            chip(if self.importing {
+                                "Importing…"
+                            } else {
+                                "Import test profile"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                        )
+                    })
                     .when(self.sidebar.paired, |d| {
                         d.child(
                             chip(if online { "Go offline" } else { "Reconnect" }).on_click(
@@ -501,7 +568,7 @@ impl Shell {
             let hint = if self.sidebar.paired {
                 "Each edit has a short ID. Look for the same ID on the other screens. Changes from another device leave your selection alone."
             } else {
-                "Edits stay on this device. Open a paired test profile to compare changes across devices."
+                "Import a test profile to sync with other devices. Your local edits stay in this profile."
             };
             panel = panel
                 .child(kicker("LIVE SIDEBAR TEST"))

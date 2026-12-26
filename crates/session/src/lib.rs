@@ -3,14 +3,14 @@
 mod sidebar;
 pub use sidebar::{Action, Row, Sidebar};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use mellow_model::Id;
 use mellow_probe::Probe;
 use mellow_sync::{Binding, Client, Key, Profile};
 use mellow_wire::Stream;
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -71,6 +71,9 @@ pub struct Session {
     probe: Probe,
     started: Instant,
     _runtime: Runtime,
+    // Outlive the network runtime. A second writer could otherwise project
+    // an outdated local counter or replay cursor over this database.
+    _writer: fs::File,
 }
 
 // Synthetic lab profiles only. The key stays on disk for re-opening a test session.
@@ -101,15 +104,64 @@ fn local_profile(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn profile_bytes(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    const LIMIT: u64 = 16 * 1024;
+    ensure!(path.metadata()?.is_file(), "Choose a regular file.");
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    fs::File::open(path)?.take(LIMIT).read_to_end(&mut bytes)?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() < LIMIT as usize,
+        "Invalid profile size."
+    );
+    Ok(bytes)
+}
+
 fn read_profile(path: &Path) -> Result<Profile> {
-    ensure!(path.metadata()?.len() < 16 * 1024, "Invalid profile size.");
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    Ok(serde_json::from_slice(&profile_bytes(path)?)?)
+}
+
+fn private_directory(dir: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(dir)?;
+    Ok(())
 }
 
 impl Session {
+    pub fn desktop(dir: &Path, explicit: Option<PathBuf>) -> Result<Self> {
+        let saved = dir.join("paired.mellow.json");
+        let source = if explicit.is_none() && saved.try_exists()? {
+            Some(saved)
+        } else {
+            explicit
+        };
+        Self::from_path(dir, source)
+    }
+
+    pub fn import_file(&self, path: &Path) -> Result<Arc<Self>> {
+        ensure!(
+            !self.paired && self.client.snapshot().model.is_some(),
+            "Choose an unlocked local profile."
+        );
+        let dir = self
+            .source
+            .parent()
+            .and_then(Path::to_str)
+            .context("Invalid data directory.")?;
+        let mut bytes = profile_bytes(path)?;
+        Ok(Self::import_profile(
+            dir.to_owned(),
+            std::mem::take(&mut *bytes),
+        )?)
+    }
+
     pub fn from_path(dir: &Path, source: Option<PathBuf>) -> Result<Self> {
         let started = Instant::now();
-        fs::create_dir_all(dir)?;
+        private_directory(dir)?;
         let paired = source.is_some();
         let source = source.unwrap_or_else(|| dir.join("local.mellow.json"));
         if !paired && !source.try_exists()? {
@@ -131,6 +183,15 @@ impl Session {
             );
         }
         let db = dir.join(format!("{}.sqlite", profile.binding.device));
+        let writer = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(db.with_extension("sqlite-writer"))?;
+        writer
+            .try_lock()
+            .context("This profile is already open or unavailable.")?;
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -148,6 +209,7 @@ impl Session {
             started,
             paired,
             _runtime: runtime,
+            _writer: writer,
         })
     }
 }
@@ -169,7 +231,7 @@ impl Session {
         let incoming = || -> Result<Self> {
             ensure!(data.len() < 16 * 1024, "Invalid profile size.");
             let dir = Path::new(&directory);
-            fs::create_dir_all(dir)?;
+            private_directory(dir)?;
             let target = dir.join("paired.mellow.json");
             ensure!(!target.try_exists()?, "Already paired.");
             let mut temp = tempfile::NamedTempFile::new_in(dir)?;
@@ -290,6 +352,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_import_opens_next_time_and_rejects_concurrent_writers() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("lab");
+        let standalone = Session::desktop(&data, None).unwrap();
+        assert!(Session::desktop(&data, None).is_err());
+        let mut profile = read_profile(&data.join("local.mellow.json")).unwrap();
+        profile.binding.device = Id::new_v4();
+        profile.token = Key::generate().encode();
+        let input = root.path().join("incoming.mellow.json");
+        fs::write(&input, serde_json::to_vec(&profile).unwrap()).unwrap();
+        let paired = standalone.import_file(&input).unwrap();
+        assert!(paired.sidebar().paired);
+        assert!(Session::desktop(&data, None).is_err());
+        drop(paired);
+        fs::remove_file(input).unwrap();
+        let reopened = Session::desktop(&data, None).unwrap();
+        assert!(reopened.sidebar().paired);
+        assert!(standalone.import_file(root.path()).is_err());
+    }
+
     #[test]
     fn mobile_import_keeps_local_edits_and_rejects_replacement() {
         let dir = tempfile::tempdir().unwrap();

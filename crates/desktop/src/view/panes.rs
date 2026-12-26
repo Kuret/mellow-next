@@ -11,6 +11,9 @@ pub(super) struct Bench {
 }
 
 impl Bench {
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
     pub fn close(&mut self, cx: &mut App) {
         for mut slot in self.slots.drain(..) {
             slot.stop(cx)

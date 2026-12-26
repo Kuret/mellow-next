@@ -58,7 +58,7 @@ fn options() -> Result<Options> {
 
 fn main() -> Result<()> {
     let options = options()?;
-    let session = Arc::new(Session::from_path(&options.directory, options.profile)?);
+    let session = Arc::new(Session::desktop(&options.directory, options.profile)?);
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
