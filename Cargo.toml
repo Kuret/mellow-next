@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 mellow-model = { path = "crates/model" }
+mellow-relay = { path = "crates/relay" }
 mellow-wire = { path = "crates/wire" }
 tempfile = "3"
 anyhow = "1"
@@ -16,7 +17,7 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 futures-util = "0.3"
 rand = "0.8"
-rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
