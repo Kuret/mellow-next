@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+
+case "$PLATFORM_NAME" in
+  iphoneos) triple=aarch64-apple-ios ;;
+  iphonesimulator)
+    case "$ARCHS" in
+      arm64) triple=aarch64-apple-ios-sim ;;
+      x86_64) triple=x86_64-apple-ios ;;
+      *) echo "Select one simulator architecture." >&2; exit 1 ;;
+    esac ;;
+  *) echo "Select an iOS device or simulator." >&2; exit 1 ;;
+esac
+out="target/generated/ios"
+(
+  unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET CC CXX LD AR
+  cargo build --locked -p mellow-session -p mellow-bindgen
+  target/debug/mellow-bindgen generate --library target/debug/libmellow_session.dylib \
+    --language swift --out-dir "$out" --no-format
+  cp "$out/MellowCoreFFI.modulemap" "$out/module.modulemap"
+)
+cargo rustc --release --locked -p mellow-session --target "$triple" --crate-type staticlib
+cp "target/$triple/release/libmellow_session.a" "$BUILT_PRODUCTS_DIR/libmellow_session.a"
