@@ -1,9 +1,9 @@
 use crate::client::{Connection, Profile, Shared};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
-use mellow_wire::{MAX_FRAME, Reply, Request, Stop, VERSION};
+use mellow_wire::{Id, MAX_FRAME, Reply, Request, Stop, VERSION};
 use rand::Rng;
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{
     net::TcpStream,
     sync::watch,
@@ -50,8 +50,11 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
         }
         shared.status(Connection::Connecting);
         let outcome = tokio::select! {
-            _=online.changed()=>{wait=100;continue;},
-            outcome=connected(&shared,&profile)=>outcome,
+            _ = online.changed() => {
+                wait = 100;
+                continue;
+            }
+            outcome = connected(&shared, &profile) => outcome,
         };
         match outcome {
             Ok(reason) => {
@@ -67,8 +70,8 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                 shared.status(Connection::Retrying);
                 let jitter = rand::thread_rng().gen_range(0..=wait / 3);
                 tokio::select! {
-                    _=sleep(Duration::from_millis(wait+jitter))=>wait=(wait*2).min(10_000),
-                    _=online.changed()=>wait=100,
+                    _ = sleep(Duration::from_millis(wait + jitter)) => wait = (wait * 2).min(10_000),
+                    _ = online.changed() => wait = 100,
                 }
             }
         }
@@ -87,20 +90,20 @@ async fn pump(
     socket: &mut Socket,
     shared: &Shared,
     sent: &mut u64,
-    in_flight: &mut usize,
+    in_flight: &mut BTreeSet<Id>,
 ) -> Result<()> {
-    if *in_flight >= 32 {
+    if in_flight.len() >= 32 {
         return Ok(());
     }
     let pending = shared
         .db
         .lock()
         .unwrap()
-        .pending_after(*sent, (32 - *in_flight) as i64)?;
+        .pending_after(*sent, (32 - in_flight.len()) as i64)?;
     for envelope in pending {
         *sent = envelope.header.counter;
+        in_flight.insert(envelope.header.op);
         send(socket, Request::Push(envelope)).await?;
-        *in_flight += 1;
     }
     Ok(())
 }
@@ -153,49 +156,73 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     .await?;
     let mut ready = false;
     let mut sent = 0;
-    let mut in_flight = 0;
+    let mut in_flight = BTreeSet::new();
     let deadline = sleep(IO);
     tokio::pin!(deadline);
     loop {
-        tokio::select! {
-            _=&mut deadline=>anyhow::bail!("No heartbeat."),
-            _=outgoing.changed(), if ready=>pump(&mut socket,shared,&mut sent,&mut in_flight).await?,
-            message=socket.next()=>{
-                let Some(message)=message else {anyhow::bail!("Connection closed.");};
-                let body=match message? {
-                    Message::Text(body)=>body,
-                    Message::Close(_)=>anyhow::bail!("Connection closed."),
-                    _=>continue
-                };
-                deadline.as_mut().reset(tokio::time::Instant::now()+IO);
-                let Ok(reply)=serde_json::from_str::<Reply>(&body) else {return Ok(Stop::Unsupported);};
-                match reply {
-                    Reply::Stop(reason)=>return Ok(reason),
-                    Reply::Watermark{stream,head}=>{
-                        if stream!=profile.binding.stream{return Ok(Stop::WrongStream);}
-                        {
-                            let db=shared.db.lock().unwrap();
-                            if db.check_head(stream,head).is_err(){return Ok(Stop::Rollback);}
-                            ensure!(db.received()==head,"Missing entries.");
-                        }
-                        if !ready {
-                            ready=true;
-                            shared.status(Connection::Connected);
-                            pump(&mut socket,shared,&mut sent,&mut in_flight).await?;
-                        }
-                    }
-                    Reply::Entry(entry)=>{
-                        if entry.envelope.header.version!=VERSION{return Ok(Stop::Unsupported);}
-                        if entry.seq>shared.db.lock().unwrap().received()+1 {anyhow::bail!("Missing entry.");}
-                        if shared.receive(entry).is_err(){return Ok(Stop::Invalid);}
-                    }
-                    Reply::Receipt{op,seq}=>{
-                        if in_flight==0 || shared.db.lock().unwrap().receipt(op,seq).is_err(){return Ok(Stop::Invalid);}
-                        in_flight-=1;
-                        if in_flight<16 {pump(&mut socket,shared,&mut sent,&mut in_flight).await?;}
-                    }
-                }
+        let message = tokio::select! {
+            _ = &mut deadline => bail!("No heartbeat."),
+            _ = outgoing.changed(), if ready => {
+                pump(&mut socket, shared, &mut sent, &mut in_flight).await?;
+                continue;
             }
+            message = socket.next() => message,
+        };
+        let body = match message.transpose()? {
+            Some(Message::Text(body)) => body,
+            Some(Message::Close(_)) | None => bail!("Connection closed."),
+            _ => continue,
+        };
+        deadline.as_mut().reset(tokio::time::Instant::now() + IO);
+        let Ok(reply) = serde_json::from_str::<Reply>(&body) else {
+            return Ok(Stop::Unsupported);
+        };
+        let refill = match reply {
+            Reply::Stop(reason) => return Ok(reason),
+            Reply::Watermark { stream, head } => {
+                if stream != profile.binding.stream {
+                    return Ok(Stop::WrongStream);
+                }
+                let db = shared.db.lock().unwrap();
+                if db.check_head(stream, head).is_err() {
+                    return Ok(Stop::Rollback);
+                }
+                ensure!(db.received() == head, "Missing entries.");
+                let first = !ready;
+                ready = true;
+                shared.status(Connection::Connected);
+                first
+            }
+            Reply::Entry(entry) => {
+                let header = entry.envelope.header;
+                if header.version != VERSION {
+                    return Ok(Stop::Unsupported);
+                }
+                if entry.seq > shared.db.lock().unwrap().received() + 1 {
+                    bail!("Missing entry.");
+                }
+                if shared.receive(entry).is_err() {
+                    return Ok(Stop::Invalid);
+                }
+                // Integrated local entries also prove that a push committed.
+                // A missing receipt must not stall the rest of the outbox.
+                header.author == profile.binding.device && in_flight.remove(&header.op)
+            }
+            Reply::Receipt { op, seq } => {
+                let outstanding = in_flight.remove(&op);
+                let db = shared.db.lock().unwrap();
+                if outstanding {
+                    if db.receipt(op, seq).is_err() {
+                        return Ok(Stop::Invalid);
+                    }
+                } else if !db.matches_receipt(op, seq)? {
+                    return Ok(Stop::Invalid);
+                }
+                outstanding
+            }
+        };
+        if refill && in_flight.len() < 16 {
+            pump(&mut socket, shared, &mut sent, &mut in_flight).await?;
         }
     }
 }

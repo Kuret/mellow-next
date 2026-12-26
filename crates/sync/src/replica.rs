@@ -324,6 +324,12 @@ impl Replica {
         Ok(())
     }
 
+    pub(crate) fn matches_receipt(&self, op: Id, seq: Seq) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM journal WHERE op=? AND local_counter IS NOT NULL AND (seq=? OR receipt=?))",
+            params![op.to_string(),seq,seq],|r|r.get(0))?)
+    }
+
     pub fn check_head(&self, stream: Stream, head: Seq) -> Result<()> {
         ensure!(
             stream == self.binding.stream,

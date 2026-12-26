@@ -110,3 +110,82 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
     until(&peers[3], |s| s.received == 75).await;
     task.abort();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
+    use futures_util::{SinkExt, StreamExt};
+    use mellow_wire::{Entry, Reply, Request, Stream};
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    const TOTAL: u64 = 82;
+    let root = tempdir().unwrap();
+    let stream = Stream {
+        server: Id::new_v4(),
+        epoch: Id::new_v4(),
+        scope: Id::new_v4(),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let profile = Profile {
+        endpoint,
+        token: Key::generate().encode(),
+        key: Key::generate().encode(),
+        binding: Binding {
+            device: Id::new_v4(),
+            stream,
+        },
+    };
+    let client =
+        Client::start_with_network(&root.path().join("peer.sqlite"), profile, false).unwrap();
+    for _ in 0..TOTAL {
+        client.edit(page()).unwrap();
+    }
+    let emulator = tokio::spawn(async move {
+        let wire = |reply: Reply| Message::Text(serde_json::to_string(&reply).unwrap().into());
+        let (tcp, _) = listener.accept().await.unwrap();
+        tcp.set_nodelay(true).unwrap();
+        let mut ws = accept_async(tcp).await.unwrap();
+        let request =
+            |msg: Message| serde_json::from_str::<Request>(msg.to_text().unwrap()).unwrap();
+        assert!(matches!(
+            request(ws.next().await.unwrap().unwrap()),
+            Request::Follow { cursor: 0, .. }
+        ));
+        ws.send(wire(Reply::Watermark { stream, head: 0 }))
+            .await
+            .unwrap();
+        for seq in 1..=TOTAL {
+            let Request::Push(envelope) = request(ws.next().await.unwrap().unwrap()) else {
+                panic!("Expected a push.")
+            };
+            assert_eq!(envelope.header.counter, seq);
+            let op = envelope.header.op;
+            if seq.is_multiple_of(9) {
+                for _ in 0..2 {
+                    ws.send(wire(Reply::Receipt { op, seq })).await.unwrap();
+                }
+            }
+            let entry = wire(Reply::Entry(Entry { seq, envelope }));
+            ws.send(entry.clone()).await.unwrap();
+            if seq.is_multiple_of(7) {
+                ws.send(entry).await.unwrap();
+            }
+            if seq.is_multiple_of(11) {
+                ws.send(wire(Reply::Receipt { op, seq })).await.unwrap();
+            }
+        }
+        ws.send(wire(Reply::Watermark {
+            stream,
+            head: TOTAL,
+        }))
+        .await
+        .unwrap();
+        let _ = ws.next().await;
+    });
+    client.set_online(true);
+    until(&client, |s| s.applied == TOTAL && s.pending == 0).await;
+    let snapshot = client.snapshot();
+    assert_eq!(snapshot.connection, Connection::Connected);
+    assert_eq!(snapshot.model.as_ref().unwrap().nodes.len(), TOTAL as usize);
+    assert_eq!(snapshot.conflicts, 0);
+    emulator.abort();
+}

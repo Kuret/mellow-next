@@ -96,8 +96,11 @@ impl Shared {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let previous = db.received();
         db.receive(entry)?;
-        self.publish(&db, Some(op))?;
+        if previous != db.received() {
+            self.publish(&db, Some(op))?;
+        }
         Ok(())
     }
 }
