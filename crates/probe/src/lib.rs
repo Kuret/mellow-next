@@ -63,13 +63,22 @@ impl Probe {
     }
 
     pub fn open(&self, isolated: bool) -> (Uuid, String) {
+        self.case(if isolated { "isolated" } else { "ordinary" })
+    }
+
+    /// The local interstitial has no subresources. It waits for the dedicated
+    /// uBO policy rule before navigating to the first measured page.
+    pub fn guarded(&self) -> (Uuid, String) {
+        self.case("guard")
+    }
+
+    fn case(&self, space: &str) -> (Uuid, String) {
         let id = Uuid::new_v4();
         self.visits
             .0
             .lock()
             .unwrap()
             .insert(id, Counters::default());
-        let space = if isolated { "isolated" } else { "ordinary" };
         (id, format!("{}/case/{id}/{space}", self.base))
     }
     pub fn counters(&self, id: Uuid) -> Option<Counters> {
@@ -108,6 +117,12 @@ async fn page(
     Path((id, space)): Path<(Uuid, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Html<String>, StatusCode> {
+    if space == "guard" {
+        visits.touch(id, |_| {})?;
+        return Ok(Html(
+            include_str!("guard.html").replace("@id", &id.to_string()),
+        ));
+    }
     if space != "ordinary" && space != "isolated" {
         return Err(StatusCode::NOT_FOUND);
     }

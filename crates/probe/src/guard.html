@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Checking uBlock Origin</title>
+<style>
+body{margin:8%;color:#214e41;background:#fffcf6;font:16px/1.5 system-ui,sans-serif}
+</style>
+<p id="status">Waiting for uBlock Origin…</p>
+<div class="mellow-policy-active" aria-hidden="true">&nbsp;</div>
+<script>
+const marker = document.querySelector('.mellow-policy-active')
+const statusText = document.getElementById('status')
+function check() {
+  if (getComputedStyle(marker).display === 'none') {
+    location.replace('/case/@id/ordinary')
+  } else if (performance.now() > 15000) {
+    statusText.textContent = 'uBlock Origin did not activate. The test page stayed closed.'
+  } else {
+    setTimeout(check, 75)
+  }
+}
+check()
+</script>
+</html>

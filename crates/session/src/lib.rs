@@ -200,6 +200,17 @@ impl Session {
         })
     }
 
+    pub fn ubo_check(&self) -> Result<Page, LabError> {
+        if self.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        let (id, url) = self.probe.guarded();
+        Ok(Page {
+            id: id.to_string(),
+            url,
+        })
+    }
+
     pub fn evidence(&self, id: String) -> Option<Evidence> {
         self.client.snapshot().model.as_ref()?;
         let counters = self.probe.counters(id.parse().ok()?)?;
