@@ -1,0 +1,211 @@
+//! A disposable, loopback-only origin shared by the test engines. No route accepts
+//! a destination URL, returns sync information or controls the native application.
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Redirect},
+    routing::get,
+};
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+use tokio::{net::TcpListener, task::JoinHandle};
+use uuid::Uuid;
+
+#[derive(Default, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counters {
+    pub page: u32,
+    pub control: u32,
+    pub direct: u32,
+    pub redirect: u32,
+    pub redirected: u32,
+    pub ready: u32,
+    pub clicks: u32,
+    pub leaks: u32,
+    pub video: u32,
+}
+
+#[derive(Clone, Default)]
+struct Visits(Arc<Mutex<BTreeMap<Uuid, Counters>>>);
+
+impl Visits {
+    fn touch(&self, id: Uuid, edit: impl FnOnce(&mut Counters)) -> Result<Counters, StatusCode> {
+        let mut visits = self.0.lock().unwrap();
+        let counts = visits.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
+        edit(counts);
+        Ok(*counts)
+    }
+}
+
+pub struct Probe {
+    base: String,
+    visits: Visits,
+    task: JoinHandle<()>,
+}
+
+impl Probe {
+    pub async fn start() -> anyhow::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let visits = Visits::default();
+        let router = routes(visits.clone());
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        Ok(Self { base, visits, task })
+    }
+
+    pub fn open(&self, isolated: bool) -> (Uuid, String) {
+        let id = Uuid::new_v4();
+        self.visits
+            .0
+            .lock()
+            .unwrap()
+            .insert(id, Counters::default());
+        let space = if isolated { "isolated" } else { "ordinary" };
+        (id, format!("{}/case/{id}/{space}", self.base))
+    }
+    pub fn counters(&self, id: Uuid) -> Option<Counters> {
+        self.visits.0.lock().unwrap().get(&id).copied()
+    }
+    pub fn clear(&self) {
+        self.visits.0.lock().unwrap().clear();
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn routes(visits: Visits) -> Router {
+    Router::new()
+        .route("/case/{id}/{space}",get(page))
+        .route("/assets/{id}/control.js",get(control))
+        .route("/ads/{id}/banner.js",get(direct))
+        .route("/via/{id}",get(redirect))
+        .route("/ads/{id}/redirected.js",get(redirected))
+        .route("/audit/{id}/{event}",get(audit))
+        .layer(axum::middleware::map_response(|mut response:axum::response::Response| async move {
+            response.headers_mut().insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
+            response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static(
+                "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"));
+            response
+        }))
+        .with_state(visits)
+}
+
+async fn page(
+    State(visits): State<Visits>,
+    Path((id, space)): Path<(Uuid, String)>,
+) -> Result<Html<String>, StatusCode> {
+    if space != "ordinary" && space != "isolated" {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    visits.touch(id, |n| n.page += 1)?;
+    Ok(Html(
+        include_str!("probe.html")
+            .replace("@id", &id.to_string())
+            .replace("@space", &space),
+    ))
+}
+
+fn script(body: &'static str) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/javascript")], body)
+}
+async fn control(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    v.touch(id, |n| n.control += 1)?;
+    Ok(script("window.controlLoaded=true"))
+}
+async fn direct(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    v.touch(id, |n| n.direct += 1)?;
+    Ok(script("window.directLoaded=true"))
+}
+async fn redirect(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    v.touch(id, |n| n.redirect += 1)?;
+    Ok(Redirect::temporary(&format!("/ads/{id}/redirected.js")))
+}
+async fn redirected(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    v.touch(id, |n| n.redirected += 1)?;
+    Ok(script("window.redirectLoaded=true"))
+}
+
+async fn audit(
+    State(v): State<Visits>,
+    Path((id, event)): Path<(Uuid, String)>,
+) -> Result<Json<Counters>, StatusCode> {
+    let visit: fn(&mut Counters) = match event.as_str() {
+        "ready" => |c| c.ready += 1,
+        "click" => |c| c.clicks += 1,
+        "leak" => |c| c.leaks += 1,
+        "video" => |c| c.video += 1,
+        "read" => |_| {},
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
+    Ok(Json(v.touch(id, visit)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn measures_actual_requests_and_forgets_all_cases_on_lock() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.open(false);
+        let router = routes(run.visits.clone());
+        let query = |path: String| {
+            router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+        };
+        for path in [
+            format!("/case/{id}/ordinary"),
+            format!("/assets/{id}/control.js"),
+            format!("/audit/{id}/ready"),
+        ] {
+            assert_eq!(query(path).await.unwrap().status(), StatusCode::OK);
+        }
+        let redirect = query(format!("/via/{id}")).await.unwrap();
+        assert_eq!(
+            redirect.headers()[header::LOCATION],
+            format!("/ads/{id}/redirected.js")
+        );
+        assert_eq!(
+            run.counters(id),
+            Some(Counters {
+                page: 1,
+                control: 1,
+                ready: 1,
+                redirect: 1,
+                ..Counters::default()
+            })
+        );
+        run.clear();
+        assert_eq!(
+            query(format!("/case/{id}/ordinary"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}

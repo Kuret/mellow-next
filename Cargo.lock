@@ -699,6 +699,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-probe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "serde",
+ "tokio",
+ "tower",
+ "uuid",
+]
+
+[[package]]
 name = "mellow-relay"
 version = "0.1.0"
 dependencies = [

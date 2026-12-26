@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+mellow-probe = { path = "crates/probe" }
 mellow-model = { path = "crates/model" }
 mellow-sync = { path = "crates/sync" }
 mellow-relay = { path = "crates/relay" }

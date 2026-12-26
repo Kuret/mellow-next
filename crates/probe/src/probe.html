@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mellow test page</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fffcf6;color:#242b33;font:15px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:clamp(14px,5vw,36px)}
+header{display:flex;align-items:center;gap:9px;color:#577362;font-size:12px;font-weight:650;letter-spacing:.1em;text-transform:uppercase}
+header svg{flex:none}
+h1{font-size:clamp(22px,6.6vw,34px);line-height:1.15;letter-spacing:-.04em;margin:19px 0 11px}
+p{margin:7px 0;color:#586169}button,input{font:inherit;border:0;border-radius:11px;padding:12px;min-width:0;width:100%}
+button{color:white;background:#225a49;font-weight:650;margin:15px 0;cursor:pointer}
+button:active{background:#19392e}
+input{border:1px solid #d6dacd;background:white;color:#1f2723}
+output{font-variant-numeric:tabular-nums}
+dl{margin:13px 0}dl div{display:flex;justify-content:space-between;gap:5px;border-bottom:1px solid #dedfd8;padding:9px 0;flex-wrap:wrap}
+dd{margin:0;font-weight:650}dd[data-pass=true]{color:#217253}dd[data-pass=false]{color:#b24c2d}
+small{display:block;color:#656c61;overflow-wrap:anywhere}
+.ad-banner{background:#fee8c7;color:#81491a;text-align:center;padding:10px;border-radius:9px}
+video{width:100%;border-radius:12px;aspect-ratio:3/1;background:#e1ebdf;display:block}
+@media (max-width:300px){body{font-size:13px}main{padding:10px}dl div{padding:6px 0}}
+</style>
+<main>
+<header><svg width="26" height="22" viewBox="0 0 26 22" fill="none"><path d="M3 17V9a4 4 0 0 1 8 0v5a2 2 0 0 0 4 0V9a4 4 0 0 1 8 0v8" stroke="#225a49" stroke-width="4" stroke-linecap="round"/></svg> @space space</header>
+<h1>Engine check</h1>
+<p>Try both panes. Each keeps its own counter and text.</p>
+<button type="button" id="counter">Tap count <output>0</output></button>
+<input aria-label="Test input" placeholder="Type here to check focus" autocomplete="off">
+<dl>
+<div><dt>Control script</dt><dd id="control">Waiting</dd></div>
+<div><dt>Direct ad</dt><dd id="direct">Waiting</dd></div>
+<div><dt>Redirected ad</dt><dd id="redirected">Waiting</dd></div>
+<div><dt>Storage</dt><dd id="storage">Waiting</dd></div>
+<div><dt>Cosmetic rule</dt><dd id="cosmetic">Waiting</dd></div>
+</dl>
+<p class="ad-banner" id="cosmetic-test">Sample ad</p>
+<video id="motion" playsinline muted autoplay></video>
+<small id="ua"></small>
+</main>
+<script src="/assets/@id/control.js"></script>
+<script src="/ads/@id/banner.js"></script>
+<script src="/via/@id"></script>
+<script>
+const node = id => document.getElementById(id)
+const signal = kind => fetch('/audit/@id/'+kind,{cache:'no-store'}).then(r=>r.json())
+function label(id,text,pass){
+  const element=node(id)
+  element.textContent=text
+  element.dataset.pass=String(pass)
+}
+let taps=0
+node('counter').onclick=async()=>{
+  document.querySelector('output').value=String(++taps)
+  await signal('click')
+}
+node('ua').textContent=navigator.userAgent
+async function storage() {
+  const name='@space'
+  const previous=[localStorage.getItem('probe'),document.cookie.split('; ').find(x=>x.startsWith('probe='))?.slice(6)]
+  const db=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open('probe',1)
+    request.onupgradeneeded=()=>request.result.createObjectStore('space')
+    request.onsuccess=()=>resolve(request.result)
+    request.onerror=()=>reject(request.error)
+  })
+  const store=db.transaction('space','readwrite').objectStore('space')
+  previous.push(await new Promise((resolve,reject)=>{
+    const request=store.get('name')
+    request.onsuccess=()=>{store.put(name,'name');resolve(request.result)}
+    request.onerror=()=>reject(request.error)
+  }))
+  db.close()
+  localStorage.setItem('probe',name)
+  document.cookie='probe='+name+'; Path=/; SameSite=Strict'
+  const leak=previous.some(v=>v && v!==name)
+  if(leak) await signal('leak')
+  const saved=localStorage.getItem('probe')===name && document.cookie.includes('probe='+name)
+  label('storage',leak?'Crossed Spaces':!saved?'Unavailable':previous.every(Boolean)?'Same Space':'Fresh',saved&&!leak)
+}
+function cosmetic(){
+  const hidden=node('cosmetic-test').getClientRects().length===0
+  label('cosmetic',hidden?'Hidden':'Visible',hidden)
+}
+const video=node('motion')
+const canvas=document.createElement('canvas')
+canvas.width=480
+canvas.height=160
+const context=canvas.getContext('2d')
+function paint(t){
+  context.fillStyle='#d5e5da'
+  context.fillRect(0,0,480,160)
+  for(let i=0;i<38;i++){
+    context.fillStyle=['#367565','#69a080','#eca754'][i%3]
+    const height=25+84*(.5+.5*Math.sin(t/620+i/4))
+    context.fillRect(16+i*12,80-height/2,7,height)
+  }
+  requestAnimationFrame(paint)
+}
+if(canvas.captureStream){
+  video.onplaying=()=>signal('video')
+  video.srcObject=canvas.captureStream(24)
+  requestAnimationFrame(paint)
+}
+async function run(){
+  try{await storage()}catch{label('storage','Unavailable',false)}
+  const counts=await signal('ready')
+  const control=counts.control>0 && window.controlLoaded
+  label('control',control?'Loaded':'Failed',!!control)
+  for (const id of ['direct','redirected']){
+    const observed=control && (id==='direct'||counts.redirect>0)
+    label(id,!observed?'Unknown':counts[id]?'Reached server':'Blocked',observed&&!counts[id])
+  }
+  cosmetic()
+  setTimeout(cosmetic,1500)
+}
+run()
+</script>
+</html>
