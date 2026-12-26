@@ -48,7 +48,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    fn new(db: &Replica, connection: Connection, last_edit: Option<Id>) -> Result<Self> {
+    fn new(db: &Replica, connection: Connection) -> Result<Self> {
         Ok(Self {
             model: db.view().cloned().map(Arc::new),
             connection,
@@ -56,7 +56,7 @@ impl Snapshot {
             conflicts: db.lost().map_or(0, |v| v.len()),
             received: db.received(),
             applied: db.applied(),
-            last_edit,
+            last_edit: db.last_edit(),
             changed_at: Instant::now(),
         })
     }
@@ -81,8 +81,8 @@ impl Shared {
         });
     }
 
-    fn publish(&self, db: &Replica, edit: Option<Id>) -> Result<()> {
-        let mut next = Snapshot::new(db, Connection::Offline, edit)?;
+    fn publish(&self, db: &Replica) -> Result<()> {
+        let mut next = Snapshot::new(db, Connection::Offline)?;
         self.view.send_modify(move |snap| {
             next.connection = snap.connection;
             *snap = Arc::new(next);
@@ -91,7 +91,6 @@ impl Shared {
     }
 
     pub fn receive(&self, entry: Entry) -> Result<()> {
-        let op = entry.envelope.header.op;
         let mut db = self
             .db
             .lock()
@@ -99,7 +98,7 @@ impl Shared {
         let previous = db.received();
         db.receive(entry)?;
         if previous != db.received() {
-            self.publish(&db, Some(op))?;
+            self.publish(&db)?;
         }
         Ok(())
     }
@@ -122,7 +121,7 @@ impl Client {
         transport::validate_endpoint(&profile.endpoint)?;
         let db = Replica::open(path, profile.binding, Key::decode(&profile.key)?)?;
         profile.key.zeroize();
-        let initial = Arc::new(Snapshot::new(&db, Connection::Connecting, None)?);
+        let initial = Arc::new(Snapshot::new(&db, Connection::Connecting)?);
         let shared = Arc::new(Shared {
             db: Mutex::new(db),
             view: watch::channel(initial).0,
@@ -157,7 +156,7 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let envelope = db.local(command)?;
         let op = envelope.header.op;
-        self.shared.publish(&db, Some(op))?;
+        self.shared.publish(&db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);
         Ok(op)
     }
@@ -169,7 +168,7 @@ impl Client {
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         db.lock();
-        self.shared.publish(&db, None)
+        self.shared.publish(&db)
     }
 
     pub fn unlock(&self, key: Key) -> Result<()> {
@@ -179,7 +178,7 @@ impl Client {
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         db.unlock(key)?;
-        self.shared.publish(&db, None)
+        self.shared.publish(&db)
     }
 
     pub fn checkpoint(&self) -> Result<()> {

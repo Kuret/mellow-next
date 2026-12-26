@@ -23,6 +23,8 @@ pub struct LostEdit {
 struct Base {
     model: Model,
     lost: Vec<LostEdit>,
+    #[serde(default)]
+    last_edit: Option<Id>,
 }
 
 struct Unlocked {
@@ -34,6 +36,7 @@ struct Unlocked {
 
 impl Base {
     fn apply(&mut self, h: Header, command: Command, me: Id) {
+        self.last_edit = Some(h.op);
         if let Err(reason) = self.model.apply(h.op, &command)
             && h.author == me
         {
@@ -223,7 +226,9 @@ impl Replica {
         let verified: Base = state.key.open(context, &sealed)?;
         verified.model.validate()?;
         ensure!(
-            verified.model == state.base.model && verified.lost == state.base.lost,
+            verified.model == state.base.model
+                && verified.lost == state.base.lost
+                && verified.last_edit == state.base.last_edit,
             "Checkpoint verification failed."
         );
         self.db.execute(
@@ -245,6 +250,17 @@ impl Replica {
     pub fn view(&self) -> Option<&Model> {
         self.state.as_ref().map(Unlocked::view)
     }
+    /// The last edit in the projected order, including offline work. A locked
+    /// replica may receive envelopes without revealing their edit IDs in the UI.
+    pub fn last_edit(&self) -> Option<Id> {
+        let state = self.state.as_ref()?;
+        state
+            .pending
+            .last()
+            .map(|(op, _)| *op)
+            .or(state.base.last_edit)
+    }
+
     pub fn lost(&self) -> Option<&[LostEdit]> {
         self.state.as_ref().map(|s| s.base.lost.as_slice())
     }

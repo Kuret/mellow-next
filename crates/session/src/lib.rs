@@ -347,7 +347,10 @@ mod tests {
         assert_eq!(s.sidebar().rows.iter().filter(|r| r.split).count(), 2);
         let page = s.page(false).unwrap();
         assert!(s.evidence(page.id.clone()).is_some());
+        let edit = s.sidebar().trace;
+        assert_eq!(edit.len(), 6);
         s.lock().unwrap();
+        assert!(s.sidebar().trace.is_empty());
         assert!(s.sidebar().rows.is_empty());
         assert!(s.page(false).is_err());
         assert!(s.pane_ids(tab).is_err());
@@ -357,10 +360,14 @@ mod tests {
                 .is_err()
         );
         s.unlock().unwrap();
+        assert_eq!(s.sidebar().trace, edit);
         assert!(s.evidence(page.id).is_none());
         s.perform(Action::Close, folder, "".into()).unwrap();
+        let last = s.sidebar().trace;
+        s.checkpoint().unwrap();
         drop(s);
         let s = Session::from_path(dir.path(), None).unwrap();
+        assert_eq!(s.sidebar().trace, last);
         let view = s.sidebar();
         assert_eq!(view.rows.len(), 2);
         assert!(view.rows.iter().any(|r| r.title == "One" && r.recovered));

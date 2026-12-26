@@ -56,6 +56,7 @@ fn crash_replay_lost_receipt_and_private_local_files() {
     a.checkpoint().unwrap();
     drop(a);
     let mut a = open();
+    assert_eq!(a.last_edit(), Some(event.header.op));
     a.receive(entry).unwrap();
     assert!(a.pending().unwrap().is_empty());
     assert_eq!(a.local(Command::Close { id }).unwrap().header.counter, 2);

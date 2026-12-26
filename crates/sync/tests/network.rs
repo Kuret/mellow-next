@@ -87,8 +87,11 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
     for p in &peers {
         until(p, |s| s.received == 74 && s.pending == 0).await;
     }
+    assert_eq!(peers[3].snapshot().last_edit, None);
     peers[3].unlock(key).unwrap();
+    let latest = peers[0].snapshot().last_edit.unwrap();
     for p in &peers {
+        assert_eq!(p.snapshot().last_edit, Some(latest));
         assert_eq!(p.snapshot().model, peers[0].snapshot().model);
         assert_eq!(p.snapshot().model.as_ref().unwrap().nodes.len(), 74);
     }
