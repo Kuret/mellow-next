@@ -192,3 +192,68 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
     assert_eq!(snapshot.conflicts, 0);
     emulator.abort();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_restored_relay_that_has_caught_up_to_a_different_tip_pauses_before_upload() {
+    use mellow_relay::Commit;
+    use mellow_sync::Replica;
+    use std::path::Path;
+    let dir = tempdir().unwrap();
+    let mut log = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+    let stream = log.add_stream().unwrap();
+    let (a, token) = log.enroll(stream).unwrap();
+    let (b, _) = log.enroll(stream).unwrap();
+    let binding = Binding { device: a, stream };
+    let backup = dir.path().join("old.sqlite");
+    log.backup(&backup).unwrap();
+    let path = dir.path().join("peer.sqlite");
+    let key = Key::generate().encode();
+
+    // Save an accepted edit, then make an offline change. The restored relay
+    // has the right identity, epoch and length but the accepted edit is gone.
+    let mut db = Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+    let first = db.local(page()).unwrap();
+    let Commit::Fresh(entry) = log.append(a, stream, first).unwrap().unwrap() else {
+        unreachable!()
+    };
+    db.receive(entry).unwrap();
+    let pending = db.local(page()).unwrap();
+    db.checkpoint().unwrap();
+    drop(db);
+    let mut restored = Log::open(&backup).unwrap();
+    let mut peer = Replica::open(
+        Path::new(":memory:"),
+        Binding { device: b, stream },
+        Key::decode(&key).unwrap(),
+    )
+    .unwrap();
+    let different = peer.local(page()).unwrap();
+    restored.append(b, stream, different).unwrap().unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router(restored)).await.unwrap() });
+    let client = Client::start(
+        &path,
+        Profile {
+            binding,
+            token,
+            endpoint,
+            key,
+        },
+    )
+    .unwrap();
+    until(&client, |s| {
+        matches!(s.connection, Connection::Connected | Connection::Paused(_))
+    })
+    .await;
+    let state = client.snapshot();
+    assert_eq!(state.connection, Connection::Paused(Stop::Rollback));
+    assert_eq!(state.pending, 1);
+    assert_eq!(state.received, 1);
+    assert_eq!(state.last_edit, Some(pending.header.op));
+    assert_eq!(
+        Log::open(&backup).unwrap().follow(a, stream, 1).unwrap(),
+        Ok(1)
+    );
+    task.abort();
+}

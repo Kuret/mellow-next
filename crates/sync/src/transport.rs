@@ -143,14 +143,18 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
         }
         Err(error) => return Err(error.into()),
     };
+    // Ask for one overlapping entry. A restored relay can have exactly the
+    // old identity and length but a different edit at our last durable cursor.
+    // Verify the complete saved envelope before replay, including while locked.
     let cursor = shared.db.lock().unwrap().received();
+    let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
     send(
         &mut socket,
         Request::Follow {
             version: VERSION,
             stream: profile.binding.stream,
-            cursor,
+            cursor: cursor.saturating_sub(1),
         },
     )
     .await?;
@@ -184,7 +188,7 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
                     return Ok(Stop::WrongStream);
                 }
                 let db = shared.db.lock().unwrap();
-                if db.check_head(stream, head).is_err() {
+                if verify_tip || db.check_head(stream, head).is_err() {
                     return Ok(Stop::Rollback);
                 }
                 ensure!(db.received() == head, "Missing entries.");
@@ -197,6 +201,13 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
                 let header = entry.envelope.header;
                 if header.version != VERSION {
                     return Ok(Stop::Unsupported);
+                }
+                if verify_tip {
+                    if entry.seq != cursor || shared.receive(entry).is_err() {
+                        return Ok(Stop::Rollback);
+                    }
+                    verify_tip = false;
+                    continue;
                 }
                 if entry.seq > shared.db.lock().unwrap().received() + 1 {
                     bail!("Missing entry.");
