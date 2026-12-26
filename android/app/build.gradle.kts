@@ -1,16 +1,22 @@
+import java.util.UUID
+
 plugins {
     id("com.android.application") version "9.4.1"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
 val repository = rootDir.parentFile
-val generated = repository.resolve("target/generated/android")
+val trial = providers.environmentVariable("MELLOW_TRIAL").orNull
+val generated = repository.resolve(if (trial == null) "target/generated/android" else "target/generated/android-pair")
+if (trial != null) layout.buildDirectory.set(file("build/pair"))
 val buildCore = tasks.register<Exec>("buildCore") {
     workingDir = repository
     commandLine("bash", "scripts/android-core.sh")
     inputs.files(fileTree(repository.resolve("crates")), repository.resolve("Cargo.lock"),
         repository.resolve("Cargo.toml"), repository.resolve("rust-toolchain.toml"),
         repository.resolve("scripts/android-core.sh"))
+    inputs.property("trial", trial.orEmpty())
+    if (trial != null) environment("MELLOW_TRIAL", trial)
     outputs.dir(generated)
 }
 
@@ -23,7 +29,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        if (trial != null) {
+            val scope = UUID.fromString(trial.substringAfterLast('#')).toString().replace("-", "")
+            applicationIdSuffix = ".trial.t${scope.take(12)}"
+        }
+        ndk { abiFilters += if (trial == null) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
     buildFeatures { compose = true }
     sourceSets["main"].apply {

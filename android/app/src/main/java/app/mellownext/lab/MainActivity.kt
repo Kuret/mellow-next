@@ -46,6 +46,8 @@ class LabApplication : Application() {
         }
     }
 
+    @Synchronized fun joinTrial(): Session = session().joinTrial().also { active = it }
+
     @Synchronized
     fun pair(uri: android.net.Uri): Session {
         val data = checkNotNull(contentResolver.openInputStream(uri)).use(::readTestProfile)
@@ -92,33 +94,43 @@ class MainActivity : ComponentActivity() {
                 val app = application as LabApplication
                 val scope = rememberCoroutineScope()
                 var importing by remember { mutableStateOf(false) }
-                var importError by remember { mutableStateOf(false) }
+                var importError by remember { mutableStateOf<String?>(null) }
+                fun connect(uri: android.net.Uri?) {
+                    if (importing) return
+                    importing = true
+                    scope.launch {
+                        val result =
+                            withContext(Dispatchers.IO) {
+                                runCatching { if (uri == null) app.joinTrial() else app.pair(uri) }
+                            }
+                        result
+                            .onSuccess { session ->
+                                val old = current
+                                current = session
+                                ready = session
+                                if (covered) session.lock()
+                                if (old !== session) old?.close()
+                            }
+                            .onFailure {
+                                importError =
+                                    if (uri == null)
+                                        "Could not join the test. Check that Tailscale is connected and try again."
+                                    else "Could not import this test profile."
+                            }
+                        importing = false
+                    }
+                }
                 val choose =
                     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri
                         ->
-                        if (uri != null && !importing)
-                            scope.launch {
-                                importing = true
-                                val result =
-                                    withContext(Dispatchers.IO) { runCatching { app.pair(uri) } }
-                                result
-                                    .onSuccess { session ->
-                                        val old = current
-                                        current = session
-                                        ready = session
-                                        if (covered) session.lock()
-                                        if (old !== session) old?.close()
-                                    }
-                                    .onFailure { importError = true }
-                                importing = false
-                            }
+                        if (uri != null) connect(uri)
                     }
-                if (importError) {
+                importError?.let { error ->
                     AlertDialog(
-                        onDismissRequest = { importError = false },
-                        title = { Text("Could not import this test profile.") },
+                        onDismissRequest = { importError = null },
+                        title = { Text(error) },
                         confirmButton = {
-                            TextButton(onClick = { importError = false }) { Text("OK") }
+                            TextButton(onClick = { importError = null }) { Text("OK") }
                         },
                     )
                 }
@@ -150,6 +162,7 @@ class MainActivity : ComponentActivity() {
                                         resetTimeout()
                                     }
                                 }
+                            session.hasTrial() -> JoinTest { connect(null) }
                             else ->
                                 key(session) {
                                     MainScreen(session, ::lock) { choose.launch(arrayOf("*/*")) }
@@ -191,6 +204,29 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         handler.removeCallbacks(expire)
         super.onDestroy()
+    }
+}
+
+@Composable
+private fun JoinTest(join: () -> Unit) {
+    Column(
+        Modifier.padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Image(painterResource(R.drawable.mellow), null, Modifier.size(60.dp))
+        Text("Mellow Next", color = Pine, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Join the same test Space on this phone and your Windows PC over Tailscale.",
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Button(onClick = join) { Text("Join test") }
+        Text(
+            "Use test tabs only. Your existing browser stays separate.",
+            color = Quiet,
+            fontSize = 14.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 

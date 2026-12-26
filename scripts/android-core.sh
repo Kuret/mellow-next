@@ -21,9 +21,14 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 command -v "$CC_x86_64_linux_android" >/dev/null || { echo "Install NDK 29 or set ANDROID_NDK_HOME." >&2; exit 1; }
 
 out=target/generated/android
+targets=(x86_64-linux-android:x86_64 aarch64-linux-android:arm64-v8a)
+if [[ -n ${MELLOW_TRIAL:-} ]]; then
+    out=target/generated/android-pair
+    targets=(aarch64-linux-android:arm64-v8a)
+fi
 cargo build --locked -p mellow-session -p mellow-bindgen
 target/debug/mellow-bindgen generate --library "target/debug/$library" --language kotlin --out-dir "$out/kotlin" --no-format
-for pair in x86_64-linux-android:x86_64 aarch64-linux-android:arm64-v8a; do
+for pair in "${targets[@]}"; do
   target=${pair%:*}
   abi=${pair#*:}
   cargo build --locked --release --target "$target" -p mellow-session
