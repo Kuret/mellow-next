@@ -144,39 +144,128 @@ fn percentile(values: &[u128], pct: usize) -> u128 {
     values[(values.len() * pct).div_ceil(100) - 1]
 }
 
+struct Lab {
+    peers: Vec<Client>,
+    commits: mpsc::Receiver<mellow_relay::CommitTrace>,
+    server: tokio::task::JoinHandle<std::io::Result<()>>,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Lab {
+    async fn start(count: usize, path: &Path) -> Result<Self> {
+        let stage = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let root = tempfile::tempdir_in(stage)?;
+        let mut relay = Log::create(&root.path().join("relay.sqlite"))?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+        let profiles = super::profiles(&mut relay, &endpoint, count)?;
+        let (events, commits) = mpsc::channel(16);
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener.tap_io(|tcp| {
+                    let _ = tcp.set_nodelay(true);
+                }),
+                traced_router(relay, Some(events)),
+            )
+            .await
+        });
+        let peers = profiles
+            .into_iter()
+            .enumerate()
+            .map(|(i, profile)| Client::start(&root.path().join(format!("{i}.sqlite")), profile))
+            .collect::<Result<Vec<_>>>()?;
+        for p in &peers {
+            until(p, |s| s.connection == Connection::Connected).await?;
+        }
+
+        Ok(Self {
+            peers,
+            commits,
+            server,
+            _directory: root,
+        })
+    }
+}
+
+pub async fn resume(count: usize, rounds: u64, path: &Path) -> Result<()> {
+    const MISSED: u64 = 200;
+    ensure!(
+        (2..=32).contains(&count) && (1..=1000).contains(&rounds),
+        "Invalid resume run size."
+    );
+    let mut trace = BufWriter::new(File::create_new(path)?);
+    let mut lab = Lab::start(count, path).await?;
+    lab.commits.close();
+    let mut timings = Vec::new();
+    for round in 0..rounds {
+        let offline = round as usize % count;
+        let peer = &lab.peers[offline];
+        let author = &lab.peers[(offline + 1) % count];
+        peer.set_online(false);
+        until(peer, |s| s.connection == Connection::Offline).await?;
+        let cursor = round * MISSED;
+        for step in cursor..cursor + MISSED {
+            let (_, command) = sample(step, author.snapshot().model.as_deref().unwrap());
+            author.edit(command)?;
+        }
+        let target = cursor + MISSED;
+        for (i, p) in lab.peers.iter().enumerate() {
+            if i != offline {
+                until(p, |s| s.applied == target && s.pending == 0).await?;
+            }
+        }
+        ensure!(
+            peer.snapshot().applied == cursor,
+            "Peer received edits while offline."
+        );
+        let now = Instant::now();
+        peer.set_online(true);
+        let caught = until(peer, |s| {
+            s.applied == target && s.connection == Connection::Connected
+        })
+        .await;
+        let elapsed = now.elapsed().as_micros();
+        let correct = caught.is_ok_and(|s| {
+            s.model == author.snapshot().model && s.pending == 0 && s.conflicts == 0
+        });
+        writeln!(
+            trace,
+            "{}",
+            json!({"trial":round+1,"peer":offline,"from":cursor,"through":target,
+            "elapsed_us":elapsed,"converged":correct})
+        )?;
+        trace.flush()?;
+        ensure!(correct, "Resume trial {} failed or timed out.", round + 1);
+        timings.push(elapsed);
+    }
+    timings.sort_unstable();
+    println!(
+        "{}",
+        json!({"metric":"warm_resume_to_model","scope":"local_websocket_sqlite","clients":count,
+        "rounds":rounds,"missed_per_trial":MISSED,"p50_us":percentile(&timings,50),"p95_us":percentile(&timings,95),
+        "p99_us":percentile(&timings,99),"worst_us":timings.last(),"one_second_misses":timings.iter().filter(|t|**t>=1_000_000).count()})
+    );
+    Ok(())
+}
+
 pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
     ensure!(
         (2..=32).contains(&count) && actions > 0 && actions <= 1_000_000,
         "Invalid run size."
     );
     let mut trace = BufWriter::new(File::create_new(path)?);
-    let stage = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let root = tempfile::tempdir_in(stage)?;
-    let mut relay = Log::create(&root.path().join("relay.sqlite"))?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
-    let profiles = super::profiles(&mut relay, &endpoint, count)?;
-    let (events, mut commits) = mpsc::channel(16);
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener.tap_io(|tcp| {
-                let _ = tcp.set_nodelay(true);
-            }),
-            traced_router(relay, Some(events)),
-        )
-        .await
-    });
-    let peers = profiles
-        .into_iter()
-        .enumerate()
-        .map(|(i, profile)| Client::start(&root.path().join(format!("{i}.sqlite")), profile))
-        .collect::<Result<Vec<_>>>()?;
-    for p in &peers {
-        until(p, |s| s.connection == Connection::Connected).await?;
-    }
+    let mut lab = Lab::start(count, path).await?;
+    let commits = &mut lab.commits;
+    let peers = &lab.peers;
     let mut timings = Vec::new();
     let start = Instant::now();
     for step in 0..actions {
@@ -190,7 +279,7 @@ pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
         let result = timeout(DEADLINE, async {
             let committed = commits.recv().await.context("Relay exited.")?;
             ensure!(committed.op == op, "Unexpected operation.");
-            for p in &peers {
+            for p in peers {
                 let snap = until(p, |s| s.applied == seq && s.pending == 0).await?;
                 ensure!(
                     snap.last_edit == Some(op) && snap.conflicts == 0,
@@ -229,7 +318,7 @@ pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
     trace.flush()?;
     let reference = peers[0].snapshot();
     reference.model.as_ref().unwrap().validate()?;
-    for peer in &peers {
+    for peer in peers {
         ensure!(
             peer.snapshot().model == reference.model,
             "Clients diverged."
@@ -244,7 +333,7 @@ pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
         "actions":actions,"seconds":seconds,"p50_us":percentile(&timings,50),"p95_us":percentile(&timings,95),
         "p99_us":percentile(&timings,99),"worst_us":timings.last(),"one_second_misses":timings.iter().filter(|t|**t>=1_000_000).count()})
     );
-    server.abort();
+
     Ok(())
 }
 

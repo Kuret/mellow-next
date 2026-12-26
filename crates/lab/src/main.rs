@@ -65,8 +65,11 @@ async fn main() -> Result<()> {
         [cmd, count, actions, trace] if cmd == "bench" => {
             bench::run(count.parse()?, actions.parse()?, Path::new(trace)).await
         }
+        [cmd, count, rounds, trace] if cmd == "resume" => {
+            bench::resume(count.parse()?, rounds.parse()?, Path::new(trace)).await
+        }
         _ => bail!(
-            "Use mellow-lab init DIRECTORY ENDPOINT PEERS or bench PEERS ACTIONS TRACE.jsonl."
+            "Use mellow-lab init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl or resume PEERS TRIALS TRACE.jsonl."
         ),
     }
 }
