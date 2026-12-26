@@ -12,9 +12,35 @@ use std::{
     time::Instant,
 };
 
-/// All writers append to the same parent from one barrier. Only the end of
-/// the batch is timed as a model convergence event. Watch receivers can skip
-/// intermediate snapshots, so individual apply times would be misleading.
+/// The first published snapshot we observe at or beyond an edit is a
+/// conservative upper bound on model visibility. A slow observer may see
+/// multiple consecutive positions at once. It must still account for each.
+fn observe(
+    peer: &mellow_sync::Client,
+    tabs: usize,
+) -> tokio::task::JoinHandle<Result<Vec<Instant>>> {
+    let mut changes = peer.subscribe();
+    tokio::spawn(async move {
+        let mut applied = Vec::with_capacity(tabs);
+        while applied.len() < tabs {
+            changes.changed().await?;
+            let state = changes.borrow_and_update();
+            ensure!(
+                state.connection == mellow_sync::Connection::Connected,
+                "A burst participant disconnected."
+            );
+            let entries = state.applied as usize - 1; // The parent folder is position one.
+            ensure!(
+                (applied.len()..=tabs).contains(&entries),
+                "Unexpected burst cursor."
+            );
+            applied.resize(entries, state.changed_at);
+        }
+        Ok(applied)
+    })
+}
+
+/// All writers append to the same parent from one barrier.
 pub async fn burst(count: usize, tabs: usize, path: &Path) -> Result<()> {
     ensure!(
         (2..=32).contains(&count) && (count..=5000).contains(&tabs),
@@ -36,6 +62,7 @@ pub async fn burst(count: usize, tabs: usize, path: &Path) -> Result<()> {
         lab.commits.try_recv()?.op == create,
         "Missing folder commit."
     );
+    let observers: Vec<_> = lab.peers.iter().map(|p| observe(p, tabs)).collect();
     let barrier = Barrier::new(count);
     let start = Instant::now();
     let mut local = thread::scope(|scope| {
@@ -108,6 +135,11 @@ pub async fn burst(count: usize, tabs: usize, path: &Path) -> Result<()> {
         "Peers disagree on the merged folder."
     );
 
+    let mut received = Vec::with_capacity(count);
+    for observer in observers {
+        received.push(observer.await??);
+    }
+    let mut slowest = Vec::with_capacity(tabs);
     let mut commits = vec![];
     for (index, id) in order.iter().enumerate() {
         let event = lab.commits.try_recv().context("Missing relay commit.")?;
@@ -116,22 +148,42 @@ pub async fn burst(count: usize, tabs: usize, path: &Path) -> Result<()> {
         ensure!(tab == *id, "Folder order differs from commit order.");
         let relay_us = event.at.duration_since(at).as_micros();
         commits.push(relay_us);
+        let apply: Vec<_> = received
+            .iter()
+            .map(|times| times[index].duration_since(at).as_micros())
+            .collect();
+        ensure!(
+            apply.iter().all(|elapsed| *elapsed >= relay_us),
+            "A peer applied an edit before the relay committed it."
+        );
+        let lag = apply
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != sender)
+            .map(|(_, elapsed)| *elapsed)
+            .max()
+            .unwrap();
+        slowest.push(lag);
         writeln!(
             trace,
             "{}",
             json!({"seq":index+2,"sender":sender,"op":event.op,
             "start_us":at.duration_since(start).as_micros(),"local_us":committed.duration_since(at).as_micros(),
-            "commit_us":relay_us,"sealed_bytes":event.sealed_bytes})
+            "commit_us":relay_us,"sealed_bytes":event.sealed_bytes,
+            "peer_apply_upper_us":apply,"slowest_peer_upper_us":lag})
         )?;
     }
     trace.flush()?;
     commits.sort_unstable();
+    slowest.sort_unstable();
     let last = *finished.iter().max().unwrap();
     println!(
         "{}",
         json!({"scope":"concurrent_folder_websocket_sqlite","clients":count,"tabs":tabs,
         "converged":true,"total_us":last.duration_since(start).as_micros(),"after_last_save_us":last.saturating_duration_since(saved).as_micros(),
-        "commit_p95_us":percentile(&commits,95),"commit_worst_us":commits.last()})
+        "commit_p95_us":percentile(&commits,95),"commit_worst_us":commits.last(),
+        "peer_p95_upper_us":percentile(&slowest,95),"peer_worst_upper_us":slowest.last(),
+        "one_second_misses":slowest.iter().filter(|t| **t >= 1_000_000).count()})
     );
     Ok(())
 }
@@ -148,7 +200,19 @@ mod tests {
         for (i, line) in body.lines().enumerate() {
             let item: serde_json::Value = serde_json::from_str(line).unwrap();
             assert_eq!(item["seq"], i + 2);
-            counts[item["sender"].as_u64().unwrap() as usize] += 1;
+            let sender = item["sender"].as_u64().unwrap() as usize;
+            counts[sender] += 1;
+            let times = item["peer_apply_upper_us"].as_array().unwrap();
+            assert_eq!(times.len(), 5);
+            let worst = times
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != sender)
+                .map(|(_, v)| v.as_u64().unwrap())
+                .max()
+                .unwrap();
+            assert_eq!(item["slowest_peer_upper_us"], worst);
+            assert!(worst >= item["commit_us"].as_u64().unwrap());
         }
         assert_eq!(counts, [8, 8, 7, 7, 7]);
         assert!(burst(5, 37, &file).await.is_err());
