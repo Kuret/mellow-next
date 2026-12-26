@@ -56,9 +56,35 @@ fn options() -> Result<Options> {
     })
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    if let Err(error) = run() {
+        let message = format!("Could not open Mellow Next. {error:#}");
+        eprintln!("{message}");
+        #[cfg(target_os = "windows")]
+        if !std::env::args().any(|arg| arg == "--trace") {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+            let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+            // SAFETY: both UTF-16 strings are NUL-terminated and remain alive
+            // until the modal startup message has returned.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    text.as_ptr(),
+                    windows_sys::w!("Mellow Next"),
+                    MB_ICONERROR | MB_OK,
+                )
+            };
+        }
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn run() -> Result<()> {
     let options = options()?;
     let session = Arc::new(Session::desktop(&options.directory, options.profile)?);
+    let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let failure = startup_error.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -95,12 +121,15 @@ fn main() -> Result<()> {
             cx.update(|cx| match opened {
                 Ok(_) => cx.activate(true),
                 Err(error) => {
-                    eprintln!("Could not open the desktop window. {error}");
+                    *failure.borrow_mut() = Some(error);
                     cx.quit();
                 }
             });
         })
         .detach();
     });
+    if let Some(error) = startup_error.take() {
+        return Err(error).context("The window could not open.");
+    }
     Ok(())
 }
