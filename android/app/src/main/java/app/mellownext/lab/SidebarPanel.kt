@@ -25,6 +25,7 @@ internal fun SidebarPanel(
     modifier: Modifier,
     select: (String) -> Unit,
     toggle: () -> Unit,
+    pair: () -> Unit,
     perform: (Action, String, String) -> Unit,
 ) {
     var menu by remember { mutableStateOf("") }
@@ -87,6 +88,8 @@ internal fun SidebarPanel(
         }
         if (sidebar.paired) TextButton(onClick = toggle,modifier = Modifier.fillMaxWidth()) {
             Text(if (sidebar.status == "Offline") "Reconnect" else "Go offline")
+        } else TextButton(onClick = pair, modifier = Modifier.fillMaxWidth()) {
+            Text("Import test profile")
         }
     }
 

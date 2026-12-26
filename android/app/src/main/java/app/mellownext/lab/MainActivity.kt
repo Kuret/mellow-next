@@ -8,6 +8,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,9 +32,26 @@ import java.io.File
 
 class LabApplication : Application() {
     internal val blocker by lazy { Blocker(org.mozilla.geckoview.GeckoRuntime.getDefault(this)) }
-    val session by lazy {
+    private var active: Session? = null
+
+    @Synchronized
+    fun session(): Session {
+        active?.let { return it }
         val profile = File(noBackupFilesDir, "paired.mellow.json").takeIf(File::isFile)
-        Session.open(noBackupFilesDir.absolutePath, profile?.absolutePath)
+        return Session.open(noBackupFilesDir.absolutePath, profile?.absolutePath).also { active = it }
+    }
+
+    @Synchronized
+    fun pair(uri: android.net.Uri): Session {
+        val data = checkNotNull(contentResolver.openInputStream(uri)).use(::readTestProfile)
+        val session = try {
+            Session.importProfile(noBackupFilesDir.absolutePath, data)
+        } finally {
+            data.fill(0)
+        }
+        active?.close()
+        active = session
+        return session
     }
 }
 
@@ -56,9 +75,32 @@ class MainActivity : ComponentActivity() {
                 surface = Paper, background = Paper, onSurface = Ink, secondaryContainer = Mint)) {
                 var ready by remember { mutableStateOf<Session?>(null) }
                 var failed by remember { mutableStateOf(false) }
+                val app = application as LabApplication
+                val scope = rememberCoroutineScope()
+                var importing by remember { mutableStateOf(false) }
+                var importError by remember { mutableStateOf(false) }
+                val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null && !importing) scope.launch {
+                        importing = true
+                        val result = withContext(Dispatchers.IO) { runCatching { app.pair(uri) } }
+                        result.onSuccess { session ->
+                            current = session
+                            ready = session
+                            if (covered) session.lock()
+                        }.onFailure { importError = true }
+                        importing = false
+                    }
+                }
+                if (importError) {
+                    AlertDialog(
+                        onDismissRequest = { importError = false },
+                        title = { Text("Could not import this test profile.") },
+                        confirmButton = { TextButton(onClick = { importError = false }) { Text("OK") } },
+                    )
+                }
                 LaunchedEffect(Unit) {
                     val session = withContext(Dispatchers.IO) {
-                        runCatching { (application as LabApplication).session }.getOrNull()
+                        runCatching { app.session() }.getOrNull()
                     }
                     current = session
                     failed = session == null
@@ -71,7 +113,7 @@ class MainActivity : ComponentActivity() {
                         val session = ready
                         when {
                             failed -> Text("Could not open this test profile.")
-                            session == null -> CircularProgressIndicator()
+                            session == null || importing -> CircularProgressIndicator()
                             covered -> Locked {
                                 if (runCatching { session.unlock() }.isSuccess) {
                                     covered = false
@@ -79,7 +121,9 @@ class MainActivity : ComponentActivity() {
                                     resetTimeout()
                                 }
                             }
-                            else -> MainScreen(session, ::lock)
+                            else -> key(session) {
+                                MainScreen(session, ::lock) { choose.launch(arrayOf("*/*")) }
+                            }
                         }
                     }
                 }
@@ -130,7 +174,7 @@ private fun Locked(unlock: () -> Unit) {
 }
 
 @Composable
-private fun MainScreen(session: Session, lock: () -> Unit) {
+private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
     var state by remember { mutableStateOf(session.sidebar()) }
     var selected by remember { mutableStateOf("") }
     var comparing by remember { mutableStateOf(false) }
@@ -179,7 +223,7 @@ private fun MainScreen(session: Session, lock: () -> Unit) {
                 if (!comparing || wide) {
                     SidebarPanel(
                         state, selected, modifier = if (wide && comparing) Modifier.width(310.dp) else Modifier.weight(1f),
-                        select = { selected = it }, toggle = { session.setOnline(state.status == "Offline") },
+                        select = { selected = it }, pair = pair, toggle = { session.setOnline(state.status == "Offline") },
                         perform = { action, target, value ->
                             scope.launch {
                                 val result = withContext(writer) { runCatching { session.perform(action, target, value) } }
