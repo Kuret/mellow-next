@@ -1,0 +1,62 @@
+# First milestone results
+
+**27 December 2026 · Private test build**
+
+The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. The five-device target is still open. No result here measures the Fold, a physical display, Wi-Fi, Tailscale or cellular service.
+
+[Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
+
+## Local timing
+
+Every percentile uses the slowest other peer for each edit, with nearest-rank percentiles across those edits. The resume row times the returning client. All times are in milliseconds. Use the rows separately because the clocks stop at different points.
+
+| Test | Clients | Samples | Median | p95 | p99 | Worst | ≥1 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Visible sidebar, open and close | 2 | 10,000 | 36.997 | 59.077 | 60.319 | 69.766 | 0 |
+| Visible sidebar, open and close | 5 | 10,000 | 44.631 | 48.320 | 64.866 | 93.365 | 0 |
+| Mixed edits to peer model | 2 | 10,000 | 1.019 | 1.604 | 3.131 | 8.107 | 0 |
+| Mixed edits to peer model | 5 | 10,000 | 1.206 | 2.004 | 4.238 | 8.702 | 0 |
+| Mixed edits with up to 150 ms simulated round trip | 5 | 1,000 | 136.910 | 150.057 | 153.011 | 162.264 | 0 |
+| Mixed edits with packet loss to peer model | 5 | 1,000 | 97.230 | 108.884 | 401.184 | 699.741 | 0 |
+| Visible sidebar, open and close, with packet loss | 5 | 400 | 124.741 | 140.606 | 411.651 | 443.997 | 0 |
+| Visible sidebar, open and close, with packet loss and clock skew | 5 | 400 | 125.006 | 141.204 | 219.039 | 426.251 | 0 |
+| Warm resume after 200 missed edits | 5 | 20 | 6.053 | 7.672 | 7.718 | 7.718 | 0 |
+| Concurrent writers, 1,000 tabs per run | 5 | 10,000 | 98.923 | 261.027 | 286.826 | 307.653 | 0 |
+| Concurrent writers, 5,000 tabs per run | 5 | 50,000 | 472.910 | 580.348 | 611.960 | 663.110 | 0 |
+
+**Visible sidebar** · Real GPUI windows ran in private Sway sessions with software rendering. Each process had a separate profile. A virtual keyboard opened and closed tabs, rotating the sender after each pair. The clock starts in the sender’s keyboard handler. It stops after reading the first compositor capture that shows the correct edit marker and tab row state on the slowest peer. This includes capture overhead. It excludes physical input, monitor scanout and panel response. Frame callbacks identify edits only.
+
+The table combines complete batches. Two further runs ended with a termination signal after 1,908 and 1,752 samples. Their partial traces contained no timeouts. They are separate from the complete batches. The display checks used 536 CPU seconds for two windows and 1,026 for five, including the compositor, capture tools and test harness. The two-window and five-window display checks ran concurrently on one Linux machine with a Ryzen 9 7945HX3D.
+
+**Mixed edits** · One process ran independent clients against a real WebSocket relay and file-backed SQLite databases. Each run included open, close, move, rename, navigation, engine selection, nested folders and split layouts. A trace records the local save, relay commit and published peer state. Each 10,000-edit run stored 3,578,510 bytes of sealed payloads. The delayed test passed 4,223,648 bytes through its TCP proxy across all peers in both directions. The proxy added jitter and queueing. It did not simulate packet loss or TLS. Resume ends when the returning model catches up.
+
+**Packet loss and clock skew** · In separate Linux network namespaces, netem added 45 ms delay with 5 ms jitter and 0.4% random packet loss on loopback. The kernel dropped 58 packets in the model run and 24 in each display run. In the last run, alternate clients had clocks seven days ahead of or behind the relay. The same edits appeared in order in every window. These short trials test recovery. They cannot establish typical internet latency or the effect of clock skew on performance.
+
+**Bursts** · Five writers added tabs to one folder from a common start. Each tab’s time ends at the first observed peer snapshot that includes its sequence. That time is an upper bound. All ten runs of each size converged in relay order. The entire 5,000-tab operation took a median of 968 ms. Two runs exceeded a second, with a worst case of 1,032 ms. The longest wait after the final local save was 547 ms. These measurements exclude rendering a 5,000-row list.
+
+## Failure and recovery
+
+The seeded five-client run (`20261226`) converged after 10,000 edits across 481 rounds. It dropped 4,988 receipts, delivered 16,356 duplicates, rejected 2,405 gaps and retained 669 conflicts for recovery. Every client ended with the same shared state and an empty pending queue.
+
+The Rust workspace passed 35 tests. The Python trace reader passed four tests. Three more tests that launch real engines passed separately. The suite covers concurrent reconnects, a stalled subscriber, malformed batches, missing outbox rows, duplicate receipts, abrupt process exit on either side of a commit, SQLite disk-full errors, locked replay, backup rollback, a different relay history at the same sequence and revocation. A missing log prefix stops replay. The lab retains the full log and local checkpoints. It has no production checkpoint distribution, log pruning, re-enrollment or automatic repair of old backups. Ordering uses relay sequence numbers. Clock changes on physical devices are still untested.
+
+## Platform and engine evidence
+
+| System and device | Engine and presentation | Profile and blocker | Result |
+|---|---|---|---|
+| Linux x64, private Sway output | Firefox 162.0.2 via a private Wayland compositor | Disposable ordinary profile with full signed uBlock Origin 1.78.2 and managed test rules | Passed cold load and reload, direct and redirected requests, cosmetic hiding and service worker checks. Popup, picker, updates and exceptions need interactive checks. |
+| Linux x64, same host | CEF 158.0.7, Chromium 158, off-screen rendering | Separate temporary profiles with the built-in test filter on and off | Passed control requests, filtering, redirect and worker checks, video, pointer input, typing and resize. |
+| Linux x64, same host | Chromium and Gecko in one GPUI window | Independent page sessions | Verified the extracted package, separate counters and text, cross-window edits and lock during playback. Also checked freeze, pane swaps and preserving a local copy after remote close. |
+| Windows x64, cross-built | GPUI with 16 compiled DirectX shaders and a CEF bootstrap | Temporary CEF profiles, built-in test filter | ZIP integrity and CEF imports were checked. The Windows CLI completed 150 edits with five clients under Wine. The UI failed under Wine at DirectX and Direct Manipulation initialization. Native execution and Gecko remain untested. |
+| macOS ARM64, cross-checked | GPUI and CEF helper source | Temporary CEF profile, built-in test filter | Rust desktop and helper type checks passed with staged headers and generated shader sources. The app still needs a native build and run. Gecko and WKWebView desktop adapters remain open. |
+| Android ARM64 and x86-64, build host only | Compose, GeckoView 162 and Android System WebView | Gecko context IDs, optional signed uBO and WebView profiles with a test filter | Debug APK built and signature verified. Ten JVM tests passed. Lint reported seven warnings and no errors. Device UI, profile isolation, extension behavior and folding remain untested. |
+| iOS ARM64, build host only | SwiftUI, UIKit and WKWebView | Named data stores and WebKit content rules | Rust static library built. Swift sources parsed and the Xcode project structure was checked. Native build, signing and device behavior remain untested. |
+
+Two Kotlin sessions and a Swift peer used the generated bindings and the same relay on Linux. They reconciled offline edits, changed a split and observed a remote close. This verifies interoperability of those calls. It does not exercise Compose or SwiftUI.
+
+## Limits that matter
+
+- A Firefox page initially loaded before uBO was ready. The managed test now waits for a rule to take effect on a harmless local page. Chromium initially missed service worker requests. The request context now filters those too. Keep the unfiltered controls in future runs.
+- The built-in filters match the synthetic test routes. They have no general-purpose ad or tracker lists. Only the Linux Firefox test has demonstrated full uBO so far.
+- Linux uses shared-memory Wayland buffers and CPU copies for this experiment. GPU buffer sharing, Hyprland, mixed display scales, IME, accessibility, sustained frame pacing and independent sandbox verification remain open. A passing test on one desktop does not settle the shell choice.
+- The app simulates locking with a key stored in the test profile. Engine storage, app-switcher snapshots, crash recovery of typed text, background workers and password recovery still need dedicated checks. Keep personal data out of the lab.

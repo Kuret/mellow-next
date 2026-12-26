@@ -1,0 +1,67 @@
+# Check the same edit on five devices
+
+Use an always-on machine near the devices and a fresh test directory. Keep the relay private. No account, public listener or wake service is required. The commands below run in the foreground. Stop the test with Ctrl+C in each terminal.
+
+## Set up the relay
+
+Use the [release binaries](BUILD.md) on the host. Sign the devices into the same tailnet and check that its access policy allows the test devices to reach the host on TCP 9443. Check `tailscale serve status` before choosing a port. Use another free port in both commands if 9443 is taken. Leave existing mappings alone.
+
+In the first terminal, create five profiles once and start the relay. The directory must be new. For subsequent runs, use only the last command with the same database.
+
+```sh
+name=$(tailscale status --json | jq -er '.Self.DNSName | rtrimstr(".") | select(length > 0)') &&
+  target/release/mellow-lab init .lab "wss://${name}:9443/v1/live" 5 &&
+  target/release/mellow-relay serve .lab/relay.sqlite 127.0.0.1:9127
+```
+
+In a second terminal, start [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve). It handles HTTPS for the tailnet and proxies to the loopback listener. Check that the name and port it prints match the endpoint in the profiles. Tailscale may ask the tailnet admin to enable HTTPS.
+
+```sh
+tailscale serve --https=9443 http://127.0.0.1:9127
+```
+
+The client accepts secure WebSockets on `/v1/live`. Plain WebSockets work only with numeric loopback addresses. The transport is independent of Tailscale, so a separate public HTTPS deployment remains possible later. The lab relay has no public deployment setup.
+
+## Give each device its own profile
+
+Transfer exactly one of `peer-1.mellow.json` through `peer-5.mellow.json` to each device over a private channel. Never reuse a file on another device. Each contains a device credential and the shared test key. Keep them out of source control, shared logs and screenshots. Anyone with the key can read the test data.
+
+Start the app in its own window. On Linux launch `./Mellow-Next`, on Windows use `mellow-desktop.exe` and on macOS open the locally built app. On Android and iOS, launch Mellow Next. Choose **Import test profile** and select that device’s file. The app keeps a private copy and never merges previous local experiments into the shared stream. Import is available only in an unpaired profile. Keep the original credentials secure.
+
+Desktop also accepts a file directly. This mode needs the same file on each launch. Give each profile its own data directory. Without `--data`, desktop uses `~/.mellow-next-lab`.
+
+```sh
+target/release/mellow-desktop --data .lab/linux --profile .lab/peer-1.mellow.json --name Linux
+```
+
+The host can take a consistent snapshot with `target/release/mellow-relay backup .lab/relay.sqlite .lab/snapshot.sqlite`. Use a new destination. To test revocation, use `target/release/mellow-relay revoke .lab/relay.sqlite DEVICE_UUID` with the device ID from a disposable profile. Revocation blocks future relay access. It cannot erase an offline copy. Keep the active database intact. Test restores on a separate copy.
+
+## Run the handoff
+
+| Step | What to look for |
+|---|---|
+| Open on the Fold, move on Linux, rename on macOS, close on Windows and watch iOS. Rotate the roles. | On each edit the same ID and row appear on all visible, unlocked peers. A remote open leaves focus alone. |
+| Disconnect the iPhone. Move a tab elsewhere and rename it on the phone. Close another tab while the phone moves it. Reconnect. | The rename and move survive. The closed tab stays closed. Pending counts drain and the sequence agrees. |
+| Set Chromium globally, Gecko for the Space and Chromium for one tab. Split it with a tab that inherits its engine, swap panes, restart and open on iOS. | The requested engines and pane order survive. WebKit on iOS leaves those preferences intact. Folding and rotation only change the local view. |
+| Type into a loaded tab. Close or navigate it remotely. Freeze or stop one desktop host while the other plays video. | Unsaved text remains available locally while the pane stays open. The other pane and the sidebar still work. |
+| Lock during playback, edit elsewhere and unlock. Repeat after idle, backgrounding, device lock and sleep. | No old frame, media, keyboard input or protected title should escape. Record each missing lifecycle hook as a failure. |
+
+### Check blocking and storage
+
+A valid run loads the control script. Compare direct, redirected and service worker requests, the cosmetic rule and the server counters. An absent control or an unavailable worker cannot prove blocking. On Linux compare **Filter off** and **Filter on**, then **Disable uBO** and **Enable uBO**. Check first load and reload. Switch to **Isolated** and back. For cookies, local storage and IndexedDB, record the storage result shown on the page (**Fresh**, **Same Space**, **Crossed Spaces** or **Unavailable**). A fresh process alone cannot prove persistent profile isolation.
+
+On Android use **Install uBO** in an ordinary GeckoView session. It downloads the signed add-on from Mozilla. Check the popup, picker, a site exception, update and removal. The desktop test uses a managed rule for loopback. For a comparable Android run, add the same [test rules](../scripts/firefox-policy.py) in the extension’s dashboard. Isolated Gecko pages stay unavailable while the add-on can see the shared runtime. Check WebView profile support separately.
+
+### Measure what the user sees
+
+Film the initiating touch and all eligible screens together. Start at the gesture and stop when the last eligible peer shows the matching edit. Record the frame rate, uncertainty, route, network, round-trip time, sender, slowest peer, failures and timeouts. Keep locked, hidden, suspended and offline devices in distinct runs. A receipt or frame callback cannot establish visibility. Take percentiles over the slowest peer for each edit.
+
+Run with two devices and again with five. Use 10,000 mixed edits in each baseline run. Include direct and relayed Tailscale paths, Wi-Fi, cellular, packet loss, bursts and a slow reader. Log CPU, bytes and battery use. Also check the first visible frame when reopening a hidden sidebar.
+
+| Test | Target |
+|---|---|
+| LAN | 95% within 100 ms |
+| Internet with at most 150 ms round trip from each peer to the relay | 95% within 400 ms and 99% within 800 ms |
+| Warm resume after 200 small missed edits | The first frame shows only local state that is safe to display. Catch up within one second in 95% of trials. |
+
+Investigate every one-second miss. Record cold launch separately. For each run, keep the build, OS, device, engine version, presentation mode, profile, blocker, result and a description of any failure. The [local results](RESULTS.md) cover one host only.
