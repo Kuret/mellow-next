@@ -50,7 +50,7 @@ pub struct Snapshot {
 impl Snapshot {
     fn new(db: &Replica, connection: Connection) -> Result<Self> {
         Ok(Self {
-            model: db.view().cloned().map(Arc::new),
+            model: db.snapshot(),
             connection,
             pending: db.pending_count()?,
             conflicts: db.lost().map_or(0, |v| v.len()),

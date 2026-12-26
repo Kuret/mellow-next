@@ -12,7 +12,7 @@ mellow-model.workspace = true
 mellow-wire.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 tokio.workspace = true
 futures-util.workspace = true

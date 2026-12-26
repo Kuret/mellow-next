@@ -4,7 +4,7 @@ use mellow_model::{Command, Conflict, Model};
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
@@ -21,7 +21,7 @@ pub struct LostEdit {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Base {
-    model: Model,
+    model: Arc<Model>,
     lost: Vec<LostEdit>,
     #[serde(default)]
     last_edit: Option<Id>,
@@ -31,13 +31,13 @@ struct Unlocked {
     key: Key,
     base: Base,
     pending: Vec<(Id, Command)>,
-    overlay: Option<Model>,
+    overlay: Option<Arc<Model>>,
 }
 
 impl Base {
     fn apply(&mut self, h: Header, command: Command, me: Id) {
         self.last_edit = Some(h.op);
-        if let Err(reason) = self.model.apply(h.op, &command)
+        if let Err(reason) = Arc::make_mut(&mut self.model).apply(h.op, &command)
             && h.author == me
         {
             self.lost.push(LostEdit {
@@ -52,16 +52,16 @@ impl Base {
 impl Unlocked {
     fn rebuild(&mut self) {
         self.overlay = (!self.pending.is_empty()).then(|| {
-            let mut view = self.base.model.clone();
+            let mut view = self.base.model.as_ref().clone();
             for (op, command) in &self.pending {
                 // A rebase conflict stays in the outbox until its position in the log is known.
                 let _ = view.apply(*op, command);
             }
-            view
+            Arc::new(view)
         });
     }
 
-    fn view(&self) -> &Model {
+    fn view(&self) -> &Arc<Model> {
         self.overlay.as_ref().unwrap_or(&self.base.model)
     }
 }
@@ -250,7 +250,13 @@ impl Replica {
         self.applied
     }
     pub fn view(&self) -> Option<&Model> {
-        self.state.as_ref().map(Unlocked::view)
+        self.state.as_ref().map(|state| state.view().as_ref())
+    }
+
+    /// Share the immutable projection with observers. The next edit copies only
+    /// if a snapshot still holds the model being modified.
+    pub(crate) fn snapshot(&self) -> Option<Arc<Model>> {
+        self.state.as_ref().map(|state| state.view().clone())
     }
     /// The last edit in the projected order, including offline work. A locked
     /// replica may receive envelopes without revealing their edit IDs in the UI.
@@ -270,7 +276,7 @@ impl Replica {
     pub fn local(&mut self, command: Command) -> Result<Envelope> {
         let state = self.state.as_mut().context("Locked.")?;
         let op = Id::new_v4();
-        let mut view = state.view().clone();
+        let mut view = state.view().as_ref().clone();
         view.apply(op, &command)?;
         let counter = self
             .counter
@@ -301,7 +307,7 @@ impl Replica {
         tx.commit()?;
         self.counter = counter;
         state.pending.push((op, command));
-        state.overlay = Some(view);
+        state.overlay = Some(Arc::new(view));
         Ok(envelope)
     }
 
@@ -482,6 +488,8 @@ mod tests {
             seq: 2,
             envelope: b.local(open()).unwrap(),
         };
+        let previous = a.snapshot().unwrap();
+        assert!(Arc::ptr_eq(&previous, &a.snapshot().unwrap()));
         let mut bad = remote.clone();
         bad.envelope.sealed.push('x');
         assert!(a.receive_batch(&[local.clone(), bad]).is_err());
@@ -508,6 +516,9 @@ mod tests {
             (2, 2, 0)
         );
         assert_eq!(a.view().unwrap().nodes.len(), 2);
+        assert_eq!(previous.nodes.len(), 1);
+        let old_base = a.snapshot().unwrap();
+        assert!(Arc::ptr_eq(&old_base, &a.snapshot().unwrap()));
         b.lock();
         b.receive_batch(&both).unwrap();
         assert_eq!(
@@ -516,6 +527,13 @@ mod tests {
         );
         b.unlock(Key::decode(&key).unwrap()).unwrap();
         assert_eq!(a.view(), b.view());
+        a.receive(Entry {
+            seq: 3,
+            envelope: b.local(open()).unwrap(),
+        })
+        .unwrap();
+        assert_eq!(old_base.nodes.len(), 2);
+        assert_eq!(a.view().unwrap().nodes.len(), 3);
     }
 
     #[test]
