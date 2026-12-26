@@ -1,0 +1,201 @@
+package app.mellownext.lab
+
+import android.app.Application
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.mellownext.core.Session
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class LabApplication : Application() {
+    val session by lazy {
+        val profile = File(noBackupFilesDir, "paired.mellow.json").takeIf(File::isFile)
+        Session.open(noBackupFilesDir.absolutePath, profile?.absolutePath)
+    }
+}
+
+internal val Pine = Color(0xff205748)
+internal val Mint = Color(0xffdbedda)
+internal val Paper = Color(0xfffffcf6)
+internal val Ink = Color(0xff212c27)
+internal val Quiet = Color(0xff53645c)
+
+class MainActivity : ComponentActivity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var covered by mutableStateOf(false)
+    private var current: Session? = null
+    private val expire = Runnable { lock() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Pine, onPrimary = Color.White,
+                surface = Paper, background = Paper, onSurface = Ink, secondaryContainer = Mint)) {
+                var ready by remember { mutableStateOf<Session?>(null) }
+                var failed by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    val session = withContext(Dispatchers.IO) {
+                        runCatching { (application as LabApplication).session }.getOrNull()
+                    }
+                    current = session
+                    failed = session == null
+                    ready = session
+                    if (covered) session?.lock()
+                    if (session?.sidebar()?.locked == true) covered = true
+                }
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
+                        val session = ready
+                        when {
+                            failed -> Text("Could not open this test profile.")
+                            session == null -> CircularProgressIndicator()
+                            covered -> Locked {
+                                if (runCatching { session.unlock() }.isSuccess) {
+                                    covered = false
+                                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                    resetTimeout()
+                                }
+                            }
+                            else -> MainScreen(session, ::lock)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun lock() {
+        handler.removeCallbacks(expire)
+        covered = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        current?.lock()
+    }
+
+    private fun resetTimeout() {
+        handler.removeCallbacks(expire)
+        handler.postDelayed(expire, 5 * 60 * 1000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (!covered) resetTimeout()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!covered) resetTimeout()
+    }
+
+    override fun onPause() {
+        lock()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(expire)
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun Locked(unlock: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Image(painterResource(R.drawable.mellow), null, Modifier.size(56.dp))
+        Text("Test Space locked", fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+        Button(onClick = unlock) { Text("Unlock test Space") }
+    }
+}
+
+@Composable
+private fun MainScreen(session: Session, lock: () -> Unit) {
+    var state by remember { mutableStateOf(session.sidebar()) }
+    var selected by remember { mutableStateOf("") }
+    var comparing by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val writer = remember { Dispatchers.IO.limitedParallelism(1) }
+    val snack = remember { SnackbarHostState() }
+    LaunchedEffect(session) {
+        var previous = 0uL
+        while (true) {
+            val revision = session.revision()
+            if (previous != revision) {
+                val fresh = session.sidebar()
+                if (fresh.rows.none { it.id == selected }) selected = ""
+                state = fresh
+                previous = revision
+            }
+            delay(16)
+        }
+    }
+    LaunchedEffect(message) {
+        message?.let { snack.showSnackbar(it); message = null }
+    }
+    BackHandler(enabled = comparing) { comparing = false }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.mellow), null, Modifier.size(33.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Mellow", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Pine)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { comparing = !comparing }) { Text(if (comparing) "Tabs" else "Engines") }
+            TextButton(onClick = lock) { Text("Lock") }
+        }
+        Box(Modifier.fillMaxWidth().background(Mint)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text(state.status, color = Pine, fontWeight = FontWeight.SemiBold)
+                if (state.pending > 0uL) Text("  ·  ${state.pending} pending", fontSize = 13.sp)
+                if (state.conflicts > 0uL) Text("  ·  ${state.conflicts} conflicts", fontSize = 13.sp)
+                Spacer(Modifier.weight(1f))
+                Text("#${state.sequence}   ${state.trace}", fontSize = 13.sp, color = Quiet)
+            }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val wide = maxWidth >= 820.dp
+            Row(Modifier.fillMaxSize()) {
+                if (!comparing || wide) {
+                    SidebarPanel(
+                        state, selected, modifier = if (wide && comparing) Modifier.width(310.dp) else Modifier.weight(1f),
+                        select = { selected = it }, toggle = { session.setOnline(state.status == "Offline") },
+                        perform = { action, target, value ->
+                            scope.launch {
+                                val result = withContext(writer) { runCatching { session.perform(action, target, value) } }
+                                result.onSuccess { next ->
+                                    val fresh = session.sidebar()
+                                    if (fresh.rows.any { it.id == next }) selected = next
+                                    state = fresh
+                                }.onFailure { message = it.message ?: "Could not save this edit." }
+                            }
+                        },
+                    )
+                }
+                if (comparing) Box(Modifier.weight(1f)) {
+                    EnginePanel(session, state.rows.firstOrNull { it.id == selected }?.requested)
+                }
+            }
+            SnackbarHost(snack, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
