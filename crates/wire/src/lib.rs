@@ -1,0 +1,65 @@
+//! Wire types only. The relay has no dependency on the browser model or its keys.
+use serde::{Deserialize, Serialize};
+pub use uuid::Uuid as Id;
+
+pub const VERSION: u16 = 1;
+pub const MAX_FRAME: usize = 96 * 1024;
+pub const MAX_PAYLOAD: usize = 64 * 1024;
+pub type Seq = u64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Stream {
+    pub server: Id,
+    pub scope: Id,
+    pub epoch: Id,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Header {
+    pub version: u16,
+    pub stream: Stream,
+    pub author: Id,
+    pub counter: u64,
+    pub op: Id,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Envelope {
+    pub header: Header,
+    pub sealed: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub seq: Seq,
+    pub envelope: Envelope,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Follow {
+        version: u16,
+        stream: Stream,
+        cursor: Seq,
+    },
+    Push(Envelope),
+    Ping,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Reply {
+    Watermark { stream: Stream, head: Seq },
+    Entry(Entry),
+    Receipt { op: Id, seq: Seq },
+    Stop(Stop),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Stop {
+    Access,
+    WrongStream,
+    Rollback,
+    Unsupported,
+    Invalid,
+    Expired,
+}
