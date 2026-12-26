@@ -75,7 +75,17 @@ struct BindingSmoke {
     _ = try paired.perform(action: .swap, selected: first, value: "")
     let swapped = try paired.paneIds(selected: first)
     precondition(swapped == [second, first])
-    precondition(paired.sidebar().rows.first?.paneIndex == 1)
+    let current = paired.sidebar().rows
+    precondition(current.first?.paneIndex == 1)
+    let panes = current.map { LoadedPane(row: $0) }
+    let ordered = panes.reconcile(current) { _ in false }
+    precondition(ordered.map(\.id) == [second, first])
+    _ = try paired.perform(action: .navigate, selected: first, value: "")
+    _ = try paired.perform(action: .close, selected: second, value: "")
+    let copies = ordered.reconcile(paired.sidebar().rows) { $0 == first }
+    precondition(copies.count == 1 && copies[0].localCopy && copies[0].id == first)
+    precondition(!copies.isSharedSplit && copies.reconcile([]) { _ in false } == copies)
+    precondition(ordered.reconcile(paired.sidebar().rows) { _ in false }.isEmpty)
     precondition(session.sidebar().rows.isEmpty)
     print("Swift session checks passed")
   }

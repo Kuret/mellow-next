@@ -3,7 +3,8 @@ import WebKit
 
 struct EngineView: View {
   let session: Session
-  let tabs: [Row]
+  let tabs: [LoadedPane]
+  @Binding var pageIDs: [String: String]
   let swap: (() -> Void)?
   @Environment(\.horizontalSizeClass) private var width
   @State private var selected = ""
@@ -43,18 +44,23 @@ struct EngineView: View {
           TestPage(session: session, isolated: isolated)
         } else {
           ForEach(tabs, id: \.id) { tab in
-            if width != .compact
-              || tab.id == (tabs.first(where: { $0.id == selected }) ?? tabs[0]).id
-            {
-              VStack {
-                Text(tab.title).lineLimit(1).font(.subheadline)
-                if tab.requested != "Inherit" && tab.requested != "WebKit" {
-                  Text("\(tab.requested) requested · WebKit running").font(.caption)
-                }
-                TestPage(session: session, isolated: isolated)
+            let hidden =
+              width == .compact
+              && tab.id != (tabs.first(where: { $0.id == selected }) ?? tabs[0]).id
+            VStack {
+              Text(tab.title).lineLimit(1).font(.subheadline)
+              if tab.localCopy {
+                Text("Copy your text before leaving this page.").font(.caption)
+              } else if tab.row.requested != "Inherit" && tab.row.requested != "WebKit" {
+                Text("\(tab.row.requested) requested · WebKit running").font(.caption)
               }
-              .frame(maxWidth: .infinity)
+              TestPage(session: session, isolated: isolated) { pageIDs[tab.id] = $0 }
             }
+            .frame(maxWidth: .infinity)
+            .frame(width: hidden ? 0 : nil)
+            .clipped()
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
           }
         }
       }
@@ -67,6 +73,7 @@ struct EngineView: View {
 private struct TestPage: UIViewRepresentable {
   let session: Session
   let isolated: Bool
+  var onOpen: (String) -> Void = { _ in }
 
   private static let rules = """
     [
@@ -118,6 +125,7 @@ private struct TestPage: UIViewRepresentable {
         return
       }
       web.configuration.userContentController.add(rules)
+      onOpen(page.id)
       coordinator.allowed = url
       web.load(URLRequest(url: url))
     }

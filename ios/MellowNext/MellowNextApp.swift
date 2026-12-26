@@ -129,7 +129,8 @@ struct RootView: View {
   @Environment(\.scenePhase) private var phase
   @State private var importing = false
   @State private var showPages = false
-  @State private var paneIDs: [String] = []
+  @State private var loaded: [LoadedPane] = []
+  @State private var pageIDs: [String: String] = [:]
   @State private var name = ""
   @State private var editing: String?
 
@@ -154,15 +155,9 @@ struct RootView: View {
             .font(.footnote.weight(.medium)).padding()
             .background(Color(red: 0.86, green: 0.93, blue: 0.85))
             if showPages {
-              let loaded = paneIDs.compactMap { id in sidebar.rows.first { $0.id == id } }
-              if paneIDs.isEmpty || !loaded.isEmpty {
-                let split =
-                  loaded.count == 2 && loaded[0].split && loaded[0].gridId == loaded[1].gridId
-                EngineView(
-                  session: session,
-                  tabs: split ? loaded.sorted { $0.paneIndex < $1.paneIndex } : loaded,
-                  swap: split ? { lab.edit(.swap, loaded[0].id) } : nil)
-              }
+              EngineView(
+                session: session, tabs: loaded, pageIDs: $pageIDs,
+                swap: loaded.isSharedSplit ? { lab.edit(.swap, loaded[0].id) } : nil)
             } else {
               tabs(sidebar)
             }
@@ -172,7 +167,8 @@ struct RootView: View {
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
               Button(showPages ? "Tabs" : "Engines") {
-                paneIDs = []
+                loaded = []
+                pageIDs = [:]
                 showPages.toggle()
               }
             }
@@ -200,14 +196,17 @@ struct RootView: View {
         editing = nil
         name = ""
         showPages = false
-        paneIDs = []
+        loaded = []
+        pageIDs = [:]
       }
     }
-    .onChange(of: lab.sidebar?.rows.map(\.id)) { _, rows in
-      if !paneIDs.isEmpty && !paneIDs.contains(where: { rows?.contains($0) == true }) {
-        showPages = false
-        paneIDs = []
+    .onChange(of: lab.sidebar?.rows) { _, rows in
+      guard !loaded.isEmpty, let rows, let session = lab.session else { return }
+      loaded = loaded.reconcile(rows) { tab in
+        guard let id = pageIDs[tab] else { return false }
+        return (session.evidence(id: id)?.keystrokes ?? 0) > 0
       }
+      if loaded.isEmpty { showPages = false }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: lab.pair)
     .alert(
@@ -271,8 +270,11 @@ struct RootView: View {
                 Button("Test navigation") { lab.edit(.navigate, row.id) }
                 Button(row.split ? "Load split" : "Load test page") {
                   if let ids = try? lab.session?.paneIds(selected: row.id) {
-                    paneIDs = Array(ids.prefix(2))
-                    showPages = true
+                    pageIDs = [:]
+                    loaded = ids.prefix(2).compactMap { id in
+                      sidebar.rows.first { $0.id == id }.map { LoadedPane(row: $0) }
+                    }
+                    showPages = !loaded.isEmpty
                   }
                 }
               }
