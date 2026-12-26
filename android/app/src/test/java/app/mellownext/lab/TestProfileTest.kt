@@ -9,10 +9,11 @@ class TestProfileTest {
     @Test
     fun readsShortChunksToTheEnd() {
         val bytes = ByteArray(16383) { (it % 32).toByte() }
-        val provider = object : ByteArrayInputStream(bytes) {
-            override fun read(dst: ByteArray, off: Int, len: Int): Int =
-                super.read(dst, off, minOf(3, len))
-        }
+        val provider =
+            object : ByteArrayInputStream(bytes) {
+                override fun read(dst: ByteArray, off: Int, len: Int): Int =
+                    super.read(dst, off, minOf(3, len))
+            }
         assertArrayEquals(bytes, readTestProfile(provider))
     }
 
