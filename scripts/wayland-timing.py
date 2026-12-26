@@ -6,6 +6,8 @@ import json
 import math
 import os
 import re
+import resource
+import signal
 import socket
 import subprocess as sp
 import tempfile
@@ -241,7 +243,13 @@ def measure(directory, count, pairs, trace):
                 child.wait()
 
 
+def interrupt(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupt)
+    started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("peers", type=int, choices=[2, 5])
     parser.add_argument("pairs", type=int, help="number of open and close pairs")
@@ -254,3 +262,14 @@ if __name__ == "__main__":
         args.trace.open("x") as output,
     ):
         measure(Path(tmp), args.peers, args.pairs, output)
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    print(
+        json.dumps(
+            {
+                "scope": "whole_test_including_capture",
+                "elapsed_s": time.monotonic() - started,
+                "cpu_s": own.ru_utime + own.ru_stime + children.ru_utime + children.ru_stime,
+            }
+        )
+    )
