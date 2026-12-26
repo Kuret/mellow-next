@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked -p mellow-session -p mellow-bindgen
+case "$(uname -s)" in
+  Linux) library=libmellow_session.so ;;
+  Darwin) library=libmellow_session.dylib ;;
+  *) exit 1 ;;
+esac
+out=target/swift-smoke
+target/debug/mellow-bindgen generate --library "target/debug/$library" --language swift --out-dir "$out" --no-format
+swiftc "$out/MellowCore.swift" ios/Tests/Smoke.swift -o "$out/smoke" \
+  -Xcc "-fmodule-map-file=$PWD/$out/MellowCoreFFI.modulemap" -L target/debug -lmellow_session \
+  -Xlinker -rpath -Xlinker "$PWD/target/debug"
+"$out/smoke"
