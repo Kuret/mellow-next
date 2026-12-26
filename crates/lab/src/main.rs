@@ -33,13 +33,13 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
         "Choose between 2 and 32 devices."
     );
     validate_endpoint(endpoint)?;
-    let mut directory = DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
+        DirBuilder::new().mode(0o700).create(dir)?;
     }
-    directory.create(dir)?;
+    #[cfg(not(unix))]
+    DirBuilder::new().create(dir)?;
     let mut db = Log::create(&dir.join("relay.sqlite"))?;
     for (i, p) in profiles(&mut db, endpoint, count)?.into_iter().enumerate() {
         let path = dir.join(format!("peer-{}.mellow.json", i + 1));
