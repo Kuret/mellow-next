@@ -108,12 +108,9 @@ async fn pump(
     Ok(())
 }
 
-async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
-    let mut request = profile.endpoint.as_str().into_client_request()?;
-    let mut auth = format!("Bearer {}", profile.token)
-        .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
-    auth.set_sensitive(true);
-    request.headers_mut().insert(AUTHORIZATION, auth);
+async fn connect(
+    request: tokio_tungstenite::tungstenite::http::Request<()>,
+) -> Result<Option<Socket>> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME))
@@ -126,7 +123,7 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
         webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
     ))
     .with_no_client_auth();
-    let mut socket = match timeout(
+    match timeout(
         IO,
         connect_async_tls_with_config(
             request,
@@ -137,11 +134,20 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     )
     .await?
     {
-        Ok((socket, _)) => socket,
-        Err(Error::Http(response)) if matches!(response.status().as_u16(), 401 | 403) => {
-            return Ok(Stop::Access);
-        }
-        Err(error) => return Err(error.into()),
+        Ok((socket, _)) => Ok(Some(socket)),
+        Err(Error::Http(response)) if matches!(response.status().as_u16(), 401 | 403) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
+    let mut request = profile.endpoint.as_str().into_client_request()?;
+    let mut auth = format!("Bearer {}", profile.token)
+        .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
+    auth.set_sensitive(true);
+    request.headers_mut().insert(AUTHORIZATION, auth);
+    let Some(mut socket) = connect(request).await? else {
+        return Ok(Stop::Access);
     };
     // Ask for one overlapping entry. A restored relay can have exactly the
     // old identity and length but a different edit at our last durable cursor.
