@@ -148,6 +148,7 @@ struct Lab {
     peers: Vec<Client>,
     commits: mpsc::Receiver<mellow_relay::CommitTrace>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
+    link: Option<super::network::Link>,
     _directory: tempfile::TempDir,
 }
 
@@ -158,7 +159,7 @@ impl Drop for Lab {
 }
 
 impl Lab {
-    async fn start(count: usize, path: &Path) -> Result<Self> {
+    async fn start(count: usize, path: &Path, rtt_ms: Option<u64>) -> Result<Self> {
         let stage = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -166,7 +167,13 @@ impl Lab {
         let root = tempfile::tempdir_in(stage)?;
         let mut relay = Log::create(&root.path().join("relay.sqlite"))?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+        let server = listener.local_addr()?;
+        let link = match rtt_ms {
+            Some(ms) => Some(super::network::Link::start(server, ms).await?),
+            None => None,
+        };
+        let address = link.as_ref().map_or(server, |link| link.address);
+        let endpoint = format!("ws://{address}/v1/live");
         let profiles = super::profiles(&mut relay, &endpoint, count)?;
         let (events, commits) = mpsc::channel(16);
         let server = tokio::spawn(async move {
@@ -191,6 +198,7 @@ impl Lab {
             peers,
             commits,
             server,
+            link,
             _directory: root,
         })
     }
@@ -203,7 +211,7 @@ pub async fn resume(count: usize, rounds: u64, path: &Path) -> Result<()> {
         "Invalid resume run size."
     );
     let mut trace = BufWriter::new(File::create_new(path)?);
-    let mut lab = Lab::start(count, path).await?;
+    let mut lab = Lab::start(count, path, None).await?;
     lab.commits.close();
     let mut timings = Vec::new();
     for round in 0..rounds {
@@ -257,13 +265,15 @@ pub async fn resume(count: usize, rounds: u64, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
+pub async fn run(count: usize, actions: u64, path: &Path, rtt_ms: Option<u64>) -> Result<()> {
     ensure!(
         (2..=32).contains(&count) && actions > 0 && actions <= 1_000_000,
         "Invalid run size."
     );
     let mut trace = BufWriter::new(File::create_new(path)?);
-    let mut lab = Lab::start(count, path).await?;
+    let mut lab = Lab::start(count, path, rtt_ms).await?;
+    let byte_count = || lab.link.as_ref().map(super::network::Link::bytes);
+    let initial_bytes = byte_count();
     let commits = &mut lab.commits;
     let peers = &lab.peers;
     let mut timings = Vec::new();
@@ -326,10 +336,19 @@ pub async fn run(count: usize, actions: u64, path: &Path) -> Result<()> {
         peer.checkpoint()?;
     }
     let seconds = start.elapsed().as_secs_f64();
+    let bytes = byte_count()
+        .zip(initial_bytes)
+        .map(|(end, start)| end - start);
+    let scope = if rtt_ms.is_some() {
+        "delayed_loopback_websocket_sqlite"
+    } else {
+        "local_websocket_sqlite"
+    };
     timings.sort_unstable();
     println!(
         "{}",
-        json!({"metric":"slowest_peer_model_apply","scope":"local_websocket_sqlite","clients":count,
+        json!({"metric":"slowest_peer_model_apply","scope":scope,"clients":count,
+        "simulated_max_rtt_ms":rtt_ms,"websocket_bytes":bytes,
         "actions":actions,"seconds":seconds,"p50_us":percentile(&timings,50),"p95_us":percentile(&timings,95),
         "p99_us":percentile(&timings,99),"worst_us":timings.last(),"one_second_misses":timings.iter().filter(|t|**t>=1_000_000).count()})
     );

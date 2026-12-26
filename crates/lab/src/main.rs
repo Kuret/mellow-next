@@ -1,6 +1,7 @@
 mod bench;
 mod demo;
 mod faults;
+mod network;
 use anyhow::{Result, bail, ensure};
 use mellow_relay::Log;
 use mellow_sync::{Binding, Key, Profile, validate_endpoint};
@@ -66,14 +67,23 @@ async fn main() -> Result<()> {
             setup(Path::new(dir), endpoint, count.parse()?)
         }
         [cmd, count, actions, trace] if cmd == "bench" => {
-            bench::run(count.parse()?, actions.parse()?, Path::new(trace)).await
+            bench::run(count.parse()?, actions.parse()?, Path::new(trace), None).await
+        }
+        [cmd, count, actions, rtt, trace] if cmd == "network" => {
+            bench::run(
+                count.parse()?,
+                actions.parse()?,
+                Path::new(trace),
+                Some(rtt.parse()?),
+            )
+            .await
         }
         [cmd, count, rounds, trace] if cmd == "resume" => {
             bench::resume(count.parse()?, rounds.parse()?, Path::new(trace)).await
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab demo PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
+            "Use mellow-lab demo PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
         ),
     }
 }
