@@ -10,6 +10,7 @@ use mellow_sync::{Binding, Client, Key, Profile};
 use mellow_wire::Stream;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -115,6 +116,20 @@ impl Session {
             local_profile(&source)?;
         }
         let profile = read_profile(&source)?;
+        if paired {
+            let b = profile.binding;
+            ensure!(
+                ![b.device, b.stream.scope, b.stream.epoch, b.stream.server]
+                    .iter()
+                    .any(Id::is_nil)
+                    && profile.token.len() == 43
+                    && profile
+                        .token
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+                "Invalid device profile."
+            );
+        }
         let db = dir.join(format!("{}.sqlite", profile.binding.device));
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
@@ -144,6 +159,28 @@ impl Session {
         Self::from_path(Path::new(&directory), profile.map(PathBuf::from))
             .map(Arc::new)
             .map_err(|_| LabError::Profile)
+    }
+
+    /// Import exactly once. A failed parse, open or rename cannot replace a
+    /// working profile. Local-only edits stay in their original database.
+    #[uniffi::constructor]
+    pub fn import_profile(directory: String, data: Vec<u8>) -> Result<Arc<Self>, LabError> {
+        let data = zeroize::Zeroizing::new(data);
+        let incoming = || -> Result<Self> {
+            ensure!(data.len() < 16 * 1024, "Invalid profile size.");
+            let dir = Path::new(&directory);
+            fs::create_dir_all(dir)?;
+            let target = dir.join("paired.mellow.json");
+            ensure!(!target.try_exists()?, "Already paired.");
+            let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+            temp.write_all(&data)?;
+            temp.as_file().sync_all()?;
+            let mut client = Self::from_path(dir, Some(temp.path().to_path_buf()))?;
+            temp.persist_noclobber(&target)?;
+            client.source = target;
+            Ok(client)
+        };
+        incoming().map(Arc::new).map_err(|_| LabError::Profile)
     }
 
     pub fn revision(&self) -> u64 {
@@ -253,6 +290,33 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mobile_import_keeps_local_edits_and_rejects_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_string_lossy().to_string();
+        let destination = dir.path().join("paired.mellow.json");
+        let local = Session::from_path(dir.path(), None).unwrap();
+        local
+            .perform(Action::NewTab, String::new(), String::new())
+            .unwrap();
+        let unpaired = fs::read(dir.path().join("local.mellow.json")).unwrap();
+        for input in [vec![0; 16384], b"invalid".to_vec(), unpaired] {
+            assert!(Session::import_profile(home.clone(), input).is_err());
+            assert!(!destination.exists());
+        }
+        let mut profile = read_profile(&dir.path().join("local.mellow.json")).unwrap();
+        profile.binding.device = Id::new_v4();
+        profile.token = Key::generate().encode();
+        let sample = serde_json::to_vec(&profile).unwrap();
+        let paired = Session::import_profile(home.clone(), sample.clone()).unwrap();
+        paired.lock().unwrap();
+        paired.unlock().unwrap();
+        assert!(paired.sidebar().paired && paired.sidebar().rows.is_empty());
+        assert_eq!(local.sidebar().rows.len(), 1);
+        assert!(Session::import_profile(home, sample.clone()).is_err());
+        assert_eq!(fs::read(destination).unwrap(), sample);
+    }
+
     #[test]
     fn native_shell_edits_reopen_and_locked_sessions_forget_active_pages() {
         let dir = tempfile::tempdir().unwrap();
