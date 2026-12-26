@@ -67,12 +67,12 @@ def capture(count):
     return ids, tabs
 
 
-def measure(directory, count, pairs, trace):
+def measure(directory, count, pairs, trace, skew=None):
     children = []
 
-    def start(name, *args):
+    def start(name, *args, env=None):
         with (directory / name).open("wb") as stream:
-            child = sp.Popen(args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT)
+            child = sp.Popen(args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT, env=env)
         children.append(child)
         return child
 
@@ -123,6 +123,20 @@ def measure(directory, count, pairs, trace):
         time.sleep(0.2)
         logs = []
         for i in range(1, count + 1):
+            env = os.environ.copy()
+            if skew:
+                # Alter only the test clients' real-time clocks. Input and
+                # capture timestamps share the host monotonic clock.
+                offset = "+7d" if i % 2 else "-7d"
+                env.update(
+                    LD_PRELOAD=str(skew),
+                    FAKETIME=offset,
+                    FAKETIME_DONT_FAKE_MONOTONIC="1",
+                    FAKETIME_NO_CACHE="1",
+                )
+                measured = int(sp.check_output(["date", "+%s"], env=env)) - time.time()
+                if abs(measured - (604800 if i % 2 else -604800)) > 2:
+                    raise RuntimeError("The test clock offset did not take effect.")
             logs.append(directory / f"peer-{i}")
             start(
                 logs[-1].name,
@@ -134,6 +148,7 @@ def measure(directory, count, pairs, trace):
                 "--name",
                 f"Peer {i}",
                 "--trace",
+                env=env,
             )
             wait_for(lambda expected=i: len(windows()) == expected)
         if any(w["rect"]["width"] != WIDTH for w in windows()):
@@ -217,6 +232,9 @@ def measure(directory, count, pairs, trace):
             json.dumps(
                 {
                     "scope": "headless_sway",
+                    "clock_skew_days": [7 if i % 2 else -7 for i in range(1, count + 1)]
+                    if skew
+                    else None,
                     "metric": "input_to_slowest_peer_pixels_upper_bound",
                     "clients": count,
                     "actions": len(values),
@@ -255,14 +273,24 @@ if __name__ == "__main__":
     parser.add_argument("peers", type=int, choices=[2, 5])
     parser.add_argument("pairs", type=int, help="number of open and close pairs")
     parser.add_argument("trace", type=Path, help="new JSONL output file")
+    parser.add_argument(
+        "--clock-skew",
+        type=Path,
+        metavar="LIBFAKETIME",
+        help="use this libfaketime library to shift alternate client clocks by plus or minus seven days",
+    )
     args = parser.parse_args()
+    if args.clock_skew:
+        args.clock_skew = args.clock_skew.resolve()
+        if not args.clock_skew.is_file():
+            parser.error("The --clock-skew path must point to a libfaketime shared library.")
     if args.pairs <= 0:
         parser.error("Choose at least one pair.")
     with (
         tempfile.TemporaryDirectory(prefix="mellow-screen-") as tmp,
         args.trace.open("x") as output,
     ):
-        measure(Path(tmp), args.peers, args.pairs, output)
+        measure(Path(tmp), args.peers, args.pairs, output, args.clock_skew)
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     print(
