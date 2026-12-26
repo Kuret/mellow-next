@@ -21,7 +21,8 @@ internal class Blocker(val runtime: GeckoRuntime) :
     private val controller = runtime.webExtensionController
     private var active: GeckoSession? = null
     private var defaults: WebExtension.Action? = null
-    private var specific: WebExtension.Action? = null
+    private val tabs = linkedSetOf<GeckoSession>()
+    private val actions = mutableMapOf<GeckoSession, WebExtension.Action>()
     private var installing = false
     var extension by mutableStateOf<WebExtension?>(null)
         private set
@@ -61,21 +62,31 @@ internal class Blocker(val runtime: GeckoRuntime) :
         extension = addon
         addon.setActionDelegate(this)
         addon.setTabDelegate(this)
-        active?.webExtensionController?.setActionDelegate(addon, this)
+        tabs.forEach { it.webExtensionController.setActionDelegate(addon, this) }
     }
 
     fun attach(tab: GeckoSession) {
-        active = tab
+        tabs.add(tab)
         extension?.let { tab.webExtensionController.setActionDelegate(it, this) }
+        if (active == null) activate(tab)
+    }
+
+    fun activate(tab: GeckoSession) {
+        if (tab !in tabs || tab === active) return
+        dismiss()
+        active?.takeIf { it.isOpen }?.let { controller.setTabActive(it, false) }
+        active = tab
         controller.setTabActive(tab, true)
     }
 
     fun detach(tab: GeckoSession) {
+        tabs.remove(tab)
+        actions.remove(tab)
         if (active !== tab) return
         active = null
-        specific = null
         dismiss()
         if (tab.isOpen) controller.setTabActive(tab, false)
+        tabs.firstOrNull { it.isOpen }?.let(::activate)
     }
 
     fun install() {
@@ -141,7 +152,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
                 {
                     extension = null
                     defaults = null
-                    specific = null
+                    actions.clear()
                     message = ""
                     busy = false
                 },
@@ -156,6 +167,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
         val tab = active ?: return
         controller.setTabActive(tab, true)
         val global = defaults
+        val specific = actions[tab]
         val action = if (global == null) specific else specific?.withDefault(global) ?: global
         if (action == null) message = "The extension action is unavailable." else action.click()
     }
@@ -166,7 +178,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
         action: WebExtension.Action,
     ) {
         if (extension.id != UBO) return
-        if (session == null) defaults = action else if (session === active) specific = action
+        if (session == null) defaults = action else if (session in tabs) actions[session] = action
     }
 
     fun dismiss() {
@@ -200,7 +212,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
         source: WebExtension,
         details: WebExtension.CreateTabDetails,
     ): GeckoResult<GeckoSession>? {
-        val base = source.metaData.baseUrl ?: return null
+        val base = source.metaData.baseUrl
         if (
             source.id != UBO ||
                 !base.startsWith("moz-extension://") ||
