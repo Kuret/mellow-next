@@ -10,74 +10,197 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.mellownext.core.Action
 import app.mellownext.core.Page
+import app.mellownext.core.Row as TabRow
 import app.mellownext.core.Session
 import org.mozilla.geckoview.*
 
+private val comparison = listOf(LoadedPane("gecko", false), LoadedPane("chromium", true))
+
 @Composable
-internal fun EnginePanel(session: Session, requested: String?) {
+internal fun EnginePanel(
+    session: Session,
+    loaded: List<LoadedPane>,
+    rows: List<TabRow>,
+    perform: (Action, String, String) -> Unit,
+) {
     val context = LocalContext.current
     val blocker = remember { (context.applicationContext as LabApplication).blocker }
     var isolated by remember { mutableStateOf(false) }
-    var chromiumFirst by remember { mutableStateOf(requested == "Chromium") }
+    var reversed by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilterChip(
-                selected = isolated,
-                enabled = !blocker.busy,
-                onClick = { isolated = !isolated },
-                label = { Text(if (isolated) "Isolated" else "Ordinary") },
-            )
-            TextButton(onClick = { chromiumFirst = !chromiumFirst }) { Text("Swap") }
-            TextButton(onClick = { generation++ }) { Text("Reload") }
-            if (!isolated) BlockerButtons(blocker)
-        }
-        if (blocker.message.isNotEmpty())
-            Text(blocker.message, modifier = Modifier.padding(horizontal = 12.dp))
-        if (requested == "WebKit")
-            Text(
-                "WebKit requested · unavailable here",
-                modifier = Modifier.padding(horizontal = 14.dp),
-                fontSize = 13.sp,
-            )
-        key(isolated, generation, blocker.extension != null) {
-            val left = remember { session.page(isolated) }
-            val right = remember { session.page(isolated) }
+    val panes = loaded.ifEmpty { if (reversed) comparison.reversed() else comparison }
+    var selected by remember { mutableStateOf(panes.first().id) }
+    val current = panes.firstOrNull { it.id == selected } ?: panes.first()
+    val split = loaded.isSharedSplit(rows)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val narrow = maxWidth < 600.dp && panes.size > 1
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = isolated,
+                    enabled = !blocker.busy,
+                    onClick = { isolated = !isolated },
+                    label = { Text(if (isolated) "Isolated" else "Ordinary") },
+                )
+                if (split || loaded.isEmpty())
+                    TextButton(
+                        onClick = {
+                            if (split) perform(Action.SWAP, current.id, "")
+                            else reversed = !reversed
+                        }
+                    ) {
+                        Text("Swap panes")
+                    }
+                TextButton(onClick = { generation++ }) { Text("Reload") }
+                if (!isolated && panes.any { !it.chromium }) BlockerButtons(blocker)
+            }
+            if (blocker.message.isNotEmpty())
+                Text(blocker.message, modifier = Modifier.padding(horizontal = 12.dp))
+            if (narrow)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (pane in panes) {
+                        val name =
+                            rows.firstOrNull { it.id == pane.id }?.title
+                                ?: if (pane.chromium) "WebView" else "GeckoView"
+                        FilterChip(
+                            modifier = Modifier.weight(1f),
+                            selected = current == pane,
+                            onClick = { selected = pane.id },
+                            label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+            // Keep the keyed AndroidViews in the same composition when folding,
+            // focusing the other pane or receiving a shared layout edit.
             Row(Modifier.fillMaxSize()) {
-                for (first in listOf(true, false)) {
-                    val chromium = first == chromiumFirst
-                    key(chromium, first) {
-                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                for ((index, pane) in panes.withIndex()) {
+                    val visible = !narrow || current == pane
+                    if (!narrow && index > 0) VerticalDivider()
+                    key(
+                        pane.id,
+                        pane.chromium,
+                        isolated,
+                        generation,
+                        !pane.chromium && blocker.extension != null,
+                    ) {
+                        val tab = rows.firstOrNull { it.id == pane.id }
+                        val size =
+                            if (visible) Modifier.weight(1f)
+                            else Modifier.width(0.dp).clipToBounds().clearAndSetSemantics {}
+                        Column(
+                            size.fillMaxHeight().pointerInput(pane.id) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.type == PointerEventType.Press) selected = pane.id
+                                    }
+                                }
+                            }
+                        ) {
+                            val page = remember { session.page(isolated) }
                             val label =
-                                if (chromium)
+                                if (pane.chromium)
                                     "WebView " +
                                         (WebView.getCurrentWebViewPackage()
                                             ?.versionName
                                             ?.substringBefore('.') ?: "")
                                 else "GeckoView 162"
-                            Text(
-                                label,
-                                color = Pine,
-                                fontSize = 13.sp,
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .background(
-                                            if (chromium) Mint
-                                            else androidx.compose.ui.graphics.Color(0xfff8e6bf)
+                            val actual = if (pane.chromium) "Chromium" else "Gecko"
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(
+                                        if (pane.chromium) Mint
+                                        else androidx.compose.ui.graphics.Color(0xfff8e6bf)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    if (tab != null)
+                                        Text(
+                                            tab.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        .padding(8.dp),
-                            )
+                                    Text(label, color = Pine, fontSize = 13.sp)
+                                    if (
+                                        tab != null &&
+                                            tab.requested != "Inherit" &&
+                                            tab.requested != actual
+                                    ) {
+                                        Text("${tab.requested} requested", fontSize = 12.sp)
+                                    }
+                                }
+                                if (tab != null) {
+                                    var confirm by remember { mutableStateOf(false) }
+                                    fun switch() =
+                                        perform(
+                                            Action.TAB_ENGINE,
+                                            tab.id,
+                                            if (pane.chromium) "Gecko" else "Chromium",
+                                        )
+                                    TextButton(
+                                        enabled =
+                                            !blocker.busy &&
+                                                (!isolated ||
+                                                    blocker.extension == null ||
+                                                    !pane.chromium),
+                                        onClick = {
+                                            if ((session.evidence(page.id)?.keystrokes ?: 0u) > 0u)
+                                                confirm = true
+                                            else switch()
+                                        },
+                                    ) {
+                                        Text("Switch")
+                                    }
+                                    if (confirm)
+                                        AlertDialog(
+                                            onDismissRequest = { confirm = false },
+                                            title = { Text("Switch engines?") },
+                                            text = {
+                                                Text(
+                                                    "Switching will discard the text in this test page."
+                                                )
+                                            },
+                                            confirmButton = {
+                                                TextButton(
+                                                    onClick = {
+                                                        confirm = false
+                                                        switch()
+                                                    }
+                                                ) {
+                                                    Text("Switch")
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { confirm = false }) {
+                                                    Text("Cancel")
+                                                }
+                                            },
+                                        )
+                                }
+                            }
                             var failed by remember { mutableStateOf(false) }
                             when {
                                 failed ->
@@ -85,7 +208,7 @@ internal fun EnginePanel(session: Session, requested: String?) {
                                         "Renderer stopped. Reload to try again.",
                                         modifier = Modifier.padding(12.dp),
                                     )
-                                chromium -> ChromiumPane(right, isolated) { failed = true }
+                                pane.chromium -> ChromiumPane(page, isolated) { failed = true }
                                 !blocker.inspected ->
                                     Text("Checking extensions…", modifier = Modifier.padding(12.dp))
                                 isolated && blocker.extension != null ->
@@ -93,11 +216,13 @@ internal fun EnginePanel(session: Session, requested: String?) {
                                         "Remove uBlock Origin from the ordinary Space before testing isolated Gecko pages.",
                                         modifier = Modifier.padding(12.dp),
                                     )
-                                else -> GeckoPane(blocker, left, isolated) { failed = true }
+                                else ->
+                                    GeckoPane(blocker, page, isolated, current == pane) {
+                                        failed = true
+                                    }
                             }
                         }
                     }
-                    if (first) VerticalDivider()
                 }
             }
         }
@@ -179,7 +304,13 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
 }
 
 @Composable
-private fun GeckoPane(blocker: Blocker, page: Page, isolated: Boolean, failed: () -> Unit) {
+private fun GeckoPane(
+    blocker: Blocker,
+    page: Page,
+    isolated: Boolean,
+    focused: Boolean,
+    failed: () -> Unit,
+) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -214,6 +345,9 @@ private fun GeckoPane(blocker: Blocker, page: Page, isolated: Boolean, failed: (
                 setSession(native)
                 native.loadUri(page.url)
             }
+        },
+        update = { view ->
+            if (focused && !isolated) view.session?.let(blocker::activate)
         },
         onRelease = { view ->
             view.releaseSession()?.let { native ->

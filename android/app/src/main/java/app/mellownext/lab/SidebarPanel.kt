@@ -24,6 +24,7 @@ internal fun SidebarPanel(
     selected: String,
     modifier: Modifier,
     select: (String) -> Unit,
+    open: (String) -> Unit,
     toggle: () -> Unit,
     pair: () -> Unit,
     perform: (Action, String, String) -> Unit,
@@ -124,6 +125,20 @@ internal fun SidebarPanel(
                             )
                             if (!row.folder) {
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(if (row.split) "Load split" else "Load test page")
+                                    },
+                                    onClick = {
+                                        menu = ""
+                                        open(row.id)
+                                    },
+                                )
+                                if (row.split)
+                                    DropdownMenuItem(
+                                        text = { Text("Swap panes") },
+                                        onClick = { edit(Action.SWAP) },
+                                    )
+                                DropdownMenuItem(
                                     text = { Text("Engine · ${row.tabEngine}") },
                                     onClick = { edit(Action.TAB_ENGINE) },
                                 )
@@ -156,7 +171,9 @@ internal fun SidebarPanel(
                 onClick = { perform(Action.GLOBAL_ENGINE, "", "") },
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Global · ${sidebar.globalEngine}")
+                Text(
+                    "Global · ${if (sidebar.globalEngine == "Inherit") "Platform default" else sidebar.globalEngine}"
+                )
             }
             TextButton(
                 onClick = { perform(Action.SPACE_ENGINE, "", "") },

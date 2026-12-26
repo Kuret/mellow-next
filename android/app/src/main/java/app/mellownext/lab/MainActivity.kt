@@ -23,6 +23,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mellownext.core.Action
 import app.mellownext.core.Session
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,6 @@ class LabApplication : Application() {
             } finally {
                 data.fill(0)
             }
-        active?.close()
         active = session
         return session
     }
@@ -103,9 +103,11 @@ class MainActivity : ComponentActivity() {
                                     withContext(Dispatchers.IO) { runCatching { app.pair(uri) } }
                                 result
                                     .onSuccess { session ->
+                                        val old = current
                                         current = session
                                         ready = session
                                         if (covered) session.lock()
+                                        if (old !== session) old?.close()
                                     }
                                     .onFailure { importError = true }
                                 importing = false
@@ -163,7 +165,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(expire)
         covered = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        current?.lock()
+        current?.let { runCatching { it.lock() } }
     }
 
     private fun resetTimeout() {
@@ -209,10 +211,41 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
     var state by remember { mutableStateOf(session.sidebar()) }
     var selected by remember { mutableStateOf("") }
     var comparing by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf<List<LoadedPane>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val writer = remember { Dispatchers.IO.limitedParallelism(1) }
     val snack = remember { SnackbarHostState() }
+    fun perform(action: Action, target: String, value: String) {
+        scope.launch {
+            val result =
+                withContext(writer) { runCatching { session.perform(action, target, value) } }
+            result
+                .onSuccess { next ->
+                    val fresh = session.sidebar()
+                    if (fresh.rows.any { it.id == next }) selected = next
+                    if (action == Action.TAB_ENGINE && value.isNotEmpty()) {
+                        loaded = loaded.map {
+                            if (it.id == target) it.copy(chromium = value == "Chromium") else it
+                        }
+                    }
+                    state = fresh
+                }
+                .onFailure { message = it.message ?: "Could not save this edit." }
+        }
+    }
+    fun open(id: String) {
+        val ids = runCatching { session.paneIds(id) }.getOrNull().orEmpty().take(2)
+        val panes = ids.mapNotNull { tab ->
+            state.rows
+                .firstOrNull { it.id == tab }
+                ?.let { LoadedPane(it.id, it.requested == "Chromium") }
+        }
+        if (panes.isNotEmpty()) {
+            loaded = panes
+            comparing = true
+        }
+    }
     LaunchedEffect(session) {
         var previous = 0uL
         while (true) {
@@ -220,6 +253,10 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
             if (previous != revision) {
                 val fresh = session.sidebar()
                 if (fresh.rows.none { it.id == selected }) selected = ""
+                if (loaded.isNotEmpty()) {
+                    loaded = reconcilePanes(loaded, fresh.rows)
+                    if (loaded.isEmpty()) comparing = false
+                }
                 state = fresh
                 previous = revision
             }
@@ -242,7 +279,12 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Text("Mellow", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Pine)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { comparing = !comparing }) {
+            TextButton(
+                onClick = {
+                    loaded = emptyList()
+                    comparing = !comparing
+                }
+            ) {
                 Text(if (comparing) "Tabs" else "Engines")
             }
             TextButton(onClick = lock) { Text("Lock") }
@@ -272,31 +314,13 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
                         select = { selected = it },
                         pair = pair,
                         toggle = { session.setOnline(state.status == "Offline") },
-                        perform = { action, target, value ->
-                            scope.launch {
-                                val result =
-                                    withContext(writer) {
-                                        runCatching { session.perform(action, target, value) }
-                                    }
-                                result
-                                    .onSuccess { next ->
-                                        val fresh = session.sidebar()
-                                        if (fresh.rows.any { it.id == next }) selected = next
-                                        state = fresh
-                                    }
-                                    .onFailure {
-                                        message = it.message ?: "Could not save this edit."
-                                    }
-                            }
-                        },
+                        open = ::open,
+                        perform = ::perform,
                     )
                 }
                 if (comparing)
                     Box(Modifier.weight(1f)) {
-                        EnginePanel(
-                            session,
-                            state.rows.firstOrNull { it.id == selected }?.requested,
-                        )
+                        EnginePanel(session, loaded, state.rows, ::perform)
                     }
             }
             SnackbarHost(snack, modifier = Modifier.align(Alignment.BottomCenter))
