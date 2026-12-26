@@ -111,16 +111,22 @@ impl Shell {
         self.importing = true;
         self.error.clear();
         cx.notify();
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import test profile".into()),
+        let trial = self.core.has_trial();
+        let selection = (!trial).then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Import test profile".into()),
+            })
         });
         let core = self.core.clone();
         let worker = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = async move {
+                let Some(selection) = selection else {
+                    return worker.spawn(async move { Ok(Some(core.join_trial()?)) }).await;
+                };
                 let paths = selection.await??;
                 let Some(path) = paths.and_then(|mut items| items.pop()) else {
                     return Ok::<_, anyhow::Error>(None);
@@ -146,6 +152,7 @@ impl Shell {
                         this.sidebar = this.core.sidebar();
                     }
                     Ok(None) => {}
+                    Err(_) if trial => this.error = "Could not join the test. Check that Tailscale is connected and try again.".into(),
                     Err(_) => this.error = "Could not import this test profile. Check the file or start the lab with --profile.".into(),
                 }
                 cx.notify();
@@ -223,6 +230,12 @@ impl Shell {
             return;
         }
         if self.sidebar.locked {
+            return;
+        }
+        if self.core.has_trial() {
+            if key.key == "enter" {
+                self.import(cx);
+            }
             return;
         }
         if self.bench.key(key, true) {
@@ -659,6 +672,42 @@ impl Render for Shell {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))),
                 )
                 .child(self.error.clone());
+        }
+        if self.core.has_trial() {
+            return root
+                .flex_col()
+                .justify_center()
+                .items_center()
+                .gap_4()
+                .child(img(self.mark.clone()).size(px(64.)).rounded_lg())
+                .child(kicker("MELLOW NEXT"))
+                .child(
+                    div()
+                        .text_size(px(32.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Windows PC and Android phone"),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(QUIET))
+                        .child("Join the same test Space on both devices over Tailscale."),
+                )
+                .child(
+                    chip(if self.importing {
+                        "Joining…"
+                    } else {
+                        "Join test"
+                    })
+                    .px_6()
+                    .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(rgb(QUIET))
+                        .child("Use test tabs only. Your existing browser stays separate."),
+                )
+                .child(div().text_color(rgb(0x9a3e1a)).child(self.error.clone()));
         }
         let trace = self.sidebar.trace.clone();
         if self.trace && !trace.is_empty() && trace != self.last_trace {

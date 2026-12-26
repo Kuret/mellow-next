@@ -45,7 +45,16 @@ fn options() -> Result<Options> {
         }
     }
     let directory = directory
-        .or_else(|| std::env::home_dir().map(|p| p.join(".mellow-next-lab")))
+        .or_else(|| {
+            let root = std::env::home_dir()?.join(".mellow-next-lab");
+            let scope = option_env!("MELLOW_TRIAL")
+                .and_then(|s| s.split_once('#'))
+                .and_then(|(_, id)| id.parse::<mellow_model::Id>().ok());
+            Some(match scope {
+                Some(id) if profile.is_none() => root.join("trials").join(id.to_string()),
+                _ => root,
+            })
+        })
         .context("Choose a data directory.")?;
     Ok(Options {
         directory,
