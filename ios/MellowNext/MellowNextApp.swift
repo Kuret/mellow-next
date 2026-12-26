@@ -20,6 +20,7 @@ final class Lab: ObservableObject {
   @Published var message: String?
   @Published var covered = false
   private(set) var session: Session?
+  private let writes = DispatchQueue(label: "app.mellownext.lab.storage", qos: .userInitiated)
   private var revision: UInt64 = 0
   private var touched = ContinuousClock.now
   private let directory = URL.applicationSupportDirectory.appending(path: "MellowNext")
@@ -54,7 +55,14 @@ final class Lab: ObservableObject {
       guard !FileManager.default.fileExists(atPath: profile.path) else { return }
       let file = try FileHandle(forReadingFrom: url)
       defer { try? file.close() }
-      guard let data = try file.read(upToCount: 16384), data.count < 16384 else {
+      var data = Data()
+      while data.count < 16384, let chunk = try file.read(upToCount: 16384 - data.count),
+        !chunk.isEmpty
+      {
+        data.append(chunk)
+      }
+      defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+      guard !data.isEmpty, data.count < 16384 else {
         message = "Choose a Mellow Next test profile."
         return
       }
@@ -87,10 +95,14 @@ final class Lab: ObservableObject {
   func edit(_ action: Action, _ id: String = "", value: String = "") {
     guard !covered, let session else { return }
     touch()
-    do {
-      _ = try session.perform(action: action, selected: id, value: value)
-      refresh()
-    } catch { message = error.localizedDescription }
+    writes.async { [weak self] in
+      let result = Result { try session.perform(action: action, selected: id, value: value) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.session === session, !self.covered else { return }
+        if case .failure = result { self.message = "Could not save this edit." }
+        self.refresh()
+      }
+    }
   }
 
   func lock() {
@@ -142,9 +154,15 @@ struct RootView: View {
             .font(.footnote.weight(.medium)).padding()
             .background(Color(red: 0.86, green: 0.93, blue: 0.85))
             if showPages {
-              EngineView(
-                session: session,
-                tabs: paneIDs.compactMap { id in sidebar.rows.first { $0.id == id } })
+              let loaded = paneIDs.compactMap { id in sidebar.rows.first { $0.id == id } }
+              if paneIDs.isEmpty || !loaded.isEmpty {
+                let split =
+                  loaded.count == 2 && loaded[0].split && loaded[0].gridId == loaded[1].gridId
+                EngineView(
+                  session: session,
+                  tabs: split ? loaded.sorted { $0.paneIndex < $1.paneIndex } : loaded,
+                  swap: split ? { lab.edit(.swap, loaded[0].id) } : nil)
+              }
             } else {
               tabs(sidebar)
             }
@@ -249,6 +267,7 @@ struct RootView: View {
                 Button(row.split ? "Remove split" : "Split with another tab") {
                   lab.edit(.split, row.id)
                 }
+                if row.split { Button("Swap panes") { lab.edit(.swap, row.id) } }
                 Button("Test navigation") { lab.edit(.navigate, row.id) }
                 Button(row.split ? "Load split" : "Load test page") {
                   if let ids = try? lab.session?.paneIds(selected: row.id) {
@@ -268,7 +287,9 @@ struct RootView: View {
         }
       }
       Section("Engine preferences") {
-        Button("Global · \(sidebar.globalEngine)") { lab.edit(.globalEngine) }
+        Button(
+          "Global · \(sidebar.globalEngine == "Inherit" ? "Platform default" : sidebar.globalEngine)"
+        ) { lab.edit(.globalEngine) }
         Button("Space · \(sidebar.spaceEngine)") { lab.edit(.spaceEngine) }
         Text("This device uses WebKit. Your choices stay available on other devices.").font(
           .footnote)

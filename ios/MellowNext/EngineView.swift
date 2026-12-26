@@ -4,6 +4,7 @@ import WebKit
 struct EngineView: View {
   let session: Session
   let tabs: [Row]
+  let swap: (() -> Void)?
   @Environment(\.horizontalSizeClass) private var width
   @State private var selected = ""
   @State private var test = UUID()
@@ -14,6 +15,7 @@ struct EngineView: View {
       HStack {
         Text("WebKit").font(.headline)
         Spacer()
+        if let swap { Button("Swap panes", action: swap) }
         Button("Reload") { test = UUID() }
       }
       .padding(.horizontal)
