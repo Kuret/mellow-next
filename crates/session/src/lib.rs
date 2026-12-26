@@ -258,7 +258,7 @@ impl Session {
         let join = || -> Result<Arc<Self>> {
             ensure!(
                 self.has_trial() && self.client.snapshot().model.is_some(),
-                "Choose an unlocked local profile."
+                "This profile cannot join the test."
             );
             let dir = self
                 .source

@@ -10,7 +10,7 @@ use url::Url;
 use zeroize::Zeroizing;
 
 fn target(trial: &str) -> Result<(&str, Id)> {
-    let (endpoint, scope) = trial.split_once('#').context("Missing test identifier.")?;
+    let (endpoint, scope) = trial.split_once('#').context("Missing test ID.")?;
     validate_endpoint(endpoint)?;
     let scope: Id = scope.parse()?;
     ensure!(
@@ -46,7 +46,7 @@ pub async fn join_trial(trial: &str, installation: Id) -> Result<Vec<u8>> {
     headers.insert("x-mellow-installation", id);
     let mut socket = connect(request)
         .await?
-        .context("This device cannot join the test.")?;
+        .context("This device is not allowed to join the test.")?;
     let Some(Ok(Message::Binary(data))) = timeout(IO, socket.next()).await? else {
         anyhow::bail!("No test profile received.")
     };
