@@ -163,77 +163,98 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     let mut in_flight = BTreeSet::new();
     let deadline = sleep(IO);
     tokio::pin!(deadline);
+    // ready_chunks returns a single frame immediately on an idle connection.
+    // It never waits for a second edit or a timer to fill a batch.
+    let mut socket = socket.ready_chunks(64);
     loop {
-        let message = tokio::select! {
+        let messages = tokio::select! {
             _ = &mut deadline => bail!("No heartbeat."),
             _ = outgoing.changed(), if ready => {
-                pump(&mut socket, shared, &mut sent, &mut in_flight).await?;
+                pump(socket.get_mut(), shared, &mut sent, &mut in_flight).await?;
                 continue;
             }
-            message = socket.next() => message,
+            messages = socket.next() => messages,
         };
-        let body = match message.transpose()? {
-            Some(Message::Text(body)) => body,
-            Some(Message::Close(_)) | None => bail!("Connection closed."),
-            _ => continue,
+        let Some(messages) = messages else {
+            bail!("Connection closed.")
         };
-        deadline.as_mut().reset(tokio::time::Instant::now() + IO);
-        let Ok(reply) = serde_json::from_str::<Reply>(&body) else {
-            return Ok(Stop::Unsupported);
-        };
-        let refill = match reply {
-            Reply::Stop(reason) => return Ok(reason),
-            Reply::Watermark { stream, head } => {
-                if stream != profile.binding.stream {
-                    return Ok(Stop::WrongStream);
-                }
-                let db = shared.db.lock().unwrap();
-                if verify_tip || db.check_head(stream, head).is_err() {
-                    return Ok(Stop::Rollback);
-                }
-                ensure!(db.received() == head, "Missing entries.");
-                let first = !ready;
-                ready = true;
-                shared.status(Connection::Connected);
-                first
-            }
-            Reply::Entry(entry) => {
-                let header = entry.envelope.header;
-                if header.version != VERSION {
-                    return Ok(Stop::Unsupported);
-                }
-                if verify_tip {
-                    if entry.seq != cursor || shared.receive(entry).is_err() {
+        let mut replies =
+            messages
+                .into_iter()
+                .filter_map(|message| match message {
+                    Ok(Message::Text(body)) => Some(Ok(serde_json::from_str::<Reply>(&body)
+                        .unwrap_or(Reply::Stop(Stop::Unsupported)))),
+                    Ok(Message::Close(_)) => Some(Err(anyhow::anyhow!("Connection closed."))),
+                    Err(error) => Some(Err(error.into())),
+                    _ => None,
+                })
+                .peekable();
+        let mut refill = false;
+        while let Some(reply) = replies.next() {
+            deadline.as_mut().reset(tokio::time::Instant::now() + IO);
+            match reply? {
+                Reply::Stop(reason) => return Ok(reason),
+                Reply::Watermark { stream, head } => {
+                    if stream != profile.binding.stream {
+                        return Ok(Stop::WrongStream);
+                    }
+                    let db = shared.db.lock().unwrap();
+                    if verify_tip || db.check_head(stream, head).is_err() {
                         return Ok(Stop::Rollback);
                     }
-                    verify_tip = false;
-                    continue;
+                    ensure!(db.received() == head, "Missing entries.");
+                    refill |= !ready;
+                    ready = true;
+                    shared.status(Connection::Connected);
                 }
-                if entry.seq > shared.db.lock().unwrap().received() + 1 {
-                    bail!("Missing entry.");
-                }
-                if shared.receive(entry).is_err() {
-                    return Ok(Stop::Invalid);
-                }
-                // Integrated local entries also prove that a push committed.
-                // A missing receipt must not stall the rest of the outbox.
-                header.author == profile.binding.device && in_flight.remove(&header.op)
-            }
-            Reply::Receipt { op, seq } => {
-                let outstanding = in_flight.remove(&op);
-                let db = shared.db.lock().unwrap();
-                if outstanding {
-                    if db.receipt(op, seq).is_err() {
+                Reply::Entry(entry) => {
+                    if verify_tip {
+                        if entry.seq != cursor || shared.receive(&[entry]).is_err() {
+                            return Ok(Stop::Rollback);
+                        }
+                        verify_tip = false;
+                        continue;
+                    }
+                    let mut group = vec![entry];
+                    while let Some(Ok(Reply::Entry(next))) =
+                        replies.next_if(|r| matches!(r, Ok(Reply::Entry(_))))
+                    {
+                        group.push(next);
+                    }
+                    let mut through = shared.db.lock().unwrap().received();
+                    for entry in &group {
+                        if entry.envelope.header.version != VERSION {
+                            return Ok(Stop::Unsupported);
+                        }
+                        ensure!(entry.seq <= through + 1, "Missing entry.");
+                        through = through.max(entry.seq);
+                    }
+                    if shared.receive(&group).is_err() {
                         return Ok(Stop::Invalid);
                     }
-                } else if !db.matches_receipt(op, seq)? {
-                    return Ok(Stop::Invalid);
+                    // A missing receipt must not stall the rest of the outbox.
+                    for entry in group {
+                        let header = entry.envelope.header;
+                        if header.author == profile.binding.device {
+                            refill |= in_flight.remove(&header.op);
+                        }
+                    }
                 }
-                outstanding
+                Reply::Receipt { op, seq } => {
+                    let db = shared.db.lock().unwrap();
+                    if in_flight.remove(&op) {
+                        if db.receipt(op, seq).is_err() {
+                            return Ok(Stop::Invalid);
+                        }
+                        refill = true;
+                    } else if !db.matches_receipt(op, seq)? {
+                        return Ok(Stop::Invalid);
+                    }
+                }
             }
-        };
+        }
         if refill && in_flight.len() < 16 {
-            pump(&mut socket, shared, &mut sent, &mut in_flight).await?;
+            pump(socket.get_mut(), shared, &mut sent, &mut in_flight).await?;
         }
     }
 }

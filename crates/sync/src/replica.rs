@@ -366,50 +366,77 @@ impl Replica {
     }
 
     pub fn receive(&mut self, entry: Entry) -> Result<()> {
-        let Entry { seq, envelope } = entry;
-        let h = envelope.header;
-        check_header(&h, self.binding)?;
-        let raw = serde_json::to_vec(&envelope)?;
-        if seq <= self.received {
-            let previous: Vec<u8> =
-                self.db
-                    .query_row("SELECT envelope FROM journal WHERE seq=?", [seq], |r| {
+        self.receive_batch(&[entry])
+    }
+
+    /// The socket passes only immediately available entries. Authenticate every
+    /// command and persist the entire consecutive prefix before exposing any of it.
+    /// A gap or a bad last envelope rolls back the full group.
+    pub(crate) fn receive_batch(&mut self, entries: &[Entry]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let mut received = self.received;
+        let mut commands = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let seq = entry.seq;
+            let envelope = &entry.envelope;
+            let h = envelope.header;
+            check_header(&h, self.binding)?;
+            let raw = serde_json::to_vec(envelope)?;
+            if seq <= received {
+                let previous: Vec<u8> =
+                    tx.query_row("SELECT envelope FROM journal WHERE seq=?", [seq], |r| {
                         r.get(0)
                     })?;
-            ensure!(raw == previous, "Conflicting delivery.");
+                ensure!(raw == previous, "Conflicting delivery.");
+                continue;
+            }
+            ensure!(seq == received + 1, "Noncontiguous delivery.");
+            if let Some(state) = &self.state {
+                let command = state
+                    .key
+                    .open::<Command>(("command", h), &envelope.sealed)?;
+                commands.push((h, command));
+            }
+            if h.author == self.binding.device {
+                let changed = tx.execute(
+                    "UPDATE journal SET seq=? WHERE op=? AND seq IS NULL AND envelope=?
+                     AND (receipt IS NULL OR receipt=?)",
+                    params![seq, h.op.to_string(), raw, seq],
+                )?;
+                ensure!(changed == 1, "Unrecognized local operation.");
+            } else {
+                tx.execute(
+                    "INSERT INTO journal(op,seq,envelope) VALUES(?,?,?)",
+                    params![h.op.to_string(), seq, raw],
+                )?;
+            }
+            received = seq;
+        }
+        if received == self.received {
             return Ok(());
         }
-        ensure!(seq == self.received + 1, "Noncontiguous delivery.");
-        let command = self
-            .state
-            .as_ref()
-            .map(|state| state.key.open::<Command>(("command", h), &envelope.sealed))
-            .transpose()?;
-        let tx = self.db.transaction()?;
-        if h.author == self.binding.device {
-            let changed=tx.execute("UPDATE journal SET seq=? WHERE op=? AND seq IS NULL AND envelope=? AND (receipt IS NULL OR receipt=?)",
-                params![seq,h.op.to_string(),raw,seq])?;
-            ensure!(changed == 1, "Unrecognized local operation.");
+        let applied = if self.state.is_some() {
+            received
         } else {
-            tx.execute(
-                "INSERT INTO journal(op,seq,envelope) VALUES(?,?,?)",
-                params![h.op.to_string(), seq, raw],
-            )?;
-        }
-        let applied = if command.is_some() { seq } else { self.applied };
+            self.applied
+        };
         ensure!(
             tx.execute(
                 "UPDATE identity SET received=?,applied=? WHERE received=?",
-                params![seq, applied, self.received]
+                params![received, applied, self.received]
             )? == 1,
             "Concurrent receiver."
         );
         tx.commit()?;
-        self.received = seq;
+        self.received = received;
         self.applied = applied;
-        if let (Some(state), Some(command)) = (&mut self.state, command) {
-            state.base.apply(h, command, self.binding.device);
-            state.pending.retain(|(op, _)| *op != h.op);
+        if let Some(state) = &mut self.state {
+            for (h, command) in commands {
+                state.base.apply(h, command, self.binding.device);
+                if h.author == self.binding.device {
+                    state.pending.retain(|(op, _)| *op != h.op);
+                }
+            }
             state.rebuild();
         }
         Ok(())
@@ -419,6 +446,77 @@ impl Replica {
 mod tests {
     use super::*;
     use mellow_model::{HOME, Placement};
+
+    #[test]
+    fn replay_batch_is_atomic_with_duplicates_corruption_and_pending_edits() {
+        let binding = Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        };
+        let key = Key::generate().encode();
+        let db = |device| {
+            Replica::open(
+                Path::new(":memory:"),
+                Binding { device, ..binding },
+                Key::decode(&key).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut a = db(binding.device);
+        let mut b = db(Id::new_v4());
+        let open = || Command::Open {
+            id: Id::new_v4(),
+            at: Placement::end(HOME),
+            title: "Example".into(),
+            url: "https://example.test/".into(),
+        };
+        let local = Entry {
+            seq: 1,
+            envelope: a.local(open()).unwrap(),
+        };
+        let remote = Entry {
+            seq: 2,
+            envelope: b.local(open()).unwrap(),
+        };
+        let mut bad = remote.clone();
+        bad.envelope.sealed.push('x');
+        assert!(a.receive_batch(&[local.clone(), bad]).is_err());
+        assert_eq!(
+            (a.received(), a.applied(), a.pending_count().unwrap()),
+            (0, 0, 1)
+        );
+        assert_eq!(a.view().unwrap().nodes.len(), 1);
+        assert!(
+            a.receive_batch(&[
+                local.clone(),
+                Entry {
+                    seq: 3,
+                    ..remote.clone()
+                }
+            ])
+            .is_err()
+        );
+        assert_eq!(a.received(), 0);
+        let both = [local.clone(), local, remote];
+        a.receive_batch(&both).unwrap();
+        assert_eq!(
+            (a.received(), a.applied(), a.pending_count().unwrap()),
+            (2, 2, 0)
+        );
+        assert_eq!(a.view().unwrap().nodes.len(), 2);
+        b.lock();
+        b.receive_batch(&both).unwrap();
+        assert_eq!(
+            (b.received(), b.applied(), b.pending_count().unwrap()),
+            (2, 0, 0)
+        );
+        b.unlock(Key::decode(&key).unwrap()).unwrap();
+        assert_eq!(a.view(), b.view());
+    }
 
     #[test]
     fn sqlite_full_leaves_no_visible_or_partial_edit() {

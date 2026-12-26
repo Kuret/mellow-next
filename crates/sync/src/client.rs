@@ -90,13 +90,13 @@ impl Shared {
         Ok(())
     }
 
-    pub fn receive(&self, entry: Entry) -> Result<()> {
+    pub fn receive(&self, entries: &[Entry]) -> Result<()> {
         let mut db = self
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let previous = db.received();
-        db.receive(entry)?;
+        db.receive_batch(entries)?;
         if previous != db.received() {
             self.publish(&db)?;
         }
