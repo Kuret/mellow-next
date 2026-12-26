@@ -1,0 +1,19 @@
+#[cfg(target_os = "macos")]
+fn main() {
+    let args = cef::args::Args::new();
+    let mut sandbox = cef::sandbox::Sandbox::new();
+    sandbox.initialize(args.as_main_args());
+    let library = cef::library_loader::LibraryLoader::new(&std::env::current_exe().unwrap(), true);
+    assert!(library.load());
+    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+    let code = cef::execute_process(
+        Some(args.as_main_args()),
+        None::<&mut cef::App>,
+        std::ptr::null_mut(),
+    );
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn main() {}

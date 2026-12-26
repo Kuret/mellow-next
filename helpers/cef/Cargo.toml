@@ -1,0 +1,36 @@
+[workspace]
+
+[package]
+name = "mellowcef"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "mellowcef"
+path = "src/main.rs"
+
+[[bin]]
+name = "mellowcef_helper"
+path = "src/bin/helper.rs"
+
+[package.metadata.cef.bundle]
+helper_name = "mellowcef_helper"
+
+[features]
+default = ["sandbox"]
+sandbox = ["cef/sandbox"]
+
+[dependencies]
+anyhow = "1"
+mellow-surface = { path = "../../crates/surface" }
+url = "2"
+cef = { version = "=158.1.1", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSResponder", "NSUserInterfaceValidation"] }
