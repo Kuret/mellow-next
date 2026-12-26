@@ -1,4 +1,5 @@
 mod bench;
+mod demo;
 mod faults;
 use anyhow::{Result, bail, ensure};
 use mellow_relay::Log;
@@ -60,6 +61,7 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, count] if cmd == "demo" => demo::run(count.parse()?).await,
         [cmd, dir, endpoint, count] if cmd == "init" => {
             setup(Path::new(dir), endpoint, count.parse()?)
         }
@@ -71,7 +73,7 @@ async fn main() -> Result<()> {
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
+            "Use mellow-lab demo PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
         ),
     }
 }
