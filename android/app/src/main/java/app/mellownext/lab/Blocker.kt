@@ -103,7 +103,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
                     if (result != null && result.id == UBO) {
                         configure(result)
                         active?.reload()
-                    } else message = "Installation declined."
+                    } else message = "Could not install uBlock Origin."
                 },
                 {
                     installing = false
