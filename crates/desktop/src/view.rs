@@ -521,7 +521,7 @@ impl Shell {
                             .child(self.control("Rename", Edit::Rename, cx))
                             .child(self.control("Move up", Edit::MoveUp, cx))
                             .child(self.control("Move down", Edit::MoveDown, cx))
-                            .child(self.control("Into folder", Edit::Nest, cx))
+                            .child(self.control("Into folder above", Edit::Nest, cx))
                             .child(self.control("Out of folder", Edit::Outdent, cx))
                             .child(self.control(
                                 if row.folder {

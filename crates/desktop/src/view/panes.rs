@@ -198,7 +198,8 @@ impl Shell {
             };
             let Some(choice) = Choice::for_tab(row) else {
                 self.error =
-                    "No engine helper found. Start the desktop lab with a configured host.".into();
+                    "No engine helper found. Configure an engine helper and restart the lab."
+                        .into();
                 cx.notify();
                 return;
             };

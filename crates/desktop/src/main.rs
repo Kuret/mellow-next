@@ -129,7 +129,7 @@ fn run() -> Result<()> {
         .detach();
     });
     if let Some(error) = startup_error.take() {
-        return Err(error).context("The window could not open.");
+        return Err(error);
     }
     Ok(())
 }
