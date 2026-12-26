@@ -265,7 +265,7 @@ pub fn run(seed: u64, actions: u64) -> Result<()> {
             }
             ensure!(
                 p.received() == steps && p.applied() == steps && p.pending_count()? == 0,
-                "Incomplete integration."
+                "Incomplete replay."
             );
             ensure!(
                 p.view() == Some(&reference) && p.lost() == Some(lost[i].as_slice()),
