@@ -200,6 +200,13 @@ impl Shell {
             "down" if key.modifiers.alt => Edit::MoveDown,
             _ => return,
         };
+        #[cfg(target_os = "linux")]
+        if self.trace && matches!(action, Edit::NewTab | Edit::Close) {
+            // The private compositor harness uses the same CLOCK_MONOTONIC
+            // epoch. Do not include process launch or keyboard setup in this time.
+            let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+            println!("input_ns={}{:09}", now.tv_sec, now.tv_nsec);
+        }
         self.edit(action, cx);
     }
 

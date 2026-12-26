@@ -3401,6 +3401,7 @@ dependencies = [
  "mellow-host",
  "mellow-model",
  "mellow-session",
+ "rustix",
 ]
 
 [[package]]
