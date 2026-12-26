@@ -24,19 +24,21 @@ import org.mozilla.geckoview.*
 @Composable
 internal fun EnginePanel(session: Session, requested: String?) {
     val context = LocalContext.current
-    val runtime = remember { GeckoRuntime.getDefault(context.applicationContext) }
+    val blocker = remember { (context.applicationContext as LabApplication).blocker }
     var isolated by remember { mutableStateOf(false) }
     var chromiumFirst by remember { mutableStateOf(requested == "Chromium") }
     var generation by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = isolated, onClick = { isolated = !isolated },
+            FilterChip(selected = isolated, enabled = !blocker.busy, onClick = { isolated = !isolated },
                 label = { Text(if (isolated) "Isolated" else "Ordinary") })
             TextButton(onClick = { chromiumFirst = !chromiumFirst }) { Text("Swap") }
             TextButton(onClick = { generation++ }) { Text("Reload") }
+            if (!isolated) BlockerButtons(blocker)
         }
+        if (blocker.message.isNotEmpty()) Text(blocker.message,modifier = Modifier.padding(horizontal = 12.dp))
         if (requested == "WebKit") Text("WebKit requested · unavailable here", modifier = Modifier.padding(horizontal = 14.dp), fontSize = 13.sp)
-        key(isolated, generation) {
+        key(isolated, generation, blocker.extension != null) {
             val left = remember { session.page(isolated) }
             val right = remember { session.page(isolated) }
             Row(Modifier.fillMaxSize()) {
@@ -52,7 +54,9 @@ internal fun EnginePanel(session: Session, requested: String?) {
                             when {
                                 failed -> Text("Renderer stopped. Reload to try again.",modifier = Modifier.padding(12.dp))
                                 chromium -> ChromiumPane(right, isolated) { failed = true }
-                                else -> GeckoPane(runtime, left, isolated) { failed = true }
+                                !blocker.inspected -> Text("Checking extensions…",modifier = Modifier.padding(12.dp))
+                                isolated && blocker.extension != null -> Text("Remove uBlock Origin from the ordinary Space before testing isolated Gecko pages.", modifier = Modifier.padding(12.dp))
+                                else -> GeckoPane(blocker, left, isolated) { failed = true }
                             }
                         }
                     }
@@ -107,11 +111,11 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
 }
 
 @Composable
-private fun GeckoPane(runtime: GeckoRuntime, page: Page, isolated: Boolean, failed: () -> Unit) {
+private fun GeckoPane(blocker: Blocker, page: Page, isolated: Boolean, failed: () -> Unit) {
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
         val settings = GeckoSessionSettings.Builder()
             .contextId(if (isolated) "probe-isolated" else "probe-ordinary")
-            .suspendMediaWhenInactive(true).useTrackingProtection(true).build()
+            .suspendMediaWhenInactive(true).useTrackingProtection(blocker.extension == null).build()
         val native = GeckoSession(settings)
         native.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
@@ -121,13 +125,17 @@ private fun GeckoPane(runtime: GeckoRuntime, page: Page, isolated: Boolean, fail
         native.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCrash(session: GeckoSession) { failed() }
         }
-        native.open(runtime)
+        native.open(blocker.runtime)
+        if (!isolated) blocker.attach(native)
         GeckoView(context).apply {
             setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
             setSession(native)
             native.loadUri(page.url)
         }
     }, onRelease = { view ->
-        view.releaseSession()?.let { native -> if (native.isOpen) native.close() }
+        view.releaseSession()?.let { native ->
+            blocker.detach(native)
+            if (native.isOpen) native.close()
+        }
     })
 }

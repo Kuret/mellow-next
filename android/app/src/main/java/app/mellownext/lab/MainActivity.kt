@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 class LabApplication : Application() {
+    internal val blocker by lazy { Blocker(org.mozilla.geckoview.GeckoRuntime.getDefault(this)) }
     val session by lazy {
         val profile = File(noBackupFilesDir, "paired.mellow.json").takeIf(File::isFile)
         Session.open(noBackupFilesDir.absolutePath, profile?.absolutePath)
