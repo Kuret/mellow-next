@@ -3413,6 +3413,7 @@ dependencies = [
  "mellow-relay",
  "mellow-sync",
  "mellow-wire",
+ "rand 0.8.8",
  "serde_json",
  "tempfile",
  "tokio",

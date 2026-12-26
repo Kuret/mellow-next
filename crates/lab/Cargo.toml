@@ -13,4 +13,5 @@ mellow-sync.workspace = true
 mellow-wire.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+rand.workspace = true
 tokio.workspace = true
