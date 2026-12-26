@@ -39,28 +39,7 @@ if [[ ! -d $bundle ]]; then
     # different distribution directories. Never write into a system install.
     cp -al "$tmp/bin/firefox" "$tmp/bin/managed"
     mv "$tmp/ublock.xpi" "$tmp/bin/"
-    python3 - "$tmp/bin/managed/distribution/policies.json" "$bundle/ublock.xpi" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-extension = "uBlock0@raymondhill.net"
-install = {"installation_mode": "force_installed", "install_url": Path(sys.argv[2]).as_uri()}
-options = {"toOverwrite": {
-    "filterLists": ["user-filters"],
-    "filters": [
-        "/ads/*$script,xmlhttprequest,domain=127.0.0.1",
-        "127.0.0.1##.ad-banner",
-        "127.0.0.1##.mellow-policy-active"
-    ]
-}}
-with open(sys.argv[1], "x") as f:
-    json.dump({"policies": {
-        "DisableAppUpdate": True,
-        "ExtensionSettings": {extension: install},
-        "3rdparty": {"Extensions": {extension: options}}
-    }}, f)
-PY
+    python3 scripts/firefox-policy.py "$tmp/bin/managed/distribution/policies.json" "$bundle/ublock.xpi"
     mv -T "$tmp/bin" "$bundle"
     rm -rf -- "$tmp"
     trap - EXIT
