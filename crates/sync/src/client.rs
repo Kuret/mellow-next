@@ -111,7 +111,11 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn start(path: &Path, mut profile: Profile) -> Result<Self> {
+    pub fn start(path: &Path, profile: Profile) -> Result<Self> {
+        Self::start_with_network(path, profile, true)
+    }
+
+    pub fn start_with_network(path: &Path, mut profile: Profile, enabled: bool) -> Result<Self> {
         transport::validate_endpoint(&profile.endpoint)?;
         let db = Replica::open(path, profile.binding, Key::decode(&profile.key)?)?;
         profile.key.zeroize();
@@ -121,7 +125,7 @@ impl Client {
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
         });
-        let (online, control) = watch::channel(true);
+        let (online, control) = watch::channel(enabled);
         let task = tokio::runtime::Handle::try_current()
             .context("Start the client in a Tokio runtime.")?
             .spawn(transport::run(Arc::clone(&shared), profile, control));

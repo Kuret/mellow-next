@@ -1,0 +1,22 @@
+[package]
+name = "mellow-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+anyhow.workspace = true
+mellow-model.workspace = true
+mellow-probe.workspace = true
+mellow-sync.workspace = true
+mellow-wire.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+tempfile.workspace = true

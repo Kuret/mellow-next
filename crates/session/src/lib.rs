@@ -1,0 +1,256 @@
+//! Native shells share these actions and projections. All URLs loaded by a shell
+//! come from the disposable local origin, never from a replicated tab.
+mod sidebar;
+pub use sidebar::{Action, Row, Sidebar};
+
+use anyhow::{Result, ensure};
+use mellow_model::Id;
+use mellow_probe::Probe;
+use mellow_sync::{Binding, Client, Key, Profile};
+use mellow_wire::Stream;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+use tokio::runtime::{Builder, Runtime};
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum LabError {
+    #[error("Could not open this test profile.")]
+    Profile,
+    #[error("Select a tab or folder.")]
+    Select,
+    #[error("Select a tab.")]
+    Tab,
+    #[error("Add a second tab to create a split.")]
+    Pair,
+    #[error("Add a folder above this item first.")]
+    Folder,
+    #[error("This item cannot move farther.")]
+    Edge,
+    #[error("Enter a short name.")]
+    Name,
+    #[error("Unlock this test Space first.")]
+    Locked,
+    #[error("Could not save this edit.")]
+    Save,
+}
+
+#[derive(uniffi::Record)]
+pub struct Page {
+    pub id: String,
+    pub url: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct Evidence {
+    pub controls: u32,
+    pub direct_hits: u32,
+    pub redirect_starts: u32,
+    pub redirect_hits: u32,
+    pub ready: u32,
+    pub clicks: u32,
+    pub leaks: u32,
+    pub video: u32,
+}
+
+#[derive(uniffi::Object)]
+pub struct Session {
+    client: Client,
+    paired: bool,
+    source: PathBuf,
+    probe: Probe,
+    started: Instant,
+    _runtime: Runtime,
+}
+
+// Synthetic lab profiles only. The key stays on disk for re-opening a test session.
+// Production key enrollment and password recovery are intentionally outside this API.
+fn local_profile(path: &Path) -> Result<()> {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.create_new(true).write(true).open(path)?;
+    let profile = Profile {
+        endpoint: "ws://127.0.0.1:1/v1/live".into(),
+        token: String::new(),
+        key: Key::generate().encode(),
+        binding: Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        },
+    };
+    serde_json::to_writer(&file, &profile)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn read_profile(path: &Path) -> Result<Profile> {
+    ensure!(path.metadata()?.len() < 16 * 1024, "Invalid profile size.");
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+impl Session {
+    pub fn from_path(dir: &Path, source: Option<PathBuf>) -> Result<Self> {
+        let started = Instant::now();
+        fs::create_dir_all(dir)?;
+        let paired = source.is_some();
+        let source = source.unwrap_or_else(|| dir.join("local.mellow.json"));
+        if !paired && !source.try_exists()? {
+            local_profile(&source)?;
+        }
+        let profile = read_profile(&source)?;
+        let db = dir.join(format!("{}.sqlite", profile.binding.device));
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("mellow-network")
+            .build()?;
+        let probe = runtime.block_on(Probe::start())?;
+        let client = {
+            let _guard = runtime.enter();
+            Client::start_with_network(&db, profile, paired)?
+        };
+        Ok(Self {
+            client,
+            probe,
+            source,
+            started,
+            paired,
+            _runtime: runtime,
+        })
+    }
+}
+
+#[uniffi::export]
+impl Session {
+    #[uniffi::constructor]
+    pub fn open(directory: String, profile: Option<String>) -> Result<Arc<Self>, LabError> {
+        Self::from_path(Path::new(&directory), profile.map(PathBuf::from))
+            .map(Arc::new)
+            .map_err(|_| LabError::Profile)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.client
+            .snapshot()
+            .changed_at
+            .duration_since(self.started)
+            .as_nanos() as u64
+    }
+
+    pub fn sidebar(&self) -> Sidebar {
+        sidebar::sidebar(&self.client.snapshot(), self.paired)
+    }
+
+    pub fn perform(
+        &self,
+        action: Action,
+        selected: String,
+        value: String,
+    ) -> Result<String, LabError> {
+        let snap = self.client.snapshot();
+        let m = snap.model.as_ref().ok_or(LabError::Locked)?;
+        let (id, command) = sidebar::build(m, action, &selected, value)?;
+        self.client.edit(command).map_err(|_| LabError::Save)?;
+        Ok(id.to_string())
+    }
+
+    pub fn set_online(&self, online: bool) {
+        if self.paired {
+            self.client.set_online(online);
+        }
+    }
+
+    pub fn lock(&self) -> Result<(), LabError> {
+        self.client.lock().map_err(|_| LabError::Save)?;
+        self.probe.clear();
+        Ok(())
+    }
+
+    pub fn unlock(&self) -> Result<(), LabError> {
+        let profile = read_profile(&self.source).map_err(|_| LabError::Profile)?;
+        let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
+        self.client.unlock(key).map_err(|_| LabError::Profile)
+    }
+
+    pub fn page(&self, isolated: bool) -> Result<Page, LabError> {
+        if self.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        let (id, url) = self.probe.open(isolated);
+        Ok(Page {
+            id: id.to_string(),
+            url,
+        })
+    }
+
+    pub fn evidence(&self, id: String) -> Option<Evidence> {
+        self.client.snapshot().model.as_ref()?;
+        let counters = self.probe.counters(id.parse().ok()?)?;
+        Some(Evidence {
+            controls: counters.control,
+            direct_hits: counters.direct,
+            redirect_starts: counters.redirect,
+            redirect_hits: counters.redirected,
+            ready: counters.ready,
+            clicks: counters.clicks,
+            leaks: counters.leaks,
+            video: counters.video,
+        })
+    }
+
+    pub fn checkpoint(&self) -> Result<(), LabError> {
+        self.client.checkpoint().map_err(|_| LabError::Save)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_shell_edits_reopen_and_locked_sessions_forget_active_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::from_path(dir.path(), None).unwrap();
+        let folder = s.perform(Action::NewFolder, "".into(), "".into()).unwrap();
+        let tab = s.perform(Action::NewTab, "".into(), "".into()).unwrap();
+        s.perform(Action::Nest, tab.clone(), "".into()).unwrap();
+        s.perform(Action::Rename, tab.clone(), "One".into())
+            .unwrap();
+        s.perform(Action::GlobalEngine, "".into(), "".into())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[1].depth, 1);
+        assert_eq!(s.sidebar().rows[1].requested, "Chromium");
+        s.perform(Action::NewTab, "".into(), "".into()).unwrap();
+        s.perform(Action::Split, tab, "".into()).unwrap();
+        assert_eq!(s.sidebar().rows.iter().filter(|r| r.split).count(), 2);
+        let page = s.page(false).unwrap();
+        assert!(s.evidence(page.id.clone()).is_some());
+        s.lock().unwrap();
+        assert!(s.sidebar().rows.is_empty());
+        assert!(s.page(false).is_err());
+        assert!(
+            s.perform(Action::Close, folder.clone(), String::new())
+                .is_err()
+        );
+        s.unlock().unwrap();
+        assert!(s.evidence(page.id).is_none());
+        s.perform(Action::Close, folder, "".into()).unwrap();
+        drop(s);
+        let s = Session::from_path(dir.path(), None).unwrap();
+        let view = s.sidebar();
+        assert_eq!(view.rows.len(), 2);
+        assert!(view.rows.iter().any(|r| r.title == "One" && r.recovered));
+    }
+}
