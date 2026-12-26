@@ -229,6 +229,25 @@ internal fun EnginePanel(
     }
 }
 
+private fun ProbeResources.intercept(request: WebResourceRequest): WebResourceResponse {
+    val result = if (request.method == "GET") get(request.url.toString()) else ProbeResponse(403)
+    val reason =
+        when (result.status) {
+            403 -> "Blocked"
+            404 -> "Not Found"
+            502 -> "Unavailable"
+            else -> "OK"
+        }
+    return WebResourceResponse(
+        result.type,
+        "UTF-8",
+        result.status,
+        reason,
+        result.headers,
+        result.content.inputStream(),
+    )
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
@@ -252,6 +271,19 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 val origin = page.url.toUri()
+                val resources = ProbeResources(page.url)
+                val workers =
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+                        WebViewCompat.getProfile(this).serviceWorkerController
+                    else ServiceWorkerController.getInstance()
+                workers.serviceWorkerWebSettings.allowFileAccess = false
+                workers.serviceWorkerWebSettings.allowContentAccess = false
+                workers.setServiceWorkerClient(
+                    object : ServiceWorkerClient() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest) =
+                            resources.intercept(request)
+                    }
+                )
                 webViewClient =
                     object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
@@ -263,22 +295,13 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
                             view: WebView,
                             request: WebResourceRequest,
                         ): WebResourceResponse? {
-                            val target = request.url
                             if (
-                                target.scheme != origin.scheme ||
-                                    target.authority != origin.authority ||
-                                    target.path?.startsWith("/ads/") == true
-                            ) {
-                                return WebResourceResponse(
-                                    "text/plain",
-                                    "UTF-8",
-                                    403,
-                                    "Blocked",
-                                    emptyMap(),
-                                    "".byteInputStream(),
-                                )
-                            }
-                            return null
+                                request.isForMainFrame &&
+                                    request.url == origin &&
+                                    request.method == "GET"
+                            )
+                                return null
+                            return resources.intercept(request)
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
