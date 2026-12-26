@@ -1,0 +1,12 @@
+/target/
+.lab/
+.gradle/
+.kotlin/
+local.properties
+**/build/
+**/DerivedData/
+*.xcuserstate
+xcuserdata/
+*.iml
+.idea/
+.DS_Store
