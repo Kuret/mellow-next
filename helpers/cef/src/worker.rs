@@ -75,6 +75,19 @@ wrap_resource_request_handler! {
     }
 }
 
+// Service workers can start requests without a Browser or Frame. CEF dispatches
+// those through the request context, outside the per-browser handler.
+wrap_request_context_handler! {
+    struct ContextRequests { state: Arc<State> }
+    impl RequestContextHandler {
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>, _navigation: i32, _download: i32,
+            _origin: Option<&CefString>, _disable: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            Some(Filter::new(self.state.clone()))
+        }
+    }
+}
+
 wrap_request_handler! {
     struct Requests { state:Arc<State> }
     impl RequestHandler {
@@ -168,13 +181,19 @@ fn run(page: &str) -> Result<()> {
         windowless_frame_rate: 60,
         ..Default::default()
     };
+    let mut handler = ContextRequests::new(state.clone());
+    let mut context = request_context_create_context(
+        Some(&RequestContextSettings::default()),
+        Some(&mut handler),
+    )
+    .context("CEF did not create an isolated request context.")?;
     let browser = browser_host_create_browser_sync(
         Some(&info),
         Some(&mut client),
         Some(&CefString::from(page)),
         Some(&settings),
         None,
-        None,
+        Some(&mut context),
     )
     .context("CEF did not create an offscreen browser.")?;
     let host = browser

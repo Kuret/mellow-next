@@ -37,6 +37,14 @@ async fn wait_for(host: &dyn Host, mut test: impl FnMut() -> bool) -> Result<()>
     }
 }
 
+fn check_worker(c: mellow_probe::Counters, requests: u32, filtered: bool) -> Result<()> {
+    ensure!(c.worker_error == 0 && c.worker_done == requests && c.worker_result == requests);
+    ensure!(c.worker_control == requests && c.worker_redirect == requests);
+    let expected_hits = if filtered { 0 } else { requests };
+    ensure!(c.worker_direct == expected_hits && c.worker_redirected == expected_hits);
+    Ok(())
+}
+
 async fn load(
     mode: Mode,
     probe: &Probe,
@@ -81,6 +89,10 @@ async fn load(
     host.send(Input::Key(30, true));
     host.send(Input::Key(30, false));
     wait_for(&*host, || counters().keystrokes == 1).await?;
+    wait_for(&*host, || counters().worker_result > 0).await?;
+    eprintln!("{mode:?} worker results {:?}", counters());
+    let filtered = matches!(mode, Mode::Offscreen { filtering: true });
+    check_worker(counters(), 1, filtered)?;
     eprintln!("{mode:?} accepted keyboard input.");
     Ok((host, counters))
 }
@@ -132,8 +144,10 @@ async fn full_ubo() -> Result<()> {
     let counts = || probe.counters(id).unwrap();
     wait_for(&*gecko, || counts().ready > 0).await?;
     wait_for(&*gecko, || counts().cosmetic >= 1).await?;
+    wait_for(&*gecko, || counts().worker_result > 0).await?;
     let initial = counts();
     eprintln!("First measured page {initial:?}");
+    check_worker(initial, 1, true)?;
     ensure!(
         initial.control == 1
             && initial.redirect > 0
@@ -145,8 +159,10 @@ async fn full_ubo() -> Result<()> {
     gecko.send(Input::Key(63, false));
     wait_for(&*gecko, || counts().ready > initial.ready).await?;
     wait_for(&*gecko, || counts().cosmetic > initial.cosmetic).await?;
+    wait_for(&*gecko, || counts().worker_result > initial.worker_result).await?;
     let final_count = counts();
     eprintln!("Next request {final_count:?}");
+    check_worker(final_count, 2, true)?;
     ensure!(final_count.control > initial.control && final_count.redirect > initial.redirect);
     ensure!(final_count.direct == initial.direct && final_count.redirected == initial.redirected);
     ensure!(final_count.cosmetic > initial.cosmetic);
