@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 mellow-model = { path = "crates/model" }
+mellow-sync = { path = "crates/sync" }
 mellow-relay = { path = "crates/relay" }
 mellow-wire = { path = "crates/wire" }
 tempfile = "3"

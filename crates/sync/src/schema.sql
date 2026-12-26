@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS identity (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    binding BLOB NOT NULL,
+    proof TEXT NOT NULL,
+    counter INTEGER NOT NULL,
+    received INTEGER NOT NULL,
+    applied INTEGER NOT NULL
+) STRICT;
+-- A null sequence marks an unconfirmed local edit. The envelope never changes.
+CREATE TABLE IF NOT EXISTS journal (
+    op TEXT PRIMARY KEY,
+    seq INTEGER UNIQUE,
+    local_counter INTEGER UNIQUE,
+    receipt INTEGER,
+    envelope BLOB NOT NULL,
+    CHECK (seq IS NOT NULL OR local_counter IS NOT NULL)
+) STRICT;
+CREATE INDEX IF NOT EXISTS outbox ON journal(local_counter) WHERE seq IS NULL;
+CREATE TABLE IF NOT EXISTS checkpoint (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    seq INTEGER NOT NULL,
+    sealed TEXT NOT NULL
+) STRICT;

@@ -1,0 +1,423 @@
+use crate::Key;
+use anyhow::{Context, Result, ensure};
+use mellow_model::{Command, Conflict, Model};
+use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Binding {
+    pub device: Id,
+    pub stream: Stream,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LostEdit {
+    pub op: Id,
+    pub command: Command,
+    pub reason: Conflict,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Base {
+    model: Model,
+    lost: Vec<LostEdit>,
+}
+
+struct Unlocked {
+    key: Key,
+    base: Base,
+    pending: Vec<(Id, Command)>,
+    overlay: Option<Model>,
+}
+
+impl Base {
+    fn apply(&mut self, h: Header, command: Command, me: Id) {
+        if let Err(reason) = self.model.apply(h.op, &command)
+            && h.author == me
+        {
+            self.lost.push(LostEdit {
+                op: h.op,
+                command,
+                reason,
+            });
+        }
+    }
+}
+
+impl Unlocked {
+    fn rebuild(&mut self) {
+        self.overlay = (!self.pending.is_empty()).then(|| {
+            let mut view = self.base.model.clone();
+            for (op, command) in &self.pending {
+                // A rebase conflict stays in the outbox until its position in the log is known.
+                let _ = view.apply(*op, command);
+            }
+            view
+        });
+    }
+
+    fn view(&self) -> &Model {
+        self.overlay.as_ref().unwrap_or(&self.base.model)
+    }
+}
+
+/// One encrypted stream, with one writer per client database. The committed journal
+/// is authoritative. Checkpoints accelerate replay without truncating recovery data.
+pub struct Replica {
+    db: Connection,
+    binding: Binding,
+    received: Seq,
+    applied: Seq,
+    counter: u64,
+    state: Option<Unlocked>,
+}
+
+fn check_header(header: &Header, binding: Binding) -> Result<()> {
+    ensure!(header.version == VERSION, "Unsupported operation version.");
+    ensure!(
+        header.stream == binding.stream
+            && !header.author.is_nil()
+            && !header.op.is_nil()
+            && header.counter > 0,
+        "Invalid operation header."
+    );
+    Ok(())
+}
+
+impl Replica {
+    pub fn open(path: &Path, binding: Binding, key: Key) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        let identity = serde_json::to_vec(&binding)?;
+        let proof = key.seal(("binding", VERSION, binding), &true)?;
+        db.execute(
+            "INSERT OR IGNORE INTO identity VALUES(1,?,?,0,0,0)",
+            params![identity, proof],
+        )?;
+        let (stored, counter, received, applied): (Vec<u8>, u64, Seq, Seq) = db.query_row(
+            "SELECT binding,counter,received,applied FROM identity",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        ensure!(
+            identity == stored,
+            "The local data belongs to another device or stream."
+        );
+        let (entries, last): (Seq, u64) = db.query_row(
+            "SELECT count(seq),COALESCE(MAX(local_counter),0) FROM journal",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        ensure!(
+            received == entries && last == counter && applied <= received,
+            "The local journal is incomplete."
+        );
+        let mut replica = Self {
+            db,
+            binding,
+            received,
+            applied,
+            counter,
+            state: None,
+        };
+        replica.unlock(key)?;
+        Ok(replica)
+    }
+
+    pub fn lock(&mut self) {
+        self.state = None;
+    }
+    pub fn unlock(&mut self, key: Key) -> Result<()> {
+        ensure!(self.state.is_none(), "Already unlocked.");
+        let proof: String = self
+            .db
+            .query_row("SELECT proof FROM identity", [], |r| r.get(0))?;
+        ensure!(
+            key.open::<bool>(("binding", VERSION, self.binding), &proof)?,
+            "Wrong key."
+        );
+        let checkpoint: Option<(Seq, String)> = self
+            .db
+            .query_row("SELECT seq,sealed FROM checkpoint", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let (mut cursor, mut base) = match checkpoint {
+            Some((seq, sealed)) => {
+                ensure!(
+                    seq <= self.applied,
+                    "The checkpoint is ahead of the journal."
+                );
+                let base: Base = key.open(("base", VERSION, self.binding, seq), &sealed)?;
+                base.model.validate()?;
+                (seq, base)
+            }
+            None => (0, Base::default()),
+        };
+        let mut pending = Vec::new();
+        {
+            let mut query = self.db.prepare(
+                "SELECT seq,envelope,op,local_counter FROM journal WHERE seq>? OR seq IS NULL
+                ORDER BY seq IS NULL,seq,local_counter",
+            )?;
+            let mut rows = query.query([cursor])?;
+            while let Some(row) = rows.next()? {
+                let seq: Option<Seq> = row.get(0)?;
+                let envelope: Envelope = serde_json::from_slice(&row.get::<_, Vec<u8>>(1)?)?;
+                let h = envelope.header;
+                check_header(&h, self.binding)?;
+                let local: Option<u64> = row.get(3)?;
+                ensure!(
+                    row.get::<_, String>(2)? == h.op.to_string()
+                        && local == (self.binding.device == h.author).then_some(h.counter),
+                    "Mismatched journal entry."
+                );
+                let command: Command = key.open(("command", h), &envelope.sealed)?;
+                if let Some(seq) = seq {
+                    ensure!(seq == cursor + 1, "Gap in the local journal.");
+                    base.apply(h, command, self.binding.device);
+                    cursor = seq;
+                } else {
+                    pending.push((h.op, command));
+                }
+            }
+        }
+        ensure!(
+            cursor == self.received,
+            "Replay did not reach the saved cursor."
+        );
+        base.model.validate()?;
+        let mut state = Unlocked {
+            key,
+            base,
+            pending,
+            overlay: None,
+        };
+        state.rebuild();
+        if self.applied != cursor {
+            self.db.execute("UPDATE identity SET applied=?", [cursor])?;
+            self.applied = cursor;
+        }
+        self.state = Some(state);
+        Ok(())
+    }
+
+    pub fn checkpoint(&self) -> Result<()> {
+        let state = self.state.as_ref().context("Locked.")?;
+        let context = ("base", VERSION, self.binding, self.applied);
+        let sealed = state.key.seal(context, &state.base)?;
+        let verified: Base = state.key.open(context, &sealed)?;
+        verified.model.validate()?;
+        ensure!(
+            verified.model == state.base.model && verified.lost == state.base.lost,
+            "Checkpoint verification failed."
+        );
+        self.db.execute(
+            "INSERT OR REPLACE INTO checkpoint VALUES(1,?,?)",
+            params![self.applied, sealed],
+        )?;
+        Ok(())
+    }
+
+    pub fn binding(&self) -> Binding {
+        self.binding
+    }
+    pub fn received(&self) -> Seq {
+        self.received
+    }
+    pub fn applied(&self) -> Seq {
+        self.applied
+    }
+    pub fn view(&self) -> Option<&Model> {
+        self.state.as_ref().map(Unlocked::view)
+    }
+    pub fn lost(&self) -> Option<&[LostEdit]> {
+        self.state.as_ref().map(|s| s.base.lost.as_slice())
+    }
+
+    pub fn local(&mut self, command: Command) -> Result<Envelope> {
+        let state = self.state.as_mut().context("Locked.")?;
+        let op = Id::new_v4();
+        let mut view = state.view().clone();
+        view.apply(op, &command)?;
+        let counter = self
+            .counter
+            .checked_add(1)
+            .context("Device counter exhausted.")?;
+        let header = Header {
+            version: VERSION,
+            stream: self.binding.stream,
+            author: self.binding.device,
+            counter,
+            op,
+        };
+        let sealed = state.key.seal(("command", header), &command)?;
+        ensure!(sealed.len() <= MAX_PAYLOAD, "Edit too large.");
+        let envelope = Envelope { header, sealed };
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)",
+            params![op.to_string(), counter, serde_json::to_vec(&envelope)?],
+        )?;
+        ensure!(
+            tx.execute(
+                "UPDATE identity SET counter=? WHERE counter=?",
+                params![counter, self.counter]
+            )? == 1,
+            "Concurrent local writer."
+        );
+        tx.commit()?;
+        self.counter = counter;
+        state.pending.push((op, command));
+        state.overlay = Some(view);
+        Ok(envelope)
+    }
+
+    pub fn pending(&self) -> Result<Vec<Envelope>> {
+        let mut query = self
+            .db
+            .prepare("SELECT envelope FROM journal WHERE seq IS NULL ORDER BY local_counter")?;
+        let mut rows = query.query([])?;
+        let mut result = vec![];
+        while let Some(row) = rows.next()? {
+            result.push(serde_json::from_slice(&row.get::<_, Vec<u8>>(0)?)?);
+        }
+        Ok(result)
+    }
+
+    pub fn pending_count(&self) -> Result<usize> {
+        Ok(self
+            .db
+            .query_row("SELECT count(*) FROM journal WHERE seq IS NULL", [], |r| {
+                r.get(0)
+            })?)
+    }
+
+    pub fn receipt(&self, op: Id, seq: Seq) -> Result<()> {
+        // A receipt alone must never dequeue an edit or move the replay cursor.
+        ensure!(
+            seq > 0
+                && self.db.execute(
+                    "UPDATE journal SET receipt=? WHERE op=? AND local_counter IS NOT NULL
+            AND (receipt IS NULL OR receipt=?) AND (seq IS NULL OR seq=?)",
+                    params![seq, op.to_string(), seq, seq]
+                )? == 1,
+            "Invalid receipt."
+        );
+        Ok(())
+    }
+
+    pub fn check_head(&self, stream: Stream, head: Seq) -> Result<()> {
+        ensure!(
+            stream == self.binding.stream,
+            "The server identity or epoch changed."
+        );
+        let acknowledged: Seq = self.db.query_row(
+            "SELECT COALESCE(MAX(receipt),0) FROM journal WHERE seq IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            head >= self.received && head >= acknowledged,
+            "The server rolled back."
+        );
+        Ok(())
+    }
+
+    pub fn receive(&mut self, entry: Entry) -> Result<()> {
+        let Entry { seq, envelope } = entry;
+        let h = envelope.header;
+        check_header(&h, self.binding)?;
+        let raw = serde_json::to_vec(&envelope)?;
+        if seq <= self.received {
+            let previous: Vec<u8> =
+                self.db
+                    .query_row("SELECT envelope FROM journal WHERE seq=?", [seq], |r| {
+                        r.get(0)
+                    })?;
+            ensure!(raw == previous, "Conflicting delivery.");
+            return Ok(());
+        }
+        ensure!(seq == self.received + 1, "Noncontiguous delivery.");
+        let command = self
+            .state
+            .as_ref()
+            .map(|state| state.key.open::<Command>(("command", h), &envelope.sealed))
+            .transpose()?;
+        let tx = self.db.transaction()?;
+        if h.author == self.binding.device {
+            let changed=tx.execute("UPDATE journal SET seq=? WHERE op=? AND seq IS NULL AND envelope=? AND (receipt IS NULL OR receipt=?)",
+                params![seq,h.op.to_string(),raw,seq])?;
+            ensure!(changed == 1, "Unrecognized local operation.");
+        } else {
+            tx.execute(
+                "INSERT INTO journal(op,seq,envelope) VALUES(?,?,?)",
+                params![h.op.to_string(), seq, raw],
+            )?;
+        }
+        let applied = if command.is_some() { seq } else { self.applied };
+        ensure!(
+            tx.execute(
+                "UPDATE identity SET received=?,applied=? WHERE received=?",
+                params![seq, applied, self.received]
+            )? == 1,
+            "Concurrent receiver."
+        );
+        tx.commit()?;
+        self.received = seq;
+        self.applied = applied;
+        if let (Some(state), Some(command)) = (&mut self.state, command) {
+            state.base.apply(h, command, self.binding.device);
+            state.pending.retain(|(op, _)| *op != h.op);
+            state.rebuild();
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_model::{HOME, Placement};
+
+    #[test]
+    fn sqlite_full_leaves_no_visible_or_partial_edit() {
+        let binding = Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        };
+        let mut replica = Replica::open(Path::new(":memory:"), binding, Key::generate()).unwrap();
+        let db = &replica.db;
+        let pages: i32 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        db.execute_batch(&format!("PRAGMA max_page_count={pages}"))
+            .unwrap();
+        let command = Command::Open {
+            id: Id::new_v4(),
+            at: Placement::end(HOME),
+            title: "Large".into(),
+            url: format!("https://example.test/{}", "a".repeat(7000)),
+        };
+        let err = replica.local(command.clone()).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<rusqlite::Error>()
+                .unwrap()
+                .sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DiskFull)
+        );
+        assert_eq!(replica.view(), Some(&Model::default()));
+        assert!(replica.pending().unwrap().is_empty());
+        replica
+            .db
+            .execute_batch("PRAGMA max_page_count=10000")
+            .unwrap();
+        assert_eq!(replica.local(command).unwrap().header.counter, 1);
+    }
+}
