@@ -3,6 +3,9 @@ import WebKit
 
 struct EngineView: View {
   let session: Session
+  let tabs: [Row]
+  @Environment(\.horizontalSizeClass) private var width
+  @State private var selected = ""
   @State private var test = UUID()
   @State private var isolated = false
 
@@ -20,8 +23,40 @@ struct EngineView: View {
       }
       .pickerStyle(.segmented)
       .padding(.horizontal)
-      TestPage(session: session, isolated: isolated)
-        .id(test.uuidString + String(isolated))
+      if tabs.count > 1 && width == .compact {
+        Picker(
+          "Pane",
+          selection: Binding(
+            get: { tabs.first(where: { $0.id == selected })?.id ?? tabs.first?.id ?? "" },
+            set: { selected = $0 }
+          )
+        ) {
+          ForEach(tabs, id: \.id) { tab in Text(tab.title).tag(tab.id) }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+      }
+      HStack(spacing: 1) {
+        if tabs.isEmpty {
+          TestPage(session: session, isolated: isolated)
+        } else {
+          ForEach(tabs, id: \.id) { tab in
+            if width != .compact
+              || tab.id == (tabs.first(where: { $0.id == selected }) ?? tabs[0]).id
+            {
+              VStack {
+                Text(tab.title).lineLimit(1).font(.subheadline)
+                if tab.requested != "Inherit" && tab.requested != "WebKit" {
+                  Text("\(tab.requested) requested · WebKit running").font(.caption)
+                }
+                TestPage(session: session, isolated: isolated)
+              }
+              .frame(maxWidth: .infinity)
+            }
+          }
+        }
+      }
+      .id(test.uuidString + String(isolated))
     }
     .padding(.top)
   }

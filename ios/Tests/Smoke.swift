@@ -19,6 +19,25 @@ struct BindingSmoke {
     precondition(session.sidebar().rows.first?.title == "Sample")
     _ = try session.perform(action: .close, selected: tab, value: "")
     precondition(session.sidebar().rows.isEmpty)
+    do {
+      _ = try Session.importProfile(directory: directory.path, data: Data("invalid".utf8))
+      fatalError("Invalid profile accepted")
+    } catch {}
+    let bytes = try Data(contentsOf: directory.appendingPathComponent("local.mellow.json"))
+    var profile = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    var binding = profile["binding"] as! [String: Any]
+    binding["device"] = UUID().uuidString.lowercased()
+    profile["binding"] = binding
+    profile["token"] = String(repeating: "A", count: 43)
+    let paired = try Session.importProfile(
+      directory: directory.path, data: JSONSerialization.data(withJSONObject: profile))
+    precondition(paired.sidebar().paired)
+    let first = try paired.perform(action: .newTab, selected: "", value: "")
+    let second = try paired.perform(action: .newTab, selected: "", value: "")
+    _ = try paired.perform(action: .split, selected: first, value: "")
+    let ids = try paired.paneIds(selected: second)
+    precondition(ids == [first, second])
+    precondition(session.sidebar().rows.isEmpty)
     print("Swift session checks passed")
   }
 }

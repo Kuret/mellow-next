@@ -28,6 +28,8 @@ final class Lab: ObservableObject {
   init() {
     do {
       try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: self.directory.path)
       var directory = self.directory
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
@@ -56,12 +58,14 @@ final class Lab: ObservableObject {
         message = "Choose a Mellow Next test profile."
         return
       }
-      try data.write(to: profile, options: [.atomic, .completeFileProtection])
-      do { try connect() } catch {
-        try? FileManager.default.removeItem(at: profile)
-        throw error
+      session = try Session.importProfile(directory: directory.path, data: data)
+      revision = 0
+      if covered {
+        try session?.lock()
+      } else {
+        touch()
+        refresh()
       }
-      unlock()
     } catch { message = "Could not import this test profile." }
   }
 
@@ -113,6 +117,7 @@ struct RootView: View {
   @Environment(\.scenePhase) private var phase
   @State private var importing = false
   @State private var showPages = false
+  @State private var paneIDs: [String] = []
   @State private var name = ""
   @State private var editing: String?
 
@@ -137,7 +142,9 @@ struct RootView: View {
             .font(.footnote.weight(.medium)).padding()
             .background(Color(red: 0.86, green: 0.93, blue: 0.85))
             if showPages {
-              EngineView(session: session)
+              EngineView(
+                session: session,
+                tabs: paneIDs.compactMap { id in sidebar.rows.first { $0.id == id } })
             } else {
               tabs(sidebar)
             }
@@ -146,7 +153,10 @@ struct RootView: View {
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-              Button(showPages ? "Tabs" : "Engines") { showPages.toggle() }
+              Button(showPages ? "Tabs" : "Engines") {
+                paneIDs = []
+                showPages.toggle()
+              }
             }
             ToolbarItem(placement: .topBarTrailing) {
               Button("Lock", action: lab.lock)
@@ -165,11 +175,20 @@ struct RootView: View {
       }
     }
     .onChange(of: phase) { _, next in
-      if next != .active {
+      if next != .active { lab.lock() }
+    }
+    .onChange(of: lab.covered) { _, covered in
+      if covered {
         editing = nil
         name = ""
         showPages = false
-        lab.lock()
+        paneIDs = []
+      }
+    }
+    .onChange(of: lab.sidebar?.rows.map(\.id)) { _, rows in
+      if !paneIDs.isEmpty && !paneIDs.contains(where: { rows?.contains($0) == true }) {
+        showPages = false
+        paneIDs = []
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: lab.pair)
@@ -231,6 +250,12 @@ struct RootView: View {
                   lab.edit(.split, row.id)
                 }
                 Button("Test navigation") { lab.edit(.navigate, row.id) }
+                Button(row.split ? "Load split" : "Load test page") {
+                  if let ids = try? lab.session?.paneIds(selected: row.id) {
+                    paneIDs = Array(ids.prefix(2))
+                    showPages = true
+                  }
+                }
               }
               Button(row.folder ? "Remove folder" : "Close tab", role: .destructive) {
                 lab.edit(.close, row.id)
