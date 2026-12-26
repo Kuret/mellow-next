@@ -30,6 +30,13 @@ pub struct Counters {
     pub stored: u32,
     pub cosmetic: u32,
     pub engine_major: u32,
+    pub worker_control: u32,
+    pub worker_direct: u32,
+    pub worker_redirect: u32,
+    pub worker_redirected: u32,
+    pub worker_done: u32,
+    pub worker_result: u32,
+    pub worker_error: u32,
 }
 
 #[derive(Clone, Default)]
@@ -97,19 +104,37 @@ impl Drop for Probe {
 
 fn routes(visits: Visits) -> Router {
     Router::new()
-        .route("/case/{id}/{space}",get(page))
-        .route("/assets/{id}/control.js",get(control))
-        .route("/ads/{id}/banner.js",get(direct))
-        .route("/via/{id}",get(redirect))
-        .route("/ads/{id}/redirected.js",get(redirected))
-        .route("/audit/{id}/{event}",get(audit))
-        .layer(axum::middleware::map_response(|mut response:axum::response::Response| async move {
-            response.headers_mut().insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
-            response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static(
-                "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"));
-            response
-        }))
+        .route("/case/{id}/{space}", get(page))
+        .route("/assets/{id}/control.js", get(control))
+        .route("/ads/{id}/banner.js", get(direct))
+        .route("/via/{id}", get(redirect))
+        .route("/ads/{id}/redirected.js", get(redirected))
+        .route("/worker/{id}/{generation}/check.js", get(worker))
+        .route("/worker-control/{id}", get(worker_control))
+        .route("/worker-via/{id}", get(worker_redirect))
+        .route("/ads/{id}/worker-direct", get(worker_direct))
+        .route("/ads/{id}/worker-redirected", get(worker_redirected))
+        .route("/audit/{id}/{event}", get(audit))
+        .layer(axum::middleware::map_response(local_only))
         .with_state(visits)
+}
+
+async fn local_only(mut response: axum::response::Response) -> axum::response::Response {
+    const POLICY: &str = concat!(
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; ",
+        "connect-src 'self'; worker-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; ",
+        "base-uri 'none'; form-action 'none'"
+    );
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static(POLICY),
+    );
+    response
 }
 
 async fn page(
@@ -184,6 +209,49 @@ async fn redirected(
     Ok(script("window.redirectLoaded=true"))
 }
 
+async fn worker(
+    State(v): State<Visits>,
+    Path((id, _generation)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, StatusCode> {
+    v.touch(id, |_| {})?;
+    Ok((
+        [(header::CONTENT_TYPE, "application/javascript")],
+        include_str!("worker.js").replace("@id", &id.to_string()),
+    ))
+}
+
+async fn worker_control(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    v.touch(id, |n| n.worker_control += 1)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn worker_direct(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    v.touch(id, |n| n.worker_direct += 1)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn worker_redirect(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Redirect, StatusCode> {
+    v.touch(id, |n| n.worker_redirect += 1)?;
+    Ok(Redirect::temporary(&format!("/ads/{id}/worker-redirected")))
+}
+
+async fn worker_redirected(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    v.touch(id, |n| n.worker_redirected += 1)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn audit(
     State(v): State<Visits>,
     Path((id, event)): Path<(Uuid, String)>,
@@ -196,6 +264,9 @@ async fn audit(
         "type" => |c| c.keystrokes += 1,
         "stored" => |c| c.stored += 1,
         "cosmetic" => |c| c.cosmetic += 1,
+        "worker-done" => |c| c.worker_done += 1,
+        "worker-result" => |c| c.worker_result += 1,
+        "worker-error" => |c| c.worker_error += 1,
         "read" => |_| {},
         _ => return Err(StatusCode::NOT_FOUND),
     };
@@ -251,7 +322,40 @@ mod tests {
                 ..Counters::default()
             })
         );
+        let worker_url = format!("/worker/{id}/{}/check.js", Uuid::new_v4());
+        let registration = query(worker_url.clone()).await.unwrap();
+        assert_eq!(registration.status(), StatusCode::OK);
+        assert_eq!(
+            registration.headers()[header::CONTENT_TYPE],
+            "application/javascript"
+        );
+        assert_eq!(
+            query(format!("/worker-control/{id}"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let via = query(format!("/worker-via/{id}")).await.unwrap();
+        assert_eq!(
+            via.headers()[header::LOCATION],
+            format!("/ads/{id}/worker-redirected")
+        );
+        let c = run.counters(id).unwrap();
+        assert_eq!(
+            (
+                c.worker_control,
+                c.worker_redirect,
+                c.worker_direct,
+                c.worker_redirected
+            ),
+            (1, 1, 0, 0)
+        );
         run.clear();
+        assert_eq!(
+            query(worker_url).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(
             query(format!("/case/{id}/ordinary"))
                 .await

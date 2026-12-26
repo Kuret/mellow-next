@@ -8,7 +8,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 fi
 umask 077
 root="$PWD/target/engines"
-bundle="$root/firefox-162.0.2-cef-158.0.7-ubo-1.78.2"
+bundle="$root/firefox-162.0.2-cef-158.0.7-ubo-1.78.2-r2"
 if [[ ! -d $bundle ]]; then
     mkdir -p "$root"
     tmp=$(mktemp -d "$root/.fetch.XXXXXXXX")
@@ -49,7 +49,7 @@ install = {"installation_mode": "force_installed", "install_url": Path(sys.argv[
 options = {"toOverwrite": {
     "filterLists": ["user-filters"],
     "filters": [
-        "/ads/*$script,domain=127.0.0.1",
+        "/ads/*$script,xmlhttprequest,domain=127.0.0.1",
         "127.0.0.1##.ad-banner",
         "127.0.0.1##.mellow-policy-active"
     ]

@@ -34,6 +34,7 @@ video{width:100%;border-radius:12px;aspect-ratio:3/1;background:#e1ebdf;display:
 <div><dt>Redirected ad</dt><dd id="redirected">Waiting</dd></div>
 <div><dt>Storage</dt><dd id="storage">Waiting</dd></div>
 <div><dt>Cosmetic rule</dt><dd id="cosmetic">Waiting</dd></div>
+<div><dt>Service worker</dt><dd id="worker">Waiting</dd></div>
 </dl>
 <p class="ad-banner" id="cosmetic-test">Sample ad</p>
 <video id="motion" playsinline muted autoplay></video>
@@ -112,6 +113,30 @@ if(canvas.captureStream){
   video.srcObject=canvas.captureStream(24)
   requestAnimationFrame(paint)
 }
+async function checkWorker(previous) {
+  let registration
+  try {
+    registration = await navigator.serviceWorker.register('/worker/@id/'+crypto.randomUUID()+'/check.js', {updateViaCache:'none'})
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const current = await signal('read')
+      if (current.worker_done > previous.worker_done) {
+        const observed = current.worker_control > previous.worker_control &&
+                         current.worker_redirect > previous.worker_redirect
+        const hits = current.worker_direct > previous.worker_direct ||
+                     current.worker_redirected > previous.worker_redirected
+        label('worker',!observed?'Unknown':hits?'Reached server':'Blocked',observed && !hits)
+        return
+      }
+      await new Promise(resolve => setTimeout(resolve, 75))
+    }
+    throw new Error('Service worker timed out')
+  } catch {
+    label('worker','Unavailable',false)
+    await signal('worker-error')
+  } finally {
+    if (registration) await registration.unregister()
+  }
+}
 async function run(){
   try{await storage()}catch{label('storage','Unavailable',false)}
   const counts=await signal('ready')
@@ -123,6 +148,8 @@ async function run(){
   }
   cosmetic()
   setTimeout(cosmetic,1500)
+  await checkWorker(counts)
+  await signal('worker-result')
 }
 run()
 </script>
