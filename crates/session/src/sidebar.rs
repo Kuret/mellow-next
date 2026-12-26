@@ -207,7 +207,14 @@ pub fn build(
             Command::Engine {
                 target: Target::Tab(id),
                 prior: field.revision,
-                requested: next(field.value),
+                requested: match value.as_str() {
+                    "Gecko" => Some(Engine::Gecko),
+                    "Chromium" => Some(Engine::Chromium),
+                    "WebKit" => Some(Engine::WebKit),
+                    "Inherit" => None,
+                    "" => next(field.value),
+                    _ => return Err(LabError::Tab),
+                },
             }
         }
         Action::Navigate => {

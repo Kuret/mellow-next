@@ -171,6 +171,21 @@ impl Session {
         Ok(id.to_string())
     }
 
+    /// Present shared split order without saving local focus or window size.
+    pub fn pane_ids(&self, selected: String) -> Result<Vec<String>, LabError> {
+        let snap = self.client.snapshot();
+        let m = snap.model.as_ref().ok_or(LabError::Locked)?;
+        let id = selected.parse().map_err(|_| LabError::Select)?;
+        m.tab(id).ok_or(LabError::Tab)?;
+        if let Some(grid) = m.grids.values().find(|grid| grid.tree.contains(id)) {
+            let mut ids = Vec::new();
+            grid.tree.visit(&mut |tab| ids.push(tab.to_string()));
+            Ok(ids)
+        } else {
+            Ok(vec![selected])
+        }
+    }
+
     pub fn set_online(&self, online: bool) {
         if self.paired {
             self.client.set_online(online);
@@ -251,14 +266,28 @@ mod tests {
             .unwrap();
         assert_eq!(s.sidebar().rows[1].depth, 1);
         assert_eq!(s.sidebar().rows[1].requested, "Chromium");
-        s.perform(Action::NewTab, "".into(), "".into()).unwrap();
-        s.perform(Action::Split, tab, "".into()).unwrap();
+        let other = s.perform(Action::NewTab, "".into(), "".into()).unwrap();
+        s.perform(Action::Split, tab.clone(), "".into()).unwrap();
+        assert_eq!(s.pane_ids(other.clone()).unwrap(), [tab.clone(), other]);
+        s.perform(Action::SpaceEngine, String::new(), String::new())
+            .unwrap();
+        s.perform(Action::SpaceEngine, String::new(), String::new())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[1].requested, "Gecko");
+        s.perform(Action::TabEngine, tab.clone(), "Chromium".into())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[1].requested, "Chromium");
+        s.perform(Action::TabEngine, tab.clone(), "Inherit".into())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[1].requested, "Gecko");
         assert_eq!(s.sidebar().rows.iter().filter(|r| r.split).count(), 2);
         let page = s.page(false).unwrap();
         assert!(s.evidence(page.id.clone()).is_some());
         s.lock().unwrap();
         assert!(s.sidebar().rows.is_empty());
         assert!(s.page(false).is_err());
+        assert!(s.pane_ids(tab).is_err());
+        assert!(s.ubo_check().is_err());
         assert!(
             s.perform(Action::Close, folder.clone(), String::new())
                 .is_err()
