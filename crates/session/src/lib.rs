@@ -247,6 +247,34 @@ impl Session {
         incoming().map(Arc::new).map_err(|_| LabError::Profile)
     }
 
+    /// Only builds explicitly made for a test offer network enrollment.
+    pub fn has_trial(&self) -> bool {
+        !self.paired && option_env!("MELLOW_TRIAL").is_some()
+    }
+
+    /// The local profile's UUID survives a dropped enrollment response.
+    /// Use the same no-clobber import as the file picker.
+    pub fn join_trial(&self) -> Result<Arc<Self>, LabError> {
+        let join = || -> Result<Arc<Self>> {
+            ensure!(
+                self.has_trial() && self.client.snapshot().model.is_some(),
+                "Choose an unlocked local profile."
+            );
+            let dir = self
+                .source
+                .parent()
+                .and_then(Path::to_str)
+                .context("Invalid data directory.")?;
+            let target = option_env!("MELLOW_TRIAL").context("No test configured.")?;
+            let installation = read_profile(&self.source)?.binding.device;
+            let data = self
+                ._runtime
+                .block_on(mellow_sync::join_trial(target, installation))?;
+            Ok(Self::import_profile(dir.to_owned(), data)?)
+        };
+        join().map_err(|_| LabError::Profile)
+    }
+
     pub fn revision(&self) -> u64 {
         self.client
             .snapshot()

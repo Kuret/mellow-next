@@ -5,4 +5,4 @@ pub use replica::{Binding, LostEdit, Replica};
 mod client;
 mod transport;
 pub use client::{Client, Connection, Profile, Snapshot};
-pub use transport::validate_endpoint;
+pub use transport::{join_trial, validate_endpoint};

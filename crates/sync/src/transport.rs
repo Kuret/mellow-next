@@ -18,6 +18,9 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
+mod join;
+pub use join::join_trial;
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const IO: Duration = Duration::from_secs(10);
 
