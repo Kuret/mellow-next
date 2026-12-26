@@ -2,7 +2,42 @@ import Foundation
 
 @main
 struct BindingSmoke {
+  // In the interop run, two independent JVM sessions have edited the same split.
+  static func join(directory: String, profile: String) throws {
+    let peer = try Session.open(directory: directory, profile: profile)
+    func state(through sequence: UInt64) -> Sidebar {
+      let deadline = ProcessInfo.processInfo.systemUptime + 12
+      while ProcessInfo.processInfo.systemUptime < deadline {
+        let sidebar = peer.sidebar()
+        if sidebar.connected && sidebar.pending == 0 && sidebar.sequence == sequence {
+          precondition(sidebar.conflicts == 0)
+          return sidebar
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+      }
+      fatalError("Timed out waiting for shared edit \(sequence).")
+    }
+    let merged = state(through: 10)
+    precondition(merged.rows.count == 3 && merged.rows[0].folder)
+    let first = merged.rows[1]
+    let second = merged.rows[2]
+    precondition(first.depth == 1 && first.title == "Café · Δ")
+    precondition(first.requested == "Gecko" && second.requested == "WebKit")
+    precondition(merged.globalEngine == "Chromium")
+    let ids = try peer.paneIds(selected: first.id)
+    precondition(ids == [first.id, second.id])
+    _ = try peer.perform(action: .swap, selected: first.id, value: "")
+    let finished = state(through: 12)
+    precondition(finished.rows.count == 2 && finished.rows[1].id == first.id)
+    precondition(!finished.rows[1].split)
+    print("Swift observed the offline edits, swapped the split and saw the remote close.")
+  }
+
   static func main() throws {
+    if CommandLine.arguments.count == 3 {
+      try join(directory: CommandLine.arguments[1], profile: CommandLine.arguments[2])
+      return
+    }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let session = try Session.open(directory: directory.path, profile: nil)
