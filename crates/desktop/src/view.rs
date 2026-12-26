@@ -87,10 +87,9 @@ impl Shell {
                 self.current.clear();
                 self.draft = None;
             }
+            self.reconcile_pages(cx);
             cx.notify();
         }
-        // Remove closed tabs before GPUI draws this revision, even if the
-        // engine is frozen or the last pane disappeared.
         self.poll_engines(cx);
     }
 
@@ -481,6 +480,9 @@ impl Shell {
                                 Edit::Split,
                                 cx,
                             ))
+                            .when(row.split, |buttons| {
+                                buttons.child(self.control("Swap panes", Edit::Swap, cx))
+                            })
                             .child(self.control("Test navigation", Edit::Navigate, cx))
                             .child(self.control(
                                 format!("Tab engine · {}", row.tab_engine),

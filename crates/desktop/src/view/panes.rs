@@ -107,15 +107,15 @@ enum Tool {
     Restart,
     Isolation,
     Blocker,
+    Swap,
 }
 
 impl Shell {
-    pub(super) fn poll_engines(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reconcile_pages(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.locked {
             self.bench.close(cx);
             return;
         }
-        let mut saves = Vec::new();
         let mut changed = false;
         self.bench.slots.retain_mut(|slot| {
             if let Some(tab) = &slot.tab
@@ -135,9 +135,26 @@ impl Shell {
             self.bench.hide();
             return;
         }
+        // A shared swap keeps both the host and the focus with the tab.
+        if let [a, b] = self.bench.slots.as_slice()
+            && let (Some(a), Some(b)) = (&a.tab, &b.tab)
+            && let Some(left) = self.sidebar.rows.iter().find(|r| &r.id == a)
+            && let Some(right) = self.sidebar.rows.iter().find(|r| &r.id == b)
+            && left.split
+            && left.grid_id == right.grid_id
+            && left.pane_index > right.pane_index
+        {
+            self.bench.slots.swap(0, 1);
+            self.bench.focus = self.bench.focus.map(|i| 1 - i);
+        }
+    }
+
+    pub(super) fn poll_engines(&mut self, cx: &mut Context<Self>) {
         if !self.bench.visible {
             return;
         }
+        let mut changed = false;
+        let mut saves = Vec::new();
         for slot in &mut self.bench.slots {
             let (dirty, persist) = slot.poll(&self.core, cx);
             changed |= dirty;
@@ -232,6 +249,11 @@ impl Shell {
         match action {
             Tool::Switch => slot.start(&self.core, choice.other(), slot.tab.is_some(), cx),
             Tool::Freeze => slot.toggle_freeze(),
+            Tool::Swap => {
+                if let Some(tab) = slot.tab.clone() {
+                    self.write_edit(Edit::Swap, tab, String::new(), cx)
+                }
+            }
             Tool::Stop => slot.stop(cx),
             Tool::Restart => slot.start(&self.core, choice, false, cx),
             Tool::Isolation => slot.start(
@@ -442,6 +464,9 @@ impl Shell {
                         cx,
                     ));
                 }
+            }
+            if i == 0 && row.is_some_and(|r| r.split) && self.bench.slots.len() == 2 {
+                tools = tools.child(Self::tool_button(i, "Swap panes", Tool::Swap, cx));
             }
             if slot.available() || slot.starting() {
                 tools = tools.child(Self::tool_button(i, "Stop", Tool::Stop, cx));
