@@ -237,3 +237,57 @@ fn process_exit_on_either_side_of_commit_recovers_only_complete_edits() {
     assert_eq!(replica.pending().unwrap()[0].header.counter, 1);
     assert_eq!(replica.pending_count().unwrap(), 1);
 }
+#[test]
+fn a_durable_receipt_reserves_its_position_even_before_replay() {
+    let dir = tempdir().unwrap();
+    let stream = stream();
+    let key = Key::generate().encode();
+    let device = peer(stream);
+    let path = dir.path().join("client.sqlite");
+    let open = || Replica::open(&path, device, Key::decode(&key).unwrap()).unwrap();
+    let mut local = open();
+    let mut remote = memory(peer(stream), &key);
+    let ours = local.local(page(Id::new_v4())).unwrap();
+    let next = local.local(page(Id::new_v4())).unwrap();
+    local.receipt(ours.header.op, 1).unwrap();
+    drop(local);
+
+    let mut local = open();
+    local.lock();
+    let other = remote.local(page(Id::new_v4())).unwrap();
+    assert!(
+        local
+            .receive(Entry {
+                seq: 1,
+                envelope: other.clone()
+            })
+            .is_err()
+    );
+    assert_eq!(local.received(), 0);
+    assert_eq!(local.pending_count().unwrap(), 2);
+    assert!(local.receipt(next.header.op, 1).is_err());
+    local
+        .receive(Entry {
+            seq: 1,
+            envelope: ours,
+        })
+        .unwrap();
+    local
+        .receive(Entry {
+            seq: 2,
+            envelope: other,
+        })
+        .unwrap();
+    assert!(local.receipt(next.header.op, 2).is_err());
+    local.receipt(next.header.op, 3).unwrap();
+    local
+        .receive(Entry {
+            seq: 3,
+            envelope: next,
+        })
+        .unwrap();
+    local.unlock(Key::decode(&key).unwrap()).unwrap();
+    assert_eq!(local.received(), 3);
+    assert_eq!(local.pending_count().unwrap(), 0);
+    assert_eq!(local.view().unwrap().nodes.len(), 3);
+}

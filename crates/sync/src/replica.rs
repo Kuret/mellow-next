@@ -115,7 +115,9 @@ impl Replica {
         let (entries, last, locals, counter_end, invalid): (Seq, Seq, u64, u64, u64) = db
             .query_row(
                 "SELECT count(seq),COALESCE(MAX(seq),0),count(local_counter),
-                    COALESCE(MAX(local_counter),0),count(*) FILTER(WHERE seq<=0 OR local_counter<=0)
+                    COALESCE(MAX(local_counter),0),count(*) FILTER(
+                        WHERE seq<=0 OR local_counter<=0 OR receipt<=0 OR receipt!=seq
+                        OR (receipt IS NOT NULL AND local_counter IS NULL))
                FROM journal",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),

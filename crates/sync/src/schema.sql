@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS journal (
     envelope BLOB NOT NULL,
     CHECK (seq IS NOT NULL OR local_counter IS NOT NULL)
 ) STRICT;
+-- Reserve acknowledged positions before their envelopes arrive. A conflicting
+-- replay must fail in the same transaction that would advance the cursor.
+CREATE UNIQUE INDEX IF NOT EXISTS reserved_position ON journal(COALESCE(seq,receipt));
 CREATE INDEX IF NOT EXISTS outbox ON journal(local_counter) WHERE seq IS NULL;
 CREATE TABLE IF NOT EXISTS checkpoint (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
