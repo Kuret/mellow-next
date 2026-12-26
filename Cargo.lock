@@ -3464,6 +3464,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "futures-util",
  "mellow-wire",
  "rand 0.8.8",
  "rusqlite",

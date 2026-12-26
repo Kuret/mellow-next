@@ -150,22 +150,36 @@ impl Log {
         stream: Stream,
         envelope: Envelope,
     ) -> Result<Result<Commit, Stop>> {
-        let h = envelope.header;
-        if h.version != VERSION {
-            return Ok(Err(Stop::Unsupported));
-        }
-        if h.stream != stream || stream.server != self.server {
-            return Ok(Err(Stop::WrongStream));
-        }
-        if device != h.author
-            || h.op.is_nil()
-            || h.counter == 0
-            || h.counter > i64::MAX as u64
-            || envelope.sealed.len() > MAX_PAYLOAD
-            || envelope.sealed.len() < 56
-            || URL_SAFE_NO_PAD.decode(&envelope.sealed).is_err()
-        {
-            return Ok(Err(Stop::Invalid));
+        Ok(self
+            .append_batch(device, stream, vec![envelope])?
+            .map(|mut replies| replies.pop().unwrap()))
+    }
+
+    pub(crate) fn append_batch(
+        &mut self,
+        device: Id,
+        stream: Stream,
+        envelopes: Vec<Envelope>,
+    ) -> Result<Result<Vec<Commit>, Stop>> {
+        ensure!(!envelopes.is_empty(), "Missing edits.");
+        for envelope in &envelopes {
+            let h = envelope.header;
+            if h.version != VERSION {
+                return Ok(Err(Stop::Unsupported));
+            }
+            if h.stream != stream || stream.server != self.server {
+                return Ok(Err(Stop::WrongStream));
+            }
+            if device != h.author
+                || h.op.is_nil()
+                || h.counter == 0
+                || h.counter > i64::MAX as u64
+                || envelope.sealed.len() > MAX_PAYLOAD
+                || envelope.sealed.len() < 56
+                || URL_SAFE_NO_PAD.decode(&envelope.sealed).is_err()
+            {
+                return Ok(Err(Stop::Invalid));
+            }
         }
         let tx = self
             .db
@@ -184,42 +198,49 @@ impl Log {
         let Some(head) = head else {
             return Ok(Err(Stop::WrongStream));
         };
-        let raw = serde_json::to_vec(&envelope)?;
         let device = device.to_string();
-        let op = h.op.to_string();
-        let existing: Option<(Seq, Vec<u8>)> = tx
-            .query_row(
-                "SELECT seq,envelope FROM log WHERE scope=? AND op=?",
-                params![scope, op],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((seq, other)) = existing {
-            return Ok(if raw == other {
-                Ok(Commit::Duplicate(seq))
-            } else {
-                Err(Stop::Invalid)
-            });
-        }
-        let previous: u64 = tx.query_row(
+        let mut previous: u64 = tx.query_row(
             "SELECT COALESCE(MAX(counter),0) FROM log WHERE scope=? AND author=?",
             params![scope, device],
             |row| row.get(0),
         )?;
-        if previous + 1 != h.counter {
-            return Ok(Err(Stop::Invalid));
+        let mut position = head;
+        let mut results = Vec::with_capacity(envelopes.len());
+        for envelope in envelopes {
+            let h = envelope.header;
+            let raw = serde_json::to_vec(&envelope)?;
+            let op = h.op.to_string();
+            let existing: Option<(Seq, Vec<u8>)> = tx
+                .prepare_cached("SELECT seq,envelope FROM log WHERE scope=? AND op=?")?
+                .query_row(params![scope, op], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            if let Some((seq, other)) = existing {
+                if raw != other {
+                    return Ok(Err(Stop::Invalid));
+                }
+                results.push(Commit::Duplicate(seq));
+                continue;
+            }
+            if previous + 1 != h.counter {
+                return Ok(Err(Stop::Invalid));
+            }
+            previous = h.counter;
+            position += 1;
+            tx.prepare_cached("INSERT INTO log VALUES(?,?,?,?,?,?)")?
+                .execute(params![scope, position, op, device, h.counter, raw])?;
+            results.push(Commit::Fresh(Entry {
+                seq: position,
+                envelope,
+            }));
         }
-        let seq = head + 1;
-        tx.execute(
-            "INSERT INTO log VALUES(?,?,?,?,?,?)",
-            params![scope, seq, op, device, h.counter, raw],
-        )?;
-        tx.execute(
-            "UPDATE streams SET head=? WHERE scope=?",
-            params![seq, scope],
-        )?;
+        if position != head {
+            tx.execute(
+                "UPDATE streams SET head=? WHERE scope=?",
+                params![position, scope],
+            )?;
+        }
         tx.commit()?;
-        Ok(Ok(Commit::Fresh(Entry { seq, envelope })))
+        Ok(Ok(results))
     }
 
     pub fn read(

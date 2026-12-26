@@ -12,6 +12,7 @@ use axum::{
     response::Response,
     routing::get,
 };
+use futures_util::StreamExt;
 use mellow_wire::{Entry, Envelope, Id, MAX_FRAME, Reply, Request, Seq, Stop, Stream, VERSION};
 use std::sync::{Arc, Mutex};
 use tokio::{
@@ -68,28 +69,36 @@ async fn append(
     relay: &Relay,
     device: Id,
     stream: Stream,
-    envelope: Envelope,
-) -> Result<Result<Seq, Stop>> {
-    let op = envelope.header.op;
+    envelopes: Vec<Envelope>,
+) -> Result<Result<Vec<Reply>, Stop>> {
     let notify = relay.events.clone();
     let trace = relay.trace.clone();
     relay
         .with_log(move |db| {
-            let result = db.append(device, stream, envelope)?;
-            Ok(result.map(|committed| match committed {
-                Commit::Fresh(entry) => {
-                    let seq = entry.seq;
-                    if let Some(trace) = trace {
-                        let _ = trace.try_send(CommitTrace {
-                            op,
-                            at: std::time::Instant::now(),
-                            sealed_bytes: entry.envelope.sealed.len(),
-                        });
-                    }
-                    let _ = notify.send(Arc::new(entry));
-                    seq
+            let ops: Vec<_> = envelopes.iter().map(|e| e.header.op).collect();
+            let result = db.append_batch(device, stream, envelopes)?;
+            Ok(result.map(|committed| {
+                let at = std::time::Instant::now();
+                let mut receipts = Vec::with_capacity(ops.len());
+                for (op, commit) in ops.into_iter().zip(committed) {
+                    let seq = match commit {
+                        Commit::Fresh(entry) => {
+                            let seq = entry.seq;
+                            if let Some(trace) = &trace {
+                                let _ = trace.try_send(CommitTrace {
+                                    op,
+                                    at,
+                                    sealed_bytes: entry.envelope.sealed.len(),
+                                });
+                            }
+                            let _ = notify.send(Arc::new(entry));
+                            seq
+                        }
+                        Commit::Duplicate(seq) => seq,
+                    };
+                    receipts.push(Reply::Receipt { op, seq });
                 }
-                Commit::Duplicate(seq) => seq,
+                receipts
             }))
         })
         .await
@@ -196,40 +205,122 @@ async fn session(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
     catch_up(relay, ws, device, stream, &mut cursor).await?;
+    // Flush whatever is readable now. The bound matches the client's outbox
+    // window. No timer holds a single edit while waiting for more requests.
+    let mut socket = ws.ready_chunks(32);
     loop {
         tokio::select! {
-            msg = ws.recv() => {
-                let body = match msg {
-                    Some(Ok(Message::Text(body))) => body,
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                    _ => return Ok(()),
-                };
-                match serde_json::from_str(&body) {
-                    Ok(Request::Push(envelope)) => {
-                        let op = envelope.header.op;
-                        let result = append(relay, device, stream, envelope).await?;
-                        let seq = checked(ws, result).await?;
-                        send(ws, &Reply::Receipt { op, seq }).await?;
+            messages = socket.next() => {
+                let Some(messages) = messages else { return Ok(()) };
+                let ws = socket.get_mut();
+                let mut incoming = Vec::new();
+                let mut ping = false;
+                for message in messages {
+                    let body = match message {
+                        Ok(Message::Text(body)) => body,
+                        Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+                        _ => return Ok(()),
+                    };
+                    match serde_json::from_str(&body) {
+                        Ok(Request::Push(envelope)) => incoming.push(envelope),
+                        Ok(Request::Ping) => ping = true,
+                        _ => return send(ws, &Reply::Stop(Stop::Invalid)).await,
                     }
-                    Ok(Request::Ping) => catch_up(relay, ws, device, stream, &mut cursor).await?,
-                    _ => return send(ws, &Reply::Stop(Stop::Invalid)).await,
                 }
+                if !incoming.is_empty() {
+                    let result = append(relay, device, stream, incoming).await?;
+                    for receipt in checked(ws, result).await? {
+                        send(ws, &receipt).await?;
+                    }
+                }
+                if ping { catch_up(relay, ws, device, stream, &mut cursor).await?; }
             }
-            event = live.recv() => match event {
-                Ok(entry) if entry.envelope.header.stream != stream || entry.seq <= cursor => {}
-                Ok(entry) if entry.seq == cursor + 1 => {
-                    let seq = entry.seq;
-                    let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
-                    checked(ws, permission).await?;
-                    send(ws, &Reply::Entry((*entry).clone())).await?;
-                    cursor = seq;
+            event = live.recv() => {
+                let ws = socket.get_mut();
+                match event {
+                    Ok(entry) if entry.envelope.header.stream != stream || entry.seq <= cursor => {}
+                    Ok(entry) if entry.seq == cursor + 1 => {
+                        let seq = entry.seq;
+                        let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
+                        checked(ws, permission).await?;
+                        send(ws, &Reply::Entry((*entry).clone())).await?;
+                        cursor = seq;
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        catch_up(relay, ws, device, stream, &mut cursor).await?;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    catch_up(relay, ws, device, stream, &mut cursor).await?;
-                }
-                Err(broadcast::error::RecvError::Closed) => return Ok(()),
             },
-            _ = heartbeat.tick() => catch_up(relay, ws, device, stream, &mut cursor).await?,
+            _ = heartbeat.tick() => catch_up(relay, socket.get_mut(), device, stream, &mut cursor).await?,
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_wire::Header;
+
+    #[tokio::test]
+    async fn a_bad_tail_rolls_back_the_group_without_receipts_or_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let db_path = root.path().join("log.sqlite");
+        let mut db = Log::create(&db_path).unwrap();
+        let stream = db.add_stream().unwrap();
+        let (device, _) = db.enroll(stream).unwrap();
+        let (events, mut live) = broadcast::channel(16);
+        let relay = Relay {
+            db: Arc::new(Mutex::new(db)),
+            events,
+            trace: None,
+        };
+        let edit = |counter| Envelope {
+            header: Header {
+                version: VERSION,
+                stream,
+                author: device,
+                counter,
+                op: Id::new_v4(),
+            },
+            sealed: "x".repeat(60),
+        };
+        let first = edit(1);
+        let bad = vec![first.clone(), edit(3)];
+        assert!(matches!(
+            append(&relay, device, stream, bad).await.unwrap(),
+            Err(Stop::Invalid)
+        ));
+        assert!(live.is_empty());
+        assert_eq!(
+            Log::open(&db_path)
+                .unwrap()
+                .follow(device, stream, 0)
+                .unwrap(),
+            Ok(0)
+        );
+        let next = edit(2);
+        let batch = vec![first.clone(), first.clone(), next.clone()];
+        let receipts = append(&relay, device, stream, batch)
+            .await
+            .unwrap()
+            .unwrap();
+        for (reply, (id, at)) in receipts.iter().zip([
+            (first.header.op, 1),
+            (first.header.op, 1),
+            (next.header.op, 2),
+        ]) {
+            assert!(matches!(reply,Reply::Receipt{op,seq} if *op==id && *seq==at));
+        }
+        assert_eq!(receipts.len(), 3);
+        assert_eq!(live.try_recv().unwrap().envelope, first);
+        assert_eq!(live.try_recv().unwrap().envelope, next);
+        assert!(live.is_empty());
+        assert_eq!(
+            Log::open(&db_path)
+                .unwrap()
+                .follow(device, stream, 0)
+                .unwrap(),
+            Ok(2)
+        );
     }
 }
