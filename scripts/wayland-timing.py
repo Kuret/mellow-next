@@ -8,7 +8,6 @@ import os
 import re
 import resource
 import signal
-import socket
 import subprocess as sp
 import tempfile
 import time
@@ -112,12 +111,14 @@ def measure(directory, count, pairs, trace):
         os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
         if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
             raise RuntimeError("The test display must have one headless output.")
-        with socket.socket() as test:
-            test.bind(("127.0.0.1", 0))
-            port = test.getsockname()[1]
         db = directory / "profiles"
-        checked(BIN / "mellow-lab", "init", db, f"ws://127.0.0.1:{port}/v1/live", str(count))
-        start("relay", BIN / "mellow-relay", "serve", db / "relay.sqlite", f"127.0.0.1:{port}")
+        start("relay", BIN / "mellow-lab", "local", db, str(count))
+        wait_for(
+            lambda: (
+                (db / f"peer-{count}.mellow.json").is_file()
+                and (directory / "relay").stat().st_size
+            )
+        )
         start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.2)
         logs = []

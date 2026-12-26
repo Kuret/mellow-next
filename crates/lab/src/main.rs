@@ -63,6 +63,7 @@ async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd, count] if cmd == "demo" => demo::run(count.parse()?).await,
+        [cmd, dir, count] if cmd == "local" => demo::local(Path::new(dir), count.parse()?).await,
         [cmd, dir, endpoint, count] if cmd == "init" => {
             setup(Path::new(dir), endpoint, count.parse()?)
         }
@@ -83,7 +84,7 @@ async fn main() -> Result<()> {
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab demo PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
+            "Use mellow-lab demo PEERS, local DIRECTORY PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
         ),
     }
 }

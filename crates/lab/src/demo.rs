@@ -3,8 +3,31 @@
 use anyhow::{Context, Result, ensure};
 use axum::serve::ListenerExt;
 use mellow_relay::{Log, router};
-use std::env;
+use std::{env, path::Path};
 use tokio::{net::TcpListener, process::Command, task::JoinSet};
+
+async fn prepare(profiles: &Path, count: usize) -> Result<(TcpListener, Log)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    super::setup(profiles, &endpoint, count)?;
+    let log = Log::open(&profiles.join("relay.sqlite"))?;
+    Ok((listener, log))
+}
+
+async fn serve((listener, log): (TcpListener, Log)) -> std::io::Result<()> {
+    axum::serve(
+        listener.tap_io(|tcp| {
+            let _ = tcp.set_nodelay(true);
+        }),
+        router(log),
+    )
+    .await
+}
+
+pub async fn local(profiles: &Path, count: usize) -> Result<()> {
+    serve(prepare(profiles, count).await?).await?;
+    Ok(())
+}
 
 pub async fn run(count: usize) -> Result<()> {
     ensure!(matches!(count, 2 | 5), "Choose two or five test windows.");
@@ -16,16 +39,7 @@ pub async fn run(count: usize) -> Result<()> {
     );
     let root = tempfile::Builder::new().prefix("mellow-demo-").tempdir()?;
     let profiles = root.path().join("profiles");
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
-    super::setup(&profiles, &endpoint, count)?;
-    let log = Log::open(&profiles.join("relay.sqlite"))?;
-    let server = axum::serve(
-        listener.tap_io(|tcp| {
-            let _ = tcp.set_nodelay(true);
-        }),
-        router(log),
-    );
+    let server = serve(prepare(&profiles, count).await?);
     println!("This demo is temporary. Closing all windows deletes the test profiles.");
     let mut windows = JoinSet::new();
     for index in 1..=count {
@@ -42,7 +56,7 @@ pub async fn run(count: usize) -> Result<()> {
         windows.spawn(async move { child.wait().await });
     }
     tokio::select! {
-        result = async { server.await } => result?,
+        result = server => result?,
         result = tokio::signal::ctrl_c() => result?,
         result = async {
             while let Some(next) = windows.join_next().await {
