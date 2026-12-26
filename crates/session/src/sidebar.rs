@@ -218,8 +218,11 @@ pub fn build(
     let cmd = match action {
         Action::Rename => {
             let title = value.trim().to_owned();
-            if title.is_empty() || title.len() > 1024 {
+            if title.is_empty() {
                 return Err(LabError::Name);
+            }
+            if title.len() > 1024 {
+                return Err(LabError::NameTooLong);
             }
             Command::Rename {
                 id,

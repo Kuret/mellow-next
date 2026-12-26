@@ -33,8 +33,10 @@ pub enum LabError {
     Folder,
     #[error("This item cannot move farther.")]
     Edge,
-    #[error("Enter a short name.")]
+    #[error("Enter a name.")]
     Name,
+    #[error("Shorten this name.")]
+    NameTooLong,
     #[error("Unlock this test Space first.")]
     Locked,
     #[error("Could not save this edit.")]
