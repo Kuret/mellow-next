@@ -36,6 +36,7 @@ internal fun EnginePanel(
     session: Session,
     loaded: List<LoadedPane>,
     rows: List<TabRow>,
+    pages: MutableMap<String, String>,
     perform: (Action, String, String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -81,8 +82,10 @@ internal fun EnginePanel(
                 ) {
                     for (pane in panes) {
                         val name =
-                            rows.firstOrNull { it.id == pane.id }?.title
-                                ?: if (pane.chromium) "WebView" else "GeckoView"
+                            if (pane.localCopy) "Local copy"
+                            else
+                                rows.firstOrNull { it.id == pane.id }?.title
+                                    ?: if (pane.chromium) "WebView" else "GeckoView"
                         FilterChip(
                             modifier = Modifier.weight(1f),
                             selected = current == pane,
@@ -104,7 +107,8 @@ internal fun EnginePanel(
                         generation,
                         !pane.chromium && blocker.extension != null,
                     ) {
-                        val tab = rows.firstOrNull { it.id == pane.id }
+                        val tab =
+                            if (pane.localCopy) null else rows.firstOrNull { it.id == pane.id }
                         val size =
                             if (visible) Modifier.weight(1f)
                             else Modifier.width(0.dp).clipToBounds().clearAndSetSemantics {}
@@ -119,6 +123,10 @@ internal fun EnginePanel(
                             }
                         ) {
                             val page = remember { session.page(isolated) }
+                            DisposableEffect(page.id) {
+                                pages[pane.id] = page.id
+                                onDispose { pages.remove(pane.id, page.id) }
+                            }
                             val label =
                                 if (pane.chromium)
                                     "WebView " +
@@ -137,6 +145,11 @@ internal fun EnginePanel(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
+                                    if (pane.localCopy)
+                                        Text(
+                                            "Local copy · Copy your text before leaving.",
+                                            fontSize = 12.sp,
+                                        )
                                     if (tab != null)
                                         Text(
                                             tab.title,

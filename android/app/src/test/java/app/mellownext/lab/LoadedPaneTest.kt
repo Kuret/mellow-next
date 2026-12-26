@@ -29,6 +29,19 @@ class LoadedPaneTest {
     }
 
     @Test
+    fun navigationAndCloseKeepOnlyEditedLocalPages() {
+        val edited = a.copy(navigationId = "old")
+        val untouched = b.copy(navigationId = "old")
+        val tabs = listOf(tab("a", 0u), tab("b", 1u))
+        for (next in listOf(tabs, emptyList())) {
+            val result = reconcilePanes(listOf(edited, untouched), next) { it == "a" }
+            assertEquals(listOf(edited.copy(localCopy = true)), result)
+            assertFalse((result + b).isSharedSplit(tabs))
+            assertEquals(result, reconcilePanes(result, emptyList()))
+        }
+    }
+
+    @Test
     fun unrelatedSplitsNeverReorderAComparison() {
         val tabs = listOf(tab("a", 1u), tab("b", 0u, "different"))
         val current = listOf(a, b)

@@ -212,6 +212,7 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
     var selected by remember { mutableStateOf("") }
     var comparing by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf<List<LoadedPane>>(emptyList()) }
+    val pages = remember { mutableMapOf<String, String>() }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val writer = remember { Dispatchers.IO.limitedParallelism(1) }
@@ -239,7 +240,7 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
         val panes = ids.mapNotNull { tab ->
             state.rows
                 .firstOrNull { it.id == tab }
-                ?.let { LoadedPane(it.id, it.requested == "Chromium") }
+                ?.let { LoadedPane(it.id, it.requested == "Chromium", it.navigationId) }
         }
         if (panes.isNotEmpty()) {
             loaded = panes
@@ -254,7 +255,11 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
                 val fresh = session.sidebar()
                 if (fresh.rows.none { it.id == selected }) selected = ""
                 if (loaded.isNotEmpty()) {
-                    loaded = reconcilePanes(loaded, fresh.rows)
+                    loaded =
+                        reconcilePanes(loaded, fresh.rows) { tab ->
+                            val evidence = pages[tab]?.let(session::evidence)
+                            (evidence?.keystrokes ?: 0u) > 0u
+                        }
                     if (loaded.isEmpty()) comparing = false
                 }
                 state = fresh
@@ -320,7 +325,7 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
                 }
                 if (comparing)
                     Box(Modifier.weight(1f)) {
-                        EnginePanel(session, loaded, state.rows, ::perform)
+                        EnginePanel(session, loaded, state.rows, pages, ::perform)
                     }
             }
             SnackbarHost(snack, modifier = Modifier.align(Alignment.BottomCenter))
