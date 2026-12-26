@@ -172,3 +172,67 @@ fn stale_local_values_remain_recoverable_across_checkpoint_and_rebase() {
     assert_eq!(b.lost().unwrap()[0].reason, Conflict::Stale);
     assert_eq!(b.lost().unwrap()[0].command, offline);
 }
+#[test]
+fn a_missing_earlier_outbox_row_is_never_silently_skipped() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("client.sqlite");
+    let binding = peer(stream());
+    let key = Key::generate().encode();
+    let open = || Replica::open(&path, binding, Key::decode(&key).unwrap());
+    let mut client = open().unwrap();
+    for _ in 0..3 {
+        client.local(page(Id::new_v4())).unwrap();
+    }
+    client.checkpoint().unwrap();
+    drop(client);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DELETE FROM journal WHERE local_counter=2", [])
+        .unwrap();
+    drop(db);
+    assert!(open().is_err());
+}
+
+#[test]
+fn process_exit_on_either_side_of_commit_recovers_only_complete_edits() {
+    const CHILD: &str = "MELLOW_TEST_CRASH_CHILD";
+    if let Some(path) = std::env::var_os(CHILD) {
+        // The parent provisions only a disposable synthetic stream.
+        let root = Path::new(&path);
+        let (binding, key): (Binding, String) =
+            serde_json::from_slice(&std::fs::read(root.join("fixture.json")).unwrap()).unwrap();
+        let db_path = root.join("local.sqlite");
+        let mut replica = Replica::open(&db_path, binding, Key::decode(&key).unwrap()).unwrap();
+        replica.local(page(Id::from_u128(71))).unwrap();
+        let db = rusqlite::Connection::open(db_path).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE; DELETE FROM journal; UPDATE identity SET counter=0;")
+            .unwrap();
+        // Intentionally skip destructors and connection close.
+        std::process::exit(41);
+    }
+    let dir = tempdir().unwrap();
+    let binding = peer(stream());
+    let secret = Key::generate().encode();
+    std::fs::write(
+        dir.path().join("fixture.json"),
+        serde_json::to_vec(&(binding, &secret)).unwrap(),
+    )
+    .unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process_exit_on_either_side_of_commit_recovers_only_complete_edits",
+        ])
+        .env(CHILD, dir.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(41));
+    let replica = Replica::open(
+        &dir.path().join("local.sqlite"),
+        binding,
+        Key::decode(&secret).unwrap(),
+    )
+    .unwrap();
+    assert!(replica.view().unwrap().tab(Id::from_u128(71)).is_some());
+    assert_eq!(replica.pending().unwrap()[0].header.counter, 1);
+    assert_eq!(replica.pending_count().unwrap(), 1);
+}

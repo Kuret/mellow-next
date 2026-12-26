@@ -106,13 +106,24 @@ impl Replica {
             identity == stored,
             "The local data belongs to another device or stream."
         );
-        let (entries, last): (Seq, u64) = db.query_row(
-            "SELECT count(seq),COALESCE(MAX(local_counter),0) FROM journal",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        // A missing unconfirmed operation may leave MAX(local_counter)
+        // unchanged. Both unique sequences must be complete, including the
+        // part of the journal covered by a checkpoint.
+        let (entries, last, locals, counter_end, invalid): (Seq, Seq, u64, u64, u64) = db
+            .query_row(
+                "SELECT count(seq),COALESCE(MAX(seq),0),count(local_counter),
+                    COALESCE(MAX(local_counter),0),count(*) FILTER(WHERE seq<=0 OR local_counter<=0)
+               FROM journal",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
         ensure!(
-            received == entries && last == counter && applied <= received,
+            invalid == 0
+                && received == entries
+                && last == received
+                && locals == counter
+                && counter_end == counter
+                && applied <= received,
             "The local journal is incomplete."
         );
         let mut replica = Self {
