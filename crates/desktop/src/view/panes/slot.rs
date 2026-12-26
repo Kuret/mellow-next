@@ -28,19 +28,37 @@ pub(super) struct Choice {
     pub filtering: bool,
 }
 
+fn cef_helper() -> Option<PathBuf> {
+    if let Some(configured) = env::var_os("MELLOW_CEF_OSR") {
+        return Some(configured.into());
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(|path| path.parent())
+    {
+        let helper = dir.join("cef").join("mellowcef.exe");
+        if helper.is_file() {
+            return Some(helper);
+        }
+    }
+    None
+}
+
 impl Choice {
     pub fn new(engine: Engine, isolated: bool) -> Self {
         Self {
             engine,
             isolated,
-            filtering: engine == Engine::Chromium && env::var_os("MELLOW_CEF_OSR").is_some(),
+            filtering: engine == Engine::Chromium && cef_helper().is_some(),
             ubo: engine == Engine::Gecko
                 && !isolated
                 && env::var_os("MELLOW_FIREFOX_UBO").is_some(),
         }
     }
     pub fn offscreen(self) -> bool {
-        self.engine == Engine::Chromium && env::var_os("MELLOW_CEF_OSR").is_some()
+        self.engine == Engine::Chromium && cef_helper().is_some()
     }
 
     pub fn binary(self) -> Option<PathBuf> {
@@ -48,7 +66,9 @@ impl Choice {
             return None;
         }
         let path = match (self.engine, self.ubo) {
-            (Engine::Chromium, false) if self.offscreen() => "MELLOW_CEF_OSR",
+            (Engine::Chromium, false) if self.offscreen() => {
+                return cef_helper().filter(|p| p.is_file());
+            }
             (Engine::Chromium, false) => "MELLOW_CEF",
             (Engine::Gecko, true) if !self.isolated => "MELLOW_FIREFOX_UBO",
             (Engine::Gecko, false) => "MELLOW_FIREFOX",
