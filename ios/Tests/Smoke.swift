@@ -37,6 +37,10 @@ struct BindingSmoke {
     _ = try paired.perform(action: .split, selected: first, value: "")
     let ids = try paired.paneIds(selected: second)
     precondition(ids == [first, second])
+    _ = try paired.perform(action: .swap, selected: first, value: "")
+    let swapped = try paired.paneIds(selected: first)
+    precondition(swapped == [second, first])
+    precondition(paired.sidebar().rows.first?.paneIndex == 1)
     precondition(session.sidebar().rows.isEmpty)
     print("Swift session checks passed")
   }

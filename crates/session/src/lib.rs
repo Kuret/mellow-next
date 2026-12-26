@@ -332,7 +332,20 @@ mod tests {
         assert_eq!(s.sidebar().rows[1].requested, "Chromium");
         let other = s.perform(Action::NewTab, "".into(), "".into()).unwrap();
         s.perform(Action::Split, tab.clone(), "".into()).unwrap();
-        assert_eq!(s.pane_ids(other.clone()).unwrap(), [tab.clone(), other]);
+        assert_eq!(
+            s.pane_ids(other.clone()).unwrap(),
+            [tab.clone(), other.clone()]
+        );
+        let first = &s.sidebar().rows[1];
+        assert_eq!(first.pane_index, 0);
+        s.perform(Action::Swap, tab.clone(), "".into()).unwrap();
+        assert_eq!(s.pane_ids(other.clone()).unwrap(), [other, tab.clone()]);
+        let swapped = &s.sidebar().rows[1];
+        assert_eq!(swapped.pane_index, 1);
+        assert_eq!(first.grid_id, swapped.grid_id);
+        assert_eq!(first.navigation_id, swapped.navigation_id);
+        s.perform(Action::Navigate, tab.clone(), "".into()).unwrap();
+        assert_ne!(swapped.navigation_id, s.sidebar().rows[1].navigation_id);
         s.perform(Action::SpaceEngine, String::new(), String::new())
             .unwrap();
         s.perform(Action::SpaceEngine, String::new(), String::new())

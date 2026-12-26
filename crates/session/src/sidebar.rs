@@ -1,6 +1,7 @@
 use crate::LabError;
 use mellow_model::{Axis, Command, Engine, HOME, Id, Item, Model, Pane, Parent, Placement, Target};
 use mellow_sync::{Connection, Snapshot};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Row {
@@ -11,6 +12,9 @@ pub struct Row {
     pub requested: String,
     pub tab_engine: String,
     pub split: bool,
+    pub grid_id: String,
+    pub pane_index: u32,
+    pub navigation_id: String,
     pub recovered: bool,
 }
 
@@ -41,6 +45,14 @@ pub fn name(engine: Option<Engine>) -> String {
 
 fn flatten(model: &Model) -> Vec<Row> {
     let mut result = Vec::new();
+    let mut positions = BTreeMap::new();
+    for (&id, grid) in &model.grids {
+        let mut index = 0;
+        grid.tree.visit(&mut |tab| {
+            positions.insert(tab, (id, index));
+            index += 1;
+        });
+    }
     let mut stack = vec![];
     for (parent, recovered) in [(Parent::Recovered(HOME), true), (Parent::Root(HOME), false)] {
         stack.extend(
@@ -61,7 +73,16 @@ fn flatten(model: &Model) -> Vec<Row> {
             depth,
             requested: name(model.requested(id)),
             tab_engine: name(model.tab(id).and_then(|t| t.engine.value)),
-            split: model.grids.values().any(|g| g.tree.contains(id)),
+            split: positions.contains_key(&id),
+            grid_id: positions
+                .get(&id)
+                .map(|p| p.0.to_string())
+                .unwrap_or_default(),
+            pane_index: positions.get(&id).map_or(0, |p| p.1),
+            navigation_id: model
+                .tab(id)
+                .map(|t| t.url.revision.to_string())
+                .unwrap_or_default(),
             recovered,
         });
         if folder {
@@ -128,6 +149,7 @@ pub enum Action {
     SpaceEngine,
     GlobalEngine,
     Navigate,
+    Swap,
 }
 
 fn next(current: Option<Engine>) -> Option<Engine> {
@@ -225,6 +247,29 @@ pub fn build(
                 url: format!("https://probe.invalid/{}", Id::new_v4()),
             }
         }
+        Action::Swap => {
+            tab()?;
+            let (grid, old) = m
+                .grids
+                .iter()
+                .find(|(_, grid)| grid.tree.contains(id))
+                .ok_or(LabError::Pair)?;
+            let mut tree = old.tree.clone();
+            let mut order = Vec::new();
+            tree.visit(&mut |item| order.push(item));
+            let index = order
+                .iter()
+                .position(|tab| *tab == id)
+                .ok_or(LabError::Pair)?;
+            let other = order[(index + 1) % order.len()];
+            swap_tabs(&mut tree, id, other);
+            Command::Grid {
+                id: *grid,
+                space: old.space,
+                prior: Some(old.revision),
+                tree: Some(tree),
+            }
+        }
         Action::Split => {
             tab()?;
             if let Some((grid, old)) = m.grids.iter().find(|(_, g)| g.tree.contains(id)) {
@@ -303,4 +348,17 @@ pub fn build(
         _ => unreachable!(),
     };
     Ok((id, cmd))
+}
+// Preserve each pane's identity, orientation and proportions. Only the two
+// referenced tabs change, and the complete grid has a single prior revision.
+fn swap_tabs(tree: &mut Pane, a: Id, b: Id) {
+    match tree {
+        Pane::Tab { tab, .. } if *tab == a => *tab = b,
+        Pane::Tab { tab, .. } if *tab == b => *tab = a,
+        Pane::Tab { .. } => {}
+        Pane::Split { first, second, .. } => {
+            swap_tabs(first, a, b);
+            swap_tabs(second, a, b);
+        }
+    }
 }
