@@ -51,10 +51,12 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
         })
         .collect();
     let revoked = profiles[2].binding.device;
+    let roster = mellow_relay::Presence::default();
+    let service = router(log).layer(axum::Extension(roster.clone()));
     let task = tokio::spawn(async move {
         axum::serve(
             listener.tap_io(|tcp| tcp.set_nodelay(true).unwrap()),
-            router(log),
+            service,
         )
         .await
         .unwrap();
@@ -69,6 +71,13 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
     for p in &peers {
         until(p, |s| s.connection == Connection::Connected).await;
     }
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !roster.connected(revoked) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     for p in &peers[..2] {
         p.set_online(false);
         until(p, |s| s.connection == Connection::Offline).await;
@@ -101,6 +110,13 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
         s.connection == Connection::Paused(Stop::Access)
     })
     .await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while roster.connected(revoked) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(peers[2].snapshot().received, 74);
     peers[2].edit(page()).unwrap();
     assert_eq!(peers[2].snapshot().pending, 1);

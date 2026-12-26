@@ -1,5 +1,7 @@
 mod log;
+mod presence;
 pub use log::{Commit, Log, credential_digest};
+pub use presence::Presence;
 
 use anyhow::{Result, anyhow, bail};
 use axum::{
@@ -107,6 +109,7 @@ async fn append(
 async fn upgrade(
     State(relay): State<Relay>,
     headers: HeaderMap,
+    observer: Option<axum::Extension<Presence>>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
     if headers.contains_key(header::ORIGIN) {
@@ -129,7 +132,7 @@ async fn upgrade(
         .max_frame_size(MAX_FRAME)
         .write_buffer_size(0)
         .on_upgrade(move |mut ws| async move {
-            let _ = session(&relay, device, &mut ws).await;
+            let _ = session(&relay, device, &mut ws, observer.map(|e| e.0)).await;
         }))
 }
 
@@ -185,7 +188,12 @@ async fn catch_up(
     send(ws, &Reply::Watermark { stream, head }).await
 }
 
-async fn session(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
+async fn session(
+    relay: &Relay,
+    device: Id,
+    ws: &mut WebSocket,
+    observer: Option<Presence>,
+) -> Result<()> {
     let Some(Ok(Message::Text(first))) = timeout(IO, ws.recv()).await? else {
         return Ok(());
     };
@@ -205,6 +213,7 @@ async fn session(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
     catch_up(relay, ws, device, stream, &mut cursor).await?;
+    let _connected = observer.as_ref().map(|presence| presence.enter(device));
     // Flush whatever is readable now. The bound matches the client's outbox
     // window. No timer holds a single edit while waiting for more requests.
     let mut socket = ws.ready_chunks(32);
