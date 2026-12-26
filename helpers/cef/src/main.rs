@@ -17,6 +17,6 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "windows")]
 fn main() {
-    eprintln!("Start the signed CEF bootstrap from the bundle.");
+    eprintln!("Start the CEF sandbox bootstrap from the bundle.");
     std::process::exit(1);
 }
