@@ -5,6 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+mod panes;
+
 const INK: u32 = 0x20382f;
 const PAPER: u32 = 0xfcfaf4;
 const GREEN: u32 = 0x205748;
@@ -26,6 +29,8 @@ pub struct Shell {
     error: String,
     trace: bool,
     last_trace: String,
+    #[cfg(target_os = "linux")]
+    bench: panes::Bench,
 }
 
 impl Shell {
@@ -67,6 +72,8 @@ impl Shell {
             last_input: Instant::now(),
             error: String::new(),
             last_trace: String::new(),
+            #[cfg(target_os = "linux")]
+            bench: panes::Bench::default(),
         }
     }
 
@@ -75,6 +82,8 @@ impl Shell {
             self.toggle_lock(cx);
             return;
         }
+        #[cfg(target_os = "linux")]
+        self.poll_engines(cx);
         let revision = self.core.revision();
         if self.revision == revision {
             return;
@@ -97,6 +106,8 @@ impl Shell {
         self.draft = None;
         self.current.clear();
         self.error.clear();
+        #[cfg(target_os = "linux")]
+        self.bench.close(cx);
         let result = if self.sidebar.locked {
             self.core.unlock()
         } else {
@@ -119,6 +130,16 @@ impl Shell {
         }
         let value = self.draft.take().unwrap_or_default();
         let selected = self.current.clone();
+        self.write_edit(action, selected, value, cx);
+    }
+
+    fn write_edit(
+        &mut self,
+        action: Edit,
+        selected: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
         let core = Arc::clone(&self.core);
         let write = cx
             .background_executor()
@@ -150,6 +171,10 @@ impl Shell {
             return;
         }
         if self.sidebar.locked {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.bench.key(key, true) {
             return;
         }
         if let Some(draft) = self.draft.as_mut() {
@@ -244,6 +269,8 @@ impl Shell {
                             .child(detail.to_owned()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        #[cfg(target_os = "linux")]
+                        this.bench.hide();
                         this.current = id.clone();
                         this.draft = None;
                         this.error.clear();
@@ -363,6 +390,21 @@ fn chip(label: impl Into<SharedString>) -> Stateful<Div> {
         .child(label)
 }
 impl Shell {
+    fn editor(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.inspector(cx))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn work_area(&self, cx: &mut Context<Self>) -> Div {
+        self.editor(cx)
+    }
+
     fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div()
             .flex()
@@ -430,11 +472,11 @@ impl Shell {
                             )),
                     );
                 if !row.folder {
+                    let edits = div().flex().gap_2().flex_wrap();
+                    #[cfg(target_os = "linux")]
+                    let edits = edits.child(self.test_button(row.split, cx));
                     panel = panel.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .flex_wrap()
+                        edits
                             .child(self.control(
                                 if row.split {
                                     "Remove split"
@@ -512,6 +554,10 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.last_input = Instant::now()),
             );
+        #[cfg(target_os = "linux")]
+        let root = root.on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+            this.bench.key(&event.keystroke, false);
+        }));
         if self.sidebar.locked {
             return root
                 .flex_col()
@@ -562,7 +608,10 @@ impl Render for Shell {
             )
             .when(self.sidebar.conflicts > 0, |d| {
                 d.child(format!("{} conflicts", self.sidebar.conflicts))
-            })
+            });
+        #[cfg(target_os = "linux")]
+        let toolbar = toolbar.child(self.compare_button(cx));
+        let toolbar = toolbar
             .child(chip("Lock").on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))));
         root.child(self.rail(cx)).child(
             div()
@@ -572,14 +621,7 @@ impl Render for Shell {
                 .flex()
                 .flex_col()
                 .child(toolbar)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(self.inspector(cx)),
-                )
+                .child(self.work_area(cx))
                 .when(!self.error.is_empty(), |d| {
                     d.child(
                         div()

@@ -3397,7 +3397,10 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
+ "image",
+ "mellow-model",
  "mellow-session",
+ "mellow-wayland",
 ]
 
 [[package]]

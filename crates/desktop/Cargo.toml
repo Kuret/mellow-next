@@ -9,3 +9,7 @@ anyhow.workspace = true
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 mellow-session.workspace = true
+[target.'cfg(target_os = "linux")'.dependencies]
+mellow-wayland = { path = "../wayland" }
+mellow-model.workspace = true
+image = { version = "0.25", default-features = false }
