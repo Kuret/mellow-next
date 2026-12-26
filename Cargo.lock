@@ -3404,6 +3404,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mellow-model",
+ "mellow-probe",
+ "mellow-surface",
+ "mellow-wayland",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "mellow-lab"
 version = "0.1.0"
 dependencies = [
@@ -3516,12 +3529,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "mellow-model",
- "mellow-probe",
  "mellow-surface",
  "nix",
  "smithay",
  "tempfile",
- "tokio",
 ]
 
 [[package]]

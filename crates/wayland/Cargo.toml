@@ -11,7 +11,3 @@ nix = { version = "0.31", features = ["signal", "process"] }
 smithay = { version = "0.7.1", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman"] }
 tempfile.workspace = true
 mellow-surface = {path="../surface"}
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-mellow-probe.workspace = true
-tokio.workspace = true
