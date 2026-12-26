@@ -112,3 +112,23 @@ fn backup_revocation_and_stream_boundaries_fail_closed() {
         Err(Stop::Access)
     ));
 }
+#[test]
+fn an_expired_prefix_is_reported_instead_of_skipping_to_the_next_edit() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("synthetic.sqlite");
+    let mut log = Log::create(&path).unwrap();
+    let stream = log.add_stream().unwrap();
+    let (a, _) = log.enroll(stream).unwrap();
+    for n in 1..=3 {
+        log.append(a, stream, envelope(a, stream, n))
+            .unwrap()
+            .unwrap();
+    }
+    drop(log);
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute("DELETE FROM log WHERE seq = 1", []).unwrap();
+    drop(file);
+    let log = Log::open(&path).unwrap();
+    assert_eq!(log.read(a, stream, 0, 3).unwrap(), Err(Stop::Expired));
+    assert_eq!(log.read(a, stream, 1, 3).unwrap().unwrap().len(), 2);
+}
