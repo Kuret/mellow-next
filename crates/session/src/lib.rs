@@ -56,6 +56,10 @@ pub struct Evidence {
     pub clicks: u32,
     pub leaks: u32,
     pub video: u32,
+    pub keystrokes: u32,
+    pub stored: u32,
+    pub cosmetic: u32,
+    pub engine_major: u32,
 }
 
 #[derive(uniffi::Object)]
@@ -208,6 +212,10 @@ impl Session {
             clicks: counters.clicks,
             leaks: counters.leaks,
             video: counters.video,
+            keystrokes: counters.keystrokes,
+            stored: counters.stored,
+            cosmetic: counters.cosmetic,
+            engine_major: counters.engine_major,
         })
     }
 

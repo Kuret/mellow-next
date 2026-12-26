@@ -50,6 +50,7 @@ function label(id,text,pass){
   element.textContent=text
   element.dataset.pass=String(pass)
 }
+document.querySelector('input').addEventListener('input',()=>signal('type'))
 let taps=0
 node('counter').onclick=async()=>{
   document.querySelector('output').value=String(++taps)
@@ -71,16 +72,24 @@ async function storage() {
     request.onsuccess=()=>{store.put(name,'name');resolve(request.result)}
     request.onerror=()=>reject(request.error)
   }))
+  const written=await new Promise((resolve,reject)=>{
+    const request=db.transaction('space','readonly').objectStore('space').get('name')
+    request.onsuccess=()=>resolve(request.result)
+    request.onerror=()=>reject(request.error)
+  })
   db.close()
   localStorage.setItem('probe',name)
   document.cookie='probe='+name+'; Path=/; SameSite=Strict'
   const leak=previous.some(v=>v && v!==name)
   if(leak) await signal('leak')
-  const saved=localStorage.getItem('probe')===name && document.cookie.includes('probe='+name)
+  const saved=written===name && localStorage.getItem('probe')===name && document.cookie.includes('probe='+name)
+  if(saved) await signal('stored')
   label('storage',leak?'Crossed Spaces':!saved?'Unavailable':previous.every(Boolean)?'Same Space':'Fresh',saved&&!leak)
 }
+let reported=false
 function cosmetic(){
   const hidden=node('cosmetic-test').getClientRects().length===0
+  if(hidden && !reported){reported=true;signal('cosmetic')}
   label('cosmetic',hidden?'Hidden':'Visible',hidden)
 }
 const video=node('motion')

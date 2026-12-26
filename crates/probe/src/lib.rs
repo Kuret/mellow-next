@@ -26,6 +26,10 @@ pub struct Counters {
     pub clicks: u32,
     pub leaks: u32,
     pub video: u32,
+    pub keystrokes: u32,
+    pub stored: u32,
+    pub cosmetic: u32,
+    pub engine_major: u32,
 }
 
 #[derive(Clone, Default)]
@@ -102,16 +106,35 @@ fn routes(visits: Visits) -> Router {
 async fn page(
     State(visits): State<Visits>,
     Path((id, space)): Path<(Uuid, String)>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Html<String>, StatusCode> {
     if space != "ordinary" && space != "isolated" {
         return Err(StatusCode::NOT_FOUND);
     }
-    visits.touch(id, |n| n.page += 1)?;
+    let version = headers
+        .get(header::USER_AGENT)
+        .and_then(|s| s.to_str().ok())
+        .and_then(engine_major);
+    visits.touch(id, |n| {
+        n.page += 1;
+        n.engine_major = version.unwrap_or_default();
+    })?;
     Ok(Html(
         include_str!("probe.html")
             .replace("@id", &id.to_string())
             .replace("@space", &space),
     ))
+}
+
+// Retain the advertised major version only. WebKit's token is the engine build,
+// not the Safari app version.
+fn engine_major(agent: &str) -> Option<u32> {
+    ["Firefox/", "Chrome/", "AppleWebKit/"]
+        .into_iter()
+        .find_map(|token| {
+            let (_, v) = agent.split_once(token)?;
+            v.split('.').next()?.parse().ok()
+        })
 }
 
 fn script(body: &'static str) -> impl IntoResponse {
@@ -155,6 +178,9 @@ async fn audit(
         "click" => |c| c.clicks += 1,
         "leak" => |c| c.leaks += 1,
         "video" => |c| c.video += 1,
+        "type" => |c| c.keystrokes += 1,
+        "stored" => |c| c.stored += 1,
+        "cosmetic" => |c| c.cosmetic += 1,
         "read" => |_| {},
         _ => return Err(StatusCode::NOT_FOUND),
     };
@@ -166,6 +192,17 @@ mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
+
+    #[test]
+    fn reports_only_the_relevant_version() {
+        assert_eq!(
+            engine_major("AppleWebKit/537.36 Chrome/158.0.0.0"),
+            Some(158)
+        );
+        assert_eq!(engine_major("Gecko/20100101 Firefox/162.0"), Some(162));
+        assert_eq!(engine_major("AppleWebKit/605.1.15"), Some(605));
+        assert_eq!(engine_major("unknown"), None);
+    }
 
     #[tokio::test]
     async fn measures_actual_requests_and_forgets_all_cases_on_lock() {
