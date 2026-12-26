@@ -1,0 +1,172 @@
+//! Private per-pane IPC for the CPU rendering experiments. This crate has
+//! no dependency on the browser model, sync credentials or profile files.
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Read, Write};
+use url::Url;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Size {
+    width: u32,
+    height: u32,
+}
+impl Size {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width: width.clamp(160, 2048),
+            height: height.clamp(120, 2048),
+        }
+    }
+    pub fn pair(self) -> (i32, i32) {
+        (self.width as i32, self.height as i32)
+    }
+    pub fn width(self) -> u32 {
+        self.width
+    }
+    pub fn height(self) -> u32 {
+        self.height
+    }
+}
+
+/// Little-endian ARGB8888 buffers. Pixels never leave this host.
+pub struct Frame {
+    pub size: Size,
+    pub pixels: Vec<u8>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Input {
+    Motion(f64, f64),
+    Button(u32, bool),
+    Scroll(f64, f64),
+    /// Linux evdev code, before the XKB offset.
+    Key(u32, bool),
+    Resize(Size),
+}
+
+pub fn validate(url: &str) -> Result<()> {
+    let parsed = Url::parse(url)?;
+    ensure!(
+        parsed.scheme() == "http"
+            && parsed.host_str() == Some("127.0.0.1")
+            && parsed.port().is_some()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.path().starts_with("/case/")
+            && parsed.query().is_none()
+            && parsed.fragment().is_none(),
+        "Only local engine checks are available."
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Control {
+    Input(Input),
+    Freeze(bool),
+    Close,
+}
+
+impl Control {
+    pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        serde_json::to_writer(&mut *out, self)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        Ok(())
+    }
+
+    pub fn read(input: &mut impl BufRead) -> Result<Self> {
+        let mut line = Vec::new();
+        (&mut *input).take(257).read_until(b'\n', &mut line)?;
+        ensure!(
+            line.len() <= 256 && line.last() == Some(&b'\n'),
+            "Missing or oversized host command."
+        );
+        let message = serde_json::from_slice(&line)?;
+        if let Self::Input(Input::Resize(s)) = message {
+            ensure!(Size::new(s.width, s.height) == s, "Invalid viewport.");
+        }
+        Ok(message)
+    }
+}
+
+impl Frame {
+    pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        ensure!(
+            self.pixels.len() == (self.size.width * self.size.height * 4) as usize,
+            "Wrong frame length."
+        );
+        out.write_all(b"MLW1")?;
+        out.write_all(&self.size.width.to_le_bytes())?;
+        out.write_all(&self.size.height.to_le_bytes())?;
+        out.write_all(&self.pixels)?;
+        out.flush()?;
+        Ok(())
+    }
+
+    pub fn read(reader: &mut impl Read) -> Result<Self> {
+        let mut header = [0; 12];
+        reader.read_exact(&mut header)?;
+        ensure!(&header[..4] == b"MLW1", "Unknown frame version.");
+        let width = u32::from_le_bytes(header[4..8].try_into()?);
+        let height = u32::from_le_bytes(header[8..].try_into()?);
+        let size = Size::new(width, height);
+        ensure!(
+            size.width == width && size.height == height,
+            "Invalid frame size."
+        );
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        reader.read_exact(&mut pixels)?;
+        Ok(Self { size, pixels })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_loopback_case_url_can_reach_an_engine_process() {
+        assert!(validate("http://127.0.0.1:7777/case/id/ordinary").is_ok());
+        for url in [
+            "https://example.com/case/id",
+            "file:///etc/hosts",
+            "http://127.0.0.1:2222/",
+            "http://127.0.0.1:2222/case/../../admin",
+            "http://a@127.0.0.1:8888/case/id",
+            "http://127.0.0.1:8888/case/id?dest=example.org",
+        ] {
+            assert!(validate(url).is_err());
+        }
+    }
+
+    #[test]
+    fn bounded_streams_round_trip_and_reject_partial_data() {
+        let size = Size::new(340, 271);
+        let frame = Frame {
+            size,
+            pixels: vec![0x31; 340 * 271 * 4],
+        };
+        let mut bytes = Vec::new();
+        frame.write(&mut bytes).unwrap();
+        let recovered = Frame::read(&mut bytes.as_slice()).unwrap();
+        assert_eq!(frame.pixels, recovered.pixels);
+        assert!(Frame::read(&mut &bytes[..100]).is_err());
+        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Frame::read(&mut bytes.as_slice()).is_err());
+        let mut records = Vec::new();
+        let items = [
+            Control::Input(Input::Motion(1.5, 4.0)),
+            Control::Freeze(false),
+            Control::Input(Input::Resize(size)),
+            Control::Close,
+        ];
+        for action in items {
+            action.write(&mut records).unwrap();
+        }
+        let mut lines = records.as_slice();
+        for action in items {
+            assert_eq!(Control::read(&mut lines).unwrap(), action);
+        }
+        assert!(Control::read(&mut lines).is_err());
+        assert!(Control::read(&mut &[b'a'; 258][..]).is_err());
+    }
+}

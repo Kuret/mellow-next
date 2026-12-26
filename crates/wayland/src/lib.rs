@@ -5,6 +5,8 @@ mod process;
 use anyhow::{Result, bail, ensure};
 use display::{Connection, Scene};
 pub use mellow_model::Engine;
+use mellow_surface::validate;
+pub use mellow_surface::{Frame, Input, Size};
 use smithay::{
     backend::renderer::pixman::PixmanRenderer,
     reexports::wayland_server::{Display, ListeningSocket},
@@ -20,45 +22,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use url::Url;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Size {
-    width: u32,
-    height: u32,
-}
-impl Size {
-    pub fn new(width: u32, height: u32) -> Self {
-        Self {
-            width: width.clamp(160, 2048),
-            height: height.clamp(120, 2048),
-        }
-    }
-    fn pair(self) -> (i32, i32) {
-        (self.width as i32, self.height as i32)
-    }
-    pub fn width(self) -> u32 {
-        self.width
-    }
-    pub fn height(self) -> u32 {
-        self.height
-    }
-}
-
-/// Little-endian ARGB8888 buffers. Pixels never leave this host.
-pub struct Frame {
-    pub size: Size,
-    pub pixels: Vec<u8>,
-}
-#[derive(Clone, Copy, Debug)]
-pub enum Input {
-    Motion(f64, f64),
-    Button(u32, bool),
-    Scroll(f64, f64),
-    /// Linux evdev code, before the XKB offset.
-    Key(u32, bool),
-    Resize(Size),
-}
 
 #[derive(Default)]
 struct Mailbox {
@@ -75,22 +38,6 @@ pub struct Host {
     sender: SyncSender<Input>,
     worker: Option<JoinHandle<()>>,
     size: Size,
-}
-
-fn validate(url: &str) -> Result<()> {
-    let parsed = Url::parse(url)?;
-    ensure!(
-        parsed.scheme() == "http"
-            && parsed.host_str() == Some("127.0.0.1")
-            && parsed.port().is_some()
-            && parsed.username().is_empty()
-            && parsed.password().is_none()
-            && parsed.path().starts_with("/case/")
-            && parsed.query().is_none()
-            && parsed.fragment().is_none(),
-        "Only local engine checks are available."
-    );
-    Ok(())
 }
 
 impl Host {
@@ -228,22 +175,4 @@ fn run(
         }
     }
     Ok(())
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_a_loopback_case_url_can_reach_an_engine_process() {
-        assert!(validate("http://127.0.0.1:7777/case/id/ordinary").is_ok());
-        for url in [
-            "https://example.com/case/id",
-            "file:///etc/hosts",
-            "http://127.0.0.1:2222/",
-            "http://127.0.0.1:2222/case/../../admin",
-            "http://a@127.0.0.1:8888/case/id",
-            "http://127.0.0.1:8888/case/id?dest=example.org",
-        ] {
-            assert!(validate(url).is_err());
-        }
-    }
 }

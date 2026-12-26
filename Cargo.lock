@@ -3476,6 +3476,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-surface"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "mellow-sync"
 version = "0.1.0"
 dependencies = [
@@ -3507,11 +3517,11 @@ dependencies = [
  "anyhow",
  "mellow-model",
  "mellow-probe",
+ "mellow-surface",
  "nix",
  "smithay",
  "tempfile",
  "tokio",
- "url",
 ]
 
 [[package]]
