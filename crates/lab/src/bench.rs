@@ -159,7 +159,12 @@ impl Drop for Lab {
 }
 
 impl Lab {
-    async fn start(count: usize, path: &Path, rtt_ms: Option<u64>) -> Result<Self> {
+    async fn start(
+        count: usize,
+        path: &Path,
+        rtt_ms: Option<u64>,
+        trace_capacity: usize,
+    ) -> Result<Self> {
         let stage = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -175,7 +180,7 @@ impl Lab {
         let address = link.as_ref().map_or(server, |link| link.address);
         let endpoint = format!("ws://{address}/v1/live");
         let profiles = super::profiles(&mut relay, &endpoint, count)?;
-        let (events, commits) = mpsc::channel(16);
+        let (events, commits) = mpsc::channel(trace_capacity);
         let server = tokio::spawn(async move {
             axum::serve(
                 listener.tap_io(|tcp| {
@@ -211,7 +216,7 @@ pub async fn resume(count: usize, rounds: u64, path: &Path) -> Result<()> {
         "Invalid resume run size."
     );
     let mut trace = BufWriter::new(File::create_new(path)?);
-    let mut lab = Lab::start(count, path, None).await?;
+    let mut lab = Lab::start(count, path, None, 16).await?;
     lab.commits.close();
     let mut timings = Vec::new();
     for round in 0..rounds {
@@ -271,7 +276,7 @@ pub async fn run(count: usize, actions: u64, path: &Path, rtt_ms: Option<u64>) -
         "Invalid run size."
     );
     let mut trace = BufWriter::new(File::create_new(path)?);
-    let mut lab = Lab::start(count, path, rtt_ms).await?;
+    let mut lab = Lab::start(count, path, rtt_ms, 16).await?;
     let byte_count = || lab.link.as_ref().map(super::network::Link::bytes);
     let initial_bytes = byte_count();
     let commits = &mut lab.commits;
@@ -355,6 +360,9 @@ pub async fn run(count: usize, actions: u64, path: &Path, rtt_ms: Option<u64>) -
 
     Ok(())
 }
+
+mod burst;
+pub use burst::burst;
 
 #[cfg(test)]
 mod tests {

@@ -67,6 +67,9 @@ async fn main() -> Result<()> {
         [cmd, dir, endpoint, count] if cmd == "init" => {
             setup(Path::new(dir), endpoint, count.parse()?)
         }
+        [cmd, count, tabs, trace] if cmd == "burst" => {
+            bench::burst(count.parse()?, tabs.parse()?, Path::new(trace)).await
+        }
         [cmd, count, actions, trace] if cmd == "bench" => {
             bench::run(count.parse()?, actions.parse()?, Path::new(trace), None).await
         }
@@ -84,7 +87,7 @@ async fn main() -> Result<()> {
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab demo PEERS, local DIRECTORY PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
+            "Use mellow-lab demo PEERS, local DIRECTORY PEERS, init DIRECTORY ENDPOINT PEERS, bench PEERS ACTIONS TRACE.jsonl, burst PEERS TABS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS."
         ),
     }
 }
