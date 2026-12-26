@@ -176,7 +176,11 @@ pub fn build(
                 Command::Open {
                     id,
                     at,
-                    title: format!("Test tab {}", m.nodes.len() + 1),
+                    title: if value.is_empty() {
+                        format!("Test tab {}", m.nodes.len() + 1)
+                    } else {
+                        value
+                    },
                     url: "https://probe.invalid/".into(),
                 },
             ));

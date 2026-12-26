@@ -318,6 +318,28 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_closed_test_page_assigns_a_fresh_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let session = Session::from_path(home.path(), None).unwrap();
+        let open = || {
+            session
+                .perform(Action::NewTab, String::new(), "Work".into())
+                .unwrap()
+        };
+        let id = open();
+        session
+            .perform(Action::Close, id.clone(), String::new())
+            .unwrap();
+        let replacement = open();
+        assert_ne!(replacement, id);
+        assert!(session.pane_ids(id).is_err());
+        let rows = session.sidebar().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Work");
+        assert_eq!(rows[0].id, replacement);
+    }
+
+    #[test]
     fn native_shell_edits_reopen_and_locked_sessions_forget_active_pages() {
         let dir = tempfile::tempdir().unwrap();
         let s = Session::from_path(dir.path(), None).unwrap();

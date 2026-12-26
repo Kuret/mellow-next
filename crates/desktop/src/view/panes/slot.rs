@@ -143,6 +143,10 @@ impl Live {
 
 pub(super) struct Slot {
     pub tab: Option<String>,
+    pub title: String,
+    navigation: String,
+    pub recovery: bool,
+    pub reopening: bool,
     pub choice: Choice,
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
     pub image: Option<Arc<RenderImage>>,
@@ -158,9 +162,13 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub fn new(tab: Option<String>, choice: Choice) -> Self {
+    pub fn new(row: Option<&Row>, choice: Choice) -> Self {
         Self {
-            tab,
+            tab: row.map(|r| r.id.clone()),
+            title: row.map(|r| r.title.clone()).unwrap_or_default(),
+            navigation: row.map(|r| r.navigation_id.clone()).unwrap_or_default(),
+            recovery: false,
+            reopening: false,
             choice,
             bounds: Rc::new(Cell::default()),
             image: None,
@@ -174,6 +182,51 @@ impl Slot {
             active: None,
             loading: None,
         }
+    }
+
+    pub fn generation(&self) -> Option<&str> {
+        self.active.as_ref().map(|live| live.id.as_str())
+    }
+
+    pub fn bind(&mut self, row: &Row) {
+        self.tab = Some(row.id.clone());
+        self.navigation = row.navigation_id.clone();
+        self.title = row.title.clone();
+        self.message.clear();
+        self.recovery = false;
+        self.reopening = false;
+    }
+
+    pub fn reconcile(&mut self, rows: &[Row], core: &Session, cx: &mut App) -> bool {
+        let Some(id) = &self.tab else {
+            return true;
+        };
+        if let Some(row) = rows.iter().find(|row| row.id == *id)
+            && row.navigation_id == self.navigation
+        {
+            self.title.clone_from(&row.title);
+            return true;
+        }
+        // Never send form contents or let a superseded engine update the old
+        // tab. Preserve the current live surface until the user deals with it.
+        if self.active.as_ref().is_some_and(|live| {
+            self.typed
+                || core
+                    .evidence(live.id.clone())
+                    .is_some_and(|e| e.keystrokes > 0)
+        }) {
+            if let Some(old) = self.loading.take() {
+                old.retire(cx);
+            }
+            self.tab = None;
+            self.recovery = true;
+            self.confirm = None;
+            self.message =
+                "This tab closed or changed page. Your text is still here on this device.".into();
+            return true;
+        }
+        self.stop(cx);
+        false
     }
 
     pub fn start(&mut self, core: &Session, choice: Choice, persist: bool, cx: &mut App) {
@@ -199,6 +252,10 @@ impl Slot {
         if let Some(live) = self.active.as_mut()
             && !live.host.frozen()
         {
+            // Cover the short gap before the page reports its first input.
+            if let Input::Key(2..=13 | 16..=27 | 30..=41 | 44..=53 | 57, true) = event {
+                self.typed = true;
+            }
             live.host.send(event);
         }
     }

@@ -108,6 +108,8 @@ enum Tool {
     Isolation,
     Blocker,
     Swap,
+    Reopen,
+    Discard,
 }
 
 impl Shell {
@@ -116,18 +118,11 @@ impl Shell {
             self.bench.close(cx);
             return;
         }
-        let mut changed = false;
-        self.bench.slots.retain_mut(|slot| {
-            if let Some(tab) = &slot.tab
-                && !self.sidebar.rows.iter().any(|r| &r.id == tab)
-            {
-                slot.stop(cx);
-                changed = true;
-                return false;
-            }
-            true
-        });
-        if changed {
+        let count = self.bench.slots.len();
+        self.bench
+            .slots
+            .retain_mut(|slot| slot.reconcile(&self.sidebar.rows, &self.core, cx));
+        if self.bench.slots.len() != count {
             self.bench.focus = None;
             cx.notify();
         }
@@ -171,6 +166,13 @@ impl Shell {
     }
 
     fn launch(&mut self, mut slots: Vec<Slot>, cx: &mut Context<Self>) {
+        if self.bench.slots.iter().any(|slot| slot.recovery) {
+            self.error = "Reopen or discard the local copy before starting a new check.".into();
+            if !self.bench.visible {
+                self.toggle_comparison(cx);
+            }
+            return;
+        }
         self.bench.close(cx);
         self.error.clear();
         self.draft = None;
@@ -197,14 +199,18 @@ impl Shell {
                 cx.notify();
                 return;
             };
-            slots.push(Slot::new(Some(id), choice));
+            slots.push(Slot::new(Some(row), choice));
         }
         self.launch(slots, cx);
     }
 
     fn toggle_comparison(&mut self, cx: &mut Context<Self>) {
         if self.bench.visible {
-            self.bench.close(cx);
+            if self.bench.slots.iter().any(|s| s.recovery) {
+                self.error = "Reopen or discard the local copy before ending the check.".into();
+            } else {
+                self.bench.close(cx);
+            }
         } else if !self.bench.slots.is_empty() {
             for slot in &mut self.bench.slots {
                 slot.set_hidden(false);
@@ -241,12 +247,64 @@ impl Shell {
         cx.notify();
     }
 
+    fn reopen(&mut self, index: usize, cx: &mut Context<Self>) {
+        let slot = &mut self.bench.slots[index];
+        let Some(generation) = slot.generation().map(str::to_owned) else {
+            return;
+        };
+        if !slot.recovery || slot.reopening {
+            return;
+        }
+        slot.reopening = true;
+        self.error.clear();
+        let core = self.core.clone();
+        let title = slot.title.clone();
+        let write = cx
+            .background_executor()
+            .spawn(async move { core.perform(Edit::NewTab, String::new(), title) });
+        cx.spawn(async move |this, cx| {
+            let result = write.await;
+            let _ = this.update(cx, |this, cx| {
+                this.tick(cx);
+                let Some(slot) = this
+                    .bench
+                    .slots
+                    .iter_mut()
+                    .find(|s| s.recovery && s.generation() == Some(&generation))
+                else {
+                    return;
+                };
+                slot.reopening = false;
+                match result {
+                    Ok(id) => {
+                        if let Some(row) = this.sidebar.rows.iter().find(|r| r.id == id) {
+                            slot.bind(row);
+                            this.current = id;
+                        }
+                    }
+                    Err(error) => this.error = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn tool(&mut self, index: usize, action: Tool, cx: &mut Context<Self>) {
         let Some(slot) = self.bench.slots.get_mut(index) else {
             return;
         };
         let choice = slot.choice;
         match action {
+            Tool::Reopen => self.reopen(index, cx),
+            Tool::Discard => {
+                self.bench.slots.remove(index).stop(cx);
+                self.bench.focus = None;
+                if self.bench.slots.is_empty() {
+                    self.bench.hide();
+                }
+                self.error.clear();
+            }
             Tool::Switch => slot.start(&self.core, choice.other(), slot.tab.is_some(), cx),
             Tool::Freeze => slot.toggle_freeze(),
             Tool::Swap => {
@@ -285,6 +343,8 @@ impl Shell {
     pub(super) fn compare_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let label = if self.bench.visible {
             "End check"
+        } else if self.bench.slots.iter().any(|s| s.recovery) {
+            "View local copy"
         } else if self.bench.slots.is_empty() {
             "Compare engines"
         } else {
@@ -419,7 +479,7 @@ impl Shell {
             };
             let label = div().text_size(px(12.)).text_color(rgb(QUIET)).child(label);
             let mut tools = div().flex().flex_wrap().gap_1().p_2();
-            if slot.available() {
+            if slot.available() && !slot.recovery {
                 tools = tools
                     .when(choice.other().binary().is_some(), |buttons| {
                         buttons.child(Self::tool_button(i, "Switch engine", Tool::Switch, cx))
@@ -468,7 +528,29 @@ impl Shell {
             if i == 0 && row.is_some_and(|r| r.split) && self.bench.slots.len() == 2 {
                 tools = tools.child(Self::tool_button(i, "Swap panes", Tool::Swap, cx));
             }
-            if slot.available() || slot.starting() {
+            if slot.recovery {
+                if slot.reopening {
+                    tools = tools.child("Reopening…");
+                } else {
+                    if slot.available() {
+                        tools = tools.child(Self::tool_button(
+                            i,
+                            "Reopen as new tab",
+                            Tool::Reopen,
+                            cx,
+                        ));
+                    }
+                    if slot.frozen() {
+                        tools = tools.child(Self::tool_button(i, "Resume", Tool::Freeze, cx));
+                    }
+                    tools = tools.child(Self::tool_button(
+                        i,
+                        "Discard local copy",
+                        Tool::Discard,
+                        cx,
+                    ));
+                }
+            } else if slot.available() || slot.starting() {
                 tools = tools.child(Self::tool_button(i, "Stop", Tool::Stop, cx));
             } else {
                 tools = tools.child(Self::tool_button(i, "Restart", Tool::Restart, cx));
@@ -502,7 +584,11 @@ impl Shell {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(13.))
-                                .child(row.map(|row| row.title.clone()).unwrap_or_default()),
+                                .child(if slot.recovery {
+                                    "Local copy".into()
+                                } else {
+                                    slot.title.clone()
+                                }),
                         )
                         .child(label),
                 )
