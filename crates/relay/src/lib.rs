@@ -12,7 +12,7 @@ use axum::{
     response::Response,
     routing::get,
 };
-use mellow_wire::{Entry, Id, MAX_FRAME, Reply, Request, Seq, Stop, Stream, VERSION};
+use mellow_wire::{Entry, Envelope, Id, MAX_FRAME, Reply, Request, Seq, Stop, Stream, VERSION};
 use std::sync::{Arc, Mutex};
 use tokio::{
     sync::broadcast,
@@ -60,6 +60,39 @@ impl Relay {
         })
         .await?
     }
+}
+
+// Publish inside the same single-writer section as the durable append.
+// Writer tasks can otherwise resume on different executors in reverse order.
+async fn append(
+    relay: &Relay,
+    device: Id,
+    stream: Stream,
+    envelope: Envelope,
+) -> Result<Result<Seq, Stop>> {
+    let op = envelope.header.op;
+    let notify = relay.events.clone();
+    let trace = relay.trace.clone();
+    relay
+        .with_log(move |db| {
+            let result = db.append(device, stream, envelope)?;
+            Ok(result.map(|committed| match committed {
+                Commit::Fresh(entry) => {
+                    let seq = entry.seq;
+                    if let Some(trace) = trace {
+                        let _ = trace.try_send(CommitTrace {
+                            op,
+                            at: std::time::Instant::now(),
+                            sealed_bytes: entry.envelope.sealed.len(),
+                        });
+                    }
+                    let _ = notify.send(Arc::new(entry));
+                    seq
+                }
+                Commit::Duplicate(seq) => seq,
+            }))
+        })
+        .await
 }
 
 async fn upgrade(
@@ -165,50 +198,38 @@ async fn session(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
     catch_up(relay, ws, device, stream, &mut cursor).await?;
     loop {
         tokio::select! {
-            msg=ws.recv()=>match msg {
-                Some(Ok(Message::Text(body)))=>match serde_json::from_str(&body)? {
-                    Request::Push(envelope)=>{
-                        let op=envelope.header.op;
-                        let notify=relay.events.clone();
-                        let trace=relay.trace.clone();
-                        let result=relay.with_log(move |db|{
-                            let result=db.append(device,stream,envelope)?;
-                            Ok(result.map(|committed| match committed {
-                                Commit::Fresh(entry)=>{
-                                    let seq=entry.seq;
-                                    if let Some(trace) = trace {
-                                        let _ = trace.try_send(CommitTrace {
-                                            op, at: std::time::Instant::now(),
-                                            sealed_bytes: entry.envelope.sealed.len(),
-                                        });
-                                    }
-                                    let _=notify.send(Arc::new(entry));
-                                    seq
-                                }
-                                Commit::Duplicate(seq)=>seq
-                            }))
-                        }).await?;
-                        let seq=checked(ws,result).await?;
-                        send(ws,&Reply::Receipt{op,seq}).await?;
+            msg = ws.recv() => {
+                let body = match msg {
+                    Some(Ok(Message::Text(body))) => body,
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    _ => return Ok(()),
+                };
+                match serde_json::from_str(&body) {
+                    Ok(Request::Push(envelope)) => {
+                        let op = envelope.header.op;
+                        let result = append(relay, device, stream, envelope).await?;
+                        let seq = checked(ws, result).await?;
+                        send(ws, &Reply::Receipt { op, seq }).await?;
                     }
-                    Request::Ping=>catch_up(relay,ws,device,stream,&mut cursor).await?,
-                    Request::Follow{..}=>return send(ws,&Reply::Stop(Stop::Invalid)).await,
-                },
-                Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},
-                _=>return Ok(()),
-            },
-            event=live.recv()=>match event {
-                Ok(entry) if entry.envelope.header.stream!=stream || entry.seq<=cursor=>{},
-                Ok(entry) if entry.seq==cursor+1=>{
-                    let seq=entry.seq;
-                    checked(ws,relay.with_log(move |log|log.follow(device,stream,seq)).await?).await?;
-                    send(ws,&Reply::Entry((*entry).clone())).await?;
-                    cursor=seq;
+                    Ok(Request::Ping) => catch_up(relay, ws, device, stream, &mut cursor).await?,
+                    _ => return send(ws, &Reply::Stop(Stop::Invalid)).await,
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_))=>catch_up(relay,ws,device,stream,&mut cursor).await?,
-                Err(broadcast::error::RecvError::Closed)=>return Ok(()),
+            }
+            event = live.recv() => match event {
+                Ok(entry) if entry.envelope.header.stream != stream || entry.seq <= cursor => {}
+                Ok(entry) if entry.seq == cursor + 1 => {
+                    let seq = entry.seq;
+                    let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
+                    checked(ws, permission).await?;
+                    send(ws, &Reply::Entry((*entry).clone())).await?;
+                    cursor = seq;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    catch_up(relay, ws, device, stream, &mut cursor).await?;
+                }
+                Err(broadcast::error::RecvError::Closed) => return Ok(()),
             },
-            _=heartbeat.tick()=>catch_up(relay,ws,device,stream,&mut cursor).await?,
+            _ = heartbeat.tick() => catch_up(relay, ws, device, stream, &mut cursor).await?,
         }
     }
 }
