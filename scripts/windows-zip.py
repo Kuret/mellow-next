@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Package the Windows lab with the CEF sandbox bootstrap and its runtime."""
+
+import argparse
+import os
+import tempfile
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
+RUNTIME = (
+    "mellowcef.exe",
+    "mellowcef.exe.manifest",
+    "mellowcef.dll",
+    "libcef.dll",
+    "chrome_elf.dll",
+    "chrome_100_percent.pak",
+    "chrome_200_percent.pak",
+    "d3dcompiler_47.dll",
+    "dxcompiler.dll",
+    "icudtl.dat",
+    "resources.pak",
+    "v8_context_snapshot.bin",
+    "vk_swiftshader.dll",
+    "vk_swiftshader_icd.json",
+    "vulkan-1.dll",
+)
+
+
+def package(binaries, bundle, sdk, destination):
+    # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
+    files = {name: binaries / name for name in EXECUTABLES}
+    files.update({f"cef/{name}": bundle / name for name in RUNTIME})
+    files.update({f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")})
+    files.update({f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")})
+    if "cef/locales/en-US.pak" not in files:
+        raise ValueError("The CEF locale files are missing.")
+    for name, path in files.items():
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing package file {name}")
+    if b"289b33a8be8a12a3" not in files["cef/mellowcef.exe"].read_bytes():
+        raise ValueError("Use the CEF 158.0.7 sandbox bootstrap.")
+    if b"RunWinMain" not in files["cef/mellowcef.dll"].read_bytes():
+        raise ValueError("The sandbox entry point is missing.")
+
+    destination.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
+        archive = Path(stage) / "build.zip"
+        with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=4) as output:
+            for name, path in sorted(files.items()):
+                output.write(path, name)
+            output.writestr(
+                "Demo.cmd",
+                b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n',
+            )
+        with ZipFile(archive) as check:
+            corrupt = check.testzip()
+            if corrupt:
+                raise ValueError(f"Damaged ZIP entry {corrupt}")
+        os.replace(archive, destination)
+    print(destination)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binaries", type=Path, help="directory with the three release executables")
+    parser.add_argument("bundle", type=Path, help="directory produced by bundle-cef-app")
+    parser.add_argument("sdk", type=Path, help="matching CEF distribution with third-party notices")
+    parser.add_argument("destination", type=Path, help="output ZIP file")
+    args = parser.parse_args()
+    package(args.binaries, args.bundle, args.sdk, args.destination)
