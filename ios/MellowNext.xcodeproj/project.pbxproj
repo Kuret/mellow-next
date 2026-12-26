@@ -21,7 +21,7 @@
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A9C6C903BED3C91C29A2DB11 /* EngineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngineView.swift; sourceTree = "<group>"; };
 		B187ED38FB4896AC84067B72 /* MellowNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MellowNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		D48A2F022326BAFE785118AC /* MellowCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MellowCore.swift; path = ../target/generated/ios/MellowCore.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -217,7 +217,10 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.mellownext.lab;
 				SDKROOT = iphoneos;
-				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/../target/generated/ios";
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"\"$(SRCROOT)/../target/generated/ios\"",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALIDATE_PRODUCT = YES;
@@ -254,7 +257,10 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.mellownext.lab;
 				SDKROOT = iphoneos;
-				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/../target/generated/ios";
+				SWIFT_INCLUDE_PATHS = (
+					"$(inherited)",
+					"\"$(SRCROOT)/../target/generated/ios\"",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
