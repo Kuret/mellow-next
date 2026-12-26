@@ -277,10 +277,13 @@ impl Replica {
     }
 
     pub fn pending(&self) -> Result<Vec<Envelope>> {
-        let mut query = self
-            .db
-            .prepare("SELECT envelope FROM journal WHERE seq IS NULL ORDER BY local_counter")?;
-        let mut rows = query.query([])?;
+        self.pending_after(0, i64::MAX)
+    }
+
+    pub(crate) fn pending_after(&self, counter: u64, limit: i64) -> Result<Vec<Envelope>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT envelope FROM journal WHERE seq IS NULL AND local_counter>? ORDER BY local_counter LIMIT ?")?;
+        let mut rows = query.query(params![counter, limit])?;
         let mut result = vec![];
         while let Some(row) = rows.next()? {
             result.push(serde_json::from_slice(&row.get::<_, Vec<u8>>(0)?)?);

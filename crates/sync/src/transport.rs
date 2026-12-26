@@ -1,0 +1,224 @@
+use crate::client::{Connection, Profile, Shared};
+use anyhow::{Result, ensure};
+use futures_util::{SinkExt, StreamExt};
+use mellow_wire::{MAX_FRAME, Reply, Request, Stop, VERSION};
+use rand::Rng;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    net::TcpStream,
+    sync::watch,
+    time::{sleep, timeout},
+};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    tungstenite::{
+        Error, Message, client::IntoClientRequest, http::header::AUTHORIZATION,
+        protocol::WebSocketConfig,
+    },
+};
+use url::Url;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+const IO: Duration = Duration::from_secs(10);
+
+pub fn validate_endpoint(endpoint: &str) -> Result<()> {
+    let url = Url::parse(endpoint)?;
+    let local = matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+        || matches!(url.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback());
+    ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.path() == "/v1/live"
+            && (url.scheme() == "wss" || (local && url.scheme() == "ws")),
+        "Use WSS or a numeric loopback address for local tests."
+    );
+    Ok(())
+}
+
+pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
+    let mut wait = 100;
+    loop {
+        if !*online.borrow_and_update() {
+            shared.status(Connection::Offline);
+            if online.changed().await.is_err() {
+                return;
+            }
+            wait = 100;
+            continue;
+        }
+        shared.status(Connection::Connecting);
+        let outcome = tokio::select! {
+            _=online.changed()=>{wait=100;continue;},
+            outcome=connected(&shared,&profile)=>outcome,
+        };
+        match outcome {
+            Ok(reason) => {
+                shared.status(Connection::Paused(reason));
+                if online.changed().await.is_err() {
+                    return;
+                }
+            }
+            Err(_) => {
+                if shared.view.borrow().connection == Connection::Connected {
+                    wait = 100;
+                }
+                shared.status(Connection::Retrying);
+                let jitter = rand::thread_rng().gen_range(0..=wait / 3);
+                tokio::select! {
+                    _=sleep(Duration::from_millis(wait+jitter))=>wait=(wait*2).min(10_000),
+                    _=online.changed()=>wait=100,
+                }
+            }
+        }
+    }
+}
+
+async fn send(socket: &mut Socket, request: Request) -> Result<()> {
+    let raw = serde_json::to_string(&request)?;
+    timeout(IO, socket.send(Message::Text(raw.into()))).await??;
+    Ok(())
+}
+
+// Keep the number of unacknowledged writes bounded. In particular a long offline
+// queue must not deadlock a peer which is sending us the committed entries.
+async fn pump(
+    socket: &mut Socket,
+    shared: &Shared,
+    sent: &mut u64,
+    in_flight: &mut usize,
+) -> Result<()> {
+    if *in_flight >= 32 {
+        return Ok(());
+    }
+    let pending = shared
+        .db
+        .lock()
+        .unwrap()
+        .pending_after(*sent, (32 - *in_flight) as i64)?;
+    for envelope in pending {
+        *sent = envelope.header.counter;
+        send(socket, Request::Push(envelope)).await?;
+        *in_flight += 1;
+    }
+    Ok(())
+}
+
+async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
+    let mut request = profile.endpoint.as_str().into_client_request()?;
+    let mut auth = format!("Bearer {}", profile.token)
+        .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
+    auth.set_sensitive(true);
+    request.headers_mut().insert(AUTHORIZATION, auth);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME))
+        .max_frame_size(Some(MAX_FRAME))
+        .write_buffer_size(0);
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(rustls::RootCertStore::from_iter(
+        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+    ))
+    .with_no_client_auth();
+    let mut socket = match timeout(
+        IO,
+        connect_async_tls_with_config(
+            request,
+            Some(config),
+            true,
+            Some(Connector::Rustls(Arc::new(tls))),
+        ),
+    )
+    .await?
+    {
+        Ok((socket, _)) => socket,
+        Err(Error::Http(response)) if matches!(response.status().as_u16(), 401 | 403) => {
+            return Ok(Stop::Access);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let cursor = shared.db.lock().unwrap().received();
+    let mut outgoing = shared.outgoing.subscribe();
+    send(
+        &mut socket,
+        Request::Follow {
+            version: VERSION,
+            stream: profile.binding.stream,
+            cursor,
+        },
+    )
+    .await?;
+    let mut ready = false;
+    let mut sent = 0;
+    let mut in_flight = 0;
+    let deadline = sleep(IO);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            _=&mut deadline=>anyhow::bail!("No heartbeat."),
+            _=outgoing.changed(), if ready=>pump(&mut socket,shared,&mut sent,&mut in_flight).await?,
+            message=socket.next()=>{
+                let Some(message)=message else {anyhow::bail!("Connection closed.");};
+                let body=match message? {
+                    Message::Text(body)=>body,
+                    Message::Close(_)=>anyhow::bail!("Connection closed."),
+                    _=>continue
+                };
+                deadline.as_mut().reset(tokio::time::Instant::now()+IO);
+                let Ok(reply)=serde_json::from_str::<Reply>(&body) else {return Ok(Stop::Unsupported);};
+                match reply {
+                    Reply::Stop(reason)=>return Ok(reason),
+                    Reply::Watermark{stream,head}=>{
+                        if stream!=profile.binding.stream{return Ok(Stop::WrongStream);}
+                        {
+                            let db=shared.db.lock().unwrap();
+                            if db.check_head(stream,head).is_err(){return Ok(Stop::Rollback);}
+                            ensure!(db.received()==head,"Missing entries.");
+                        }
+                        if !ready {
+                            ready=true;
+                            shared.status(Connection::Connected);
+                            pump(&mut socket,shared,&mut sent,&mut in_flight).await?;
+                        }
+                    }
+                    Reply::Entry(entry)=>{
+                        if entry.envelope.header.version!=VERSION{return Ok(Stop::Unsupported);}
+                        if entry.seq>shared.db.lock().unwrap().received()+1 {anyhow::bail!("Missing entry.");}
+                        if shared.receive(entry).is_err(){return Ok(Stop::Invalid);}
+                    }
+                    Reply::Receipt{op,seq}=>{
+                        if in_flight==0 || shared.db.lock().unwrap().receipt(op,seq).is_err(){return Ok(Stop::Invalid);}
+                        in_flight-=1;
+                        if in_flight<16 {pump(&mut socket,shared,&mut sent,&mut in_flight).await?;}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn public_cleartext_and_credentials_in_urls_are_rejected() {
+        for endpoint in [
+            "ws://127.0.0.1:8073/v1/live",
+            "ws://[::1]:8073/v1/live",
+            "wss://mellow.example/v1/live",
+        ] {
+            validate_endpoint(endpoint).unwrap();
+        }
+        for endpoint in [
+            "ws://100.64.0.1/v1/live",
+            "wss://example.test/v1/live?token=abc",
+            "wss://me:password@example.test/v1/live",
+            "ws://127.0.0.1.example.org/v1/live",
+        ] {
+            assert!(validate_endpoint(endpoint).is_err());
+        }
+    }
+}
