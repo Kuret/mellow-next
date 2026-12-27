@@ -156,9 +156,22 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val previous = if (page == null) state.previousPage(id) else null
+                if (previous != null) {
+                    Text(
+                        "Another device changed this tab’s address.",
+                        color = p.sub,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 TextButton(onClick = { state.reload(id) }) {
                     Text(if (page == null) "Open page" else "Try again")
                 }
+                if (previous != null)
+                    TextButton(onClick = { state.select(previous) }) {
+                        Text("Return to previous page")
+                    }
             }
         } else {
             val candidate = state.replacement?.takeIf { it.id == id }

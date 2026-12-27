@@ -103,6 +103,54 @@ class BrowserStateTest {
     }
 
     @Test
+    fun aPeerNavigationLeavesTheOldPageAvailableWithoutStartingTheNewOne() = runBrowser {
+        val link = core.openUrl(side.spaceId, "https://sample.test/a")
+        observe()
+        select(link.id)
+        val old = requireNotNull(current)
+        old.committed(old.url, true)
+        old.finished(true)
+        drain()
+        val remote = core.currentVisit(link.id)!!
+        core.navigate(link.id, remote.navigationId, "https://other.test/")
+        observe()
+        val previous = requireNotNull(previousPage(link.id))
+        assertEquals(link.id, selected)
+        assertNull(current)
+        assertEquals("other.test", row?.host)
+        assertTrue(old.recovered && old.alive && old.previous)
+        select(previous)
+        assertSame(old, current)
+        old.committed("https://sample.test/b", true)
+        drain()
+        assertEquals("https://other.test/", core.currentVisit(link.id)?.url)
+        select(link.id)
+        assertEquals("other.test", current?.host)
+        trim(1)
+        assertFalse(old.alive)
+        assertNull(previousPage(link.id))
+    }
+
+    @Test
+    fun aReturnedPageCannotBeEvictedAfterAnEdit() = runBrowser {
+        val link = core.openUrl(side.spaceId, "https://sample.test/a")
+        observe()
+        select(link.id)
+        val page = requireNotNull(current)
+        page.committed(page.url, true)
+        page.finished(true)
+        drain()
+        val remote = core.currentVisit(link.id)!!
+        core.navigate(link.id, remote.navigationId, "https://other.test/")
+        observe()
+        select(requireNotNull(previousPage(link.id)))
+        page.userInput()
+        select(link.id)
+        trim(1)
+        assertTrue(page.alive && page.edited)
+    }
+
+    @Test
     fun aParkedDraftCannotLeakToAnotherSpaceOrBeReopenedAfterAPost() = runBrowser {
         val first = side.spaceId
         val second = core.createSpace("Reading")

@@ -132,6 +132,11 @@ internal class BrowserState(
         tabs[it]?.document?.recoverySpace(core) == space
     }
 
+    fun previousPage(id: String): String? = recovered.lastOrNull { key ->
+        val tab = tabs[key]
+        tab != null && tab.previous && tab.id == id && tab.alive && tab.failure == null
+    }
+
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
@@ -236,7 +241,10 @@ internal class BrowserState(
         for ((id, tab) in tabs.toMap()) {
             when (tab.reconcile(core)) {
                 Change.UNCHANGED -> Unit
-                Change.RETIRE -> discard(id)
+                Change.RETIRE ->
+                    if (id in panes && tab.failure == null && tab.document.wasReplaced()) {
+                        preserve(id, tab, previous = true)
+                    } else discard(id)
                 Change.PRESERVE -> preserve(id, tab)
             }
         }
@@ -251,13 +259,18 @@ internal class BrowserState(
         if (side.locked) clearPages()
     }
 
-    private fun preserve(id: String, tab: MobileTab) {
+    private fun preserve(id: String, tab: MobileTab, previous: Boolean = false) {
         if (replacement?.id == id) cancelSwitch()
         tabs.remove(id)
         val key = "saved-${++generation}"
-        tab.recover()
+        tab.recover(previous)
         tabs[key] = tab
         copies.add(key)
+        if (previous) {
+            message =
+                "Another device changed this tab. The previous page is in Recovered on this device."
+            return
+        }
         tab.document.recoverySpace(core)?.let { origin ->
             if (choices[origin] == id) choices[origin] = key
         }
@@ -279,7 +292,7 @@ internal class BrowserState(
                     downloads.active?.page !== tab &&
                     !tab.edited &&
                     !tab.localResult &&
-                    !tab.recovered &&
+                    (!tab.recovered || tab.previous) &&
                     !tab.visible
             }
             .sortedBy { it.value.lastUsed }

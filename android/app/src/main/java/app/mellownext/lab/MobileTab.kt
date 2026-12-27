@@ -198,7 +198,11 @@ internal class MobileTab(
         return if (change == Change.RETIRE && (edited || localResult)) Change.PRESERVE else change
     }
 
-    fun recover() {
+    var previous = false
+        private set
+
+    fun recover(previous: Boolean = false) {
+        this.previous = previous
         uploads.reset()
         questions.cancel()
         downloads?.release(this)
