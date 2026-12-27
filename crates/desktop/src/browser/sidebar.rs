@@ -272,7 +272,7 @@ impl Browser {
         let menu = id.clone();
         let close = id.clone();
         let selected = self.active == id;
-        center()
+        let tile = center()
             .id(format!("tile-{id}"))
             .role(Role::Button)
             .aria_label(row.title.clone())
@@ -301,7 +301,8 @@ impl Browser {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _, w, cx| this.run(Op::Close(close.clone()), w, cx)),
-            )
+            );
+        self.movable(tile, row, true, cx)
     }
     fn list_row(&self, row: &Row, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
@@ -415,7 +416,7 @@ impl Browser {
                         })),
                 );
         }
-        elem
+        self.movable(elem, row, false, cx)
     }
 
     fn footer(&self, cx: &mut Cx) -> Div {
@@ -458,8 +459,8 @@ impl Browser {
         {
             let space = sp.id.clone();
             let color = tint(i, p.dark);
-            spaces =
-                spaces.child(
+            spaces = spaces.child(
+                self.destination(
                     center()
                         .id(("space", i))
                         .size(px(26.))
@@ -481,7 +482,11 @@ impl Browser {
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.run(Op::Space(space.clone()), w, cx)
                         })),
-                );
+                    DropTarget::Space,
+                    sp.id.clone(),
+                    cx,
+                ),
+            );
         }
         row = row.child(spaces);
         let status = if s.connected {
@@ -565,7 +570,8 @@ impl Browser {
         if self.sidebar.locked {
             return rail;
         }
-        rail = rail.child(self.address(cx));
+        let url = self.address(cx).id("essentials-target");
+        rail = rail.child(self.destination(url, DropTarget::Essentials, String::new(), cx));
         let mut stack = vbox()
             .id("tab-list")
             .flex_1()
@@ -688,7 +694,12 @@ impl Browser {
                 p.quiet,
             ))
             .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::New), w, cx)));
-        stack = stack.child(new);
+        stack = stack.child(self.destination(
+            new,
+            DropTarget::Space,
+            self.sidebar.space_id.clone(),
+            cx,
+        ));
         for (id, page) in self
             .pages
             .iter()

@@ -1,6 +1,7 @@
 //! Browser chrome for Windows, Linux and macOS. The page owns the whole
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod command;
+mod drag;
 mod finder;
 mod frame;
 mod input;

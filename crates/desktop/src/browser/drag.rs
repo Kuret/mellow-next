@@ -1,0 +1,165 @@
+use super::*;
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone)]
+struct Drag {
+    id: String,
+    title: String,
+    folder: bool,
+    theme: Theme,
+}
+struct Ghost(Drag, Pos);
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.0.theme;
+        hbox()
+            .ml(self.1.x - px(15.))
+            .mt(self.1.y - px(16.))
+            .h(px(32.))
+            .w(px(184.))
+            .rounded(px(9.))
+            .bg(p.panel)
+            .text_color(p.ink)
+            .text_size(px(13.))
+            .border_1()
+            .border_color(p.border)
+            .px(px(10.))
+            .gap(px(8.))
+            .shadow(vec![p.shadow()])
+            .child(icon(if self.0.folder { "folder" } else { "globe" }, 15.).text_color(p.accent))
+            .child(ellipsis(self.0.title.clone()))
+    }
+}
+
+fn placement(bounds: Rect, position: Pos, tile: bool, folder: bool) -> DropTarget {
+    if tile {
+        return if position.x < bounds.center().x {
+            DropTarget::Before
+        } else {
+            DropTarget::After
+        };
+    }
+    let y = f32::from(position.y - bounds.top()) / f32::from(bounds.size.height).max(1.);
+    if folder && (0.22..0.78).contains(&y) {
+        DropTarget::Inside
+    } else if y < 0.5 {
+        DropTarget::Before
+    } else {
+        DropTarget::After
+    }
+}
+
+impl Browser {
+    pub(super) fn movable(
+        &self,
+        element: Stateful<Div>,
+        row: &Row,
+        tile: bool,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let id = row.id.clone();
+        let other = id.clone();
+        let folder = row.folder;
+        let theme = self.theme;
+        let bounds = Rc::new(Cell::new(Rect::default()));
+        let painted = bounds.clone();
+        let shared = bounds.clone();
+        element
+            .relative()
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        painted.set(b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_drag(
+                Drag {
+                    id: id.clone(),
+                    title: row.title.clone(),
+                    folder,
+                    theme,
+                },
+                |d, pt, _, cx| cx.new(|_| Ghost(d.clone(), pt)),
+            )
+            .drag_over::<Drag>(move |style, d, w, _| {
+                if d.id == other || tile && d.folder {
+                    return style;
+                }
+                let mode = placement(shared.get(), w.mouse_position(), tile, folder);
+                match (tile, mode) {
+                    (_, DropTarget::Inside) => style.bg(theme.field).border_color(theme.accent),
+                    (true, DropTarget::Before) => style.border_l_2().border_color(theme.accent),
+                    (true, _) => style.border_r_2().border_color(theme.accent),
+                    (false, DropTarget::Before) => style.border_t_2().border_color(theme.accent),
+                    _ => style.border_b_2().border_color(theme.accent),
+                }
+            })
+            .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
+                if d.id == id || tile && d.folder {
+                    return;
+                }
+                let target = placement(bounds.get(), w.mouse_position(), tile, folder);
+                if matches!(target, DropTarget::Inside) {
+                    this.closed.remove(&id);
+                }
+                this.run(Op::Move(d.id.clone(), target, id.clone()), w, cx);
+            }))
+    }
+    pub(super) fn destination(
+        &self,
+        el: Stateful<Div>,
+        target: DropTarget,
+        anchor: String,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        let allowed = move |d: &Drag| !d.folder || !matches!(target, DropTarget::Essentials);
+        el.drag_over::<Drag>(move |s, d, _, _| {
+            if allowed(d) {
+                s.bg(Rgba {
+                    a: 0.23,
+                    ..p.accent
+                })
+            } else {
+                s
+            }
+        })
+        .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
+            if allowed(d) {
+                this.run(Op::Move(d.id.clone(), target, anchor.clone()), w, cx);
+            }
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DropTarget, placement, point, px, rect};
+    #[test]
+    fn drag_into_a_folder_or_reorder_before_and_after_it() {
+        let b = rect(10., 110., 212., 34.);
+        for (dy, expected) in [
+            (2., DropTarget::Before),
+            (17., DropTarget::Inside),
+            (32., DropTarget::After),
+        ] {
+            let target = placement(b, point(px(50.), px(110. + dy)), false, true);
+            assert_eq!(
+                std::mem::discriminant(&expected),
+                std::mem::discriminant(&target)
+            );
+        }
+        assert!(matches!(
+            placement(b, b.center(), false, false),
+            DropTarget::After
+        ));
+        assert!(matches!(
+            placement(b, point(px(24.), px(121.)), true, false),
+            DropTarget::Before
+        ));
+    }
+}
