@@ -28,7 +28,9 @@ fn no_sidecars(path: &Path) -> Result<()> {
         match fs::symlink_metadata(sibling) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
-            Ok(_) => anyhow::bail!("A SQLite sidecar exists. Choose a separate backup file."),
+            Ok(_) => anyhow::bail!(
+                "A SQLite sidecar file exists. Choose a backup path without sidecar files."
+            ),
         }
     }
     Ok(())
@@ -45,7 +47,7 @@ impl Log {
             !["-wal", "-shm", "-journal"]
                 .iter()
                 .any(|suffix| name.ends_with(suffix)),
-            "Choose a backup filename that SQLite does not reserve."
+            "Choose a backup filename that does not end in -wal, -shm or -journal."
         );
         ensure!(!destination.try_exists()?, "Choose a new backup file.");
         no_sidecars(destination)?;
@@ -106,7 +108,7 @@ impl Log {
         );
         ensure!(
             !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
-            "The backup has missing references."
+            "The backup has broken foreign-key references."
         );
         let id: String =
             tx.query_row("SELECT id FROM server WHERE singleton=1", [], |r| r.get(0))?;
@@ -179,12 +181,12 @@ impl Revisions {
         })
     }
     fn check(&mut self, sealed: &str, previous: u32) -> Result<u32> {
-        let (revision, body) = Revision::split(sealed).context("Invalid delivery revision.")?;
+        let (revision, body) = Revision::split(sealed).context("Invalid key revision.")?;
         ensure!(
             revision.number >= previous
                 && revision.number <= self.current
                 && *self.stamps.entry(revision.number).or_insert(revision.id) == revision.id,
-            "Inconsistent delivery revision."
+            "Inconsistent key revision."
         );
         ensure!(
             body.len() >= 56 && URL_SAFE_NO_PAD.decode(body).is_ok(),

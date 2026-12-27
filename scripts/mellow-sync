@@ -39,7 +39,7 @@ db="$state/relay.sqlite"
 location="$state/endpoint"
 private() {
     [[ ! -L $1 && -O $1 && $(stat -c '%a' -- "$1") == "$2" ]] ||
-        fail "Use a private path you own with mode $2. Check $1."
+        fail "$1 must be a private path you own with mode $2."
 }
 host_name() {
     tailscale status --json | jq -er '
