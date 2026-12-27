@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the browser and the relay with two real windows on a private display."""
 
+import argparse
 import os
 import signal
 import tempfile
@@ -18,6 +19,7 @@ APP_ID = "app.mellownext"
 EMPTY = "Mellow Next"
 BLUE = "4979bc"
 GREEN = "25ac82"
+GECKO = "dc6d26"
 PLUM = "8251ab"
 DRAFT = "four swifts"
 JOURNAL = f"""<!doctype html>
@@ -42,6 +44,8 @@ def site():
                 self.send_error(404)
                 return
             visits[self.path] += 1
+            if "Firefox/" in self.headers.get("User-Agent", ""):
+                body = body.replace("#" + BLUE, "#" + GECKO)
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Cache-Control", "no-store")
@@ -110,7 +114,13 @@ class Window:
         wait(f"page color {shade}", painted)
 
 
-def exercise(root):
+def choose_engine(gecko):
+    key("e")
+    steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
+    checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "80")
+
+
+def exercise(root, mixed):
     with site() as (base, visits), private_display(root, 2, WIDTH) as (start, db):
         clients = []
         for i in (1, 2):
@@ -191,6 +201,32 @@ def exercise(root):
         right.pixel(PLUM, x=775)
         assert visits["/lake"] == 6, visits
         print("Both panes render in both windows after a deliberate local selection.")
+        if mixed:
+            # Switch exactly the Lake document. The other peer's live Lake
+            # tab, as well as both Ridge panes, must keep their backends.
+            right.focus()
+            key("2")
+            choose_engine(True)
+            right.pixel(GECKO, x=375)
+            right.pixel(PLUM, x=775)
+            left.pixel(BLUE, x=375)
+            time.sleep(0.4)
+            assert visits == {"/lake": 7, "/ridge": 2}, visits
+            checked("wtype", "-s", "90", "-d", "25", DRAFT)
+            right.pixel(GREEN, x=375)
+            choose_engine(False)
+            checked("wtype", "-s", "80", "-k", "Return")
+            right.pixel(GREEN, x=375)
+            time.sleep(0.3)
+            assert visits["/lake"] == 7, visits
+            choose_engine(False)
+            checked("wtype", "-s", "80", "-k", "Down", "-s", "80", "-k", "Return")
+            right.pixel(BLUE, x=375)
+            right.pixel(PLUM, x=775)
+            assert visits == {"/lake": 8, "/ridge": 2}, visits
+            print(
+                "A split can use both engines. Changing one keeps the other live and asks before discarding a draft."
+            )
         for window in (right, left):
             window.focus()
             key("q")
@@ -202,8 +238,15 @@ def interrupt(signum, _frame):
 
 
 if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument(
+        "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
+    )
+    args = cli.parse_args()
+    if args.mixed and not os.getenv("MELLOW_GECKO"):
+        raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
     signal.signal(signal.SIGTERM, interrupt)
     if not os.environ.get("MELLOW_CEF_OSR"):
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
-        exercise(Path(tmp))
+        exercise(Path(tmp), args.mixed)
