@@ -18,3 +18,10 @@ mellow-wayland = {path="../wayland"}
 [dev-dependencies]
 mellow-probe.workspace = true
 tokio.workspace = true
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"
+] }

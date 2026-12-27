@@ -3527,9 +3527,11 @@ dependencies = [
  "mellow-surface",
  "mellow-wayland",
  "rand 0.8.8",
+ "rustix",
  "subtle",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
