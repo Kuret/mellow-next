@@ -340,6 +340,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lmellow_session",
+					"-liconv",
 					"-framework",
 					Security,
 					"-framework",
@@ -380,6 +381,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lmellow_session",
+					"-liconv",
 					"-framework",
 					Security,
 					"-framework",
