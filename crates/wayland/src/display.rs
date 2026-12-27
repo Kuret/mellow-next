@@ -132,10 +132,11 @@ impl Scene {
         );
         self.output.set_preferred(mode);
         if let Some(surface) = self.surface.as_ref() {
+            // Keep any pending frame callbacks alive. If the client waits
+            // for one before rendering the new size, clearing dirty here
+            // would stall the page. draw() discards stale buffer sizes.
             self.configure(surface);
         }
-        // Only a new client commit may supply pixels for the new size.
-        self.dirty = false;
     }
 
     pub fn input(&mut self, input: Input, time: u32) {
