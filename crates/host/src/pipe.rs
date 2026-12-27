@@ -40,7 +40,7 @@ impl Cef {
         web: bool,
     ) -> Result<Self> {
         if web {
-            ensure!(web_url(&url), "Invalid web address.");
+            ensure!(web_url(&url), "This web address cannot open here.");
         } else {
             validate(&url)?;
         }

@@ -51,9 +51,9 @@ pub enum LabError {
     Locked,
     #[error("Could not save this edit.")]
     Save,
-    #[error("Enter a web address or a search. Only HTTP and HTTPS links can open here.")]
+    #[error("Only HTTP and HTTPS web addresses can open here.")]
     Address,
-    #[error("This tab changed on another device.")]
+    #[error("This tab or split changed. Try again.")]
     Changed,
     #[error("This Space is no longer available.")]
     Space,
@@ -61,7 +61,7 @@ pub enum LabError {
     NotEmpty,
     #[error("Choose a shorter Space name.")]
     LongSpace,
-    #[error("Choose another location for this item.")]
+    #[error("This item cannot move there.")]
     Destination,
     #[error("There are no recently closed tabs in this Space.")]
     NoClosed,

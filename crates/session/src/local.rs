@@ -137,13 +137,13 @@ impl Session {
         let id = tab.parse().map_err(|_| LabError::Tab)?;
         self.client
             .edit_with(CLOSED, |m, list: &mut Vec<Closed>| {
-                let tab = m.tab(id).context("Tab is gone.")?;
+                let tab = m.tab(id).context("This tab is gone.")?;
                 let parent = m.nodes[&id].parent.value;
                 let siblings = m.children(parent);
                 let i = siblings
                     .iter()
                     .position(|v| *v == id)
-                    .context("Missing tab.")?;
+                    .context("This tab is missing.")?;
                 let at = Placement {
                     parent,
                     space: m.space_of(id).context("Missing Space.")?,
@@ -176,7 +176,7 @@ impl Session {
             let pos = list
                 .iter()
                 .position(|c| c.at.space == space || c.at.parent == Parent::Essentials)
-                .context("No closed tab.")?;
+                .context("There is no recently closed tab.")?;
             let entry = list.remove(pos);
             let mut at = entry.at;
             if let Parent::Folder(folder) = at.parent
