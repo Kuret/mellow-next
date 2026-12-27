@@ -35,7 +35,9 @@ cef = { version = "=158.1.1", default-features = false }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSResponder", "NSUserInterfaceValidation"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
-# Loaded only by the optional DMA-BUF path in the browser process.
+# CEF also links libgbm. Load EGL only when using native pixmaps.
 khronos-egl = { version = "6.0", features = ["dynamic"] }
 glow = "0.18"
+gbm = { version = "0.18", default-features = false }
