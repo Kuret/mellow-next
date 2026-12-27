@@ -16,10 +16,10 @@ use std::{
 };
 use tempfile::TempDir;
 
-const GONE: &str = "The page is no longer waiting for a file.";
-const FILE: &str = "Choose a regular file with a visible name.";
+const GONE: &str = "The page is no longer waiting for files.";
+const FILE: &str = "Choose a regular file with a usable name.";
 const LIMIT: &str = "Choose up to 16 files. Each tab can share up to 256 MiB in total.";
-const CHANGED: &str = "A file changed after you chose it. Choose the files again.";
+const CHANGED: &str = "A file changed after you chose it. Choose again.";
 
 #[derive(Default)]
 pub(super) struct Inbox {

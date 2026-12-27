@@ -14,7 +14,12 @@ impl Browser {
         let multiple = request.multiple;
         let (summary, action) = match &picker.stage {
             Stage::Requested => (
-                "Choose files to review".to_owned(),
+                if multiple {
+                    "Choose files to review"
+                } else {
+                    "Choose a file to review"
+                }
+                .to_owned(),
                 Some(if multiple {
                     "Choose files…"
                 } else {
@@ -34,12 +39,16 @@ impl Browser {
                     }),
                 )
             }
-            Stage::Preparing => ("Preparing a temporary copy…".to_owned(), None),
+            Stage::Preparing(1) => ("Preparing a temporary copy…".to_owned(), None),
+            Stage::Preparing(_) => ("Preparing temporary copies…".to_owned(), None),
         };
         let mut card = popup_card(p)
             .id("website-files")
             .role(Role::Dialog)
-            .aria_label(format!("File request on {}", request.origin))
+            .aria_label(format!(
+                "File request on the tab showing {}",
+                request.origin
+            ))
             .occlude()
             .w(px(width))
             .p(px(18.))
@@ -60,7 +69,7 @@ impl Browser {
                             .flex_1()
                             .min_w_0()
                             .gap(px(3.))
-                            .child(caption("File request on this page", p.accent))
+                            .child(caption("File request", p.accent))
                             .child(
                                 div()
                                     .whitespace_normal()
@@ -108,8 +117,8 @@ impl Browser {
                     .children(rows),
             );
         }
-        let note = if matches!(picker.stage, Stage::Review(_) | Stage::Preparing) {
-            "This page or a site embedded in it can read and keep a copy of everything you share."
+        let note = if matches!(picker.stage, Stage::Review(_) | Stage::Preparing(_)) {
+            "This page or a site embedded in it can read and keep a copy of your selection."
         } else if multiple {
             "Choose up to 16 files. You can check the names and sizes before sharing."
         } else {

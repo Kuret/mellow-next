@@ -8,7 +8,7 @@ enum Stage {
     Requested,
     Choosing,
     Review(FileSelection),
-    Preparing,
+    Preparing(usize),
 }
 
 pub(super) struct Picker {
@@ -120,10 +120,10 @@ impl Browser {
         match std::mem::replace(&mut picker.stage, Stage::Choosing) {
             Stage::Requested => self.choose_files(ticket, cx),
             Stage::Review(files) => {
-                picker.stage = Stage::Preparing;
+                picker.stage = Stage::Preparing(files.entries().len());
                 self.prepare_files(ticket, files, cx);
             }
-            Stage::Preparing | Stage::Choosing => unreachable!(),
+            Stage::Preparing(_) | Stage::Choosing => unreachable!(),
         }
         cx.notify();
     }
@@ -219,7 +219,7 @@ mod tests {
         assert!(p.can_share());
         p.stage = Stage::Choosing;
         assert!(!p.can_share());
-        p.stage = Stage::Preparing;
+        p.stage = Stage::Preparing(1);
         assert!(!p.can_share());
     }
 }
