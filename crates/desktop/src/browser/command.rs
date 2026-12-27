@@ -27,6 +27,7 @@ pub(super) enum Panel {
     Protection,
     About,
     ClearHistory,
+    Hide,
     Discard(String),
     CloseFolder(String),
 }
@@ -119,6 +120,7 @@ impl Browser {
         if self.importing || self.sidebar.locked || self.sidebar.paired {
             return;
         }
+        self.dismiss();
         self.importing = true;
         let trial = self.core.has_trial();
         let selection = (!trial).then(|| {
@@ -181,7 +183,7 @@ impl Browser {
         self.focus.focus(w, cx);
         self.menu = None;
         cx.stop_propagation();
-        if self.sidebar.locked
+        if (self.sidebar.locked || self.importing)
             && !matches!(
                 op,
                 Op::Lock | Op::Minimize | Op::ZoomWindow | Op::Exit | Op::Fullscreen

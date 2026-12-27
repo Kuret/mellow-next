@@ -377,7 +377,11 @@ impl Browser {
                         Op::Pair,
                     ));
                 }
-                v.push(Item::new("eye-off", "Hide this session", Op::Lock));
+                v.push(Item::new("eye-off", "Hide this session…", Menu(Hide)));
+            }
+            Hide => {
+                v.push(Item::new("corner-left-up", "Cancel", Op::Disabled));
+                v.push(Item::new("eye-off", "Hide session", Op::Lock).danger());
             }
             History => {
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
@@ -477,9 +481,24 @@ impl Browser {
         let (title, details) = match panel {
             Settings => ("Settings", ""),
             Sync if self.importing => ("Connecting…", ""),
+            Hide => (
+                "Hide this session?",
+                "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
+            ),
+            Sync if !s.paired
+                && self
+                    .pages
+                    .values()
+                    .any(|page| page.document.dirty || page.document.detached()) =>
+            {
+                (
+                    "Switch profiles?",
+                    "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device.",
+                )
+            }
             Sync if !s.paired => (
                 "Local only",
-                "Connecting opens a separate sync profile. Your local tabs stay on this device.",
+                "Connecting opens a separate sync profile. Local tabs stay on this device. Use test pages only and avoid signing in.",
             ),
             Sync => {
                 return (

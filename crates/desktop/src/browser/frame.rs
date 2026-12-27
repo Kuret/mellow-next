@@ -261,6 +261,17 @@ impl Render for Browser {
         if self.menu.is_some() {
             root = root.child(self.render_menu(w, cx));
         }
+        if self.importing {
+            root = root.child(
+                center()
+                    .id("connecting")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(rgba(0x15192c50))
+                    .child(popup_card(p).py(px(17.)).px(px(28.)).child("Connecting…")),
+            );
+        }
         if let Some((message, _)) = &self.message {
             root = root.child(
                 center().absolute().bottom(px(27.)).w_full().child(

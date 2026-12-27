@@ -139,6 +139,9 @@ impl Browser {
             self.run(Op::Fullscreen, w, cx);
             return;
         }
+        if self.importing {
+            return;
+        }
         if self.sidebar.locked {
             if keyname == "enter" {
                 self.run(Op::Lock, w, cx);
