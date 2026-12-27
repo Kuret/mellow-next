@@ -3508,11 +3508,13 @@ dependencies = [
  "mellow-host",
  "mellow-model",
  "mellow-session",
+ "raw-window-handle",
  "rustix",
  "tempfile",
  "uds_windows",
  "unicode-segmentation",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
