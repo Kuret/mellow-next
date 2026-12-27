@@ -25,3 +25,7 @@ uniffi = { version = "0.33", default-features = false, features = ["macro-scaffo
 
 tempfile.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+mellow-relay.workspace = true

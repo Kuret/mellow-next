@@ -3598,11 +3598,13 @@ name = "mellow-session"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "mellow-address",
  "mellow-blocking",
  "mellow-model",
  "mellow-probe",
+ "mellow-relay",
  "mellow-sync",
  "mellow-wire",
  "mellow-zen",
