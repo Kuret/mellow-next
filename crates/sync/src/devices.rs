@@ -5,8 +5,10 @@ mod account;
 mod envelope;
 mod handoff;
 mod management;
+mod recovery;
 pub(crate) use account::Account;
 pub use management::{DeviceError, DeviceList, LinkedDevice};
+pub use recovery::{Backup, Recovering};
 
 use crate::{Key, link::Error};
 use mellow_wire::{

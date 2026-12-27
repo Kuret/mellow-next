@@ -35,6 +35,7 @@ pub enum Platform {
     Mac,
     Windows,
     Other,
+    Recovery,
 }
 
 impl Platform {

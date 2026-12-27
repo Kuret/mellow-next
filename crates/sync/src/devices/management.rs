@@ -16,6 +16,8 @@ pub enum DeviceError {
     Invalid,
     Full,
     Storage,
+    Reserved,
+    RecoveryClosed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +38,7 @@ pub struct DeviceList {
 type Result<T> = std::result::Result<T, DeviceError>;
 
 impl Account {
-    async fn request(&self, action: Action) -> Result<Reply> {
+    pub(super) async fn request(&self, action: Action) -> Result<Reply> {
         let request = Request {
             version: VERSION,
             account: self.auth.binding.stream,
@@ -80,7 +82,7 @@ impl Account {
         self.install(history)
     }
 
-    async fn read(&self) -> Result<(DeviceList, Vec<Option<Recipient>>)> {
+    pub(super) async fn read(&self) -> Result<(DeviceList, Vec<Option<Recipient>>)> {
         let Reply::Devices(roster) = self.request(Action::List).await? else {
             return Err(DeviceError::Invalid);
         };
@@ -180,7 +182,7 @@ impl Account {
 }
 
 impl Client {
-    fn manage(&self) -> Result<&Arc<Account>> {
+    pub(super) fn manage(&self) -> Result<&Arc<Account>> {
         if self.shared.parent.is_some() || self.snapshot().model.is_none() {
             return Err(DeviceError::Closed);
         }

@@ -63,6 +63,8 @@ impl From<DeviceError> for LabError {
             DeviceError::MissingCard => Self::DeviceMissing,
             DeviceError::Invalid => Self::DeviceInvalid,
             DeviceError::Full => Self::DeviceFull,
+            DeviceError::Reserved => Self::RecoveryExists,
+            DeviceError::RecoveryClosed => Self::RecoveryClosed,
             DeviceError::Storage => Self::Save,
         }
     }

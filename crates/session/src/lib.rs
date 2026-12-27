@@ -131,6 +131,12 @@ pub enum LabError {
     DeviceInvalid,
     #[error("This relay has reached its key change limit. Set up a new relay to continue.")]
     DeviceFull,
+    #[error(
+        "Remove the old recovery code in Linked devices or free a device slot before creating another code."
+    )]
+    RecoveryExists,
+    #[error("This recovery code is invalid, was removed or has already been used.")]
+    RecoveryClosed,
 }
 
 #[derive(uniffi::Record)]

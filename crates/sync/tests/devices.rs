@@ -266,3 +266,148 @@ async fn password_keys_stay_locked_across_revocation_and_cli_exclusions() {
         Err(Stop::Access)
     );
 }
+fn restored<T: serde::Serialize + serde::de::DeserializeOwned>(state: &T) -> T {
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(state).unwrap());
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_rejoins_after_losing_every_installation_even_across_key_changes() {
+    use mellow_sync::devices::{Backup, Recovering};
+    use mellow_wire::link::LinkCode;
+    let (dir, owner) = setup().await;
+    let phone = owner.add(&dir).await;
+    let survivor = owner.add(&dir).await;
+    let mut backup = Backup::new(&owner.client).unwrap();
+    assert!(backup.code().is_none());
+    // Power loss on the issuer after the relay commits.
+    restored(&backup)
+        .reserve(&owner.client, &owner.profile)
+        .await
+        .unwrap();
+    backup.reserve(&owner.client, &owner.profile).await.unwrap();
+    let code = backup.code().unwrap();
+    assert!(code.starts_with("mellow-recovery-v1:"));
+    assert!(Joining::new(code).is_err());
+    let mut duplicate = Backup::new(&survivor.client).unwrap();
+    assert_eq!(
+        duplicate.reserve(&survivor.client, &survivor.profile).await,
+        Err(DeviceError::Reserved)
+    );
+    owner.client.edit(page()).unwrap();
+    until(&survivor.client, |s| s.applied == 1).await;
+    let first = phone
+        .client
+        .remove_device(owner.id(), Revision::default())
+        .await
+        .unwrap();
+    survivor.client.edit(page()).unwrap();
+    until(&phone.client, |s| s.applied == 2).await;
+    let second = survivor
+        .client
+        .remove_device(phone.id(), first)
+        .await
+        .unwrap();
+    survivor.client.edit(page()).unwrap();
+    until(&survivor.client, |s| s.applied == 3).await;
+    let ids = [owner.id(), phone.id(), survivor.id()];
+    let (key, token) = (owner.profile.key.clone(), owner.profile.token.clone());
+    let expected = survivor.client.snapshot().model.clone();
+    drop((owner, phone, survivor));
+    let decoded = LinkCode::parse_recovery(code).unwrap();
+    let different = LinkCode::new(
+        &decoded.endpoint,
+        decoded.stream,
+        decoded.permit(),
+        Some(&Key::generate().encode()),
+    )
+    .unwrap()
+    .encode_recovery()
+    .unwrap();
+    let mut wrong = Recovering::review(&different).unwrap();
+    assert_eq!(wrong.advance().await, Err(DeviceError::RecoveryClosed));
+    assert!(wrong.can_cancel());
+    let mut claim = Recovering::review(code).unwrap();
+    let mut contender = Recovering::review(code).unwrap();
+    for state in [&mut claim, &mut contender] {
+        assert!(state.can_cancel());
+        state.advance().await.unwrap();
+        assert!(!state.can_cancel() && state.finish().is_err());
+        state.advance().await.unwrap(); // Receive the newer delivery history.
+        assert!(!state.complete());
+    }
+    let mut lost = restored(&claim);
+    lost.advance().await.unwrap();
+    assert!(lost.complete());
+    assert_eq!(contender.advance().await, Err(DeviceError::RecoveryClosed));
+    assert!(contender.can_cancel());
+    assert_eq!(
+        Recovering::review(code).unwrap().advance().await,
+        Err(DeviceError::RecoveryClosed)
+    );
+    let mut resumed = restored(&claim);
+    resumed.advance().await.unwrap();
+    let (recovered, keys) = resumed.finish().unwrap();
+    assert!(!ids.contains(&recovered.binding.device));
+    assert!(recovered.key == key && recovered.token != token);
+    assert_eq!(keys.revision(), second);
+    assert!(lost.finish().unwrap().0.token == recovered.token);
+    let restored = Client::start_borrowed(&dir.path().join("restored"), &recovered, false).unwrap();
+    restored.enable_personal(&recovered, Some(keys)).unwrap();
+    restored.set_online(true);
+    until(&restored, |s| s.applied == 3).await;
+    assert_eq!(restored.snapshot().model, expected);
+    assert_eq!(restored.devices().await.unwrap().devices.len(), 2);
+    restored.remove_device(ids[2], second).await.unwrap();
+    restored.edit(page()).unwrap();
+    until(&restored, |s| s.applied == 4).await;
+    let mut new_code = Backup::new(&restored).unwrap();
+    new_code.reserve(&restored, &recovered).await.unwrap();
+    for name in ["relay.sqlite", "relay.sqlite-wal"] {
+        let bytes = std::fs::read(dir.path().join(name)).unwrap_or_default();
+        for secret in [
+            decoded.permit(),
+            decoded.transfer_key().unwrap(),
+            code,
+            &key,
+            &token,
+            &recovered.token,
+            new_code.code().unwrap(),
+            "https://control.test/",
+        ] {
+            assert!(
+                !bytes
+                    .windows(secret.len())
+                    .any(|piece| piece == secret.as_bytes())
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_recovery_code_during_redemption_revokes_the_pending_claim() {
+    use mellow_sync::{
+        devices::{Backup, Recovering},
+        link::Platform,
+    };
+    let (_dir, owner) = setup().await;
+    let mut kit = Backup::new(&owner.client).unwrap();
+    kit.reserve(&owner.client, &owner.profile).await.unwrap();
+    let mut draft = Recovering::review(kit.code().unwrap()).unwrap();
+    draft.advance().await.unwrap();
+    let list = owner.client.devices().await.unwrap();
+    let code = list
+        .devices
+        .iter()
+        .find(|peer| peer.platform == Some(Platform::Recovery))
+        .unwrap();
+    let rotated = owner
+        .client
+        .remove_device(code.id, list.revision)
+        .await
+        .unwrap();
+    assert_eq!(rotated.number, 1);
+    assert_eq!(draft.advance().await, Err(DeviceError::RecoveryClosed));
+    assert!(draft.can_cancel() && draft.finish().is_err());
+    assert_eq!(owner.client.devices().await.unwrap().devices.len(), 1);
+}
