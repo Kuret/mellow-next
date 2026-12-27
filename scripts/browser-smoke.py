@@ -35,6 +35,24 @@ JOURNAL = f"""<!doctype html>
 <textarea id="draft" autofocus></textarea>
 <script>draft.addEventListener("input", () => document.body.style.background =
     draft.value === "{DRAFT}" ? "#{GREEN}" : "#ffdddd")</script>"""
+WIZARD = f"""<!doctype html><title>Field notes</title>
+<style>body {{background:#{BLUE}}}</style><textarea id="draft" autofocus></textarea>
+<script>
+let first = true;
+draft.addEventListener("input", () => {{
+    if (first) {{
+        first = false;
+        history.pushState({{}}, "", "/notes?step=2");
+    }}
+    if (draft.value === "{DRAFT}") {{
+        history.replaceState({{}}, "", "/notes?step=3#review");
+        document.title = "Review notes";
+        document.body.style.background = "#{GREEN}";
+    }} else {{
+        document.body.style.background = "#ffdddd";
+    }}
+}});
+</script>"""
 RIDGE = (
     f"<!doctype html><title>Marble Ridge</title><body bgcolor='#{PLUM}'>Marble Ridge"
 )
@@ -185,6 +203,8 @@ def site():
                 "/entry": ENTRY,
                 "/stay": ENTRY.replace("SameSite=Lax", "SameSite=Lax; Max-Age=86400"),
                 "/article": ARTICLE,
+                "/notes": WIZARD,
+                "/notes?step=3": RIDGE.replace("Marble Ridge", "Review notes"),
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
@@ -617,6 +637,68 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_history(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/notes")
+        left.pixel(color)
+        left.title("Field notes · Mellow Next")
+        checked("wtype", "-s", "150", "-d", "30", DRAFT)
+        left.pixel(GREEN)
+        left.title("Review notes · Mellow Next")
+        time.sleep(0.45)
+        right.title(EMPTY)
+        assert not requests["/notes?step=2"] and not requests["/notes?step=3"], requests
+        right.focus()
+        key("1")
+        right.title("Review notes · Mellow Next")
+        right.pixel(PLUM)
+        assert visits == {"/notes": 1, "/notes?step=3": 1}, visits
+        left.pixel(GREEN)
+        print(
+            "The last in-page address reached the peer without loading intermediate steps."
+        )
+        key("w")
+        right.title(EMPTY)
+        left.title(EMPTY)
+        left.pixel(GREEN)
+        left.focus()
+        checked("wtype", "-s", "100", "x")
+        left.pixel("ffdddd")
+        checked("wtype", "-s", "100", "-k", "BackSpace")
+        left.pixel(GREEN)
+        right.focus()
+        key("t", shift=True)
+        right.title("Review notes · Mellow Next")
+        right.pixel(PLUM)
+        time.sleep(0.25)
+        left.pixel(GREEN)
+        assert visits == {"/notes": 1, "/notes?step=3": 2}, visits
+        print(
+            "The draft stayed editable after a remote close. Undo on the peer opened only the final address."
+        )
 
 
 def exercise_switcher(root, mixed):
@@ -2378,6 +2460,11 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--history",
+        action="store_true",
+        help="keep drafts through page history changes",
+    )
+    mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
@@ -2423,7 +2510,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_switcher
+            exercise_history
+            if args.history
+            else exercise_switcher
             if args.switcher
             else exercise_cleanup
             if args.cleanup
