@@ -9,9 +9,10 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Pick<
 <input type=file multiple id=many>
 <button id=use>Choose from a button</button>
 <input type=file webkitdirectory>
-<button onclick="document.title='Responsive'">Back</button>
-<iframe sandbox="allow-scripts" style="border:0;width:230px;height:60px" srcdoc="<body style='margin:0'><input type=file style='height:50px;width:210px'>"></iframe>
+<button onclick="document.body.style.background='#327aba';document.title='Responsive'">Back</button>
+<iframe sandbox="allow-scripts" style="border:0;width:230px;height:60px" srcdoc="<body style='margin:0;background:#02abcd'><input type=file style='height:50px;width:210px' onclick='if(event.isTrusted)parent.postMessage(1,&quot;*&quot;)'>"></iframe>
 <script>
+  addEventListener("message",e=>{ if(e.source===frames[0] && e.data===1)document.title="Frame clicked" });
   document.getElementById("use").onclick=()=>single.click();
   addEventListener("change", async e=>{
     try {
@@ -124,11 +125,17 @@ fn exercise(
     std::fs::write(&one, "changed while sharing")?;
     sibling.click(225.);
     sibling.title("Responsive")?;
-    for y in [174., 272.] {
-        sibling.click(y);
-        sibling.wait(|e| matches!(e, E::Refused))?;
-        assert!(!sibling.seen.iter().any(|e| matches!(e, E::Upload(_))));
-    }
+    sibling.paint(|frame| {
+        let start = 4 * (284 * 720 + 218);
+        frame.pixels.ends_with(&[0xba, 0x7a, 0x32, 255])
+            && frame.pixels[start..start + 4] == [0xcd, 0xab, 2, 255]
+    })?;
+    sibling.click(272.);
+    sibling.title("Frame clicked")?;
+    sibling.wait(|e| matches!(e, E::Refused))?;
+    sibling.click(174.);
+    sibling.wait(|e| matches!(e, E::Refused))?;
+    assert!(!sibling.seen.iter().any(|e| matches!(e, E::Upload(_))));
     assert!(tab.host.answer_upload(button.id, Some(prepared)));
     closed(&mut tab, button.id, true)?;
     tab.title("Single copy")?;
