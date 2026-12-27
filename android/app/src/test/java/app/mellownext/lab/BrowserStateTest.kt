@@ -1,0 +1,142 @@
+package app.mellownext.lab
+
+import app.mellownext.core.*
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class BrowserStateTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun runBrowser(test: suspend BrowserState.() -> Unit) {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core)
+            try {
+                runBlocking { state.test() }
+            } finally {
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun remoteEditsStayDormantWhileLocalFormInputSurvives() = runBrowser {
+        val link = core.openUrl("", "https://sample.test")
+        observe()
+        assertTrue(tabs.isEmpty())
+        assertNull(current)
+        assertEquals(link.id, side.rows.single().id)
+        select(link.id)
+        val old = requireNotNull(current)
+        old.committed("https://sample.test/a", true)
+        old.named(old.url, "Sample")
+        old.finished(true)
+        old.userInput()
+        drain()
+        assertEquals("Sample", side.rows.single().title)
+        assertEquals(old.url, core.recent().single().url)
+        val remote = core.currentVisit(link.id)!!
+        core.navigate(link.id, remote.navigationId, "https://other.test/")
+        observe()
+        assertEquals("other.test", side.item(link.id)?.host)
+        assertEquals(recovered.single(), selected)
+        assertSame(old, current)
+        assertTrue(old.recovered)
+        old.named(old.url, "Detached title")
+        select(link.id)
+        assertNotSame(old, current)
+        assertEquals("other.test", current?.host)
+        core.closeTab(link.id)
+        observe()
+        assertNull(current)
+        assertTrue(old.alive)
+        assertTrue(side.rows.isEmpty())
+        closeTab(recovered.single())
+        assertEquals(Card.Close, sheet?.card)
+        closeTab(recovered.single(), false)
+        assertFalse(old.alive)
+    }
+
+    @Test
+    fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
+        wide = true
+        open("one.test")
+        drain()
+        val a = selected
+        open("two.test")
+        drain()
+        val b = selected
+        action(Action.TAB_ENGINE, b, "Chromium")
+        drain()
+        split(a, b)
+        drain()
+        assertEquals(listOf(a, b), panes)
+        assertEquals(Engine.Gecko, current?.engine)
+        focus(b)
+        assertEquals(Engine.Chromium, current?.engine)
+        val original = core.layout(b)
+        wide = false
+        assertEquals(listOf(b), panes)
+        select(a)
+        assertEquals(listOf(a), panes)
+        wide = true
+        assertEquals(original, core.layout(a))
+        closeTab(a)
+        drain()
+        assertEquals(b, selected)
+        assertNull(layout)
+        restore()
+        drain()
+        assertNotEquals(a, selected)
+        assertEquals("one.test", row?.host)
+    }
+
+    @Test
+    fun activeSpaceFoldersAndEssentialsFollowTheirOwnVisibilityRules() = runBrowser {
+        val home = side.spaceId
+        open("https://one.test")
+        drain()
+        val tab = selected
+        action(Action.NEW_FOLDER, home, "Ideas")
+        drain()
+        val folder = side.rows.last().id
+        mutate { relocate(tab, DropTarget.INSIDE, folder) }
+        drain()
+        collapse(folder)
+        assertEquals("Ideas", side.visibleRows(folded).single().title)
+        collapse(folder)
+        assertEquals(tab, side.visibleRows(folded).last().id)
+        mutate { relocate(tab, DropTarget.ESSENTIALS, "") }
+        createSpace("Travel")
+        drain()
+        assertEquals("Travel", side.spaceName)
+        assertEquals("one.test", side.essentials.single().host)
+        assertEquals("", selected)
+        open("A new destination")
+        drain()
+        assertTrue(row?.url?.contains("duckduckgo.com") == true)
+        changeSpace(home)
+        assertEquals(tab, selected)
+        assertEquals("Ideas", side.rows.single().title)
+    }
+
+    @Test
+    fun engineSwitchKeepsInputAndLateCallbacksCannotOverwriteTheReplacement() = runBrowser {
+        open("editor.test")
+        drain()
+        val old = requireNotNull(current)
+        val tab = selected
+        old.userInput()
+        action(Action.TAB_ENGINE, tab, "Chromium")
+        drain()
+        assertEquals(tab, selected)
+        assertEquals(Engine.Chromium, current?.engine)
+        assertEquals(old, tabs[recovered.single()])
+        assertTrue(old.recovered)
+        old.committed("https://never.test", true)
+        drain()
+        assertEquals("editor.test", row?.host)
+    }
+}

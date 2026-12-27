@@ -1,0 +1,408 @@
+package app.mellownext.lab
+
+import androidx.compose.runtime.*
+import app.mellownext.core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+internal enum class Card {
+    New,
+    Address,
+    History,
+    Find,
+    NewFolder,
+    NewSpace,
+    Rename,
+    RenameSpace,
+    App,
+    Tab,
+    Space,
+    Settings,
+    Appearance,
+    SearchEngine,
+    GlobalEngine,
+    SpaceEngine,
+    TabEngine,
+    Sync,
+    Split,
+    Move,
+    Shield,
+    Info,
+    Close,
+    RemoveSpace,
+    Clear,
+}
+
+internal data class Sheet(val card: Card, val id: String = "", val hint: String = "")
+
+internal fun Sidebar.item(id: String): Row? =
+    essentials.firstOrNull { it.id == id } ?: rows.firstOrNull { it.id == id }
+
+internal fun Sidebar.visibleRows(folded: Set<String>): List<Row> {
+    if (folded.isEmpty()) return rows
+    var skip: Int? = null
+    return rows.filter { row ->
+        val depth = row.depth.toInt()
+        if (depth > (skip ?: Int.MAX_VALUE)) false
+        else {
+            skip = if (row.folder && row.id in folded) depth else null
+            true
+        }
+    }
+}
+
+/**
+ * A narrow device projects one pane, a wider one two. The shared tree is never rewritten to fit the
+ * screen.
+ */
+internal fun Layout.project(focused: String, wide: Boolean): List<String> {
+    val all = panes.map { it.tab }
+    if (!wide || focused !in all) return listOf(focused)
+    val index = all.indexOf(focused)
+    val start = (index / 2 * 2).coerceAtMost((all.size - 2).coerceAtLeast(0))
+    return all.drop(start).take(2)
+}
+
+internal class BrowserState(
+    val core: Session,
+    initial: Preferences = core.preferences(),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    var prefs by mutableStateOf(initial)
+        private set
+
+    private var revision = core.revision()
+    var side by mutableStateOf(core.workspace(initial.spaceId))
+        private set
+
+    var selected by mutableStateOf(initial.selectedTab.takeIf { side.item(it) != null }.orEmpty())
+        private set
+
+    var layout by mutableStateOf(core.layout(selected))
+        private set
+
+    var sheet by mutableStateOf<Sheet?>(null)
+    var revealing by mutableStateOf(false)
+    var foreground by mutableStateOf(true)
+    var message by mutableStateOf<String?>(null)
+    var wide by mutableStateOf(false)
+    var folded by mutableStateOf(emptySet<String>())
+    val tabs = mutableStateMapOf<String, MobileTab>()
+    val recovered = mutableStateListOf<String>()
+    private val choices = mutableMapOf<String, String>()
+    private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private var generation = 0L
+    private var active = true
+    val current
+        get() = tabs[selected]
+
+    val row
+        get() = side.item(selected)
+
+    val panes
+        get() = layout?.project(selected, wide) ?: listOf(selected)
+
+    val docked
+        get() = wide && !prefs.compact
+
+    // Serialize local actions and callbacks. The observation of the next
+    // revision cannot race a renderer updating its own navigation ID.
+    private fun queue(task: suspend () -> Unit) {
+        if (active) pending.trySend(task)
+    }
+
+    private suspend fun apply(task: suspend () -> Unit) {
+        try {
+            task()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: LabException) {
+            message = e.message ?: "Could not save this edit."
+        } catch (_: Exception) {
+            message = "Could not save this edit."
+        }
+        observe()
+    }
+
+    suspend fun serve() {
+        while (active && currentCoroutineContext().isActive) {
+            val next =
+                withTimeoutOrNull(if (foreground) 16L else 500L) {
+                    pending.receiveCatching().getOrNull()
+                }
+            if (next != null) apply(next) else if (active && foreground) observe()
+        }
+    }
+
+    suspend fun drain() {
+        while (active) apply(pending.tryReceive().getOrNull() ?: break)
+        observe()
+    }
+
+    private fun update() {
+        side = core.workspace(side.spaceId)
+        if (selected !in recovered && row == null) selected = ""
+        layout = core.layout(selected)
+    }
+
+    fun observe() {
+        val now = core.revision()
+        if (now == revision || !active) return
+        revision = now
+        for ((id, tab) in tabs.toMap()) {
+            when (tab.reconcile(core)) {
+                Change.UNCHANGED -> Unit
+                Change.RETIRE -> discard(id)
+                Change.PRESERVE -> preserve(id, tab)
+            }
+        }
+        update()
+        if (side.locked) clearPages()
+    }
+
+    private fun preserve(id: String, tab: MobileTab) {
+        tabs.remove(id)
+        val key = "saved-${++generation}"
+        tab.recover()
+        tabs[key] = tab
+        recovered.add(key)
+        if (selected == id) selected = key
+        message = "This tab changed elsewhere. Your edits are in Recovered on this device."
+    }
+
+    private fun discard(id: String) {
+        recovered.remove(id)
+        tabs.remove(id)?.destroy()
+    }
+
+    fun trim(limit: Int = 8) {
+        if (tabs.size <= limit) return
+        tabs.entries
+            .filter { (id, tab) -> id !in panes && !tab.edited && !tab.recovered && !tab.visible }
+            .sortedBy { it.value.lastUsed }
+            .take(tabs.size - limit)
+            .map { it.key }
+            .forEach(::discard)
+    }
+
+    private fun clearPages() {
+        tabs.values.toList().forEach { it.destroy() }
+        tabs.clear()
+        recovered.clear()
+        sheet = null
+        selected = ""
+        layout = null
+    }
+
+    fun close() {
+        active = false
+        pending.cancel()
+        clearPages()
+    }
+
+    fun show(kind: Card, id: String = selected, hint: String = "") {
+        sheet = Sheet(kind, id, hint)
+    }
+
+    fun dismiss() {
+        if (sheet?.card == Card.Find) current?.driver?.find("", false)
+        sheet = null
+    }
+
+    private fun unobstruct() {
+        dismiss()
+        revealing = false
+    }
+
+    private fun save() {
+        val changed =
+            prefs.copy(
+                spaceId = side.spaceId,
+                selectedTab = selected.takeIf { it !in recovered }.orEmpty(),
+            )
+        prefs = changed
+        queue { withContext(io) { core.savePreferences(changed) } }
+    }
+
+    fun preferences(change: (Preferences) -> Preferences) {
+        prefs = change(prefs)
+        save()
+    }
+
+    fun home() {
+        unobstruct()
+        selected = ""
+        layout = null
+        save()
+    }
+
+    private fun stage(id: String) {
+        if (id in recovered) return
+        val row = side.item(id)?.takeUnless { it.folder } ?: return
+        val engine = engineFor(row.requested)
+        val old = tabs[id]
+        if (old != null && old.engine != engine) {
+            if (old.edited) preserve(id, old) else discard(id)
+        }
+        if (!tabs.containsKey(id)) {
+            tabs[id] =
+                MobileTab(
+                    row,
+                    engine,
+                    { page, event ->
+                        queue {
+                            if (page.alive && !page.recovered)
+                                withContext(io) { page.document.event(core) }
+                        }
+                    },
+                    { source, url -> if (source === current) open(url) },
+                )
+        }
+        tabs[id]?.lastUsed = ++generation
+    }
+
+    fun select(id: String) {
+        if (id !in recovered && side.item(id)?.folder != false) return
+        unobstruct()
+        selected = id
+        layout = core.layout(id)
+        panes.forEach(::stage)
+        selected = id
+        trim()
+        save()
+    }
+
+    fun focus(id: String) {
+        if (id == selected || id !in panes || id !in tabs) return
+        selected = id
+        tabs[id]?.lastUsed = ++generation
+        save()
+    }
+
+    fun changeSpace(id: String) {
+        if (side.spaceId == id) {
+            dismiss()
+            return
+        }
+        dismiss()
+        choices[side.spaceId] = selected
+        side = core.workspace(id)
+        selected = choices[side.spaceId]?.takeIf { side.item(it) != null }.orEmpty()
+        layout = core.layout(selected)
+        save()
+    }
+
+    fun switchTo(match: TabMatch) {
+        changeSpace(match.spaceId)
+        select(match.id)
+    }
+
+    fun open(value: String, inTab: String = "") {
+        val request = address(value, prefs.search)
+        if (request == null) {
+            message = "Enter a web address or search term."
+            return
+        }
+        val dest = request.url
+        val page = tabs[inTab]
+        val entry = side.item(inTab)
+        val space = side.spaceId
+        val engine = page?.driver
+        unobstruct()
+        if (page != null && !page.recovered && page.failure == null && engine != null) {
+            engine.go(dest)
+            return
+        }
+        queue {
+            val visit =
+                withContext(io) {
+                    if (entry == null) core.openUrl(space, dest)
+                    else core.navigate(entry.id, entry.navigationId, dest)
+                }
+            if (entry != null) discard(entry.id)
+            update()
+            if (side.spaceId == space) select(visit.id)
+        }
+    }
+
+    fun restore() {
+        val space = side.spaceId
+        dismiss()
+        queue {
+            val visit = withContext(io) { core.reopen(space) }
+            update()
+            if (side.spaceId == space) select(visit.id)
+        }
+    }
+
+    fun closeTab(id: String, confirm: Boolean = true) {
+        val row = side.item(id)
+        if (confirm && (tabs[id]?.edited == true || row?.folder == true)) {
+            show(Card.Close, id)
+            return
+        }
+        dismiss()
+        if (id in recovered) {
+            discard(id)
+            if (selected == id) home()
+            return
+        }
+        if (row == null) return
+        val companion = layout?.panes?.firstOrNull { it.tab != id && it.tab in tabs }?.tab
+        queue {
+            withContext(io) {
+                if (row.folder) core.perform(Action.CLOSE, id, "") else core.closeTab(id)
+            }
+            discard(id)
+            if (selected == id) selected = companion.orEmpty()
+            update()
+            save()
+        }
+    }
+
+    fun mutate(block: Session.() -> Unit) {
+        dismiss()
+        queue { withContext(io) { core.block() } }
+    }
+
+    fun action(action: Action, id: String = selected, value: String = "") {
+        dismiss()
+        queue {
+            withContext(io) { core.perform(action, id, value) }
+            update()
+            if (action == Action.TAB_ENGINE && id == selected) select(id)
+        }
+    }
+
+    fun createSpace(name: String) {
+        dismiss()
+        queue {
+            val id = withContext(io) { core.createSpace(name) }
+            changeSpace(id)
+        }
+    }
+
+    fun split(first: String, second: String, stacked: Boolean = false) {
+        dismiss()
+        queue {
+            withContext(io) { core.splitTabs(first, second, stacked) }
+            update()
+            select(first)
+        }
+    }
+
+    fun collapse(id: String) {
+        folded = if (id in folded) folded - id else folded + id
+    }
+
+    fun back(): Boolean {
+        when {
+            sheet != null -> dismiss()
+            revealing -> revealing = false
+            current?.back == true -> current?.driver?.back()
+            selected.isNotEmpty() -> home()
+            else -> return false
+        }
+        return true
+    }
+}
