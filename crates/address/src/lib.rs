@@ -25,8 +25,15 @@ pub fn unsafe_text(c: char) -> bool {
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+// A copied pairing code may land in Finder, even after a search prefix.
+// Keep these local-only strings out of shared URLs and search requests.
+fn contains_device_code(raw: &str) -> bool {
+    raw.contains("mellow-setup-v1:") || raw.contains("mellow-link-v1:")
+}
+
 pub fn parse_web(raw: &str) -> Option<Url> {
     if raw.len() > MAX_ADDRESS
+        || contains_device_code(raw)
         || raw.trim() != raw
         || raw.contains('\\')
         || raw.chars().any(unsafe_text)
@@ -74,7 +81,11 @@ fn search(query: &str, engine: &str) -> Option<Destination> {
 /// Only an explicit submission calls this. Suggestions never send keystrokes to a service.
 pub fn resolve(input: &str, engine: &str) -> Option<Destination> {
     let raw = input.trim();
-    if raw.is_empty() || raw.len() > MAX_ADDRESS || raw.chars().any(unsafe_text) {
+    if raw.is_empty()
+        || raw.len() > MAX_ADDRESS
+        || contains_device_code(raw)
+        || raw.chars().any(unsafe_text)
+    {
         return None;
     }
     if let Some(q) = raw.strip_prefix('?') {
@@ -216,6 +227,10 @@ mod tests {
             "C:\\data",
             "javascript:alert(1)",
             "javascript: alert(1)",
+            "mellow-link-v1:abcd.efgh.ijkl",
+            "? mellow-setup-v1:abcd.efgh.ijkl",
+            "how to use mellow-link-v1:abcd.efgh.ijkl",
+            "https://example.test/?q=mellow-link-v1:abcd.efgh.ijkl",
             "data: some private text",
             "mailto:me@example.com",
             "data:text/html,test",
