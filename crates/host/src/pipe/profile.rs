@@ -28,6 +28,13 @@ impl SiteData {
         self.saved.as_ref().map(Store::id)
     }
 
+    pub fn releasing_capture(&self) -> bool {
+        self.chromium
+            .iter()
+            .chain(self.draining.iter())
+            .any(|pool| pool.hub.capture.releasing())
+    }
+
     pub fn in_use(&self) -> bool {
         self.saved.is_some()
             || self.chromium.is_some()
@@ -104,6 +111,7 @@ struct Route {
 
 #[derive(Default)]
 pub(super) struct Hub {
+    pub(super) capture: capture::Watch,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
@@ -284,6 +292,11 @@ impl Hub {
             } else {
                 None
             };
+            match &packet {
+                None => self.capture.closed(id),
+                Some(Packet::Event(WebEvent::Capture(event))) => self.capture.observe(id, event),
+                _ => {}
+            }
             let target = {
                 let mut routes = self.routes.lock().unwrap();
                 if packet.is_none() {
@@ -345,6 +358,7 @@ impl Hub {
                             *target.error.lock().unwrap() =
                                 Some("The page generated too many events.".into());
                             if let Some(route) = self.routes.lock().unwrap().get(&id) {
+                                self.capture.close(id, Instant::now());
                                 route.control.push(Control::Close);
                                 let _ = wake.try_send(());
                             }
@@ -358,6 +372,7 @@ impl Hub {
     }
 
     fn finish(&self, reason: String) {
+        self.capture.clear();
         self.stop.store(true, Ordering::Release);
         let routes = std::mem::take(&mut *self.routes.lock().unwrap());
         for route in routes.into_values() {
@@ -555,6 +570,12 @@ fn supervise(
         .name(format!("{label}-profiles-out"))
         .spawn(move || target.send(reader, input))?;
     while !hub.stop.load(Ordering::Acquire) {
+        // A stopped camera must never be left running behind a hung view.
+        // Returning drops the supervised process tree even on a blocked pipe.
+        ensure!(
+            !hub.capture.overdue(Instant::now()),
+            "The browser stopped {label} because a page didn’t release the camera or microphone."
+        );
         if hub.drained() {
             hub.stop.store(true, Ordering::Release);
             let _ = retire.try_send(());
@@ -573,7 +594,7 @@ fn supervise(
         }
         thread::park_timeout(Duration::from_millis(100));
     }
-    let grace = if lease.is_some() {
+    let grace = if lease.is_some() && !hub.capture.releasing() {
         Duration::from_secs(5)
     } else {
         Duration::from_millis(600)

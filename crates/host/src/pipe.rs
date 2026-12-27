@@ -1,3 +1,4 @@
+mod capture;
 mod dialog;
 mod download;
 mod gecko;
@@ -309,6 +310,18 @@ impl Host for PipeHost {
         {
             return false;
         }
+        if let crate::CaptureCommand::Allow(request) = &command {
+            let Some(hub) = self.profile.as_ref().and_then(std::sync::Weak::upgrade) else {
+                return false;
+            };
+            if !self
+                .view
+                .is_some_and(|id| hub.capture.authorize(id, request))
+            {
+                self.post(Control::Capture(crate::CaptureCommand::Cancel(request.id)));
+                return false;
+            }
+        }
         self.post(Control::Capture(command));
         !self.state.stop.load(Ordering::Acquire)
     }
@@ -447,6 +460,12 @@ impl Host for PipeHost {
     }
     fn stop(&self) {
         if !self.state.stop.swap(true, Ordering::AcqRel) {
+            if let (Some(hub), Some(id)) = (
+                self.profile.as_ref().and_then(std::sync::Weak::upgrade),
+                self.view,
+            ) {
+                hub.capture.close(id, Instant::now());
+            }
             self.state.frame.lock().unwrap().take();
             self.control.push(Control::Close);
             let _ = self.wake.try_send(());
