@@ -104,7 +104,12 @@ fn run() -> Result<()> {
     let session = Arc::new(Session::desktop(&options.directory, options.profile)?);
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failure = startup_error.clone();
-    gpui_platform::application()
+    #[cfg(target_os = "windows")]
+    let desktop_application = std::panic::catch_unwind(gpui_platform::application)
+        .map_err(|_| anyhow::anyhow!("Windows couldn’t initialize the display."))?;
+    #[cfg(not(target_os = "windows"))]
+    let desktop_application = gpui_platform::application();
+    desktop_application
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             cx.on_window_closed(|cx, _| {
