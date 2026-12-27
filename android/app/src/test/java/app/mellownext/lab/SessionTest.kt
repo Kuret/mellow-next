@@ -108,6 +108,16 @@ class SessionTest {
         }
     }
 
+    @Test
+    fun mobileErrorsCarryTheSafeCoreMessage() {
+        Session.open(folder.newFolder().path, null).use { client ->
+            val bad = runCatching { client.reviewZen("invalid".toByteArray()) }.exceptionOrNull()
+            assertTrue(bad?.message.orEmpty().contains("zen-sessions.jsonlz4"))
+            val empty = runCatching { client.createSpace("") }.exceptionOrNull()
+            assertFalse(empty?.message.isNullOrBlank())
+        }
+    }
+
     @Test(timeout = 45000)
     fun offlineZenImportReplaysWithoutSharingTheRecoveryCopy() {
         val profiles = File(folder.root, "zen")

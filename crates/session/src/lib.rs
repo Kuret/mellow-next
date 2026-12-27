@@ -35,6 +35,7 @@ use tokio::runtime::{Builder, Runtime};
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum LabError {
     #[error("Could not open this test profile.")]
     Profile,
