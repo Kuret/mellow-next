@@ -107,6 +107,7 @@ impl Page {
         scale: f32,
         core: &Session,
         space: &str,
+        storage: &mut mellow_host::SiteData,
         cx: &mut App,
     ) {
         self.cancel_switch(cx);
@@ -116,7 +117,7 @@ impl Page {
         {
             return;
         }
-        let mut next = Page::open(row, self.bounds, scale, core);
+        let mut next = Page::open(row, self.bounds, scale, core, storage);
         next.document.viewed_in(core, space);
         self.replacement = Some(Switch {
             next: Box::new(next),

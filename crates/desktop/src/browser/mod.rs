@@ -56,6 +56,7 @@ pub struct Browser {
     history: HashMap<String, String>,
     closed: HashSet<String>,
     pages: HashMap<String, Page>,
+    storage: mellow_host::SiteData,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
     icon_generation: u64,
     wallpaper: Arc<Image>,
@@ -150,6 +151,7 @@ impl Browser {
             history: HashMap::new(),
             closed: HashSet::new(),
             pages: HashMap::new(),
+            storage: Default::default(),
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
             full: false,
@@ -367,6 +369,7 @@ impl Browser {
         for (_, mut page) in self.pages.drain() {
             page.retire(cx);
         }
+        isolated::clear_storage(&mut self.storage, cx);
         self.forget_icons(cx);
         self.transfer = None;
         self.interrupted.clear();
@@ -554,10 +557,10 @@ impl Browser {
                 continue;
             }
             // Only a local selection reaches this path, never sidebar reconciliation.
-            if let Some(row) = self.row(&id)
+            if let Some(row) = self.row(&id).cloned()
                 && mellow_address::page(&row.url).is_some()
             {
-                let mut page = Page::open(row, bounds, self.scale, &self.core);
+                let mut page = Page::open(&row, bounds, self.scale, &self.core, &mut self.storage);
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);
                 if row.requested != "Inherit" && row.requested != page.engine {
                     self.tell(format!(

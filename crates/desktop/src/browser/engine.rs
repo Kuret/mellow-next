@@ -130,12 +130,19 @@ impl Browser {
                     self.retire(&id, cx);
                 }
             } else if page.crashed() {
-                let new = Page::open(&row, page.bounds, self.scale, &self.core);
+                let new = Page::open(&row, page.bounds, self.scale, &self.core, &mut self.storage);
                 page.retire(cx);
                 *page = new;
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);
             } else {
-                page.begin_switch(&row, self.scale, &self.core, &self.sidebar.space_id, cx);
+                page.begin_switch(
+                    &row,
+                    self.scale,
+                    &self.core,
+                    &self.sidebar.space_id,
+                    &mut self.storage,
+                    cx,
+                );
             }
         }
         if row.requested != "Inherit" && row.requested != engine {

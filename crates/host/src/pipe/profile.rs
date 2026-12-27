@@ -13,6 +13,10 @@ pub struct SiteData {
 }
 
 impl SiteData {
+    pub fn in_use(&self) -> bool {
+        self.chromium.is_some()
+    }
+
     pub fn chromium(
         &mut self,
         binary: PathBuf,

@@ -12,7 +12,19 @@ pub(super) struct Partition {
     closed: HashSet<String>,
     tab_list: sidebar::TabList,
     pages: HashMap<String, Page>,
+    storage: mellow_host::SiteData,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
+}
+
+pub(super) fn clear_storage(storage: &mut mellow_host::SiteData, cx: &mut App) {
+    // Drop the handle now, let the supervisor reap child processes and
+    // remove temporary directories off the UI thread.
+    if storage.in_use() {
+        let retired = std::mem::take(storage);
+        cx.background_executor()
+            .spawn(async move { drop(retired) })
+            .detach();
+    }
 }
 
 impl Partition {
@@ -26,6 +38,7 @@ impl Partition {
             closed: Default::default(),
             tab_list: Default::default(),
             pages: Default::default(),
+            storage: Default::default(),
             icons: Default::default(),
         }
     }
@@ -34,6 +47,7 @@ impl Partition {
         for (_, mut page) in self.pages.drain() {
             page.retire(cx);
         }
+        clear_storage(&mut self.storage, cx);
         for (_, (_, icon)) in self.icons.drain() {
             cx.drop_image(icon, None);
         }
@@ -94,6 +108,7 @@ impl Browser {
         swap(&mut self.core, &mut other.core);
         swap(&mut self.prefs, &mut other.prefs);
         swap(&mut self.pages, &mut other.pages);
+        swap(&mut self.storage, &mut other.storage);
         swap(&mut self.icons, &mut other.icons);
         swap(&mut self.history, &mut other.history);
         swap(&mut self.closed, &mut other.closed);

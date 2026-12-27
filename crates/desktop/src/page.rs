@@ -128,7 +128,13 @@ impl Adapters {
 }
 
 impl Page {
-    pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32, core: &Session) -> Self {
+    pub fn open(
+        row: &Row,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        core: &Session,
+        storage: &mut mellow_host::SiteData,
+    ) -> Self {
         let visit = Visit {
             id: row.id.clone(),
             url: row.url.clone(),
@@ -139,7 +145,7 @@ impl Page {
             &row.requested,
             bounds,
             scale,
-            !core.is_protected(),
+            (!core.is_protected()).then_some(storage),
         )
     }
 
@@ -149,7 +155,7 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Self {
-        Self::spawn(Document::preview(dest), requested, bounds, scale, false)
+        Self::spawn(Document::preview(dest), requested, bounds, scale, None)
     }
 
     pub fn detached_address(&self) -> Option<&str> {
@@ -167,7 +173,7 @@ impl Page {
         requested: &str,
         bounds: Bounds<Pixels>,
         scale: f32,
-        inspectable: bool,
+        storage: Option<&mut mellow_host::SiteData>,
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
@@ -176,17 +182,15 @@ impl Page {
         } else {
             mellow_host::cef_helper()
         };
-        let result=path.filter(|p|p.is_file())
-            .ok_or_else(||format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
+        let result = path.filter(|p|p.is_file())
+            .ok_or_else(|| format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
             .and_then(|path| {
-                if engine=="Gecko" && inspectable {
-                    mellow_host::browse_gecko_inspectable(path,document.url.clone(),size)
-                } else if engine=="Gecko" {
-                   mellow_host::browse_gecko(path,document.url.clone(),size)
-                } else if inspectable {
-                   mellow_host::browse_inspectable(path,document.url.clone(),size,true)
-                } else {
-                   mellow_host::browse(path,document.url.clone(),size,true)
+                let url=document.url.clone();
+                match (engine,storage) {
+                    ("Gecko",Some(_))=>mellow_host::browse_gecko_inspectable(path,url,size),
+                    ("Gecko",None)=>mellow_host::browse_gecko(path,url,size),
+                    (_,Some(profile))=>profile.chromium(path,url,size,true),
+                    (_,None)=>mellow_host::browse(path,url,size,true),
                 }.map_err(|e|e.to_string())
             });
         let (host, failure) = match result {
