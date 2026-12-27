@@ -18,6 +18,8 @@ mellow-sites.workspace = true
 mellow-sync.workspace = true
 mellow-wire.workspace = true
 mellow-zen.workspace = true
+png = "0.18"
+qrcode = { version = "0.15", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
