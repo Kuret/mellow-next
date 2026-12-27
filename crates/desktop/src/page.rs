@@ -29,6 +29,7 @@ pub struct Page {
     pub bounds: Bounds<Pixels>,
     pub visible: bool,
     pub engine: &'static str,
+    preview: bool,
     version: String,
     focused: bool,
     size: Size,
@@ -122,13 +123,42 @@ impl Adapters {
 
 impl Page {
     pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
-        let size = viewport(bounds).scaled(scale);
         let visit = Visit {
             id: row.id.clone(),
             url: row.url.clone(),
             navigation_id: row.navigation_id.clone(),
         };
-        let engine = Adapters::installed().resolve(&row.requested);
+        Self::spawn(
+            Document::new(visit, row.title.clone()),
+            &row.requested,
+            bounds,
+            scale,
+        )
+    }
+
+    pub fn preview(
+        dest: mellow_address::Destination,
+        requested: &str,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+    ) -> Self {
+        Self::spawn(Document::preview(dest), requested, bounds, scale)
+    }
+
+    pub fn keep_address(&self) -> Option<&str> {
+        (self.preview
+            && self.document.detached()
+            && !self.document.private_result
+            && self.panel == BlockerPanel::Closed
+            && !self.loading
+            && !self.crashed()
+            && self.failure.is_none())
+        .then_some(self.document.url.as_str())
+    }
+
+    fn spawn(document: Document, requested: &str, bounds: Bounds<Pixels>, scale: f32) -> Self {
+        let size = viewport(bounds).scaled(scale);
+        let engine = Adapters::installed().resolve(requested);
         let path = if engine == "Gecko" {
             mellow_host::gecko_helper()
         } else {
@@ -138,9 +168,9 @@ impl Page {
             .ok_or_else(||format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
             .and_then(|path| {
                 if engine=="Gecko" {
-                   mellow_host::browse_gecko(path,row.url.clone(),size)
+                   mellow_host::browse_gecko(path,document.url.clone(),size)
                 } else {
-                   mellow_host::browse(path,row.url.clone(),size,true)
+                   mellow_host::browse(path,document.url.clone(),size,true)
                 }.map_err(|e|e.to_string())
             });
         let (host, failure) = match result {
@@ -148,7 +178,8 @@ impl Page {
             Err(message) => (None, Some(message)),
         };
         Self {
-            document: Document::new(visit, row.title.clone()),
+            preview: document.detached(),
+            document,
             image: None,
             failure,
             cursor: CursorStyle::Arrow,
@@ -228,6 +259,7 @@ impl Page {
         }
         match &action {
             _ if self.panel != BlockerPanel::Closed => {}
+            WebAction::Load(_) if self.preview => self.document.private_result = true,
             WebAction::Zoom(n) => self.zoom = *n,
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
             WebAction::Key {
@@ -334,6 +366,14 @@ impl Page {
                 WebEvent::Failure { code, .. } => {
                     self.failure = Some(describe_failure(self.engine, code));
                     self.loading = false;
+                }
+                WebEvent::Open { url, .. } if self.visible && self.preview => {
+                    // A user-initiated new window stays in the same disposable profile.
+                    if self.panel == BlockerPanel::Closed
+                        && let Some(dest) = mellow_address::page(&url)
+                    {
+                        self.action(WebAction::Load(dest.url));
+                    }
                 }
                 WebEvent::Open { url, background } if self.visible && !self.document.detached() => {
                     out.push(Signal::Open(url, background))
