@@ -17,7 +17,7 @@ gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit", "
 mellow-session.workspace = true
 mellow-host = { path = "../host" }
 mellow-model.workspace = true
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_renderer_wgpu = "=0.3.0"
 ash = { version = "0.38", default-features = false }
