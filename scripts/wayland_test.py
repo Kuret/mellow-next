@@ -123,7 +123,10 @@ def headless_display(directory, width, height=760, *, keyring=False):
             "I3SOCK",
         ):
             os.environ.pop(key, None)
+        # A forced desktop exit cannot run Rust destructors. Keep all
+        # disposable renderer profiles inside this test's private tree.
         os.environ.update(
+            TMPDIR=str(directory),
             XDG_RUNTIME_DIR=str(directory),
             XDG_CONFIG_HOME=str(directory / "config"),
             XDG_DATA_HOME=str(directory / "data"),
