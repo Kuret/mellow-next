@@ -337,13 +337,18 @@ impl Model {
     }
 
     pub fn requested(&self, id: Id) -> Option<Engine> {
+        self.requested_with_default(id, self.global.value)
+    }
+
+    /// The vault-wide default can belong to a different encrypted stream.
+    pub fn requested_with_default(&self, id: Id, global: Option<Engine>) -> Option<Engine> {
         let tab = self.tab(id)?;
         let space_default = if self.nodes[&id].parent.value == Parent::Essentials {
             None
         } else {
             self.spaces.get(&self.space_of(id)?)?.engine.value
         };
-        tab.engine.value.or(space_default).or(self.global.value)
+        tab.engine.value.or(space_default).or(global)
     }
 
     fn tab_mut(&mut self, id: Id) -> Result<&mut Tab, Conflict> {
