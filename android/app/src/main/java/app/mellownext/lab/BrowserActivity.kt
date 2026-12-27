@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewFeature
 import app.mellownext.core.LabException
 import kotlinx.coroutines.*
@@ -45,11 +46,15 @@ class BrowserActivity : ComponentActivity() {
 
     private fun namedWebViews() = runCatching {
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    }.getOrDefault(false)
+    }
+        .getOrDefault(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { UploadCache.directory(applicationContext) }
+        }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         setContent {
             val scope = rememberCoroutineScope()
