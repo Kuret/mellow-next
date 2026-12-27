@@ -143,7 +143,7 @@ impl Browser {
         let panel = popup_card(p)
             .id("tab-switcher")
             .role(Role::Dialog)
-            .aria_label("Recent tabs")
+            .aria_label("Tab switcher")
             .occlude()
             .w(px((f32::from(size.width) - 44.).min(472.)))
             .p(px(8.))
@@ -229,7 +229,7 @@ impl Browser {
                     .text_color(p.sub)
                     .child("Release")
                     .child(keycap("Ctrl", p.sub))
-                    .child("to switch")
+                    .child("to switch tabs")
                     .child(div().flex_1())
                     .child(keycap("Esc", p.sub))
                     .child("Cancel"),
