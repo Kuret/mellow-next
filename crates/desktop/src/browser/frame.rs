@@ -15,6 +15,26 @@ pub(super) fn captions() -> bool {
             .any(|name| desktop.contains(name))
     })
 }
+pub(super) fn toggle_maximized(w: &Window) {
+    // The Windows GPUI zoom method only maximizes. Non-client mouse clicks
+    // are handled by the platform, this path is for keyboard activation.
+    #[cfg(target_os = "windows")]
+    if w.is_maximized() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+        if let Ok(handle) = HasWindowHandle::window_handle(w)
+            && let RawWindowHandle::Win32(win) = handle.as_raw()
+        {
+            // SAFETY: GPUI owns the live top-level window for this callback.
+            unsafe {
+                ShowWindowAsync(win.hwnd.get() as _, SW_RESTORE);
+            }
+        }
+        return;
+    }
+    w.zoom_window();
+}
+
 impl Browser {
     pub(super) fn docked(&self) -> bool {
         self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full

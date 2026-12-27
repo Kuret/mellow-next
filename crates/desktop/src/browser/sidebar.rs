@@ -56,7 +56,11 @@ impl Browser {
         let p = self.theme;
         let close = area == WindowControlArea::Close;
         center()
-            .id(label)
+            .id(if area == WindowControlArea::Max {
+                "window-size"
+            } else {
+                label
+            })
             .group(label)
             .w(px(28.))
             .h(px(26.))
@@ -84,11 +88,22 @@ impl Browser {
                         s.text_color(if close { rgb(0xffffff) } else { p.ink })
                     }),
             )
-            // Windows routes non-client releases through GPUI after dispatch.
-            // A handled click here would swallow its maximize/restore toggle.
-            .when(!cfg!(target_os = "windows"), |e| {
-                e.on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
-            })
+            // Keep the text target when a caption is clicked. The maximize
+            // button changes its label and can disappear in fullscreen.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, w, cx| {
+                    this.focus.focus(w, cx);
+                    w.prevent_default();
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
+                // Let Windows handle its own non-client button release. GPUI
+                // still delivers keyboard and accessibility activation here.
+                if !cfg!(target_os = "windows") || !matches!(event, ClickEvent::Mouse(_)) {
+                    this.run(op.clone(), w, cx)
+                }
+            }))
     }
     fn top(&self, window: &Window, cx: &mut Cx) -> Div {
         let controls = super::frame::captions() && !self.full;

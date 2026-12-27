@@ -432,7 +432,7 @@ impl Browser {
                 w.toggle_fullscreen();
             }
             Op::Minimize => w.minimize_window(),
-            Op::ZoomWindow => w.zoom_window(),
+            Op::ZoomWindow => super::frame::toggle_maximized(w),
             Op::Exit => w.remove_window(),
             Op::Compare(id, navigation_id, engine) => {
                 if self
