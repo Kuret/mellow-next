@@ -27,6 +27,7 @@ class LoadedPaneTest {
             false,
             false,
             50u,
+            "position",
         )
 
     @Test

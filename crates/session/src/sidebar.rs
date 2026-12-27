@@ -22,6 +22,7 @@ pub struct Row {
     pub renamed: bool,
     pub vertical: bool,
     pub first_percent: u8,
+    pub position_id: String,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -131,6 +132,7 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
             renamed: tab.is_some_and(|t| t.renamed),
             vertical: positions.get(&id).is_some_and(|p| p.2 == Axis::Vertical),
             first_percent: positions.get(&id).map_or(50, |p| p.3),
+            position_id: node.parent.revision.to_string(),
         });
         if folder {
             stack.extend(

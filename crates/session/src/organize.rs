@@ -104,10 +104,52 @@ impl Session {
         placement: DropTarget,
         anchor: String,
     ) -> Result<(), LabError> {
+        self.place(item, placement, anchor, None)
+    }
+
+    /// The release of a drag or a precise placement uses the position seen
+    /// at pickup. A concurrent rename is harmless. A move ends this drag.
+    pub fn place_row(
+        &self,
+        item: String,
+        position_id: String,
+        source_space: String,
+        placement: DropTarget,
+        anchor: String,
+    ) -> Result<(), LabError> {
+        let expected = position_id.parse().map_err(|_| LabError::Changed)?;
+        self.place(
+            item,
+            placement,
+            anchor,
+            Some((expected, space_id(&source_space)?)),
+        )
+    }
+}
+
+impl Session {
+    fn place(
+        &self,
+        item: String,
+        placement: DropTarget,
+        anchor: String,
+        origin: Option<(Id, Id)>,
+    ) -> Result<(), LabError> {
         let snap = self.client.snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let id: Id = item.parse().map_err(|_| LabError::Select)?;
         let node = model.nodes.get(&id).ok_or(LabError::Select)?;
+        let in_source = |id, parent| {
+            origin.is_none_or(|(_, space)| {
+                model.spaces.contains_key(&space)
+                    && (parent == Parent::Essentials || model.space_of(id) == Some(space))
+            })
+        };
+        if origin.is_some_and(|(revision, _)| revision != node.parent.revision)
+            || !in_source(id, node.parent.value)
+        {
+            return Err(LabError::Changed);
+        }
         let at = match placement {
             DropTarget::Essentials => Placement {
                 parent: Parent::Essentials,
@@ -120,6 +162,9 @@ impl Session {
                     return Err(LabError::Destination);
                 }
                 let target = model.nodes.get(&other).ok_or(LabError::Destination)?;
+                if !in_source(other, target.parent.value) {
+                    return Err(LabError::Changed);
+                }
                 let space = model.space_of(other).ok_or(LabError::Destination)?;
                 if matches!(placement, DropTarget::Inside) {
                     if !matches!(target.item, Item::Folder(_)) {
@@ -148,6 +193,16 @@ impl Session {
                 }
             }
         };
+        if origin.is_some() && node.parent.value == at.parent {
+            // Merely lifting and dropping a row next to the same neighbor
+            // should not invalidate another device's in-progress gesture.
+            let siblings = model.children(at.parent);
+            if let Some(i) = siblings.iter().position(|v| *v == id)
+                && siblings.get(i + 1).copied() == at.before
+            {
+                return Ok(());
+            }
+        }
         self.client
             .edit(Command::Move {
                 id,
@@ -157,7 +212,10 @@ impl Session {
             .map_err(|_| LabError::Destination)?;
         Ok(())
     }
+}
 
+#[uniffi::export]
+impl Session {
     /// Finder only inspects the unlocked projection. A typed query never triggers a network request.
     pub fn find_tabs(&self, space: String, query: String, limit: u32) -> Vec<TabMatch> {
         let snap = self.client.snapshot();
@@ -224,6 +282,96 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+    #[test]
+    fn a_drag_accepts_renames_but_will_not_overwrite_a_concurrent_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let folder = s
+            .perform(Action::NewFolder, home.clone(), "Fieldwork".into())
+            .unwrap();
+        let id = s
+            .open_url(home.clone(), "https://study.test/".into())
+            .unwrap()
+            .id;
+        let first = s
+            .sidebar()
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .clone();
+        let place = |to: DropTarget, anchor: &str| {
+            s.place_row(
+                id.clone(),
+                first.position_id.clone(),
+                home.clone(),
+                to,
+                anchor.into(),
+            )
+        };
+        s.perform(Action::Rename, id.clone(), "Kingfishers".into())
+            .unwrap();
+        let count = s.client.snapshot().pending;
+        place(DropTarget::After, &folder).unwrap();
+        assert_eq!(s.client.snapshot().pending, count);
+        place(DropTarget::Inside, &folder).unwrap();
+        assert_eq!(s.client.snapshot().pending, count + 1);
+        assert!(place(DropTarget::Before, &folder).is_err());
+        assert!(place(DropTarget::Essentials, "").is_err());
+        let current = &s.sidebar().rows[1];
+        assert_eq!(current.parent_id, folder);
+        assert_eq!(current.title, "Kingfishers");
+        assert_ne!(current.position_id, first.position_id);
+        assert_eq!(s.client.snapshot().pending, count + 1);
+    }
+
+    #[test]
+    fn a_drop_cannot_follow_a_moved_anchor_into_a_different_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let id = s
+            .open_url(home.clone(), "https://study.test/".into())
+            .unwrap()
+            .id;
+        let anchor = s
+            .perform(Action::NewFolder, home.clone(), "Folders".into())
+            .unwrap();
+        let item = s
+            .sidebar()
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .clone();
+        s.relocate(anchor.clone(), DropTarget::Space, work.clone())
+            .unwrap();
+        for dest in [DropTarget::Before, DropTarget::Inside, DropTarget::After] {
+            assert!(
+                s.place_row(
+                    item.id.clone(),
+                    item.position_id.clone(),
+                    home.clone(),
+                    dest,
+                    anchor.clone()
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(s.sidebar().rows[0].id, id);
+        s.place_row(
+            item.id,
+            item.position_id,
+            home,
+            DropTarget::Space,
+            work.clone(),
+        )
+        .unwrap();
+        assert_eq!(s.workspace(work).rows[1].id, id);
+    }
+
     #[test]
     fn move_a_tree_through_spaces_without_losing_tabs_or_focus_targets() {
         let dir = tempfile::tempdir().unwrap();
