@@ -7,6 +7,7 @@ use url::Url;
 use zeroize::Zeroizing;
 
 const SETUP: &str = "mellow-setup-v1:";
+const RECOVERY: &str = "mellow-recovery-v1:";
 const INVITE: &str = "mellow-link-v1:";
 pub const MAX_CODE: usize = 768;
 
@@ -79,6 +80,15 @@ impl LinkCode {
         } else {
             SETUP
         };
+        self.format(prefix)
+    }
+
+    pub fn encode_recovery(&self) -> Option<Zeroizing<String>> {
+        self.transfer.as_ref()?;
+        Some(self.format(RECOVERY))
+    }
+
+    fn format(&self, prefix: &str) -> Zeroizing<String> {
         let mut text = Zeroizing::new(String::with_capacity(MAX_CODE));
         text.push_str(prefix);
         B64.encode_string(self.endpoint.as_bytes(), &mut text);
@@ -104,6 +114,17 @@ impl LinkCode {
         let data = raw
             .strip_prefix(SETUP)
             .or_else(|| raw.strip_prefix(INVITE))?;
+        Self::parts(data, raw.starts_with(INVITE))
+    }
+
+    pub fn parse_recovery(raw: &str) -> Option<Self> {
+        if raw.len() > MAX_CODE || !raw.is_ascii() {
+            return None;
+        }
+        Self::parts(raw.trim().strip_prefix(RECOVERY)?, true)
+    }
+
+    fn parts(data: &str, has_key: bool) -> Option<Self> {
         let mut parts = data.split('.');
         let endpoint = String::from_utf8(B64.decode(parts.next()?).ok()?).ok()?;
         let ids = parts.next()?;
@@ -117,11 +138,7 @@ impl LinkCode {
             epoch: id(&ids[44..])?,
         };
         let permit = parts.next()?;
-        let transfer = if raw.starts_with(INVITE) {
-            Some(parts.next()?)
-        } else {
-            None
-        };
+        let transfer = if has_key { Some(parts.next()?) } else { None };
         if parts.next().is_some() {
             return None;
         }
@@ -132,6 +149,25 @@ impl LinkCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_link_and_recovery_codes_are_distinct() {
+        let permit = B64.encode([7; 32]);
+        let key = B64.encode([9; 32]);
+        let url = "wss://host.example/v1/live";
+        let setup = LinkCode::new(url, stream(), &permit, None).unwrap();
+        assert!(setup.encode_recovery().is_none());
+        let link = LinkCode::new(url, stream(), &permit, Some(&key)).unwrap();
+        let recovery = link.encode_recovery().unwrap();
+        assert!(LinkCode::parse(&recovery).is_none());
+        assert!(LinkCode::parse_recovery(&link.encode()).is_none());
+        assert!(LinkCode::parse_recovery(&setup.encode()).is_none());
+        let reopened = LinkCode::parse_recovery(&recovery).unwrap();
+        assert!(
+            link.ticket() == reopened.ticket() && reopened.transfer_key() == Some(key.as_str())
+        );
+        assert!(LinkCode::parse_recovery(&format!("{}.extra", recovery.as_str())).is_none());
+    }
+
     fn stream() -> Stream {
         Stream {
             server: Id::new_v4(),

@@ -1,6 +1,7 @@
 //! Wire types only. The relay has no dependency on the browser model or its keys.
 pub mod devices;
 pub mod link;
+pub mod recovery;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid as Id;
 
