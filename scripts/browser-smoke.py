@@ -254,6 +254,22 @@ def exercise(root, mixed):
             right.pixel(BLUE, x=375)
             assert visits == {"/lake": 8, "/ridge": 2}, visits
             print("A failed engine switch leaves the original draft editable.")
+
+            right.focus()
+            key("t", value=base + "/lake")
+            right.pixel(BLUE)
+            checked("wtype", "-s", "90", "-d", "20", DRAFT)
+            right.pixel(GREEN)
+            key("e")
+            steps = ["-k", "Down", "-s", "75"] * 4
+            checked("wtype", "-s", "100", *steps, "-k", "Return")
+            right.pixel(GECKO, x=775)
+            right.pixel(GREEN, x=375)
+            time.sleep(0.35)
+            left.pixel("ffdddd", x=375)
+            left.pixel(PLUM, x=775)
+            assert visits == {"/lake": 10, "/ridge": 2}, visits
+            print("Compare opens the same URL in Gecko beside the live Chromium draft.")
         for window in (right, left):
             window.focus()
             key("q")

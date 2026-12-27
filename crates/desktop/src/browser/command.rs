@@ -49,6 +49,7 @@ pub(super) enum Op {
     Web(Web),
     Edit(Edit, String, String),
     SwitchEngine(String, String),
+    Compare(String, String, String),
     Move(String, DropTarget, String),
     Compact,
     Flip,
@@ -401,6 +402,21 @@ impl Browser {
             Op::Minimize => w.minimize_window(),
             Op::ZoomWindow => w.zoom_window(),
             Op::Exit => w.remove_window(),
+            Op::Compare(id, navigation_id, engine) => {
+                if self
+                    .comparison(&id)
+                    .is_some_and(|(r, e)| r.navigation_id == navigation_id && e == engine)
+                {
+                    match self.core.compare_tab(id, navigation_id, engine, false) {
+                        Ok(tab) => {
+                            self.update_side(cx);
+                            self.reveal(&tab.id);
+                            self.select(tab.id, cx);
+                        }
+                        Err(e) => self.tell(e.to_string()),
+                    }
+                }
+            }
             Op::Split(a, b, vertical) => {
                 self.dismiss();
                 match self.core.split_tabs(a.clone(), b, vertical) {

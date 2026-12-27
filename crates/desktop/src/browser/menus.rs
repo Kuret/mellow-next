@@ -7,6 +7,27 @@ fn marked(yes: bool, glyph: &'static str) -> &'static str {
     if yes { "check" } else { glyph }
 }
 impl Browser {
+    pub(super) fn comparison(&self, id: &str) -> Option<(&Row, &'static str)> {
+        let row = self.sidebar.rows.iter().find(|r| r.id == id)?;
+        let p = self.pages.get(id)?;
+        if p.document.private_result
+            || p.document.detached()
+            || p.document.url != row.url
+            || p.crashed()
+            || p.switching().is_some()
+        {
+            return None;
+        }
+        let other = if p.engine == "Gecko" {
+            "Chromium"
+        } else {
+            "Gecko"
+        };
+        Adapters::installed()
+            .supports(other)
+            .then_some((row, other))
+    }
+
     pub(super) fn items(&self, panel: &Panel) -> Vec<Entry> {
         let active = &self.active;
         let s = &self.sidebar;
@@ -360,6 +381,18 @@ impl Browser {
                         });
                     }
                     v.push(e);
+                }
+                if matches!(action, Edit::TabEngine)
+                    && let Some((row, engine)) = self.comparison(id)
+                {
+                    v.push(
+                        Item::new(
+                            "columns-2",
+                            format!("Compare with {engine}"),
+                            Op::Compare(id.clone(), row.navigation_id.clone(), engine.into()),
+                        )
+                        .gap(),
+                    );
                 }
             }
             Sync => {
