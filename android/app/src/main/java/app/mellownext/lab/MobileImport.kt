@@ -170,7 +170,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
         if (r.protectedSpaces + r.protectedTabs > 0u)
             InfoLine(
                 R.drawable.ic_lock,
-                "Private, locked or container data skipped · Spaces ${r.protectedSpaces} · Tabs ${r.protectedTabs}",
+                "Skipped private, locked or container data · ${r.protectedSpaces} ${if(r.protectedSpaces==1u) "Space" else "Spaces"} · ${r.protectedTabs} ${if(r.protectedTabs==1u) "tab" else "tabs"}",
             )
         val skipped =
             listOf(
@@ -189,7 +189,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
         if (r.onlyPins)
             InfoLine(
                 R.drawable.ic_bookmark,
-                "This snapshot only adds pins. Zen may have saved ordinary tabs in a separate session file.",
+                "The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file.",
             )
         r.pins.getOrNull(which)?.let { pin ->
             key(pin.tab) {
@@ -198,7 +198,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Address to keep",
+                        "Which address should this pin keep?",
                         Modifier.weight(1f),
                         color = p.ink,
                         fontSize = 14.sp,
@@ -241,7 +241,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
                 )
             InfoLine(
                 R.drawable.ic_history,
-                "Your current sidebar replaces the previous recovery copy. Use test data only.",
+                "Importing saves your current sidebar as the recovery copy and replaces any earlier copy. Use synthetic data only.",
             )
         }
     }

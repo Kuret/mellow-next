@@ -63,11 +63,11 @@ struct ZenPanel: View {
       }
       if report.onlyPins {
         Text(
-          "This snapshot only adds pins. Zen may have saved ordinary tabs in a separate session file."
+          "The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
         )
       }
       ForEach(report.pins, id: \.tab) { pin in
-        Section("Address to keep") {
+        Section("Which address should this pin keep?") {
           addressChoice(pin, latest: false)
           addressChoice(pin, latest: true)
         }
@@ -78,7 +78,9 @@ struct ZenPanel: View {
             report.paired
               ? "Imported tabs sync to paired devices. Pages load when you select them."
               : "Imported tabs stay on this device. Pages load when you select them.")
-          Text("Your current sidebar replaces the previous recovery copy. Use test data only.")
+          Text(
+            "Importing saves your current sidebar as the recovery copy and replaces any earlier copy. Use synthetic data only."
+          )
           Button("Import") { browser.importZen(current) }
         }
       }

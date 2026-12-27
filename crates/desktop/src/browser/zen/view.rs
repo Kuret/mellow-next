@@ -212,7 +212,7 @@ fn review(
         ));
     }
     if r.only_pins {
-        body = body.child(note(p,"bookmark","This snapshot only adds pins. Zen may have saved ordinary tabs in a separate session file."));
+        body = body.child(note(p,"bookmark","The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."));
     }
     if let Some(pin) = r.pins.get(index) {
         let n = r.pins.len();
@@ -275,7 +275,7 @@ fn review(
             .child(note(
                 p,
                 "history",
-                "Your current sidebar replaces the previous recovery copy. Use test data only.",
+                "Importing saves your current sidebar as the recovery copy and replaces any earlier copy. Use synthetic data only.",
             ));
     }
     panel = panel.child(body);
