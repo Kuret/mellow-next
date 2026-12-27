@@ -324,7 +324,7 @@ impl Browser {
                     self.close(&id, cx)
                 } else if self.row(&id).is_some_and(|r| r.folder) {
                     self.popup(Panel::CloseFolder(id), at);
-                } else if self.pages.get(&id).is_some_and(|p| p.document.dirty) {
+                } else if self.pages.get(&id).is_some_and(Page::guard_edits) {
                     self.popup(Panel::Discard(id), at);
                 } else {
                     self.close(&id, cx);

@@ -137,7 +137,7 @@ impl Browser {
             .is_some_and(|p| !p.loading && p.document.private_result && p.failure.is_none())
         {
             "This page can’t be kept. Go back to the link you want to keep."
-        } else if self.page().is_some_and(|p| p.document.dirty) {
+        } else if self.page().is_some_and(Page::guard_edits) {
             "Keep opens just the address. Any text you entered here will be lost."
         } else {
             "This page stays out of history and sync. Keep opens its address in a new tab."

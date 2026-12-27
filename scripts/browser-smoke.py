@@ -204,7 +204,13 @@ def site():
                 "/stay": ENTRY.replace("SameSite=Lax", "SameSite=Lax; Max-Age=86400"),
                 "/article": ARTICLE,
                 "/notes": WIZARD,
-                "/notes?step=3": RIDGE.replace("Marble Ridge", "Review notes"),
+                "/notes?step=3": RIDGE.replace("Marble Ridge", "Review notes")
+                + f"""
+                <script>
+                addEventListener("keydown", event => {{
+                    if (event.key === "s") document.body.style.background = "#{GREEN}";
+                }});
+                </script>""",
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
@@ -699,6 +705,16 @@ def exercise_history(root, mixed):
         print(
             "The draft stayed editable after a remote close. Undo on the peer opened only the final address."
         )
+
+        # A site shortcut and Space to scroll are trusted keystrokes, but
+        # neither edits a field. Closing this page needs no discard prompt.
+        checked("wtype", "-s", "100", "s", "-k", "space")
+        right.pixel(GREEN)
+        time.sleep(0.35)
+        key("w")
+        right.title(EMPTY)
+        left.pixel(GREEN)
+        print("A page shortcut and Space did not create an unsaved form.")
 
 
 def exercise_switcher(root, mixed):

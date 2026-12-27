@@ -259,7 +259,7 @@ impl Browser {
             {
                 page.cancel_switch(cx);
             }
-            match page.document.reconcile(&self.core) {
+            match page.reconcile(&self.core) {
                 Change::Retire => retire.push(id.clone()),
                 Change::Preserve => detach.push(id.clone()),
                 _ => {}

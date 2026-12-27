@@ -5,7 +5,7 @@ pub use download::{Download, Publication};
 mod inspector;
 mod switching;
 mod upload;
-use crate::document::Document;
+use crate::document::{Change, Document};
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};
 use mellow_host::{BlockerPanel, Host, Input, Pointer, Size, WebAction, WebEvent};
@@ -15,7 +15,37 @@ use std::{
     time::{Duration, Instant},
 };
 
+// A remote close can beat the next renderer callback. Protect an edit while
+// it's in flight, but only a trusted edit event can mark a document dirty.
+#[derive(Default)]
+struct PendingInput(Option<Instant>);
+
+impl PendingInput {
+    fn send(&mut self, action: &WebAction, now: Instant) {
+        use mellow_host::Edit;
+        let possible = match action {
+            WebAction::Key {
+                down: true,
+                code,
+                text,
+                ..
+            } => matches!(*code, 8 | 46) || text.chars().any(|c| !c.is_control()),
+            WebAction::Text(text) | WebAction::Paste(text) => !text.is_empty(),
+            WebAction::Edit(Edit::Cut | Edit::Undo | Edit::Redo) => true,
+            _ => false,
+        };
+        if possible {
+            self.0 = Some(now + Duration::from_millis(250));
+        }
+    }
+
+    fn active(&self, now: Instant) -> bool {
+        self.0.is_some_and(|until| now < until)
+    }
+}
+
 pub struct Page {
+    pending_input: PendingInput,
     pub document: Document,
     question: Option<dialog::Question>,
     upload: Option<upload::Selection>,
@@ -212,6 +242,7 @@ impl Page {
         };
         Self {
             preview: document.detached(),
+            pending_input: PendingInput::default(),
             question: None,
             upload: None,
             download: None,
@@ -257,8 +288,22 @@ impl Page {
         }
     }
 
+    pub fn guard_edits(&self) -> bool {
+        self.document.dirty
+            || self.host.as_ref().is_some_and(|host| {
+                host.has_pending_edit() || self.pending_input.active(Instant::now())
+            })
+    }
+
     pub fn needs_recovery(&self) -> bool {
-        self.document.dirty || self.document.private_result
+        self.guard_edits() || self.document.private_result
+    }
+
+    pub fn reconcile(&mut self, core: &Session) -> Change {
+        match self.document.reconcile(core) {
+            Change::Retire if self.document.detached() && self.guard_edits() => Change::Preserve,
+            change => change,
+        }
     }
 
     pub fn stalled(&self) -> Option<Instant> {
@@ -349,19 +394,10 @@ impl Page {
             WebAction::Load(_) if self.preview => self.document.private_result = true,
             WebAction::Zoom(n) => self.zoom = *n,
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
-            // Protect printable input until the renderer confirms it. Enter on
-            // a link is navigation. In a field the trusted edit event covers
-            // line breaks, deletion, checkboxes and other non-text changes.
-            WebAction::Key {
-                down: true, text, ..
-            }
-            | WebAction::Text(text)
-            | WebAction::Paste(text)
-                if text.chars().any(|c| !c.is_control()) =>
-            {
-                self.document.dirty = true
-            }
-            WebAction::Edit(mellow_host::Edit::Cut) => self.document.dirty = true,
+            WebAction::Key { .. }
+            | WebAction::Text(_)
+            | WebAction::Paste(_)
+            | WebAction::Edit(_) => self.pending_input.send(&action, Instant::now()),
             WebAction::Shield(active) => {
                 self.shield = *active;
                 self.blocked = 0;
@@ -505,6 +541,7 @@ impl Page {
                             self.document.loaded(core, self.failure.is_none());
                         }
                     } else {
+                        self.pending_input = PendingInput::default();
                         self.document.committed(core, url, share);
                     }
                     self.attachment = None;
@@ -577,6 +614,7 @@ impl Page {
                 }),
                 WebEvent::Selection(text) => self.selection = text,
                 WebEvent::Edited => {
+                    self.pending_input = PendingInput::default();
                     self.keep_current();
                     self.document.dirty = true;
                 }
@@ -626,6 +664,38 @@ fn viewport(b: Bounds<Pixels>) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scrolling_or_typing_a_shortcut_never_latches_an_edit() {
+        let start = Instant::now();
+        for (code, text) in [(32, " "), (70, "f"), (8, ""), (46, "")] {
+            let mut pending = PendingInput::default();
+            let action = |down| WebAction::Key {
+                code,
+                text: text.into(),
+                down,
+                modifiers: 0,
+            };
+            pending.send(&action(true), start);
+            assert!(pending.active(start + Duration::from_millis(15)));
+            pending.send(&action(false), start + Duration::from_millis(190));
+            assert!(!pending.active(start + Duration::from_millis(260)));
+        }
+        let mut pending = PendingInput::default();
+        for action in [
+            WebAction::Edit(mellow_host::Edit::Copy),
+            WebAction::Focus(true),
+            WebAction::Key {
+                code: 13,
+                text: "\r".into(),
+                down: true,
+                modifiers: 0,
+            },
+        ] {
+            pending.send(&action, start);
+            assert!(!pending.active(start));
+        }
+    }
+
     #[test]
     fn prefer_the_requested_engine_before_falling_back_locally() {
         let both = Adapters {
