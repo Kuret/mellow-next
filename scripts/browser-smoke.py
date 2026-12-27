@@ -72,6 +72,25 @@ setInterval(() => {
 ICON = bytes.fromhex("e448a4")
 
 
+QUESTIONS = f"""<!doctype html><meta charset=utf-8><title>Trail notes</title>
+<body bgcolor="#{BLUE}" style="color:white;font:18px system-ui;margin:16%">
+    <h1>Summit trail</h1><p>Keep a note of your next stop.</p>
+    <button onclick="edit()">Edit name</button>
+    <script>
+    function edit() {{
+      const name = prompt("Name this lookout", "North ridge");
+      document.title = name === "Willow pass" ? "Updated" : name === null ? "Canceled" : "Different";
+    }}
+    addEventListener("keydown", e => {{
+      if (e.key === "p") edit();
+      if (e.key === "c") document.title=confirm("Save this route?")?"Accepted":"Declined";
+      if (e.key === "a") {{alert("Saved locally.");document.title="Dismissed";}}
+      if (e.key === "m") alert("Clouds at dusk. ".repeat(120));
+      if (e.key === "b") document.title="Active";
+    }});
+    </script>"""
+
+
 def site_icon():
     def chunk(name, data):
         return (
@@ -133,6 +152,7 @@ def site():
             if self.path in ("/entry", "/article") and self.headers.get("Cookie"):
                 requests["cookie"] += 1
             body = {
+                "/questions": QUESTIONS,
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
                 "/files": f"""<!doctype html><title>Trail map</title>
@@ -572,6 +592,108 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_dialogs(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/questions")
+        background = GECKO if mixed else BLUE
+        left.pixel(background, x=810)
+        left.title("Trail notes · Mellow Next")
+        right.title(EMPTY)
+
+        def ask(character):
+            checked("wtype", "-s", "180", "-k", character)
+
+            # Sample only the scrim at the far side of the card. The text
+            # and site name are entirely within the browser-controlled panel.
+            def pending():
+                x = left.get()["rect"]["x"] + 810
+                color = checked("grim", "-g", f"{x},145 1x1", "-t", "ppm", "-")[-3:]
+                return all(
+                    abs(actual - (base * 173 + tint * 82) / 255) <= 2
+                    for actual, base, tint in zip(
+                        color, bytes.fromhex(background), (13, 16, 35), strict=True
+                    )
+                )
+
+            wait("page question", pending)
+            time.sleep(0.31)
+
+        def answered(name):
+            left.title(f"{name} · Mellow Next")
+            left.pixel(background, x=810)
+            assert visits["/questions"] == 1, visits
+            right.title(EMPTY)
+
+        ask("a")
+        checked("wtype", "-k", "Return")
+        answered("Dismissed")
+        ask("c")
+        checked("wtype", "-k", "Return")
+        answered("Declined")
+        ask("c")
+        checked("wtype", "-k", "Tab", "-s", "65", "-k", "Return")
+        answered("Accepted")
+        ask("p")
+        checked("wtype", "-d", "30", "Willow pass", "-s", "60", "-k", "Return")
+        answered("Updated")
+        ask("p")
+        checked("wtype", "-d", "22", "Will not send", "-k", "Escape")
+        answered("Canceled")
+        print(
+            "Each alert, confirmation and prompt reply returned to the requesting tab."
+        )
+        checked("wtype", "-s", "160", "-k", "b")
+        answered("Active")
+        ask("p")
+        key("l")
+        checked("wtype", "-s", "230", "-k", "Escape")
+        answered("Canceled")
+        checked("wtype", "-s", "160", "-k", "b")
+        answered("Active")
+        ask("p")
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        key("1")
+        answered("Canceled")
+        print(
+            "Opening the address field or switching tabs cancelled the pending dialog."
+        )
+        ask("p")
+        right.focus()
+        key("1")
+        right.title("Trail notes · Mellow Next")
+        key("w")
+        wait("remote closure", lambda: left.get()["name"] != "Canceled · Mellow Next")
+        left.focus()
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        assert visits["/questions"] == 2, visits
+        print("The peer closed the tab during a prompt. Fresh navigation still works.")
 
 
 def exercise_downloads(root, mixed):
@@ -1826,6 +1948,7 @@ if __name__ == "__main__":
         action="store_true",
         help="verify saved sign-ins after a full quit",
     )
+    mode.add_argument("--dialogs", action="store_true", help="exercise website prompts")
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
@@ -1853,6 +1976,8 @@ if __name__ == "__main__":
         run = (
             exercise_stall
             if args.stall
+            else exercise_dialogs
+            if args.dialogs
             else exercise_downloads
             if args.downloads
             else exercise_persistent
