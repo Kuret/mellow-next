@@ -1,5 +1,6 @@
 """Convert the small subset of SVG used in our shared Lucide assets to Android vectors."""
 
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -38,7 +39,16 @@ def generate(out):
     assets.mkdir(parents=True, exist_ok=True)
     for old in vectors.glob("ic_*.xml"):
         old.unlink()
+    required = {
+        name
+        for source in (root / "android/app/src/main/java").rglob("*.kt")
+        for name in re.findall(r"\bR\.drawable\.(ic_[a-z0-9_]+)", source.read_text(encoding="utf-8"))
+    }
     for icon in sorted(icons.glob("*.svg")):
+        name = "ic_" + icon.stem.replace("-", "_")
+        if name not in required:
+            continue
+        required.remove(name)
         svg = ET.parse(icon).getroot()
         assert svg.attrib["viewBox"] == "0 0 24 24"
         xml = [
@@ -53,8 +63,9 @@ def generate(out):
                 f'android:pathData="{path(shape)}" />'
             )
         xml.append("</vector>")
-        name = "ic_" + icon.stem.replace("-", "_") + ".xml"
-        (vectors / name).write_text("\n".join(xml), encoding="utf-8")
+        (vectors / (name + ".xml")).write_text("\n".join(xml), encoding="utf-8")
+    if required:
+        raise ValueError(f"Unknown Android icons {sorted(required)}")
     wallpaper = out / "res/drawable-nodpi"
     wallpaper.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sources / "stillwater.jpg", wallpaper / "stillwater.jpg")

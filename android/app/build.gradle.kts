@@ -13,7 +13,7 @@ val art = generated.resolve("art")
 val buildArtwork = tasks.register<Exec>("buildArtwork") {
     workingDir = repository
     commandLine("python3", "scripts/android-artwork.py", art.absolutePath)
-    inputs.files(fileTree(repository.resolve("artwork/lucide")),
+    inputs.files(fileTree(file("src/main/java")), fileTree(repository.resolve("artwork/lucide")),
         repository.resolve("scripts/android-artwork.py"), repository.resolve("artwork/stillwater.jpg"),
         repository.resolve("crates/address/data/adaway.txt"))
     outputs.dir(art)
