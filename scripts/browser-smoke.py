@@ -2965,6 +2965,35 @@ def exercise_isolated(root, mixed):
         )
 
 
+PROTECTED_TITLE = "Protected Space · Mellow Next"
+SPACE_PASSWORD = "pines along the western ridge"
+
+
+def type_password(text=SPACE_PASSWORD):
+    checked("wtype", "-s", "150", "-d", "5", text, "-s", "100", "-k", "Return")
+
+
+def active_protected_window(peer):
+    return next(
+        (
+            w
+            for w in windows(APP_ID)
+            if w["pid"] == peer.pid and w["name"] == PROTECTED_TITLE and w["focused"]
+        ),
+        None,
+    )
+
+
+class PrivateWindow(Window):
+    def __init__(self, peer):
+        self.parent = peer
+        wait("protected window", self.get)
+        time.sleep(0.3)
+
+    def get(self):
+        return active_protected_window(self.parent)
+
+
 def exercise_protected(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -2987,53 +3016,29 @@ def exercise_protected(root, mixed):
         wait("peer window", lambda: len(windows(APP_ID)) == 2)
         left, right = Window(first), Window(second)
         time.sleep(0.35)
-        protected = "Protected Space · Mellow Next"
-        phrase = "pines along the western ridge"
-
-        def password(text=phrase):
-            checked("wtype", "-s", "150", "-d", "5", text, "-s", "100", "-k", "Return")
-
-        def panel(peer):
-            return next(
-                (
-                    w
-                    for w in windows(APP_ID)
-                    if w["pid"] == peer.pid and w["name"] == protected and w["focused"]
-                ),
-                None,
-            )
-
-        class PrivateWindow(Window):
-            def __init__(self, peer):
-                self.parent = peer
-                wait("protected window", self.get)
-                time.sleep(0.3)
-
-            def get(self):
-                return panel(self.parent)
 
         def unlock(peer, wrong_first=False):
             peer.focus()
             key("t", value="> protected space 1")
             if wrong_first:
-                password("another phrase for the wrong device")
+                type_password("another phrase for the wrong device")
                 time.sleep(0.5)
                 assert len(windows(APP_ID)) == 2
-            password()
+            type_password()
             return PrivateWindow(peer)
 
         def locked():
             wait("two ordinary windows", lambda: len(windows(APP_ID)) == 2)
-            assert all(w["name"] != protected for w in windows(APP_ID))
+            assert all(w["name"] != PROTECTED_TITLE for w in windows(APP_ID))
 
         left.focus()
         key("t", value="> new protected")
-        password()
-        password("different password for confirmation")
+        type_password()
+        type_password("different password for confirmation")
         time.sleep(0.35)
         locked()
-        password()
-        password()
+        type_password()
+        type_password()
         child = PrivateWindow(left)
         assert not requests, requests
         key("t", value=base + "/entry")
@@ -3042,7 +3047,7 @@ def exercise_protected(root, mixed):
         if mixed:
             choose_engine(True)
             child.pixel(GECKO, x=420)
-        child.title(protected)
+        child.title(PROTECTED_TITLE)
         left.title(EMPTY)
         right.title(EMPTY)
         assert not requests["cookie"]
@@ -3066,7 +3071,7 @@ def exercise_protected(root, mixed):
         child.pixel(GECKO if mixed else BLUE, x=420)
         key("t", value=base + "/ridge")
         child.pixel(PLUM, x=420)
-        child.title(protected)
+        child.title(PROTECTED_TITLE)
         left.focus()
         locked()
         assert visits["/ridge"] == 1
@@ -3084,7 +3089,7 @@ def exercise_protected(root, mixed):
         child.pixel(PLUM, x=420)
         key("1")
         child.pixel(GECKO if mixed else BLUE, x=420)
-        child.title(protected)
+        child.title(PROTECTED_TITLE)
         assert not requests["cookie"], requests
 
         binary = helper_binary(mixed)
@@ -3120,7 +3125,7 @@ def exercise_protected(root, mixed):
         for path in [*db.rglob("*.sqlite*"), *root.glob("db-*/**/*.sqlite*")]:
             raw = path.read_bytes()
             for secret in [
-                phrase,
+                SPACE_PASSWORD,
                 "An outside link",
                 "Marble Ridge",
                 "/lookout",
