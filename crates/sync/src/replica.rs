@@ -113,6 +113,28 @@ impl Replica {
         Ok(replica)
     }
 
+    /// Read one consistent snapshot of a device's offline-only profile.
+    /// No schema creation, migration, network, checkpoint or pending write.
+    pub fn read_offline_model(path: &Path, binding: Binding, key: Key) -> Result<Arc<Model>> {
+        use rusqlite::OpenFlags;
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch("BEGIN DEFERRED")?;
+        let mut replica = Self::load(db, binding, &serde_json::to_vec(&binding)?)?;
+        ensure!(replica.received == 0, "Expected an offline-only profile.");
+        replica.unlock(key)?;
+        let state = replica.state.as_ref().context("Locked.")?;
+        ensure!(
+            state.pending.len() as u64 == replica.counter,
+            "Incomplete local profile."
+        );
+        let view = Arc::clone(state.view());
+        view.validate()?;
+        Ok(view)
+    }
+
     /// Resume receipt into a previously initialized journal. No new identity,
     /// schema or password proof is ever written from a locked device.
     pub fn open_locked(path: &Path, binding: Binding) -> Result<Self> {
@@ -759,6 +781,41 @@ mod tests {
                 epoch: Id::new_v4(),
             },
         }
+    }
+
+    #[test]
+    fn offline_review_cannot_create_a_profile_or_read_another_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("offline.sqlite");
+        let binding = binding();
+        let encoded = Key::generate().encode();
+        let read = |b| Replica::read_offline_model(&db, b, Key::decode(&encoded).unwrap());
+        assert!(read(binding).is_err());
+        assert!(!db.exists());
+        let mut writer = Replica::open(&db, binding, Key::decode(&encoded).unwrap()).unwrap();
+        let envelope = writer
+            .local(Command::CreateSpace {
+                id: Id::new_v4(),
+                name: "Field journal".into(),
+            })
+            .unwrap();
+        assert_eq!(writer.view().unwrap(), read(binding).unwrap().as_ref());
+        assert_eq!(writer.pending_count().unwrap(), 1);
+        assert!(
+            read(Binding {
+                device: Id::new_v4(),
+                ..binding
+            })
+            .is_err()
+        );
+        assert!(Replica::read_offline_model(&db, binding, Key::generate()).is_err());
+        drop(writer);
+        let before = std::fs::read(&db).unwrap();
+        assert_eq!(read(binding).unwrap().space_order.len(), 1);
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        let mut writer = Replica::open(&db, binding, Key::decode(&encoded).unwrap()).unwrap();
+        writer.receive(Entry { seq: 1, envelope }).unwrap();
+        assert!(read(binding).is_err());
     }
 
     #[test]
