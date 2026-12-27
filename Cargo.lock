@@ -4115,6 +4115,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "uniffi",
+ "uuid",
  "windows-sys 0.61.2",
  "zeroize",
 ]

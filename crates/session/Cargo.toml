@@ -23,6 +23,7 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 tokio.workspace = true
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 
