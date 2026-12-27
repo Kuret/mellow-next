@@ -1,9 +1,11 @@
 mod gecko;
 mod process;
+mod profile;
 use crate::{Frame, Host, Input, InspectorCommand, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use process::Process;
+pub use profile::SiteData;
 use std::{
     collections::VecDeque,
     io::{BufReader, BufWriter, Read, Write},
@@ -120,30 +122,9 @@ impl Backend {
     ) -> Result<Connection> {
         match self {
             Self::Gecko { inspector } => gecko::connect(binary, home, stop, native, inspector),
-            Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
-                let mut child = Process::spawn(&mut command(
-                    binary,
-                    home,
-                    probe,
-                    filtering,
-                    self.inspectable(),
-                ))?;
-                let output = child
-                    .child
-                    .stdout
-                    .take()
-                    .context("Missing CEF output pipe.")?;
-                let input = child
-                    .child
-                    .stdin
-                    .take()
-                    .context("Missing CEF input pipe.")?;
-                Ok(Connection {
-                    child,
-                    output: Box::new(output),
-                    input: Box::new(input),
-                })
-            }
+            Self::Probe { filtering } | Self::Chromium { filtering, .. } => Connection::piped(
+                &mut command(binary, home, probe, filtering, self.inspectable()),
+            ),
         }
     }
 }
@@ -152,6 +133,27 @@ struct Connection {
     child: Process,
     output: Box<dyn Read + Send>,
     input: Box<dyn Write + Send>,
+}
+
+impl Connection {
+    fn piped(command: &mut Command) -> Result<Self> {
+        let mut child = Process::spawn(command)?;
+        let output = child
+            .child
+            .stdout
+            .take()
+            .context("Missing CEF output pipe.")?;
+        let input = child
+            .child
+            .stdin
+            .take()
+            .context("Missing CEF input pipe.")?;
+        Ok(Connection {
+            child,
+            output: Box::new(output),
+            input: Box::new(input),
+        })
+    }
 }
 
 pub struct PipeHost {
@@ -457,6 +459,22 @@ impl Drop for TemporaryHome {
     }
 }
 
+impl TemporaryHome {
+    fn new(label: &str) -> Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self(
+            builder
+                .prefix(&format!("mellow-{}-", label.to_ascii_lowercase()))
+                .tempdir()?,
+        ))
+    }
+}
+
 fn serve(
     target: &Arc<State>,
     pending: Arc<Pending>,
@@ -466,17 +484,7 @@ fn serve(
     backend: Backend,
 ) -> Result<()> {
     let label = backend.label();
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let dir = TemporaryHome(
-        builder
-            .prefix(&format!("mellow-{}-", label.to_ascii_lowercase()))
-            .tempdir()?,
-    );
+    let dir = TemporaryHome::new(label)?;
     #[cfg(target_os = "linux")]
     let mut surface = target
         .output

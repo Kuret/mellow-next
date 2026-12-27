@@ -1,0 +1,395 @@
+//! Local, session-only engine storage. One owner per browser partition.
+//! The parent routes typed commands and rendered pages. Site data stays
+//! inside the engine and never travels on the surface protocol.
+use super::*;
+use mellow_surface::{ProfileCommand, ProfileReply, ViewId};
+use std::collections::BTreeMap;
+
+const LIMIT: usize = 32;
+
+#[derive(Default)]
+pub struct SiteData {
+    chromium: Option<Pool>,
+}
+
+impl SiteData {
+    pub fn chromium(
+        &mut self,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+        shield: bool,
+    ) -> Result<Box<dyn Host>> {
+        ensure!(web_url(&url), "This web address cannot open here.");
+        let inspector = desktop_available();
+        if self.chromium.as_ref().is_none_or(Pool::stopped) {
+            self.chromium = Some(Pool::start(
+                binary,
+                Backend::Chromium {
+                    filtering: true,
+                    inspector,
+                },
+            )?);
+        }
+        let profile = self.chromium.as_mut().unwrap();
+        profile.open(url, size, shield)
+    }
+}
+
+struct Route {
+    open: Option<ProfileCommand>,
+    state: Arc<State>,
+    control: Arc<Pending>,
+}
+
+#[derive(Default)]
+struct Hub {
+    stop: AtomicBool,
+    routes: Mutex<BTreeMap<ViewId, Route>>,
+}
+
+impl Hub {
+    // At most one command for each tab on each pass. Never hold a lock
+    // over a pipe or socket write. Opening IDs must be sent in order.
+    fn next(&self) -> Vec<ProfileCommand> {
+        let mut batch = vec![];
+        self.routes.lock().unwrap().retain(|&id, route| {
+            if let Some(first) = route.open.take() {
+                if route.state.stop.load(Ordering::Acquire) {
+                    return false;
+                }
+                batch.push(first);
+                return true;
+            }
+            if let Some(command) = route.control.pop() {
+                let keep = command != Control::Close;
+                batch.push(ProfileCommand::Send { id, command });
+                keep
+            } else {
+                true
+            }
+        });
+        batch
+    }
+
+    fn send(&self, receiver: Receiver<()>, output: impl Write) -> Result<()> {
+        let mut writer = BufWriter::new(output);
+        for () in receiver {
+            loop {
+                if self.stop.load(Ordering::Acquire) {
+                    return ProfileCommand::Shutdown.write(&mut writer);
+                }
+                let batch = self.next();
+                if batch.is_empty() {
+                    break;
+                }
+                for command in batch {
+                    command.write(&mut writer)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn receive(&self, input: impl Read, wake: SyncSender<()>) -> Result<()> {
+        let mut reader = BufReader::new(input);
+        while !self.stop.load(Ordering::Acquire) {
+            let ProfileReply { id, packet } = ProfileReply::read(&mut reader)?;
+            let target = {
+                let mut routes = self.routes.lock().unwrap();
+                if packet.is_none() {
+                    if let Some(route) = routes.remove(&id) {
+                        *route.state.error.lock().unwrap() = Some("The page stopped.".into());
+                    }
+                    continue;
+                }
+                let Some(route) = routes.get(&id) else {
+                    continue;
+                };
+                route.state.clone()
+            };
+            // A late frame from a closed or replaced browser has no route
+            // to a new page. IDs never repeat during this helper's lifetime.
+            if target.stop.load(Ordering::Acquire) {
+                continue;
+            }
+            match packet {
+                Some(Packet::Pixels(frame)) if !target.frozen.load(Ordering::Acquire) => {
+                    *target.frame.lock().unwrap() = Some(frame)
+                }
+                Some(Packet::Event(event)) => {
+                    let mut events = target.events.lock().unwrap();
+                    if events.len() < 512 {
+                        events.push(event);
+                    } else {
+                        // Only the overflowing view is retired. A page may
+                        // never exhaust the queue for other tabs.
+                        drop(events);
+                        if !target.stop.swap(true, Ordering::AcqRel) {
+                            *target.error.lock().unwrap() =
+                                Some("The page generated too many events.".into());
+                            if let Some(route) = self.routes.lock().unwrap().get(&id) {
+                                route.control.push(Control::Close);
+                                let _ = wake.try_send(());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&self, reason: String) {
+        self.stop.store(true, Ordering::Release);
+        let routes = std::mem::take(&mut *self.routes.lock().unwrap());
+        for route in routes.into_values() {
+            *route.state.error.lock().unwrap() = Some(reason.clone());
+            route.state.stop.store(true, Ordering::Release);
+            route.state.frame.lock().unwrap().take();
+        }
+    }
+}
+
+struct Pool {
+    hub: Arc<Hub>,
+    worker: Option<JoinHandle<()>>,
+    wake: SyncSender<()>,
+    next: u32,
+    inspectable: bool,
+}
+impl Pool {
+    fn start(binary: PathBuf, backend: Backend) -> Result<Self> {
+        let binary = binary.canonicalize()?;
+        ensure!(binary.is_file(), "Choose a browser host executable.");
+        let (wake, reader) = mpsc::sync_channel(1);
+        let hub = Arc::new(Hub::default());
+        let target = hub.clone();
+        let done = wake.clone();
+        let worker = thread::Builder::new()
+            .name(format!("{}-profile", backend.label()))
+            .spawn(move || {
+                let result = supervise(&target, reader, done.clone(), backend, &binary);
+                target.finish(
+                    result
+                        .err()
+                        .map_or_else(|| "The browser session ended.".into(), |e| e.to_string()),
+                );
+                let _ = done.try_send(());
+            })?;
+        Ok(Self {
+            hub,
+            worker: Some(worker),
+            wake,
+            next: 0,
+            inspectable: backend.inspectable(),
+        })
+    }
+
+    fn stopped(&self) -> bool {
+        self.hub.stop.load(Ordering::Acquire)
+            || self.worker.as_ref().is_none_or(|t| t.is_finished())
+    }
+
+    fn open(&mut self, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
+        let state = Arc::new(State::default());
+        let control = Arc::new(Pending::default());
+        let mut routes = self.hub.routes.lock().unwrap();
+        ensure!(!self.stopped(), "The browser session ended.");
+        ensure!(
+            routes.len() < LIMIT,
+            "Close a tab before opening another page."
+        );
+        self.next = self
+            .next
+            .checked_add(1)
+            .context("The browser session ended.")?;
+        let id = ViewId::new(self.next).unwrap();
+        routes.insert(
+            id,
+            Route {
+                open: Some(ProfileCommand::Open {
+                    id,
+                    size,
+                    shield,
+                    url,
+                }),
+                state: state.clone(),
+                control: control.clone(),
+            },
+        );
+        let _ = self.wake.try_send(());
+        Ok(Box::new(PipeHost {
+            state,
+            control,
+            wake: self.wake.clone(),
+            worker: None,
+            size,
+            web: true,
+            inspectable: self.inspectable,
+        }))
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.hub.stop.store(true, Ordering::Release);
+        let _ = self.wake.try_send(());
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+    }
+}
+
+fn supervise(
+    hub: &Arc<Hub>,
+    reader: Receiver<()>,
+    wake: SyncSender<()>,
+    backend: Backend,
+    binary: &Path,
+) -> Result<()> {
+    let label = backend.label();
+    let dir = TemporaryHome::new(label)?;
+    let Connection {
+        mut child,
+        input,
+        output,
+    } = Connection::piped(
+        command(binary, dir.0.path(), None, true, backend.inspectable()).env("MELLOW_PROFILE", "1"),
+    )?;
+    let target = hub.clone();
+    let frames = thread::Builder::new()
+        .name(format!("{label}-profiles-in"))
+        .spawn(move || target.receive(output, wake))?;
+    let target = hub.clone();
+    let commands = thread::Builder::new()
+        .name(format!("{label}-profiles-out"))
+        .spawn(move || target.send(reader, input))?;
+    while !hub.stop.load(Ordering::Acquire) {
+        if let Some(status) = child.try_wait()? {
+            bail!("{label} stopped ({status}).")
+        }
+        ensure!(
+            !frames.is_finished() && !commands.is_finished(),
+            "The {label} host connection closed."
+        );
+        thread::park_timeout(Duration::from_millis(100));
+    }
+    let deadline = Instant::now() + Duration::from_millis(600);
+    while child.try_wait()?.is_none() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(child);
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn insert(hub: &Hub, id: ViewId) -> (Arc<State>, Arc<Pending>) {
+        let state = Arc::new(State::default());
+        let control = Arc::new(Pending::default());
+        hub.routes.lock().unwrap().insert(
+            id,
+            Route {
+                open: Some(ProfileCommand::Open {
+                    id,
+                    size: Size::new(410, 290),
+                    url: "https://water.test".into(),
+                    shield: true,
+                }),
+                state: state.clone(),
+                control: control.clone(),
+            },
+        );
+        (state, control)
+    }
+
+    #[test]
+    fn one_input_per_view_keeps_other_tabs_responsive() {
+        let hub = Hub::default();
+        let a = ViewId::MIN;
+        let b = ViewId::MAX;
+        let (_, east) = insert(&hub, a);
+        let (_, west) = insert(&hub, b);
+        for n in 0..250 {
+            east.push(Control::Input(Input::Key(n, true)));
+        }
+        west.push(Control::Freeze(true));
+        assert!(matches!(hub.next().as_slice(),
+            [ProfileCommand::Open{id:x,..},ProfileCommand::Open{id:y,..}] if *x==a && *y==b));
+        assert_eq!(
+            hub.next(),
+            vec![
+                ProfileCommand::Send {
+                    id: a,
+                    command: Control::Input(Input::Key(0, true))
+                },
+                ProfileCommand::Send {
+                    id: b,
+                    command: Control::Freeze(true)
+                }
+            ]
+        );
+        east.push(Control::Close);
+        assert_eq!(
+            hub.next(),
+            vec![ProfileCommand::Send {
+                id: a,
+                command: Control::Close
+            }]
+        );
+        assert!(hub.next().is_empty());
+        assert_eq!(hub.routes.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_event_flood_or_late_reply_cannot_retire_a_sibling() {
+        let hub = Hub::default();
+        let (one, _) = insert(&hub, ViewId::MIN);
+        let (two, _) = insert(&hub, ViewId::MAX);
+        assert_eq!(hub.next().len(), 2);
+        let mut bytes = vec![];
+        for _ in 0..600 {
+            ProfileReply {
+                id: ViewId::MIN,
+                packet: Some(Packet::Event(WebEvent::Edited)),
+            }
+            .write(&mut bytes)
+            .unwrap();
+        }
+        for id in [ViewId::new(37).unwrap(), ViewId::MAX] {
+            ProfileReply {
+                id,
+                packet: Some(Packet::Event(WebEvent::Blocked)),
+            }
+            .write(&mut bytes)
+            .unwrap();
+        }
+        let (wake, reader) = mpsc::sync_channel(1);
+        assert!(hub.receive(bytes.as_slice(), wake).is_err()); // EOF
+        reader.try_recv().unwrap();
+        assert_eq!(
+            hub.next(),
+            vec![ProfileCommand::Send {
+                id: ViewId::MIN,
+                command: Control::Close
+            }]
+        );
+        assert!(one.stop.load(Ordering::Acquire));
+        assert_eq!(one.events.lock().unwrap().len(), 512);
+        assert!(!two.stop.load(Ordering::Acquire));
+        assert_eq!(*two.events.lock().unwrap(), vec![WebEvent::Blocked]);
+    }
+
+    #[test]
+    fn retiring_an_unopened_tab_makes_no_request() {
+        let hub = Hub::default();
+        let (one, queue) = insert(&hub, ViewId::MIN);
+        one.stop.store(true, Ordering::Release);
+        queue.push(Control::Close);
+        assert!(hub.next().is_empty());
+        assert!(hub.routes.lock().unwrap().is_empty());
+    }
+}

@@ -7,6 +7,7 @@ pub use mellow_surface::{
     BlockerPanel, Button, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT, Pointer,
     Size, WebAction, WebEvent,
 };
+pub use pipe::SiteData;
 use pipe::{Backend, PipeHost};
 use std::path::PathBuf;
 
