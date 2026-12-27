@@ -97,6 +97,14 @@ impl Browser {
                             .hint("Ctrl E"),
                         );
                     }
+                    if let Some(page) = self.page().filter(|p| p.can_inspect()) {
+                        let label = if page.inspecting() {
+                            "Close Developer Tools"
+                        } else {
+                            "Developer Tools"
+                        };
+                        v.push(Item::new("square-terminal", label, Op::Inspect(None)).hint("F12"));
+                    }
                     if self.recovered_here(active)
                         && let Some(url) = self.page().and_then(|page| page.detached_address())
                     {
@@ -544,7 +552,7 @@ impl Browser {
                     .gap(),
                 );
             }
-            Page(link, editable, selection) => {
+            Page(link, editable, selection, at) => {
                 if !link.is_empty() {
                     if self.preview.is_some() {
                         v.push(Item::new(
@@ -595,6 +603,9 @@ impl Browser {
                 v.push(Item::new("minus", "Zoom out", Op::Zoom(-10)).hint("Ctrl −"));
                 v.push(Item::new("plus", "Zoom in", Op::Zoom(10)).hint("Ctrl +"));
                 v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
+                if self.page().is_some_and(|p| p.can_inspect()) {
+                    v.push(Item::new("mouse-pointer-2", "Inspect", Op::Inspect(Some(*at))).gap());
+                }
             }
             Protection => {
                 if let Some(page) = self.page().filter(|p| p.engine == "Gecko") {

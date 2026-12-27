@@ -23,7 +23,7 @@ pub(super) enum Panel {
     Move(String),
     Space(String),
     Engine(Edit, String),
-    Page(String, bool, bool),
+    Page(String, bool, bool, (u32, u32)),
     Protection,
     About,
     ClearHistory,
@@ -77,6 +77,7 @@ pub(super) enum Op {
     Exit,
     Split(String, String, bool),
     FindNext(bool),
+    Inspect(Option<(u32, u32)>),
     ResetZoom,
     Zoom(i16),
     Disabled,
@@ -206,6 +207,7 @@ impl Browser {
                 Op::Sheet(Sheet::NewSpace)
                 | Op::Pair
                 | Op::Protected(_)
+                | Op::Inspect(_)
                 | Op::ImportZen
                 | Op::BeforeImport => return,
                 _ => {}
@@ -454,6 +456,11 @@ impl Browser {
                         self.select(a, cx);
                     }
                     Err(e) => self.tell(e.to_string()),
+                }
+            }
+            Op::Inspect(at) => {
+                if !self.page_mut().is_some_and(|p| p.inspect(at)) {
+                    self.tell("Developer Tools are available on ordinary Chromium tabs.");
                 }
             }
             Op::FindNext(forward) => self.web(Web::Find {

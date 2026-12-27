@@ -1,3 +1,4 @@
+mod inspector;
 mod switching;
 use crate::document::Document;
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
@@ -34,6 +35,7 @@ pub struct Page {
     focused: bool,
     size: Size,
     host: Option<Box<dyn Host>>,
+    inspector: inspector::Inspector,
     started: Instant,
     replacement: Option<switching::Switch>,
 }
@@ -49,6 +51,7 @@ pub enum Signal {
         selection: bool,
     },
     Refused,
+    InspectorFailed,
     SwitchFailed(&'static str),
     Preserve(Box<Page>),
 }
@@ -122,7 +125,7 @@ impl Adapters {
 }
 
 impl Page {
-    pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
+    pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32, core: &Session) -> Self {
         let visit = Visit {
             id: row.id.clone(),
             url: row.url.clone(),
@@ -133,6 +136,7 @@ impl Page {
             &row.requested,
             bounds,
             scale,
+            !core.is_protected(),
         )
     }
 
@@ -142,7 +146,7 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Self {
-        Self::spawn(Document::preview(dest), requested, bounds, scale)
+        Self::spawn(Document::preview(dest), requested, bounds, scale, false)
     }
 
     pub fn detached_address(&self) -> Option<&str> {
@@ -155,7 +159,13 @@ impl Page {
         .then_some(self.document.url.as_str())
     }
 
-    fn spawn(document: Document, requested: &str, bounds: Bounds<Pixels>, scale: f32) -> Self {
+    fn spawn(
+        document: Document,
+        requested: &str,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        inspectable: bool,
+    ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
         let path = if engine == "Gecko" {
@@ -168,6 +178,8 @@ impl Page {
             .and_then(|path| {
                 if engine=="Gecko" {
                    mellow_host::browse_gecko(path,document.url.clone(),size)
+                } else if inspectable {
+                   mellow_host::browse_inspectable(path,document.url.clone(),size,true)
                 } else {
                    mellow_host::browse(path,document.url.clone(),size,true)
                 }.map_err(|e|e.to_string())
@@ -196,6 +208,7 @@ impl Page {
             zoom: 100,
             bounds,
             host,
+            inspector: Default::default(),
             visible: true,
             focused: true,
             size,
@@ -224,6 +237,9 @@ impl Page {
     pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
         if let Some(replacement) = self.replacement.as_mut() {
             replacement.resize(visible, bounds, scale);
+        }
+        if !visible || self.document.detached() {
+            self.close_inspector();
         }
         let Some(host) = &mut self.host else { return };
         if visible {
@@ -305,6 +321,7 @@ impl Page {
     }
     pub fn retire(&mut self, cx: &mut App) {
         self.cancel_switch(cx);
+        self.close_inspector();
         self.clear(cx);
         if let Some(host) = self.host.take() {
             host.stop();
@@ -343,6 +360,11 @@ impl Page {
         for event in events {
             match event {
                 WebEvent::Version(v) => self.version = v,
+                WebEvent::Inspector(id, event) => {
+                    if self.inspector.receive(id, event) {
+                        out.push(Signal::InspectorFailed);
+                    }
+                }
                 WebEvent::Address { url, share } => {
                     if self.document.url != url || !share {
                         self.keep_current();

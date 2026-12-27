@@ -166,6 +166,22 @@ impl Browser {
             }
             return;
         }
+        let tools = keyname == "f12"
+            || keyname == "i"
+                && (cmd && shift
+                    || cfg!(target_os = "macos") && k.modifiers.platform && k.modifiers.alt);
+        if tools
+            && self.preview.is_none()
+            && !self.core.is_protected()
+            && self.page().is_some()
+            && self.editing.is_none()
+        {
+            if !e.is_held {
+                self.run(Op::Inspect(None), w, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if keyname == "escape" {
             if self.editing.is_some() || self.menu.is_some() {
                 if matches!(self.editing, Some(Sheet::Find)) {

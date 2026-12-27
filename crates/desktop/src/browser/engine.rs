@@ -120,7 +120,7 @@ impl Browser {
                     self.retire(&id, cx);
                 }
             } else if page.crashed() {
-                let new = Page::open(&row, page.bounds, self.scale);
+                let new = Page::open(&row, page.bounds, self.scale, &self.core);
                 page.retire(cx);
                 *page = new;
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);

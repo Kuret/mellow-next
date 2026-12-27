@@ -450,6 +450,9 @@ impl Browser {
                 Signal::SwitchFailed(engine) => self.tell(format!(
                     "Couldn’t open this page in {engine}. The original is still open."
                 )),
+                Signal::InspectorFailed => {
+                    self.tell("Couldn’t open Developer Tools for this page.")
+                }
                 Signal::Refused => self.tell(
                     "This preview blocks file transfers, permission requests and external apps.",
                 ),
@@ -462,7 +465,17 @@ impl Browser {
                 } => {
                     if let Some(page) = self.pages.get(&id).filter(|p| p.visible) {
                         let at = page.bounds.origin + point(px(x as f32), px(y as f32));
-                        self.popup(Panel::Page(link, editable, selection), at);
+                        if self.active == id {
+                            self.popup(
+                                Panel::Page(
+                                    link,
+                                    editable,
+                                    selection,
+                                    (x.max(0) as u32, y.max(0) as u32),
+                                ),
+                                at,
+                            );
+                        }
                     }
                 }
             }
@@ -520,7 +533,7 @@ impl Browser {
             if let Some(row) = self.row(&id)
                 && mellow_address::page(&row.url).is_some()
             {
-                let mut page = Page::open(row, bounds, self.scale);
+                let mut page = Page::open(row, bounds, self.scale, &self.core);
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);
                 if row.requested != "Inherit" && row.requested != page.engine {
                     self.tell(format!(
