@@ -35,7 +35,9 @@ class WindowsZip(unittest.TestCase):
             original = file.read_bytes()
             file.write_bytes(b"RunWinMain")
             with self.assertRaisesRegex(ValueError, "Rebuild"):
-                windows["package"](self.root, self.root, self.root, self.output, trial=True)
+                windows["package"](
+                    self.root, self.root, self.root, self.output, trial=True
+                )
             file.write_bytes(original)
             self.assertFalse(self.output.exists())
 
@@ -44,9 +46,29 @@ class WindowsZip(unittest.TestCase):
         with ZipFile(self.output) as archive:
             self.assertEqual(archive.read("Mellow-Next.exe"), windows["WEB"])
             self.assertEqual(
-                [n for n in archive.namelist() if not n.startswith("cef/")], ["Mellow-Next.exe"]
+                [
+                    n
+                    for n in archive.namelist()
+                    if not n.startswith(("cef/", "credits/"))
+                ],
+                ["Mellow-Next.exe"],
             )
             self.assertIn("cef/mellowcef.exe", archive.namelist())
+            credits = {n for n in archive.namelist() if n.startswith("credits/")}
+            self.assertEqual(
+                credits,
+                {
+                    f"credits/{name}"
+                    for name in (
+                        "NOTICE.txt",
+                        "MPL-2.0.txt",
+                        "easylist.txt.gz",
+                        "easyprivacy.txt.gz",
+                        "lucide-license.txt",
+                        "adaway.txt",
+                    )
+                },
+            )
 
     def test_demo_keeps_its_launcher_but_excludes_test_profiles(self):
         for name in ("mellow-lab.exe", "mellow-relay.exe"):
@@ -55,6 +77,10 @@ class WindowsZip(unittest.TestCase):
         with ZipFile(self.output) as archive:
             self.assertIn(b"demo 2", archive.read("Demo.cmd"))
             self.assertEqual(
-                {n for n in archive.namelist() if not n.startswith("cef/")},
+                {
+                    n
+                    for n in archive.namelist()
+                    if not n.startswith(("cef/", "credits/"))
+                },
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )

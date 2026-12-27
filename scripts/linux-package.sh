@@ -14,7 +14,9 @@ mkdir -p target/dist
 stage=$(mktemp -d "$PWD/target/dist/stage.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Mellow-Next"
-mkdir -p "$app/cef"
+mkdir -p "$app/cef" "$app/credits"
+cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
+cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$app/credits/"
 cp target/release/mellow-{desktop,lab,relay} "$app/"
 cp scripts/linux-launch.sh "$app/Mellow-Next"
 cp scripts/firefox-policy.py "$app/"

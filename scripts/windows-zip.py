@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the Windows lab with the CEF sandbox bootstrap and its runtime."""
+"""Package the Windows browser with the CEF sandbox bootstrap and its runtime."""
 
 import argparse
 import os
@@ -39,9 +39,17 @@ def package(binaries, bundle, sdk, destination, *, trial=False):
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
     else:
         files = {name: binaries / name for name in EXECUTABLES}
+    files["credits/lucide-license.txt"] = ROOT / "artwork/lucide/LICENSE"
+    files["credits/adaway.txt"] = ROOT / "crates/address/data/adaway.txt"
+    for name in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
+        files[f"credits/{name}"] = ROOT / "crates/blocking/data" / name
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
-    files.update({f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")})
-    files.update({f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")})
+    files.update(
+        {f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")}
+    )
+    files.update(
+        {f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")}
+    )
     if "cef/locales/en-US.pak" not in files:
         raise ValueError("The CEF locale files are missing.")
     for name, path in files.items():
@@ -54,7 +62,9 @@ def package(binaries, bundle, sdk, destination, *, trial=False):
         raise ValueError("The sandbox entry point is missing.")
 
     if WEB not in helper or WEB not in (binaries / EXECUTABLES[0]).read_bytes():
-        raise ValueError("Rebuild both the desktop browser and its CEF helper from this checkout.")
+        raise ValueError(
+            "Rebuild both the desktop browser and its CEF helper from this checkout."
+        )
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
@@ -82,9 +92,15 @@ if __name__ == "__main__":
         action="store_true",
         help="package Mellow-Next.exe with CEF for the two-device test",
     )
-    parser.add_argument("binaries", type=Path, help="directory with the release executables")
-    parser.add_argument("bundle", type=Path, help="directory produced by bundle-cef-app")
-    parser.add_argument("sdk", type=Path, help="matching CEF distribution with third-party notices")
+    parser.add_argument(
+        "binaries", type=Path, help="directory with the release executables"
+    )
+    parser.add_argument(
+        "bundle", type=Path, help="directory produced by bundle-cef-app"
+    )
+    parser.add_argument(
+        "sdk", type=Path, help="matching CEF distribution with third-party notices"
+    )
     parser.add_argument("destination", type=Path, help="output ZIP file")
     args = parser.parse_args()
     package(args.binaries, args.bundle, args.sdk, args.destination, trial=args.trial)

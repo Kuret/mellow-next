@@ -13,7 +13,9 @@ mkdir -p target/dist
 build=$(mktemp -d "$PWD/target/dist/mac.XXXXXXXX")
 app="$build/Mellow Next.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Resources/Credits"
+cp artwork/lucide/LICENSE "$contents/Resources/Credits/lucide-license.txt"
+cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$contents/Resources/Credits/"
 cp target/release/mellow-{desktop,lab,relay} "$contents/MacOS/"
 cp artwork/Info.plist "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
