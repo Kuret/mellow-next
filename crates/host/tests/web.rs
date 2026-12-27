@@ -203,7 +203,10 @@ impl Tab {
         }
     }
     fn press(&mut self, y: f64, button: Button) {
-        self.host.send(Input::Motion(30., y));
+        self.click_at(30., y, button)
+    }
+    fn click_at(&mut self, x: f64, y: f64, button: Button) {
+        self.host.send(Input::Motion(x, y));
         for down in [true, false] {
             self.host.web(A::Click {
                 button,
@@ -438,11 +441,32 @@ fn gecko_blocking() -> Result<()> {
     for state in [Controls, Dashboard, Closed] {
         tab.host.web(A::Blocker(state));
         tab.wait(|e| matches!(e,E::Protection{panel,..} if *panel==state))?;
-        if state == Closed {
-            tab.painted([255, 255, 255, 255])?;
+        if state == Controls {
+            // The power button of the pinned desktop popup is centered
+            // 126 px from its right edge. Wait for the enabled blue ring.
+            tab.paint(|f| {
+                f.pixels
+                    .chunks_exact(4)
+                    .filter(|p| p[0] > 175 && p[2] < 100)
+                    .count()
+                    > 1500
+            })?;
+            tab.click_at(594., 85., Button::Left);
+            tab.wait(|e| {
+                matches!(
+                    e,
+                    E::Protection {
+                        panel: Controls,
+                        enabled: false,
+                        ..
+                    }
+                )
+            })?;
+        } else if state == Closed {
+            tab.host.web(A::Reload { fresh: true });
+            tab.title("allowed visible")?;
         } else {
-            // The test site is completely white, both uBO pages have
-            // foreground controls. A stale web frame cannot satisfy this.
+            // The test site is completely white. The dashboard has foreground controls.
             tab.paint(|f| f.pixels.chunks_exact(4).filter(|p| p[0] < 180).count() > 1500)?;
         }
     }
