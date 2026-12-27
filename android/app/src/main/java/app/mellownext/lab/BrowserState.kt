@@ -695,7 +695,7 @@ internal class BrowserState(
                 }
             update()
             if (side.spaceId == space && current === page && foreground && !side.locked) {
-                if (background) message = "Opened in the background."
+                if (background) message = "Saved the tab without loading it."
                 else if (sheet == null && !revealing) select(visit.id)
             }
         }
