@@ -39,7 +39,14 @@ FILES = {
 }
 
 ACTORS = ("MellowParent.sys.mjs", "MellowChild.sys.mjs")
-SCRIPTS = ("surface.js", "input.js", "protection.js", "policy.js", "host.js")
+SCRIPTS = (
+    "surface.js",
+    "input.js",
+    "protection.js",
+    "policy.js",
+    "document.js",
+    "host.js",
+)
 POLICIES = {
     "DisableAppUpdate": True,
     "DisableTelemetry": True,

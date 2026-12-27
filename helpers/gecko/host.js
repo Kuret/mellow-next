@@ -102,6 +102,8 @@ async function runBrowser() {
   });
   const view = makeSurface();
   const input = makeInput(view);
+  const icon = siteIcon();
+  const find = findInPage(view);
   const protection = await prepareBrowser(view);
   enforcePolicy();
   if (closed) return;
@@ -121,6 +123,7 @@ async function runBrowser() {
   }
   function reportTitle() {
     if (!current || browser.currentURI?.spec !== current) return;
+    icon(current);
     const label = (browser.contentTitle || "")
       .replace(
         /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
@@ -225,6 +228,7 @@ async function runBrowser() {
           browser.reloadWithFlags(Ci.nsIWebNavigation.LOAD_FLAGS_BYPASS_CACHE);
         else browser.reload();
       } else if (action.Zoom) view.zoom(action.Zoom);
+      else if (action.Find) find(action.Find);
       else if (typeof action.Shield === "boolean") emit("Refused");
       else input.web(action);
     }

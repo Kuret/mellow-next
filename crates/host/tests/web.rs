@@ -518,3 +518,27 @@ fn gecko_links() -> Result<()> {
     tab.title("Typed moss")?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_find() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let root = format!("{}/", a.origin);
+    let mut tab = Tab::gecko(&root)?;
+    tab.title("Seabirds")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for (forward, next, i) in [(true, false, 1), (true, true, 2), (false, true, 1)] {
+        tab.host.web(A::Find {
+            text: "puffin".into(),
+            forward,
+            next,
+        });
+        tab.wait(|e| matches!(e,E::Matches{total:2,index} if *index==i))?;
+    }
+    tab.host.web(A::Find {
+        text: "".into(),
+        forward: true,
+        next: false,
+    });
+    tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
+    Ok(())
+}
