@@ -1,0 +1,252 @@
+// Loaded by our own browser window during startup. This code runs in the
+// chrome process, never in the web document. The other end speaks only
+// mellow-surface, not JavaScript, WebDriver or the remote debugger.
+const env = Services.env;
+const session = /^v1:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
+  env.get("MELLOW_SURFACE"),
+);
+env.set("MELLOW_SURFACE", "");
+if (
+  !session ||
+  !Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless ||
+  Number(session[1]) > 65535
+)
+  return;
+
+const browser = gBrowser.selectedBrowser;
+const socket = new TCPSocket("127.0.0.1", Number(session[1]), {
+  binaryType: "arraybuffer",
+});
+const encode = new TextEncoder();
+const decode = new TextDecoder("utf-8", { fatal: true });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const web = (value) => {
+  if (
+    typeof value !== "string" ||
+    !/^https?:\/\//.test(value) ||
+    /[\x00-\x1f\x7f-\x9f\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(
+      value,
+    ) ||
+    encode.encode(value).length > 8192
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return url.host && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+};
+let closed = false;
+function quit(error) {
+  if (closed) return;
+  closed = true;
+  if (
+    error &&
+    Services.prefs.getBoolPref("browser.dom.window.dump.enabled", false)
+  ) {
+    dump(
+      "Mellow renderer " + String(error) + "\n" + (error.stack ?? "") + "\n",
+    );
+  }
+  socket.closeImmediately();
+  Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+}
+
+function emit(event) {
+  if (closed || socket.readyState !== "open") return;
+  const bytes = encode.encode(JSON.stringify(event));
+  if (bytes.length > 96 * 1024) return;
+  const buffer = new Uint8Array(8 + bytes.length);
+  const header = new DataView(buffer.buffer);
+  header.setUint32(0, 0x4d4c4531); // MLE1
+  header.setUint32(4, bytes.length, true);
+  buffer.set(bytes, 8);
+  socket.send(buffer.buffer);
+}
+
+socket.onerror = () => quit(new Error("Surface connection failed."));
+socket.onclose = () => quit();
+socket.onopen = async () => {
+  try {
+    socket.send(session[2]);
+    session[2] = "";
+    session[0] = "";
+    session.input = "";
+    await runBrowser();
+  } catch (error) {
+    quit(error);
+  }
+};
+
+async function runBrowser() {
+  ChromeUtils.registerWindowActor("Mellow", {
+    parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
+    child: { esModuleURI: "chrome://browser/content/MellowChild.sys.mjs" },
+    matches: ["http://*/*", "https://*/*"],
+    allFrames: true,
+    messageManagerGroups: ["browsers"],
+    safeForUntrustedWebProcess: true,
+  });
+  const view = makeSurface();
+  const input = makeInput(view);
+  const protection = await prepareBrowser(view);
+  if (closed) return;
+  let navigation = 0;
+  let previousTitle = "";
+  let current = "";
+  let share = false;
+  let loading = false;
+  function loadStatus() {
+    emit({
+      Loading: {
+        running: loading,
+        back: browser.canGoBack,
+        forward: browser.canGoForward,
+      },
+    });
+  }
+  function reportTitle() {
+    if (!current || browser.currentURI?.spec !== current) return;
+    const label = (browser.contentTitle || "")
+      .replace(
+        /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
+        " ",
+      )
+      .trim()
+      .slice(0, 240);
+    if (label && label !== previousTitle) {
+      previousTitle = label;
+      emit({ Title: { url: current, title: label } });
+    }
+  }
+  function location(url, method) {
+    if (!web(url)) return;
+    const safe = method === "GET";
+    if (current === url && share === safe) return;
+    current = url;
+    share = safe;
+    previousTitle = "";
+    emit({ Address: { url, share } });
+    view.wake();
+    loadStatus();
+  }
+  const wp = Ci.nsIWebProgressListener;
+  const progress = {
+    async onLocationChange(prog, request, uri, flags) {
+      if (!prog?.isTopLevel || !web(uri?.spec)) return;
+      const observed = ++navigation;
+      if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
+        emit({ Failure: { url: uri.spec, code: -2 } });
+        return;
+      }
+      let method;
+      if (flags & wp.LOCATION_CHANGE_SAME_DOCUMENT) {
+        if (share) method = "GET";
+      } else {
+        const source = browser.browsingContext.currentWindowGlobal;
+        current = "";
+        share = false;
+        try {
+          if ((await source.getActor("Mellow").sendQuery("IsGet")) === true)
+            method = "GET";
+        } catch {
+          /* A missing or retired channel is private. */
+        }
+        if (
+          closed ||
+          observed !== navigation ||
+          browser.currentURI?.spec !== uri.spec ||
+          source !== browser.browsingContext.currentWindowGlobal
+        )
+          return;
+      }
+      location(uri.spec, method);
+      reportTitle();
+    },
+    onStateChange(prog, request, flags) {
+      if (!prog?.isTopLevel || !(flags & wp.STATE_IS_NETWORK)) return;
+      if (flags & wp.STATE_START) {
+        loading = true;
+        loadStatus();
+      } else if (flags & wp.STATE_STOP) {
+        loading = false;
+        reportTitle();
+        view.wake();
+        loadStatus();
+      }
+    },
+  };
+  gBrowser.addProgressListener(progress);
+  gBrowser.tabContainer.addEventListener("TabAttrModified", reportTitle);
+  setInterval(() => {
+    reportTitle();
+    protection.check();
+  }, 250);
+
+  function control(data) {
+    if (data === "Close") {
+      quit();
+    } else if (data.Input) {
+      if (data.Input.Resize) view.resize(data.Input.Resize);
+      else input.pointer(data.Input);
+    } else if (typeof data.Freeze === "boolean") {
+      view.suspend(data.Freeze);
+      browser.docShellIsActive = !data.Freeze;
+    } else if (data.Web) {
+      const action = data.Web;
+      view.wake();
+      if (action.Load && web(action.Load)) {
+        browser.focus();
+        browser.loadURI(Services.io.newURI(action.Load), {
+          triggeringPrincipal:
+            Services.scriptSecurityManager.createNullPrincipal({}),
+        });
+      } else if (action === "Back" && browser.canGoBack) browser.goBack();
+      else if (action === "Forward" && browser.canGoForward)
+        browser.goForward();
+      else if (action === "Stop") browser.stop();
+      else if (action.Reload) {
+        if (action.Reload.fresh)
+          browser.reloadWithFlags(Ci.nsIWebNavigation.LOAD_FLAGS_BYPASS_CACHE);
+        else browser.reload();
+      } else if (action.Zoom) view.zoom(action.Zoom);
+      else if (typeof action.Shield === "boolean") emit("Refused");
+      else input.web(action);
+    }
+  }
+
+  let pending = "";
+  function receive(data) {
+    pending += decode.decode(data, { stream: true });
+    let end;
+    while ((end = pending.indexOf("\n")) !== -1) {
+      if (end > 96 * 1024) throw new Error("Command too large.");
+      const message = pending.slice(0, end);
+      pending = pending.slice(end + 1);
+      control(JSON.parse(message));
+      if (closed) return;
+    }
+    if (pending.length > 96 * 1024)
+      throw new Error("Missing command boundary.");
+  }
+  socket.ondata = (event) => {
+    try {
+      receive(event.data);
+    } catch (error) {
+      quit(error);
+    }
+  };
+  for (const data of deferred.splice(0)) receive(data);
+}
+
+// Wait for both the extension and its network filters before issuing the
+// first web request. The host can terminate an unresponsive startup.
+const deferred = [];
+let queuedBytes = 0;
+socket.ondata = (event) => {
+  queuedBytes += event.data.byteLength;
+  if (queuedBytes > 196608)
+    return quit(new Error("Browser startup queue is full."));
+  deferred.push(event.data);
+};

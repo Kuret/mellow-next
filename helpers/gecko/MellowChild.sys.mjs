@@ -1,0 +1,109 @@
+function keyboard(window) {
+  const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
+    Ci.nsITextInputProcessor,
+  );
+  const notify = {
+    onNotify(processor, event) {
+      if (event.type === "request-to-commit") processor.commitComposition();
+      if (event.type === "request-to-cancel") processor.cancelComposition();
+      return true;
+    },
+  };
+  const names = new Map([
+    [8, "Backspace"],
+    [9, "Tab"],
+    [13, "Enter"],
+    [27, "Escape"],
+    [32, " "],
+    [33, "PageUp"],
+    [34, "PageDown"],
+    [35, "End"],
+    [36, "Home"],
+    [37, "ArrowLeft"],
+    [38, "ArrowUp"],
+    [39, "ArrowRight"],
+    [40, "ArrowDown"],
+    [45, "Insert"],
+    [46, "Delete"],
+  ]);
+  // A headless window has no native widget key bindings. Use Gecko's
+  // synthetic input transaction in the focused content process, as its
+  // virtual keyboard does. This is intentionally a test adapter.
+  const positions = {
+    32: "Space",
+    186: "Semicolon",
+    187: "Equal",
+    188: "Comma",
+    189: "Minus",
+    190: "Period",
+    191: "Slash",
+    192: "Backquote",
+    219: "BracketLeft",
+    220: "Backslash",
+    221: "BracketRight",
+    222: "Quote",
+  };
+  function code(vk) {
+    if (vk >= 65 && vk <= 90) return "Key" + String.fromCharCode(vk);
+    if (vk >= 48 && vk <= 57) return "Digit" + String.fromCharCode(vk);
+    return positions[vk] || names.get(vk) || "";
+  }
+  const pressed = new Map();
+  function key(data) {
+    // Browser shortcuts belong to the GPUI window. Never activate privileged
+    // chrome actions such as a file picker by replaying unknown shortcuts.
+    if (data.modifiers & (4 | 8 | 128)) return;
+    let name = names.get(data.code) || data.text;
+    if (!data.down) name = pressed.get(data.code);
+    if (!name || !tip.beginInputTransactionForTests(window, notify)) return;
+    if (data.down) pressed.set(data.code, name);
+    else pressed.delete(data.code);
+    const flags =
+      names.has(data.code) && data.code !== 32
+        ? tip.KEY_NON_PRINTABLE_KEY
+        : tip.KEY_FORCE_PRINTABLE_KEY;
+    const event = new window.KeyboardEvent("", {
+      key: name,
+      code: code(data.code),
+      keyCode: data.code,
+      shiftKey: !!(data.modifiers & 2),
+    });
+    if (data.down) tip.keydown(event, flags);
+    else tip.keyup(event, flags);
+  }
+
+  return (action) => {
+    if (action.Key) key(action.Key);
+    else if (action.Text && tip.beginInputTransactionForTests(window, notify)) {
+      tip.commitCompositionWith(action.Text);
+    }
+  };
+}
+
+// Only answer for this exact document. A parent-process progress request
+// often lacks nsIHttpChannel, especially on cross-site navigations.
+export class MellowChild extends JSWindowActorChild {
+  receiveMessage({ name, data }) {
+    if (name === "Keyboard" && this.document?.hasFocus()) {
+      this.keys ??= keyboard(this.contentWindow);
+      this.keys(data);
+      return true;
+    }
+    if (name === "Viewport") {
+      const { innerWidth, innerHeight, devicePixelRatio } = this.contentWindow;
+      return [innerWidth, innerHeight, devicePixelRatio];
+    }
+    if (name === "IsGet") {
+      try {
+        return (
+          this.browsingContext.docShell.currentDocumentChannel.QueryInterface(
+            Ci.nsIHttpChannel,
+          ).requestMethod === "GET"
+        );
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}

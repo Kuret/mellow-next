@@ -1,0 +1,183 @@
+// The browser already has a remote, sandboxed browsing context. Ask its
+// window global to composite the viewport including cross-process frames.
+// Never schedule a second capture while the previous one is in flight.
+function makeSurface() {
+  // Exclude the kiosk toolbar's hide animation from the remote viewport.
+  // Its negative margins are measured in the previous monitor's pixels.
+  document.documentElement.style.setProperty("min-width", "0", "important");
+  document.documentElement.style.setProperty("min-height", "0", "important");
+  for (const [key, value] of Object.entries({
+    position: "fixed",
+    inset: "0",
+    width: "100vw",
+    height: "100vh",
+    margin: "0",
+    "min-width": "0",
+    "min-height": "0",
+  }))
+    browser.style.setProperty(key, value, "important");
+  const canvas = document.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    "canvas",
+  );
+  const ctx = canvas.getContext("2d", {
+    willReadFrequently: true,
+    alpha: false,
+  });
+  let generation = 0;
+  let width = 0;
+  let height = 0;
+  let density = 1;
+  let frozen = false;
+  let busy = false;
+  let timer = 0;
+  let activeUntil = 0;
+  let last = 0;
+  let failures = 0;
+  let observed;
+  let zoom = 1;
+  let attempts = 0;
+  async function ready(source) {
+    if (source === observed) return true;
+    const rect = browser.getBoundingClientRect();
+    if (
+      Math.abs(rect.width - width) > 1 ||
+      Math.abs(rect.height - height) > 1 ||
+      Math.abs(window.devicePixelRatio - density) > 0.02
+    ) {
+      window.resizeTo(width, height);
+      return false;
+    }
+    const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
+    return (
+      Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
+      Math.abs(h * zoom - height) <= Math.max(1, zoom) &&
+      Math.abs(ratio - density * zoom) < 0.02
+    );
+  }
+  function schedule(ms) {
+    if (busy || frozen || timer || !width || closed) return;
+    timer = setTimeout(draw, ms);
+  }
+  function wake() {
+    activeUntil = Date.now() + 430;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    schedule(Math.max(0, last + 18 - Date.now()));
+  }
+  async function draw() {
+    timer = 0;
+    if (closed || frozen || busy) return;
+    if (socket.bufferedAmount > 0) {
+      schedule(12);
+      return;
+    }
+    const before = generation;
+    const source = browser.browsingContext?.currentWindowGlobal;
+    if (!source || !web(browser.currentURI?.spec)) {
+      schedule(120);
+      return;
+    }
+    busy = true;
+    last = Date.now();
+    let snapshot;
+    try {
+      if (observed !== source) {
+        const matched = await ready(source);
+        if (
+          before !== generation ||
+          source !== browser.browsingContext?.currentWindowGlobal
+        )
+          return;
+        if (!matched) {
+          if (++attempts > 40) throw new Error("Gecko viewport out of sync.");
+          activeUntil = Date.now() + 100;
+          return;
+        }
+        attempts = 0;
+        observed = source;
+      }
+      snapshot = await source.drawSnapshot(
+        new DOMRect(0, 0, width / zoom, height / zoom),
+        density * zoom,
+        "#ffffff",
+        { drawView: true },
+      );
+      if (
+        closed ||
+        frozen ||
+        before !== generation ||
+        source !== browser.browsingContext?.currentWindowGlobal
+      )
+        return;
+      if (canvas.width !== snapshot.width) canvas.width = snapshot.width;
+      if (canvas.height !== snapshot.height) canvas.height = snapshot.height;
+      ctx.drawImage(snapshot, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      // RGBA to little-endian ARGB, matching the offscreen Chromium adapter.
+      const pixels = new Uint32Array(data.buffer);
+      for (let i = 0; i < pixels.length; ++i) {
+        const color = pixels[i];
+        pixels[i] =
+          (color & 0xff00ff00) | ((color >> 16) & 255) | ((color & 255) << 16);
+      }
+      const header = new DataView(new ArrayBuffer(12));
+      header.setUint32(0, 0x4d4c5731); // MLW1
+      header.setUint32(4, canvas.width, true);
+      header.setUint32(8, canvas.height, true);
+      socket.send(header.buffer);
+      socket.send(data.buffer);
+      failures = 0;
+    } catch (error) {
+      if (++failures > 25) quit(error);
+    } finally {
+      snapshot?.close();
+      busy = false;
+      const interval = activeUntil > Date.now() ? 28 : 250;
+      schedule(Math.max(5, last + interval - Date.now()));
+    }
+  }
+  return {
+    wake,
+    zoom(percent) {
+      ++generation;
+      observed = null;
+      attempts = 0;
+      browser.fullZoom = percent / 100;
+      zoom = browser.fullZoom;
+      wake();
+    },
+    resize(size) {
+      const ratio = size.scale / 1024;
+      if (
+        size.width < 160 ||
+        size.height < 120 ||
+        ratio < 1 ||
+        ratio > 4 ||
+        size.width * ratio > 4096 ||
+        size.height * ratio > 2560
+      ) {
+        throw new Error("Invalid viewport size.");
+      }
+      ++generation;
+      observed = null;
+      attempts = 0;
+      width = size.width;
+      height = size.height;
+      if (ratio !== density) {
+        density = ratio;
+        Services.prefs.setStringPref(
+          "layout.css.devPixelsPerPx",
+          String(density),
+        );
+      }
+      window.resizeTo(width, height);
+      wake();
+    },
+    suspend(value) {
+      ++generation;
+      frozen = value;
+      if (!value) wake();
+    },
+  };
+}

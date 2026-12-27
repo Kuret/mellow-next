@@ -1,4 +1,4 @@
-//! Real Chromium, disposable profiles, a pair of local origins and no personal data.
+//! Disposable Chromium and Gecko profiles, local origins and no personal data.
 use anyhow::{Result, bail, ensure};
 use mellow_host::{Button, Host, Input, Size, WebAction as A, WebEvent as E, browse};
 use std::{
@@ -127,6 +127,14 @@ impl Tab {
     fn open(url: &str) -> Result<Self> {
         Self::at(url, Size::new(720, 460))
     }
+    fn gecko(url: &str) -> Result<Self> {
+        let path = env::var("MELLOW_GECKO")?;
+        Ok(Self {
+            host: mellow_host::browse_gecko(path.into(), url.into(), Size::new(720, 460))?,
+            seen: Vec::new(),
+        })
+    }
+
     fn at(url: &str, size: Size) -> Result<Self> {
         Ok(Self {
             host: browse(env::var("MELLOW_CEF_OSR")?.into(), url.into(), size, true)?,
@@ -371,5 +379,72 @@ fn https_document() -> Result<()> {
     let mut tab = Tab::open("https://example.org/")?;
     tab.title("Example Domain")?;
     tab.address("https://example.org/", true)?;
+    Ok(())
+}
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_navigation() -> Result<()> {
+    let b = Site::new(String::new())?;
+    let a = Site::new(b.origin.clone())?;
+    let root = format!("{}/", a.origin);
+    let next = format!("{}/second", b.origin);
+    let mut tab = Tab::gecko(&root)?;
+    tab.address(&root, true)?;
+    tab.title("Seabirds")?;
+    let blue = [208, 112, 20, 255];
+    tab.painted(blue)?;
+    tab.click(25.);
+    for down in [true, false] {
+        tab.host.web(A::Key {
+            code: 65,
+            modifiers: 0,
+            text: "a".into(),
+            down,
+        });
+    }
+    tab.title("Typed a")?;
+    tab.host.web(A::Text("é🧩".into()));
+    tab.title("Typed aé🧩")?;
+    tab.click(75.);
+    tab.address(&next, true)?;
+    tab.title("Cliffs")?;
+    tab.painted([129, 202, 179, 255])?;
+    tab.host.web(A::Back);
+    tab.address(&root, true)?;
+    tab.painted(blue)?;
+    tab.click(170.);
+    tab.address(&format!("{}/save", a.origin), false)?;
+    tab.title("Private form")?;
+    Ok(())
+}
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_blocking() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let mut tab = Tab::gecko(&format!("{origin}/protection"))?;
+    tab.title("blocked hidden")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_scale() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/screen", a.origin))?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for (width, height, scale) in [
+        (720, 460, 1.),
+        (810, 500, 1.5),
+        (720, 460, 1.25),
+        (720, 460, 2.),
+        (720, 460, 1.),
+    ] {
+        let size = Size::new(width, height).scaled(scale);
+        tab.host.send(Input::Resize(size));
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        tab.click(128.);
+        tab.title(&format!("click {scale} {width} {height}"))?;
+    }
     Ok(())
 }
