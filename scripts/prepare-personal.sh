@@ -97,7 +97,7 @@ if apple.exists():
         )])
         revision = kit.read(root + "REVISION").strip()
         if not re.fullmatch(b"[a-f0-9]{40,64}", revision):
-            sys.exit("Missing source revision in the iOS kit.")
+            sys.exit("The iOS kit has no valid source revision.")
         if b"PBXShellScriptBuildPhase" in kit.read(root + "MellowNext.xcodeproj/project.pbxproj"):
             sys.exit("Choose the Xcode-only kit.")
         for item in kit.namelist():

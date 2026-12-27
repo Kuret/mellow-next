@@ -66,11 +66,11 @@ def snapshot(root, destination):
                         ".gradle",
                     }
                 ),
-                "Unexpected path in Apple source build.",
+                "Unexpected path in the Apple source archive.",
             )
             require(
                 not stat.S_ISLNK(entry.external_attr >> 16),
-                "Unexpected link in source build.",
+                "Unexpected link in the source archive.",
             )
             require(
                 not entry.filename.endswith(
@@ -84,7 +84,7 @@ def snapshot(root, destination):
                         "local.properties",
                     )
                 ),
-                "Remove local settings before packaging.",
+                "The source commit contains local settings or private files.",
             )
         package.extractall(destination.parent)
     return revision, destination.parent / "Mellow-Next"
@@ -134,7 +134,7 @@ def check_slice(archive, arch, sdk, symbols):
     exported = set(output(*nm, archive).splitlines())
     missing = symbols - exported
     require(
-        not missing, f"{len(missing)} Swift bindings are missing from {archive.name}."
+        not missing, f"{len(missing)} native entry points are missing from {archive.name}."
     )
     print(f"{sdk} {arch}: verified {len(symbols)} native entry points", flush=True)
 
