@@ -32,6 +32,20 @@ impl Document {
             may_cache_icon: false,
         }
     }
+    /// An outside link never acquires an ID or a write path. Until the engine
+    /// confirms a GET, even its initial address is ineligible for Keep.
+    pub fn preview(dest: mellow_address::Destination) -> Self {
+        Self {
+            url: dest.url,
+            title: dest.host,
+            visit: None,
+            dirty: false,
+            private_result: true,
+            record: false,
+            may_cache_icon: false,
+        }
+    }
+
     pub fn navigation_id(&self) -> Option<&str> {
         self.visit
             .as_ref()
@@ -179,6 +193,35 @@ impl LiveDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_writes_nothing_even_after_redirects_titles_icons_and_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let before = core.sidebar();
+        let mut doc = Document::preview(mellow_address::page("https://outside.test/").unwrap());
+        assert!(doc.private_result && doc.detached());
+        assert!(doc.navigation_id().is_none());
+        let target = "https://final.test/article";
+        doc.committed(&core, target.into(), true);
+        doc.title_changed(&core, target, "A story".into());
+        assert!(!doc.remember_icon(&core, target, 3, 3, vec![192; 36]));
+        doc.loaded(&core, true);
+        assert!(!doc.private_result);
+        doc.dirty = true;
+        doc.committed(&core, "https://final.test/posted".into(), false);
+        doc.loaded(&core, true);
+        assert!(doc.private_result);
+        assert_eq!(doc.reconcile(&core), Change::Unchanged);
+        assert!(core.find_tabs(String::new(), String::new(), 30).is_empty());
+        assert!(core.saved_icons().is_empty() && core.recent().is_empty());
+        let after = core.sidebar();
+        assert_eq!(
+            (before.sequence, before.pending),
+            (after.sequence, after.pending)
+        );
+        assert!(after.rows.is_empty() && after.essentials.is_empty());
+    }
+
     fn tab(core: &Session) -> Document {
         let v = core
             .open_url(String::new(), "https://first.example/".into())
