@@ -173,7 +173,7 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        3
+        4
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM scopes", [], |r| r.get::<_, u32>(0))
@@ -302,7 +302,12 @@ fn old_streams_gain_no_registration_authority() {
     for _ in 0..2 {
         assert_eq!(Log::open(&path).unwrap().server, server);
         let db = rusqlite::Connection::open(&path).unwrap();
-        for table in ["personal_sync", "invitations", "admissions"] {
+        for table in [
+            "personal_sync",
+            "invitations",
+            "admissions",
+            "retired_invites",
+        ] {
             assert_eq!(
                 db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
                     .get::<_, u32>(0))
