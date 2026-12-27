@@ -6,6 +6,37 @@ use std::collections::BTreeMap;
 
 const MAX_VIEWS: usize = 32;
 
+// Mellow owns the (optional) local visit log. Saving a cookie jar should
+// not opt the user into a second history or a native password manager.
+fn restrict(profile: &RequestContext) -> Result<()> {
+    for (name, enabled) in [
+        ("history.saving_disabled", true),
+        ("credentials_enable_service", false),
+        ("credentials_enable_autosignin", false),
+        ("autofill.profile_enabled", false),
+        ("autofill.credit_card_enabled", false),
+    ] {
+        let key = CefString::from(name);
+        let value = i32::from(enabled);
+        if profile.can_set_preference(Some(&key)) != 0 {
+            let mut pref = value_create().context("Chromium cannot create a preference.")?;
+            let mut error = CefString::from("");
+            ensure!(pref.set_bool(value) != 0, "Invalid Chromium preference.");
+            ensure!(
+                profile.set_preference(Some(&key), Some(&mut pref), Some(&mut error)) != 0,
+                "Chromium could not set {name}. {error}"
+            );
+        }
+        ensure!(
+            profile
+                .preference(Some(&key))
+                .is_some_and(|p| p.get_type() == ValueType::BOOL && p.bool() == value),
+            "Chromium could not verify {name}."
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn run(saved: bool) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
     thread::spawn(move || {
@@ -31,6 +62,9 @@ pub(super) fn run(saved: bool) -> Result<()> {
             != saved,
         "Chromium could not use the requested storage."
     );
+    if saved {
+        restrict(&profile)?;
+    }
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
     loop {
