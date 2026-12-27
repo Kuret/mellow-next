@@ -165,14 +165,11 @@ async function runBrowser() {
     loadStatus();
   }
   const wp = Ci.nsIWebProgressListener;
+  // A page can commit a redirect while the extension has focus. Subscribe
+  // to the actual page, never the active tab or synthetic tab-switch events.
   const progress = {
-    async onLocationChange(prog, request, uri, flags) {
-      if (
-        !prog?.isTopLevel ||
-        gBrowser.selectedBrowser !== browser ||
-        !web(uri?.spec)
-      )
-        return;
+    async onLocationChange(target, prog, request, uri, flags) {
+      if (target !== browser || !prog?.isTopLevel || !web(uri?.spec)) return;
       const observed = ++navigation;
       if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
         emit({ Failure: { url: uri.spec, code: -2 } });
@@ -202,10 +199,10 @@ async function runBrowser() {
       location(uri.spec, method);
       reportTitle();
     },
-    onStateChange(prog, request, flags) {
+    onStateChange(target, prog, request, flags) {
       if (
+        target !== browser ||
         !prog?.isTopLevel ||
-        gBrowser.selectedBrowser !== browser ||
         !(flags & wp.STATE_IS_NETWORK)
       )
         return;
@@ -220,7 +217,7 @@ async function runBrowser() {
       }
     },
   };
-  gBrowser.addProgressListener(progress);
+  gBrowser.addTabsProgressListener(progress);
   gBrowser.tabContainer.addEventListener("TabAttrModified", reportTitle);
   setInterval(() => {
     reportTitle();

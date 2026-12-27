@@ -69,6 +69,13 @@ impl Site {
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
                           </select>"#.to_vec(),
+                        "/underlay" => br#"<!doctype html>
+                          <title>Before opening controls</title>
+                          <script>
+                            document.addEventListener("visibilitychange", () => {
+                              if (document.hidden) location.replace("/second");
+                            });
+                          </script>"#.to_vec(),
                         "/picker" => br#"<!doctype html><meta charset=utf-8>
                           <title>Target visible</title>
                           <style>body{margin:0;background:#1470d0}
@@ -563,6 +570,39 @@ fn gecko_blocking() -> Result<()> {
             .iter()
             .any(|e| matches!(e, E::Refused | E::Open { .. } | E::Failure { .. }))
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_behind_controls() -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let a = Site::new(String::new())?;
+    let start = format!("{}/underlay", a.origin);
+    let next = format!("{}/second", a.origin);
+    let mut tab = Tab::gecko(&start)?;
+    tab.address(&start, true)?;
+    tab.title("Before opening controls")?;
+    tab.host.web(A::Blocker(Dashboard));
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Protection {
+                panel: Dashboard,
+                ..
+            }
+        )
+    })?;
+    tab.address(&next, true)?;
+    tab.title("Cliffs")?;
+    tab.host.web(A::Blocker(Closed));
+    tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
+    tab.painted([0x81, 0xca, 0xb3, 0xff])?;
+    tab.seen.extend(tab.host.events());
+    ensure!(tab.seen.iter().all(|e| !matches!(
+        e,
+        E::Address { .. } | E::Open { .. } | E::Refused | E::Failure { .. }
+    )));
     Ok(())
 }
 
