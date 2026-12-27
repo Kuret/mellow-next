@@ -1,6 +1,6 @@
 use super::{
     Error, decode, id,
-    raw::{self, parse, set},
+    raw::{self, context, parse, set},
     tree,
 };
 use mellow_address::{page, unsafe_text};
@@ -174,7 +174,8 @@ impl Directory<'_> {
         let ambiguous = duplicates(spaces.iter().map(|space| space.uuid.as_str()));
         for space in spaces {
             let key = space.uuid;
-            if set(&space.locked) || set(&space.container_tab_id) || set(&space.is_private) {
+            if set(&space.locked) || context(space.container_tab_id) != 0 || set(&space.is_private)
+            {
                 self.protected.insert(key);
                 plan.summary.protected_spaces += 1;
                 continue;
@@ -243,7 +244,7 @@ impl Directory<'_> {
             if set(&folder.is_live_folder)
                 || set(&folder.locked)
                 || set(&folder.is_private)
-                || set(&folder.user_context_id)
+                || context(folder.user_context_id) != 0
             {
                 return None;
             }
@@ -344,10 +345,14 @@ fn project_tab(
     let group = row.group_id.as_deref().unwrap_or_default();
     let essential = set(&row.zen_essential);
     let pinned = essential || set(&row.pinned);
-    if set(&row.user_context_id)
+    if context(row.user_context_id) != 0
         || set(&row.is_private)
         || dir.protected.contains(space)
-        || pinned && row.pin.as_ref().is_some_and(|p| set(&p.user_context_id))
+        || pinned
+            && row
+                .pin
+                .as_ref()
+                .is_some_and(|p| context(p.user_context_id) != 0)
     {
         plan.summary.protected_tabs += 1;
         return;

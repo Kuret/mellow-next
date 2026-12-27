@@ -33,6 +33,46 @@ impl<'de: 'a, 'a, const LIMIT: usize> Deserialize<'de> for List<'a, LIMIT> {
     }
 }
 
+/// Container 0 is the ordinary context. Never coerce an unknown ID or
+/// a malformed privacy marker into this context.
+#[derive(Clone, Copy)]
+pub struct Container(pub u32);
+
+impl<'de> Deserialize<'de> for Container {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Identifier;
+        impl Visitor<'_> for Identifier {
+            type Value = Container;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a container number")
+            }
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Container, E> {
+                if value {
+                    return Err(E::invalid_type(de::Unexpected::Bool(true), &self));
+                }
+                Ok(Container(0))
+            }
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Container, E> {
+                u32::try_from(value).map(Container).map_err(E::custom)
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Container, E> {
+                if matches!(value, "" | "false" | "0") {
+                    return Ok(Container(0));
+                }
+                if value.starts_with('0') || !value.as_bytes().iter().all(u8::is_ascii_digit) {
+                    return Err(E::invalid_type(de::Unexpected::Other("container"), &self));
+                }
+                value.parse().map(Container).map_err(E::custom)
+            }
+        }
+        d.deserialize_any(Identifier)
+    }
+}
+
+pub fn context(value: Option<Container>) -> u32 {
+    value.map_or(0, |id| id.0)
+}
+
 pub struct Flag(bool);
 
 // Deserialize scalars directly. The untagged enum visitor would buffer an
@@ -43,7 +83,7 @@ impl<'de> Deserialize<'de> for Flag {
         impl Visitor<'_> for Scalar {
             type Value = Flag;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a flag or container identifier")
+                f.write_str("a flag")
             }
             fn visit_bool<E: de::Error>(self, value: bool) -> Result<Flag, E> {
                 Ok(Flag(value))
@@ -86,7 +126,7 @@ pub struct Space {
     #[serde(alias = "isLocked")]
     pub locked: Option<Flag>,
     pub is_private: Option<Flag>,
-    pub container_tab_id: Option<Flag>,
+    pub container_tab_id: Option<Container>,
 }
 
 #[derive(Deserialize)]
@@ -101,7 +141,7 @@ pub struct Folder {
     pub is_live_folder: Option<Flag>,
     pub is_private: Option<Flag>,
     pub locked: Option<Flag>,
-    pub user_context_id: Option<Flag>,
+    pub user_context_id: Option<Container>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +157,7 @@ pub struct Tab<'a> {
     pub zen_sync_id: Option<String>,
     pub zen_workspace: Option<String>,
     pub group_id: Option<String>,
-    pub user_context_id: Option<Flag>,
+    pub user_context_id: Option<Container>,
     pub is_private: Option<Flag>,
     pub zen_essential: Option<Flag>,
     pub zen_is_empty: Option<Flag>,
@@ -137,7 +177,7 @@ pub struct Tab<'a> {
 pub struct Pin<'a> {
     #[serde(borrow)]
     pub entry: Option<&'a RawValue>,
-    pub user_context_id: Option<Flag>,
+    pub user_context_id: Option<Container>,
 }
 
 #[derive(Deserialize)]

@@ -337,3 +337,21 @@ fn empty_folders_follow_their_saved_siblings_even_without_sentinels() {
         ["Top", "first", "Middle", "Second", "last"]
     );
 }
+#[test]
+fn ambiguous_container_numbers_never_fall_back_to_ordinary_tabs() {
+    for value in [
+        json!("00"),
+        json!("0 "),
+        json!("-2"),
+        json!(true),
+        json!(-1),
+        json!(4_294_967_296u64),
+        json!(1.5),
+    ] {
+        let mut tab = ordinary("context", "");
+        tab["userContextId"] = value;
+        let p = plan(&json!({"tabs":[tab],"spaces":[{"uuid":"w","name":"Travel"}]}));
+        assert_eq!(p.summary().tabs, 0);
+        assert_eq!(p.summary().skipped_tabs, 1);
+    }
+}
