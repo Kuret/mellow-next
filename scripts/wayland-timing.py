@@ -13,37 +13,9 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/release"
+from wayland_test import BIN, checked, private_display, sway, wait_for, windows
+
 WIDTH = 1000
-
-
-def checked(*args):
-    return sp.check_output(args, timeout=6)
-
-
-def wait_for(test, seconds=10):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        result = test()
-        if result:
-            return result
-        time.sleep(0.01)
-    raise TimeoutError(f"Timed out waiting for {test.__name__}")
-
-
-def sway(*args):
-    return json.loads(checked("swaymsg", "-r", *args))
-
-
-def windows():
-    def visit(node):
-        if node.get("app_id") == "app.mellownext.lab":
-            yield node
-        for child in node.get("nodes", []):
-            yield from visit(child)
-
-    return list(visit(sway("-t", "get_tree")))
 
 
 def capture(count):
@@ -68,59 +40,7 @@ def capture(count):
 
 
 def measure(directory, count, pairs, trace, skew=None):
-    children = []
-
-    def start(name, *args, env=None):
-        with (directory / name).open("wb") as stream:
-            child = sp.Popen(args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT, env=env)
-        children.append(child)
-        return child
-
-    try:
-        # Never connect a virtual keyboard or capture tool to a user session.
-        for key in (
-            "DISPLAY",
-            "WAYLAND_DISPLAY",
-            "WAYLAND_SOCKET",
-            "SWAYSOCK",
-            "HYPRLAND_INSTANCE_SIGNATURE",
-            "I3SOCK",
-        ):
-            os.environ.pop(key, None)
-        os.environ.update(
-            XDG_RUNTIME_DIR=str(directory),
-            XDG_CONFIG_HOME=str(directory / "config"),
-            XDG_DATA_HOME=str(directory / "data"),
-            XDG_CACHE_HOME=str(directory / "cache"),
-            XDG_SESSION_TYPE="wayland",
-            WLR_BACKENDS="headless",
-            WLR_RENDERER="pixman",
-            WLR_LIBINPUT_NO_DEVICES="1",
-            DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(directory / "bus"),
-        )
-        config = directory / "sway.conf"
-        config.write_text(
-            f"output * mode {count * WIDTH}x760\ndefault_border none\n"
-            "xwayland disable\nfocus_follows_mouse no\n"
-        )
-        start("compositor", "sway", "-c", config)
-        ipc = wait_for(lambda: next(directory.glob("sway-ipc*.sock"), None))
-        wayland = wait_for(
-            lambda: next((p for p in directory.glob("wayland-*") if p.is_socket()), None)
-        )
-        os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
-        if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
-            raise RuntimeError("The test display must have one headless output.")
-        db = directory / "profiles"
-        start("relay", BIN / "mellow-lab", "local", db, str(count))
-        wait_for(
-            lambda: (
-                (db / f"peer-{count}.mellow.json").is_file()
-                and (directory / "relay").stat().st_size
-            )
-        )
-        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
-        time.sleep(0.2)
+    with private_display(directory, count, WIDTH) as (start, db):
         logs = []
         for i in range(1, count + 1):
             env = os.environ.copy()
@@ -246,20 +166,6 @@ def measure(directory, count, pairs, trace, skew=None):
                 }
             )
         )
-    except BaseException:
-        for path in (directory / "compositor", directory / "peer-1", directory / "relay"):
-            if path.is_file():
-                print(path.name, path.read_text(errors="replace")[-800:])
-        raise
-    finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.terminate()
-            try:
-                child.wait(timeout=3)
-            except sp.TimeoutExpired:
-                child.kill()
-                child.wait()
 
 
 def interrupt(signum, _frame):
