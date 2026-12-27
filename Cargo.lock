@@ -3509,6 +3509,7 @@ dependencies = [
  "mellow-host",
  "mellow-model",
  "mellow-session",
+ "naga",
  "raw-window-handle",
  "rustix",
  "tempfile",

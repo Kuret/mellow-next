@@ -1,3 +1,4 @@
+// Modified by Mellow Next. Keep explicit layout off function variables.
 // --- subpixel sprites --- //
 
 // Subpixel sprites share the monochrome sprite layout and vertex shader.
@@ -20,8 +21,8 @@ fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput 
         return SubpixelSpriteFragmentOutput(vec4<f32>(0.0), vec4<f32>(0.0));
     }
 
-    var out = SubpixelSpriteFragmentOutput();
-    out.foreground = vec4<f32>(input.color.rgb, 1.0);
-    out.alpha = vec4<f32>(input.color.a * alpha_corrected, 1.0);
-    return out;
+    return SubpixelSpriteFragmentOutput(
+        vec4<f32>(input.color.rgb, 1.0),
+        vec4<f32>(input.color.a * alpha_corrected, 1.0),
+    );
 }

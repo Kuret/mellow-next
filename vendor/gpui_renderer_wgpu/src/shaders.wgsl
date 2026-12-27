@@ -1,3 +1,5 @@
+// Modified by Mellow Next. Use value constructors for SPIR-V 1.6.
+// Local struct variables would inherit Naga's explicit member offsets.
 /* Functions useful for debugging:
 
 // A heat map color for debugging (blue -> cyan -> green -> yellow -> red).
@@ -218,10 +220,8 @@ fn clip_to_mask(unit_vertex: vec2<f32>, bounds: Bounds, mask: Bounds) -> Clipped
     let corner = min(bounds.origin + bounds.size, mask.origin + mask.size);
     let size = max(corner - origin, vec2<f32>(0.0));
 
-    var result: ClippedVertex;
-    result.position = origin + unit_vertex * size;
-    result.unit_vertex = (result.position - bounds.origin) / bounds.size;
-    return result;
+    let position = origin + unit_vertex * size;
+    return ClippedVertex(position, (position - bounds.origin) / bounds.size);
 }
 
 // https://gamedev.stackexchange.com/questions/92015/optimized-linear-to-srgb-glsl
@@ -399,27 +399,26 @@ struct PreparedBackground {
 }
 
 fn prepare_background(background: Background) -> PreparedBackground {
-    var result: PreparedBackground;
-    result.tag = background.tag;
-    result.color1 = vec4<f32>(0.0);
+    var color0: vec4<f32>;
+    var color1 = vec4<f32>(0.0);
 
     if (background.tag == 1u) {
         // `hsla_to_rgba` returns linear sRGB. Converting the endpoints to the
         // interpolation space once avoids converting at every stop evaluation.
-        result.color0 = hsla_to_rgba(background.colors[0].color);
-        result.color1 = hsla_to_rgba(background.colors[1].color);
+        color0 = hsla_to_rgba(background.colors[0].color);
+        color1 = hsla_to_rgba(background.colors[1].color);
         if (background.color_space == 0u) {
-            result.color0 = linear_to_srgba(result.color0);
-            result.color1 = linear_to_srgba(result.color1);
+            color0 = linear_to_srgba(color0);
+            color1 = linear_to_srgba(color1);
         } else if (background.color_space == 1u) {
-            result.color0 = linear_srgb_to_oklab(result.color0);
-            result.color1 = linear_srgb_to_oklab(result.color1);
+            color0 = linear_srgb_to_oklab(color0);
+            color1 = linear_srgb_to_oklab(color1);
         }
     } else {
-        result.color0 = hsla_to_rgba(background.solid);
+        color0 = hsla_to_rgba(background.solid);
     }
 
-    return result;
+    return PreparedBackground(color0, color1, background.tag);
 }
 
 // Ordered (Bayer 4x4) dither threshold, remapped to [-1, +1].
@@ -573,25 +572,24 @@ struct QuadVarying {
 fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> QuadVarying {
     let quad = load_quad(instance_id);
 
-    var out = QuadVarying();
     if (is_opaque_rectangle(quad)) {
-        out.position = CULLED_POSITION;
-        return out;
+        return QuadVarying(CULLED_POSITION, vec4<f32>(0.0), 0u, vec4<f32>(0.0), vec4<f32>(0.0), 0u);
     }
 
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    out.position.z = quad_depth(instance_id);
-
-    out.border_color = hsla_to_rgba(quad.border_color);
+    var position = to_device_position_impl(clipped.position);
+    position.z = quad_depth(instance_id);
     let simple = !is_shaped(quad) && quad.background.tag == 0u;
-    out.quad_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     let background = prepare_background(quad.background);
-    out.background_color0 = background.color0;
-    out.background_color1 = background.color1;
-    out.background_tag = background.tag;
-    return out;
+    return QuadVarying(
+        position,
+        hsla_to_rgba(quad.border_color),
+        instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple),
+        background.color0,
+        background.color1,
+        background.tag,
+    );
 }
 
 @fragment
@@ -973,18 +971,15 @@ fn vs_opaque_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let quad_id = globals.quad_count - 1u - instance_id;
     let quad = load_quad(quad_id);
 
-    var out = OpaqueQuadVarying();
     if (!is_opaque_rectangle(quad)) {
-        out.position = CULLED_POSITION;
-        return out;
+        return OpaqueQuadVarying(CULLED_POSITION, vec4<f32>(0.0));
     }
 
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let clipped = clip_to_mask(unit_vertex, quad.bounds, quad.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    out.position.z = quad_depth(quad_id);
-    out.color = blend_color(hsla_to_rgba(quad.background.solid), 1.0);
-    return out;
+    var position = to_device_position_impl(clipped.position);
+    position.z = quad_depth(quad_id);
+    return OpaqueQuadVarying(position, blend_color(hsla_to_rgba(quad.background.solid), 1.0));
 }
 
 @fragment
@@ -1053,12 +1048,12 @@ fn prepare_blurred_rounded_rect(size: vec2<f32>, corner_radii: Corners, sigma: f
     let adjusted_size = vec2<f32>(size.x + min(delta, 0.0), size.y - max(delta, 0.0));
     let peak = s_inv * 0.5 * (max(adjusted_size.x, adjusted_size.y) - 0.5 * radii);
 
-    var output: PreparedBlurredRoundedRect;
-    output.shape = vec4<f32>(0.5 * adjusted_size, s_inv, min_edge);
-    output.r1 = r1;
-    output.exponent = 2.0 * r1 / r0;
-    output.scale = 0.5 * vec4<f32>(erf7(peak.x), erf7(peak.y), erf7(peak.z), erf7(peak.w));
-    return output;
+    return PreparedBlurredRoundedRect(
+        vec4<f32>(0.5 * adjusted_size, s_inv, min_edge),
+        r1,
+        2.0 * r1 / r0,
+        0.5 * vec4<f32>(erf7(peak.x), erf7(peak.y), erf7(peak.z), erf7(peak.w)),
+    );
 }
 
 fn pick_corner(center_to_point: vec2<f32>, values: vec4<f32>) -> f32 {
@@ -1089,20 +1084,16 @@ fn blurred_rounded_rect(center_to_point: vec2<f32>, prepared: PreparedBlurredRou
 @vertex
 fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> ShadowVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    var shadow = load_shadow(instance_id);
-
-    var out = ShadowVarying();
+    let shadow = load_shadow(instance_id);
     let clipped = clip_to_mask(unit_vertex, shadow.bounds, shadow.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    out.color = hsla_to_rgba(shadow.color);
-    out.shadow_id = instance_id;
     let blur = prepare_blurred_rounded_rect(shadow.shape_bounds.size, shadow.shape_corner_radii,
                                             shadow.blur_radius);
-    out.blur_shape = blur.shape;
-    out.blur_r1 = blur.r1;
-    out.blur_exponent = blur.exponent;
-    out.blur_scale = blur.scale;
-    return out;
+    return ShadowVarying(
+        to_device_position_impl(clipped.position),
+        hsla_to_rgba(shadow.color),
+        instance_id,
+        blur.shape, blur.r1, blur.exponent, blur.scale,
+    );
 }
 
 @fragment
@@ -1186,15 +1177,13 @@ fn vs_path_tile(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
         select(top_left.y, bottom_right.y, (vertex_id & 2u) != 0u),
     );
 
-    var out = PathTileVarying();
-    out.position = to_device_position_impl(position);
-    out.tile_id = instance_id;
-    out.curve_box = vec4<f32>(tile.curves_top_left, tile.curves_bottom_right);
     let background = prepare_background(paint.color);
-    out.background_color0 = background.color0;
-    out.background_color1 = background.color1;
-    out.background_tag = background.tag;
-    return out;
+    return PathTileVarying(
+        to_device_position_impl(position),
+        instance_id,
+        background.color0, background.color1, background.tag,
+        vec4<f32>(tile.curves_top_left, tile.curves_bottom_right),
+    );
 }
 
 // Solves a*t^2 + b*t + c = 0 for the root in [0, 1] on a monotone piece.
@@ -1328,12 +1317,12 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let underline = load_underline(instance_id);
 
-    var out = UnderlineVarying();
     let clipped = clip_to_mask(unit_vertex, underline.bounds, underline.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    out.color = hsla_to_rgba(underline.color);
-    out.underline_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, underline.wavy == 0u);
-    return out;
+    return UnderlineVarying(
+        to_device_position_impl(clipped.position),
+        hsla_to_rgba(underline.color),
+        instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, underline.wavy == 0u),
+    );
 }
 
 @fragment
@@ -1387,13 +1376,12 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let sprite = load_mono_sprite(instance_id);
 
-    var out = MonoSpriteVarying();
-    out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
-
-    out.tile_position = to_tile_position(unit_vertex, sprite.tile);
-    out.color = hsla_to_rgba(sprite.color);
-    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
-    return out;
+    return MonoSpriteVarying(
+        to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation),
+        to_tile_position(unit_vertex, sprite.tile),
+        hsla_to_rgba(sprite.color),
+        distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation),
+    );
 }
 
 @fragment
@@ -1435,14 +1423,14 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let sprite = load_poly_sprite(instance_id);
 
-    var out = PolySpriteVarying();
     let clipped = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
     let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
-    out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
-    out.opacity = sprite.opacity;
-    return out;
+    return PolySpriteVarying(
+        to_device_position_impl(clipped.position),
+        to_tile_position(clipped.unit_vertex, sprite.tile),
+        instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple),
+        sprite.opacity,
+    );
 }
 
 @fragment
@@ -1488,12 +1476,9 @@ struct SurfaceVarying {
 fn vs_surface(@builtin(vertex_index) vertex_id: u32) -> SurfaceVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
 
-    var out = SurfaceVarying();
     let clipped = clip_to_mask(unit_vertex, surface_locals.bounds, surface_locals.content_mask);
-    out.position = to_device_position_impl(clipped.position);
-    // The whole texture is copied, so sample at the vertex's position within the unclipped bounds.
-    out.texture_position = clipped.unit_vertex;
-    return out;
+    // The texture spans the original unclipped bounds.
+    return SurfaceVarying(to_device_position_impl(clipped.position), clipped.unit_vertex);
 }
 
 @fragment

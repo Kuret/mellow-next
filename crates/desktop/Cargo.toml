@@ -30,3 +30,5 @@ windows-sys = { version = "0.61", features = [
 uds_windows = "1.2"
 [build-dependencies]
 embed-resource = "3"
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+naga = { version = "=31.0.1", features = ["wgsl-in", "spv-out"] }
