@@ -86,6 +86,7 @@ function makeInput(view) {
   }
   return {
     reset() {
+      view.menu.hide();
       selection = hover = "";
       cursor = "Default";
       permittedUntil = contextUntil = 0;
@@ -94,9 +95,10 @@ function makeInput(view) {
     pointer(input) {
       if (input.Motion) {
         [x, y] = input.Motion;
-        mouse("mousemove");
+        if (!view.menu.motion(x, y)) mouse("mousemove");
       } else if (input.Scroll) {
         const [dx, dy] = input.Scroll;
+        if (view.menu.scroll(dy)) return view.wake();
         const rect = view.active.getBoundingClientRect();
         window.windowUtils.sendWheelEvent(
           rect.left + x,
@@ -114,6 +116,10 @@ function makeInput(view) {
       view.wake();
     },
     web(action) {
+      if (view.menu.control(action, x, y)) {
+        buttons = 0;
+        return;
+      }
       if (action.Focus) view.active.focus();
       else if (action.Key || action.Text) {
         const target =

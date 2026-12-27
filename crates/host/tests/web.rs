@@ -60,7 +60,7 @@ impl Site {
                         "/select" => br#"<!doctype html>
                           <title>Pick</title><style>body{margin:0;background:#1470d0}
                           select{display:block;font:24px sans-serif;width:224px;height:40px}</style>
-                          <select onchange="document.title='Chosen'">
+                          <select onchange="document.title='Chosen '+this.value">
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
                           </select>"#.to_vec(),
@@ -200,6 +200,16 @@ impl Tab {
                 std::panic::Location::caller()
             );
             thread::sleep(Duration::from_millis(8));
+        }
+    }
+    fn key(&self, code: u16) {
+        for down in [true, false] {
+            self.host.web(A::Key {
+                code,
+                modifiers: 0,
+                text: String::new(),
+                down,
+            });
         }
     }
     fn press(&mut self, y: f64, button: Button) {
@@ -347,7 +357,7 @@ fn browser_dropdown() -> Result<()> {
         tab.click(18.);
         tab.paint(menu)?;
         tab.click(106.);
-        tab.title("Chosen")?;
+        tab.wait(|e| matches!(e, E::Title{title,..} if title.starts_with("Chosen ")))?;
         tab.paint(|f| !menu(f))?;
     }
     Ok(())
@@ -482,6 +492,42 @@ fn gecko_blocking() -> Result<()> {
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_dropdown() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/select", a.origin))?;
+    tab.title("Pick")?;
+    let menu = |frame: &mellow_host::Frame| {
+        let at = ((frame.size.width() * 106 + 40) * 4) as usize;
+        frame.pixels[at..at + 4] != [0xd0, 0x70, 0x14, 0xff]
+    };
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(18.);
+    tab.paint(menu)?;
+    tab.click(106.);
+    tab.title("Chosen Guillemot")?;
+    tab.paint(|f| !menu(f))?;
+    tab.host
+        .send(Input::Resize(Size::new(720, 460).scaled(1.5)));
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for (code, expected) in [(27, None), (40, Some("Razorbill")), (35, Some("Fulmar"))] {
+        tab.click(18.);
+        let overlay = |f: &mellow_host::Frame| {
+            let at = ((f.size.width() * 159 + 60) * 4) as usize;
+            f.pixels[at..at + 4] != [0xd0, 0x70, 0x14, 0xff]
+        };
+        tab.paint(overlay)?;
+        tab.key(code);
+        if let Some(choice) = expected {
+            tab.key(13);
+            tab.title(&format!("Chosen {choice}"))?;
+        }
+        tab.paint(|f| !overlay(f))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_scale() -> Result<()> {
     let a = Site::new(String::new())?;
     let mut tab = Tab::gecko(&format!("{}/screen", a.origin))?;
@@ -489,6 +535,7 @@ fn gecko_scale() -> Result<()> {
     for (width, height, scale) in [
         (720, 460, 1.),
         (810, 500, 1.5),
+        (721, 461, 1.25),
         (720, 460, 1.25),
         (720, 460, 2.),
         (720, 460, 1.),

@@ -21,6 +21,7 @@ function makeSurface() {
       active.style.setProperty(key, value, "important");
   }
   prepare();
+  const menu = dropdown(wake);
   const canvas = document.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "canvas",
@@ -125,6 +126,7 @@ function makeSurface() {
       if (canvas.width !== snapshot.width) canvas.width = snapshot.width;
       if (canvas.height !== snapshot.height) canvas.height = snapshot.height;
       ctx.drawImage(snapshot, 0, 0);
+      menu.paint(ctx, density);
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       // RGBA to little-endian ARGB, matching the offscreen Chromium adapter.
       const pixels = new Uint32Array(data.buffer);
@@ -151,6 +153,7 @@ function makeSurface() {
   }
   return {
     wake,
+    menu,
     get origin() {
       return extensionOrigin;
     },
@@ -158,6 +161,7 @@ function makeSurface() {
       return active;
     },
     show(next, origin = "") {
+      menu.hide();
       ++generation;
       observed = null;
       active = next;
@@ -168,6 +172,7 @@ function makeSurface() {
       wake();
     },
     zoom(percent) {
+      menu.hide();
       ++generation;
       observed = null;
       attempts = 0;
@@ -176,6 +181,7 @@ function makeSurface() {
       wake();
     },
     resize(size) {
+      menu.hide();
       const ratio = size.scale / 1024;
       if (
         size.width < 160 ||
@@ -203,6 +209,7 @@ function makeSurface() {
       wake();
     },
     suspend(value) {
+      menu.hide();
       ++generation;
       frozen = value;
       if (!value) wake();
