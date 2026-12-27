@@ -3,6 +3,15 @@ mod scroll;
 use super::*;
 pub(super) use outline::{TabList, expand_path};
 
+fn engine_badge(engine: &str, compact: bool) -> &str {
+    match (compact, engine) {
+        (true, "Chromium") => "Cr",
+        (true, "Gecko") => "Ge",
+        (true, "WebKit") => "Wk",
+        _ => engine,
+    }
+}
+
 impl Browser {
     pub(super) fn tool(
         &self,
@@ -220,7 +229,11 @@ impl Browser {
         let host = mellow_address::page(&url).map(|d| d.host);
         let label = host
             .as_deref()
-            .map(|h| h.strip_prefix("www.").unwrap_or(h))
+            .map(|h| {
+                h.strip_prefix("www.")
+                    .filter(|rest| rest.contains('.'))
+                    .unwrap_or(h)
+            })
             .unwrap_or("Search or enter an address");
         let protection = self.page().is_none_or(|p| p.shield);
         let mut row = hbox()
@@ -260,7 +273,18 @@ impl Browser {
             .h_full()
             .gap(px(8.))
             .role(Role::Button)
-            .aria_label("Address and search")
+            .aria_label(
+                host.as_deref()
+                    .map(|name| {
+                        let scheme = if url.starts_with("https://") {
+                            "HTTPS"
+                        } else {
+                            "HTTP"
+                        };
+                        format!("Address and search · {scheme} · {name}")
+                    })
+                    .unwrap_or_else(|| "Address and search".into()),
+            )
             .cursor_text()
             .text_color(if host.is_some() { p.ink } else { p.quiet })
             .text_size(px(12.5))
@@ -277,13 +301,20 @@ impl Browser {
                     url.clone()
                 }))
             })
-            .child(ellipsis(label.to_owned()))
+            .child(
+                ellipsis(label.to_owned())
+                    .when(host.is_some(), |address| address.text_ellipsis_start()),
+            )
             .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::Go), w, cx)));
         row = row.child(link);
         if let Some(page) = self.page()
             && self.row(&self.active).is_some()
         {
             let engine = page.engine;
+            // Keep space for the host, especially in a narrow rail or with the HTTP warning.
+            let fixed = if engine == "Chromium" { 124 } else { 102 }
+                + if url.starts_with("http://") { 22 } else { 0 };
+            let compact = label.len() * 6 + fixed > usize::from(self.prefs.sidebar_width);
             row = row.child(
                 center()
                     .id("adapter")
@@ -305,7 +336,7 @@ impl Browser {
                             page.engine_label()
                         )))
                     })
-                    .child(engine)
+                    .child(engine_badge(engine, compact))
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.run(
                             Op::Menu(Panel::Engine(Edit::TabEngine, this.active.clone())),
@@ -516,7 +547,10 @@ impl Browser {
                         } else {
                             p.sub
                         })
-                        .child(page.engine),
+                        .child(engine_badge(
+                            page.engine,
+                            f32::from(self.prefs.sidebar_width) < 230. + nested * 14.,
+                        )),
                 );
             } else if row.split {
                 elem = elem.child(
