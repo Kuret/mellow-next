@@ -50,6 +50,24 @@ ARTICLE = f"""<!doctype html><title>Loose stone</title>
 if (localStorage.visit && document.cookie) document.body.style.background = '#{GREEN}';
 </script>"""
 
+# A muted live video track with no network media, camera or microphone.
+# The canvas is never attached to the document. Only frames that actually
+# reach the video element can change the observed pixels.
+MOVIE = """<!doctype html><title>Lookout</title>
+<video id="movie" autoplay muted playsinline
+ style="position:fixed;inset:0;width:100%;height:100%;object-fit:fill"></video>
+<script>
+const source = document.createElement('canvas');
+source.width = 320; source.height = 192;
+const paint = source.getContext('2d');
+movie.srcObject = source.captureStream(12);
+let frame = 0;
+setInterval(() => {
+    paint.fillStyle = frame++ % 10 < 5 ? '#f01e72' : '#12d4e5';
+    paint.fillRect(0, 0, 320, 192);
+}, 80)
+</script>"""
+
 ICON = bytes.fromhex("e448a4")
 
 
@@ -106,6 +124,7 @@ def site():
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
+                "/lookout": MOVIE,
             }.get(self.path)
             if not body:
                 self.send_error(404)
@@ -185,13 +204,15 @@ class Window:
         ppm = checked("grim", "-g", f"{origin + 598},12 325x115", "-t", "ppm", "-")
         return ppm.count(bytes.fromhex("2d75db")) >= 48
 
-    def pixel(self, shade, x=550):
+    def pixel(self, shade, x=550, tolerance=2):
         origin = self.get()["rect"]["x"]
         expected = bytes.fromhex(shade)
 
         def painted():
             ppm = checked("grim", "-g", f"{origin + x},140 1x1", "-t", "ppm", "-")
-            return all(abs(a - b) <= 2 for a, b in zip(expected, ppm[-3:], strict=True))
+            return all(
+                abs(a - b) <= tolerance for a, b in zip(expected, ppm[-3:], strict=True)
+            )
 
         wait(f"page color {shade}", painted)
 
@@ -518,7 +539,7 @@ def suspended(browser, binary, pid):
         os.close(fd)
 
 
-def exercise_stall(root, mixed):
+def helper_binary(mixed):
     binary = Path(
         os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")
         if mixed
@@ -527,6 +548,11 @@ def exercise_stall(root, mixed):
     # Mozilla's Linux launcher execs the adjacent application binary.
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
+    return binary
+
+
+def exercise_stall(root, mixed):
+    binary = helper_binary(mixed)
     with (
         site() as (base, visits, _requests),
         private_display(root, 2, WIDTH) as (start, db),
@@ -1158,9 +1184,30 @@ def exercise_protected(root, mixed):
         child.pixel(GECKO if mixed else BLUE, x=420)
         child.title(protected)
         assert not requests["cookie"], requests
-        key("l", shift=True)
-        locked()
-        left.title("Lake journal · Mellow Next")
+
+        binary = helper_binary(mixed)
+        earlier = renderer_children(first, binary)
+        key("t", value=base + "/lookout")
+        child.pixel("f01e72", x=420, tolerance=7)
+        if mixed:
+            choose_engine(True)
+            wait("Gecko video", lambda: visits["/lookout"] == 2)
+        child.pixel("12d4e5", x=420, tolerance=7)
+        child.pixel("f01e72", x=420, tolerance=7)
+        (pid,) = renderer_children(first, binary) - earlier
+        # The renderer cannot help with the lock or answer a close request.
+        # Its last movie frame must disappear just the same.
+        with suspended(first, binary, pid):
+            key("l", shift=True)
+            locked()
+            left.title("Lake journal · Mellow Next")
+            left.pixel(BLUE)
+            wait(
+                "protected renderer retired",
+                lambda: pid not in renderer_children(first, binary),
+            )
+        print("Lock hides live video and retires the suspended helper.")
+        assert visits["/lookout"] == (2 if mixed else 1)
         right.focus()
         key("1")
         right.title("Lake journal · Mellow Next")
@@ -1174,6 +1221,7 @@ def exercise_protected(root, mixed):
                 phrase,
                 "An outside link",
                 "Marble Ridge",
+                "/lookout",
                 "/entry",
                 "/ridge",
             ]:
