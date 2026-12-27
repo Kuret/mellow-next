@@ -1,5 +1,7 @@
 //! Native shells share the model and its durable edits. Only the local UI can open
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
+mod navigation;
+pub use navigation::{Address, Visit, address, search_engines, web_address};
 mod sidebar;
 pub use sidebar::{Action, Row, Sidebar, SpaceInfo};
 
@@ -41,6 +43,12 @@ pub enum LabError {
     Locked,
     #[error("Could not save this edit.")]
     Save,
+    #[error("Enter a web address or a search. Only HTTP and HTTPS links can open here.")]
+    Address,
+    #[error("This tab changed on another device.")]
+    Changed,
+    #[error("This Space is no longer available.")]
+    Space,
 }
 
 #[derive(uniffi::Record)]

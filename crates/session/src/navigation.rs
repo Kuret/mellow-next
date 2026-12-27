@@ -1,0 +1,253 @@
+use crate::{LabError, Session};
+use mellow_address::{Destination, page, resolve, unsafe_text};
+use mellow_model::{Command, HOME, Id, Placement};
+use std::str::FromStr;
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Address {
+    pub url: String,
+    pub host: String,
+    pub search: bool,
+}
+
+impl From<Destination> for Address {
+    fn from(a: Destination) -> Self {
+        Self {
+            url: a.url,
+            host: a.host,
+            search: a.search,
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Visit {
+    pub id: String,
+    pub navigation_id: String,
+    pub url: String,
+}
+
+#[uniffi::export]
+pub fn search_engines() -> Vec<String> {
+    mellow_address::SEARCH_ENGINES
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+#[uniffi::export]
+pub fn address(input: String, provider: String) -> Option<Address> {
+    resolve(&input, &provider).map(Into::into)
+}
+
+#[uniffi::export]
+pub fn web_address(url: String) -> Option<Address> {
+    page(&url).map(Into::into)
+}
+
+pub(crate) fn space_id(space: &str) -> Result<Id, LabError> {
+    if space.is_empty() {
+        return Ok(HOME);
+    }
+    Id::from_str(space).map_err(|_| LabError::Space)
+}
+
+fn clean_title(raw: &str) -> String {
+    // Drop direction overrides and control characters without cutting a UTF-8 code point.
+    let mut result = String::new();
+    for c in raw.trim().chars().filter(|c| !unsafe_text(*c)) {
+        if result.len() + c.len_utf8() > 768 {
+            break;
+        }
+        result.push(c);
+    }
+    result.trim().to_owned()
+}
+
+#[uniffi::export]
+impl Session {
+    /// The shell opens an engine only in response to a local gesture. Blank targets
+    /// create a new tab. An existing tab always supplies the revision it displayed.
+    pub fn open_url(&self, space: String, url: String) -> Result<Visit, LabError> {
+        let space = space_id(&space)?;
+        let snap = self.client.snapshot();
+        if !snap
+            .model
+            .as_ref()
+            .ok_or(LabError::Locked)?
+            .spaces
+            .contains_key(&space)
+        {
+            return Err(LabError::Space);
+        }
+        let dest = page(&url).ok_or(LabError::Address)?;
+        let id = Id::new_v4();
+        let operation = self
+            .client
+            .edit(Command::Open {
+                id,
+                at: Placement::end(space),
+                title: dest.host,
+                url: dest.url.clone(),
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(Visit {
+            id: id.to_string(),
+            navigation_id: operation.to_string(),
+            url: dest.url,
+        })
+    }
+
+    /// The app also uses this after a main-frame navigation within the live page.
+    /// No-op redirects and stale callbacks must not race a newer navigation.
+    pub fn navigate(&self, tab: String, expected: String, url: String) -> Result<Visit, LabError> {
+        let id: Id = tab.parse().map_err(|_| LabError::Tab)?;
+        let prior: Id = expected.parse().map_err(|_| LabError::Changed)?;
+        let url = page(&url).ok_or(LabError::Address)?.url;
+        let snap = self.client.snapshot();
+        let current = snap
+            .model
+            .as_ref()
+            .ok_or(LabError::Locked)?
+            .tab(id)
+            .ok_or(LabError::Changed)?;
+        if current.url.revision != prior {
+            return Err(LabError::Changed);
+        }
+        let next = if current.url.value == url {
+            prior
+        } else {
+            self.client
+                .edit(Command::Navigate {
+                    id,
+                    prior,
+                    url: url.clone(),
+                })
+                .map_err(|_| LabError::Save)?
+        };
+        Ok(Visit {
+            id: tab,
+            navigation_id: next.to_string(),
+            url,
+        })
+    }
+
+    pub fn describe(&self, tab: String, expected: String, title: String) -> Result<bool, LabError> {
+        let id = tab.parse().map_err(|_| LabError::Tab)?;
+        let navigation = expected.parse().map_err(|_| LabError::Changed)?;
+        let snap = self.client.snapshot();
+        let model = snap.model.as_ref().ok_or(LabError::Locked)?;
+        let Some(current) = model.tab(id) else {
+            return Ok(false);
+        };
+        let title = clean_title(&title);
+        if current.url.revision != navigation
+            || current.renamed
+            || title.is_empty()
+            || model.label(id) == Some(&title)
+        {
+            return Ok(false);
+        }
+        self.client
+            .edit(Command::DocumentTitle {
+                id,
+                navigation,
+                title,
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Action;
+
+    #[test]
+    fn only_a_live_main_frame_can_advance_the_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        for bad in [
+            "about:blank",
+            "javascript:alert(1)",
+            "ordinary search terms",
+            "https://user:pass@site.test/",
+        ] {
+            assert!(s.open_url("".into(), bad.into()).is_err());
+        }
+        let start = s
+            .open_url("".into(), "https://example.test".into())
+            .unwrap();
+        let id = &start.id;
+        let first = &start.navigation_id;
+        assert_eq!(s.sidebar().rows[0].host, "example.test");
+        let before = s.revision();
+        assert_eq!(
+            &s.navigate(id.clone(), first.clone(), start.url)
+                .unwrap()
+                .navigation_id,
+            first
+        );
+        assert_eq!(s.revision(), before);
+        let second = s
+            .navigate(id.clone(), first.clone(), "https://example.test/new".into())
+            .unwrap()
+            .navigation_id;
+        assert!(
+            s.navigate(id.clone(), first.clone(), "https://late.test".into())
+                .is_err()
+        );
+        assert!(
+            !s.describe(id.clone(), first.clone(), "Old title".into())
+                .unwrap()
+        );
+        assert!(
+            s.describe(id.clone(), second.clone(), "Today\u{202e}\n ".into())
+                .unwrap()
+        );
+        assert_eq!(s.sidebar().rows[0].title, "Today");
+        assert!(
+            !s.describe(id.clone(), second.clone(), "Today".into())
+                .unwrap()
+        );
+        assert!(
+            s.describe(id.clone(), second.clone(), "🌛".repeat(900))
+                .unwrap()
+        );
+        assert!(s.sidebar().rows[0].title.len() <= 768);
+        s.perform(Action::Rename, id.clone(), "Mine".into())
+            .unwrap();
+        assert!(
+            !s.describe(id.clone(), second.clone(), "Override".into())
+                .unwrap()
+        );
+        s.checkpoint().unwrap();
+        s.lock().unwrap();
+        let view = s.sidebar();
+        assert!(
+            view.rows.is_empty()
+                && view.spaces.is_empty()
+                && view.essentials.is_empty()
+                && view.space_name.is_empty()
+        );
+        assert!(
+            s.open_url("".into(), "https://example.test".into())
+                .is_err()
+        );
+        s.unlock().unwrap();
+        drop(s);
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let row = s.sidebar().rows.remove(0);
+        assert_eq!(row.navigation_id, second);
+        assert_eq!(row.url, "https://example.test/new");
+        assert!(row.renamed);
+        assert_eq!(row.title, "Mine");
+        s.perform(Action::Close, id.clone(), "".into()).unwrap();
+        assert!(
+            s.navigate(id.clone(), second.clone(), "https://example.test/".into())
+                .is_err()
+        );
+        assert!(!s.describe(id.clone(), second, "Too late".into()).unwrap());
+    }
+}
