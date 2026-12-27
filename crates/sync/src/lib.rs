@@ -1,4 +1,5 @@
 mod crypto;
+mod records;
 pub mod recovery;
 mod replica;
 pub use crypto::Key;

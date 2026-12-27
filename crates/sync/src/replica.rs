@@ -1,4 +1,4 @@
-use crate::Key;
+use crate::{Key, records::LocalRecords};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
@@ -261,42 +261,20 @@ impl Replica {
         Ok((entry.clone(), key))
     }
 
-    // The slot and device binding are authenticated separately from commands
-    // and checkpoints. Only numeric slots appear in the clear.
-    pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {
-        let state = self.state.as_ref().context("Locked.")?;
-        let sealed: Option<String> = self
-            .db
-            .query_row(
-                "SELECT sealed FROM local_state WHERE slot=?",
-                [slot],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match sealed {
-            Some(data) => state
-                .key
-                .open(("local", VERSION, self.binding, slot), &data),
-            None => Ok(T::default()),
-        }
+    fn records(&self) -> Result<LocalRecords<'_>> {
+        Ok(LocalRecords {
+            db: &self.db,
+            binding: self.binding,
+            key: &self.state.as_ref().context("Locked.")?.key,
+        })
     }
 
-    fn seal_local(&self, slot: u32, value: &impl Serialize) -> Result<String> {
-        let state = self.state.as_ref().context("Locked.")?;
-        let sealed = state
-            .key
-            .seal(("local", VERSION, self.binding, slot), value)?;
-        ensure!(sealed.len() <= 8 * 1024 * 1024, "Local record too large.");
-        Ok(sealed)
+    pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {
+        self.records()?.read(slot)
     }
 
     pub fn write_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
-        let sealed = self.seal_local(slot, value)?;
-        self.db.execute(
-            "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
-            params![slot, sealed],
-        )?;
-        Ok(())
+        self.records()?.write(slot, value)
     }
 
     /// Remove related device-only records together. No shared command or
@@ -373,7 +351,10 @@ impl Replica {
     ) -> Result<Envelope> {
         let mut record: T = self.read_local(slot)?;
         let command = prepare(self.view().context("Locked.")?, &mut record)?;
-        self.local_transaction([command], Some((slot, self.seal_local(slot, &record)?)))
+        self.local_transaction(
+            [command],
+            Some((slot, self.records()?.seal(slot, &record)?)),
+        )
     }
 
     /// Save a set of ordinary operations with one device-only record. A
@@ -385,7 +366,7 @@ impl Replica {
         prepare: impl FnOnce(&Model) -> Result<(Vec<Command>, T)>,
     ) -> Result<Envelope> {
         let (commands, record) = prepare(self.view().context("Locked.")?)?;
-        self.local_transaction(commands, Some((slot, self.seal_local(slot, &record)?)))
+        self.local_transaction(commands, Some((slot, self.records()?.seal(slot, &record)?)))
     }
 
     fn local_transaction(
@@ -400,13 +381,7 @@ impl Replica {
         let mut last = None;
         let tx = self.db.transaction()?;
         if let Some((slot, sealed)) = record {
-            ensure!(
-                tx.execute(
-                    "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
-                    params![slot, sealed],
-                )? == 1,
-                "Local record was not saved."
-            );
+            LocalRecords::write_sealed(&tx, slot, &sealed)?;
         }
         {
             let mut insert =
