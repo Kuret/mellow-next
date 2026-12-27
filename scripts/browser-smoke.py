@@ -152,6 +152,30 @@ def site():
             if self.path in ("/entry", "/article") and self.headers.get("Cookie"):
                 requests["cookie"] += 1
             body = {
+                "/submit": """<!doctype html><meta charset=utf-8><title>Upload samples</title>
+                    <body bgcolor='#"""
+                + BLUE
+                + """'>
+                    <input type=file id=single><input type=file multiple id=many>
+                    <script>
+                    let target;
+                    addEventListener('keydown',e=>{
+                        if(e.key==='m')target=many;
+                        if(e.key==='s')target=single;
+                        if(e.key==='Enter' && target) {e.preventDefault();target.click();target=null;}
+                    });
+                    addEventListener("change",async e=>{
+                        const files=e.target.files;
+                        const values=await Promise.all([...files].map(f=>f.text()));
+                        if(files[0].name!=='Trail notes.txt' || values[0]!=='Willow pass' ||
+                            (files.length===2 && values[1]!=='distance,altitude')) {
+                            document.title='Unexpected files';return;
+                        }
+                        await fetch('/shared',{cache:'no-store'});
+                        document.title=files.length===2?'Shared two':'Shared one';
+                    });
+                    </script>""",
+                "/shared": "OK",
                 "/questions": QUESTIONS,
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
@@ -592,6 +616,174 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_uploads(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        import sys
+        from xml.sax.saxutils import escape
+
+        folder = root / "Samples"
+        folder.mkdir()
+        (folder / "Trail notes.txt").write_text("Willow pass")
+        (folder / "Ridge.csv").write_text("distance,altitude")
+        (root / "stand-in").touch()
+        config = root / "chooser.conf"
+        config.write_text(f"""<busconfig>
+          <type>session</type><auth>EXTERNAL</auth>
+          <listen>{escape(os.environ["DBUS_SESSION_BUS_ADDRESS"])}</listen>
+          <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+        </busconfig>""")
+        start(
+            "dbus",
+            "dbus-daemon",
+            "--nofork",
+            "--nopidfile",
+            "--config-file=" + str(config),
+        )
+        wait("private bus", lambda: (root / "bus").is_socket())
+        portal = start("portal", sys.executable, ROOT / "scripts/tests/file_chooser.py")
+        wait(
+            "portal startup",
+            lambda: (root / "portal-ready").exists() or portal.poll() is not None,
+        )
+        assert portal.poll() is None, (root / "portal").read_text()
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        background = GECKO if mixed else BLUE
+        key("t", value=base + "/submit")
+        left.title("Upload samples · Mellow Next")
+        left.pixel(background, x=850)
+        right.title(EMPTY)
+
+        def activate():
+            checked("wtype", "-s", "140", "-k", "Tab", "-s", "70", "-k", "Return")
+
+        def wait_for_picker():
+            def pending():
+                x = left.get()["rect"]["x"] + 850
+                color = checked("grim", "-g", f"{x},145 1x1", "-t", "ppm", "-")[-3:]
+                return all(
+                    abs(actual - (base * 173 + tint * 82) / 255) <= 2
+                    for actual, base, tint in zip(
+                        color, bytes.fromhex(background), (13, 16, 35), strict=True
+                    )
+                )
+
+            wait("upload card", pending)
+            time.sleep(0.31)
+
+        def ask(multiple=False):
+            checked(
+                "wtype",
+                "-s",
+                "250",
+                "-k",
+                "m" if multiple else "s",
+                "-s",
+                "140",
+                "-k",
+                "Return",
+            )
+            wait_for_picker()
+
+        def pick(seq, multiple=False):
+            activate()
+            try:
+                wait("file chooser", lambda: (root / f"asked-{seq}").is_file())
+            except TimeoutError:
+                print((root / "portal").read_text()[-800:])
+                raise
+            assert (root / f"asked-{seq}").read_text() == (
+                "many" if multiple else "one"
+            )
+
+        def reply(seq, cancel=False):
+            if cancel:
+                (root / f"cancel-{seq}").touch()
+            (root / f"send-{seq}").touch()
+            wait("file picker response", lambda: (root / f"answered-{seq}").is_file())
+            time.sleep(0.44)
+
+        ask()
+        checked("wtype", "-k", "Return")
+        left.pixel(background, x=850)
+        assert not (root / "asked-1").exists()
+        ask()
+        pick(1)
+        reply(1, cancel=True)
+        left.pixel(background, x=850)
+        ask()
+        pick(2)
+        reply(2)
+        wait_for_picker()
+        checked("wtype", "-k", "Escape")
+        left.pixel(background, x=850)
+        assert requests["/shared"] == 0 and visits["/submit"] == 1
+        print(
+            "Cancelling at the request, in the file chooser or during review shares nothing."
+        )
+        ask()
+        pick(3)
+        reply(3)
+        wait_for_picker()
+        activate()
+        left.title("Shared one · Mellow Next")
+        left.pixel(background, x=850)
+        assert requests["/shared"] == 1
+        ask(True)
+        pick(4, True)
+        reply(4)
+        wait_for_picker()
+        activate()
+        left.title("Shared two · Mellow Next")
+        left.pixel(background, x=850)
+        assert requests["/shared"] == 2
+        assert visits["/submit"] == 1
+        right.title(EMPTY)
+        print("The page receives only reviewed files. The peer never loads the form.")
+        key("t", value=base + "/submit")
+        left.title("Upload samples · Mellow Next")
+        left.pixel(background, x=850)
+        ask()
+        pick(5)
+        right.focus()
+        key("2")
+        right.title("Upload samples · Mellow Next")
+        wait("peer opened the form", lambda: visits["/submit"] >= 3)
+        right.pixel(background, x=850)
+        key("w")
+        wait(
+            "the other device closes the requesting page",
+            lambda: left.get()["name"] != "Upload samples · Mellow Next",
+        )
+        reply(5)
+        left.focus()
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        assert requests["/shared"] == 2 and visits["/submit"] == 3, (requests, visits)
+        print("After a remote close, a late picker result cannot reach a new tab.")
 
 
 def exercise_dialogs(root, mixed):
@@ -1948,6 +2140,9 @@ if __name__ == "__main__":
         action="store_true",
         help="verify saved sign-ins after a full quit",
     )
+    mode.add_argument(
+        "--uploads", action="store_true", help="exercise reviewed file selection"
+    )
     mode.add_argument("--dialogs", action="store_true", help="exercise website prompts")
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
@@ -1976,6 +2171,8 @@ if __name__ == "__main__":
         run = (
             exercise_stall
             if args.stall
+            else exercise_uploads
+            if args.uploads
             else exercise_dialogs
             if args.dialogs
             else exercise_downloads
