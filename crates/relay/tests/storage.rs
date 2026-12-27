@@ -181,3 +181,104 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
         0
     );
 }
+#[test]
+fn separate_streams_inherit_only_their_own_current_roster() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("relay.sqlite");
+    let mut db = Log::create(&path).unwrap();
+    let a = db.add_stream().unwrap();
+    let b = db.add_stream().unwrap();
+    let child = Stream {
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+        ..a
+    };
+    let (owner, _) = db.enroll(a).unwrap();
+    let (stranger, _) = db.enroll(b).unwrap();
+    assert_eq!(
+        db.follow_space(stranger, a, child, 0, true).unwrap(),
+        Err(Stop::Access)
+    );
+    assert_eq!(
+        db.follow_space(owner, a, child, 0, false).unwrap(),
+        Err(Stop::Rollback)
+    );
+    assert_eq!(
+        db.follow_space(owner, a, child, 1, true).unwrap(),
+        Err(Stop::Rollback)
+    );
+    assert_eq!(
+        db.follow_space(owner, a, b, 0, true).unwrap(),
+        Err(Stop::WrongStream)
+    );
+    let stale = Stream {
+        epoch: Id::new_v4(),
+        ..a
+    };
+    assert_eq!(
+        db.follow_space(owner, stale, child, 0, true).unwrap(),
+        Err(Stop::WrongStream)
+    );
+    for _ in 0..2 {
+        assert_eq!(db.follow_space(owner, a, child, 0, true).unwrap(), Ok(0));
+    }
+    assert!(db.enroll(child).is_err());
+    let nested = Stream {
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+        ..a
+    };
+    assert_eq!(
+        db.follow_space(owner, child, nested, 0, true).unwrap(),
+        Err(Stop::Access)
+    );
+    assert_eq!(
+        db.follow_space(stranger, b, child, 0, true).unwrap(),
+        Err(Stop::WrongStream)
+    );
+    for stream in [a, child] {
+        assert!(matches!(
+            db.append(owner, stream, envelope(owner, stream, 1))
+                .unwrap(),
+            Ok(Commit::Fresh(Entry { seq: 1, .. }))
+        ));
+    }
+    let (joined, _) = db.enroll(a).unwrap();
+    assert_eq!(db.follow_space(joined, a, child, 0, false).unwrap(), Ok(1));
+    assert_eq!(
+        db.read(joined, child, 0, 1).unwrap().unwrap()[0]
+            .envelope
+            .header
+            .stream,
+        child
+    );
+    for device in [owner, stranger] {
+        if device == owner {
+            db.revoke(owner).unwrap();
+        }
+        assert_eq!(db.read(device, child, 0, 1).unwrap(), Err(Stop::Access));
+        assert!(matches!(
+            db.append(device, child, envelope(device, child, 2))
+                .unwrap(),
+            Err(Stop::Access)
+        ));
+        assert_eq!(
+            db.follow_space(device, a, child, 0, true).unwrap(),
+            Err(Stop::Access)
+        );
+    }
+    drop(db);
+    let mut log = Log::open(&path).unwrap();
+    assert_eq!(log.follow(joined, child, 0).unwrap(), Ok(1));
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute(
+        "UPDATE streams SET epoch=? WHERE scope=?",
+        [stale.epoch.to_string(), a.scope.to_string()],
+    )
+    .unwrap();
+    assert_eq!(log.follow(joined, child, 0).unwrap(), Err(Stop::Access));
+    assert_eq!(
+        log.follow_space(joined, stale, child, 0, true).unwrap(),
+        Err(Stop::WrongStream)
+    );
+}

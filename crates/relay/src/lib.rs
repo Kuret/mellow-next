@@ -197,23 +197,39 @@ async fn session(
     let Some(Ok(Message::Text(first))) = timeout(IO, ws.recv()).await? else {
         return Ok(());
     };
-    let Request::Follow {
-        version,
-        stream,
-        mut cursor,
-    } = serde_json::from_str(&first)?
-    else {
-        return Ok(());
+    let (version, stream, mut cursor, child) = match serde_json::from_str(&first)? {
+        Request::Follow {
+            version,
+            stream,
+            cursor,
+        } => (version, stream, cursor, None),
+        Request::FollowSpace {
+            version,
+            parent,
+            stream,
+            cursor,
+            create,
+        } => (version, stream, cursor, Some((parent, create))),
+        _ => return Ok(()),
     };
     if version != VERSION {
         return send(ws, &Reply::Stop(Stop::Unsupported)).await;
+    }
+    if let Some((parent, create)) = child {
+        let registration = relay
+            .with_log(move |log| log.follow_space(device, parent, stream, cursor, create))
+            .await?;
+        checked(ws, registration).await?;
     }
     // Subscribe before reading the durable head. Duplicates during replay are harmless.
     let mut live = relay.events.subscribe();
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
     catch_up(relay, ws, device, stream, &mut cursor).await?;
-    let _connected = observer.as_ref().map(|presence| presence.enter(device));
+    let _connected = observer
+        .as_ref()
+        .filter(|_| child.is_none())
+        .map(|presence| presence.enter(device));
     // Flush whatever is readable now. The bound matches the client's outbox
     // window. No timer holds a single edit while waiting for more requests.
     let mut socket = ws.ready_chunks(32);

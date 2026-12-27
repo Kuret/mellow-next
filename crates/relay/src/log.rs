@@ -77,6 +77,10 @@ impl Log {
 
     pub fn enroll(&mut self, stream: Stream) -> Result<(Id, String)> {
         ensure!(self.head(stream)?.is_ok(), "Unknown stream.");
+        ensure!(
+            !Self::is_child(&self.db, stream.scope)?,
+            "Enroll through the parent stream."
+        );
         let mut secret = [0; 32];
         OsRng.fill_bytes(&mut secret);
         let token = URL_SAFE_NO_PAD.encode(secret);
@@ -117,13 +121,98 @@ impl Log {
         Ok(device.map(|s| s.parse()).transpose()?)
     }
 
+    fn is_child(db: &Connection, scope: Id) -> Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scopes WHERE child=?)",
+            [scope.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
     fn member(db: &Connection, device: Id, scope: Id) -> Result<bool> {
         Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM members JOIN devices USING(device)
-        WHERE device=? AND scope=? AND revoked=0)",
+            "SELECT EXISTS(
+              SELECT 1 FROM members m JOIN devices d USING(device)
+              JOIN streams s ON s.scope=m.scope
+              LEFT JOIN scopes child ON child.child=?2
+              WHERE m.device=?1 AND d.revoked=0
+                AND m.scope=COALESCE(child.parent,?2)
+                AND (child.child IS NULL OR child.parent_epoch=s.epoch)
+            )",
             params![device.to_string(), scope.to_string()],
             |r| r.get(0),
         )?)
+    }
+
+    /// Register the child idempotently when a device comes online. Membership
+    /// is checked again on every read and append. No child roster is copied.
+    pub fn follow_space(
+        &mut self,
+        device: Id,
+        parent: Stream,
+        stream: Stream,
+        cursor: Seq,
+        create: bool,
+    ) -> Result<Result<Seq, Stop>> {
+        if stream.server != self.server
+            || parent.server != self.server
+            || stream.scope == parent.scope
+            || stream.scope.is_nil()
+            || stream.epoch.is_nil()
+        {
+            return Ok(Err(Stop::WrongStream));
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if Self::is_child(&tx, parent.scope)? || !Self::member(&tx, device, parent.scope)? {
+            return Ok(Err(Stop::Access));
+        }
+        let scope = stream.scope.to_string();
+        let root = parent.scope.to_string();
+        let epoch = parent.epoch.to_string();
+        let valid: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM streams WHERE scope=? AND epoch=?)",
+            params![root, epoch],
+            |r| r.get(0),
+        )?;
+        if !valid {
+            return Ok(Err(Stop::WrongStream));
+        }
+        let existing: Option<(Seq, bool)> = tx
+            .query_row(
+                "SELECT s.head, EXISTS(
+                   SELECT 1 FROM scopes c WHERE c.child=s.scope
+                   AND c.parent=?2 AND c.parent_epoch=?3 AND s.epoch=?4)
+             FROM streams s WHERE s.scope=?1",
+                params![scope, root, epoch, stream.epoch.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match existing {
+            Some((_, false)) => return Ok(Err(Stop::WrongStream)),
+            Some((head, true)) if cursor > head => return Ok(Err(Stop::Rollback)),
+            Some((head, true)) => return Ok(Ok(head)),
+            None if !create || cursor > 0 => return Ok(Err(Stop::Rollback)),
+            None => (),
+        }
+        let count: u32 =
+            tx.query_row("SELECT COUNT(*) FROM scopes WHERE parent=?", [&root], |r| {
+                r.get(0)
+            })?;
+        if count >= 64 {
+            return Ok(Err(Stop::Invalid));
+        }
+        tx.execute(
+            "INSERT INTO streams(scope,epoch) VALUES(?,?)",
+            params![scope, stream.epoch.to_string()],
+        )?;
+        tx.execute(
+            "INSERT INTO scopes(child,parent,parent_epoch) VALUES(?,?,?)",
+            params![scope, root, epoch],
+        )?;
+        tx.commit()?;
+        Ok(Ok(0))
     }
 
     fn head(&self, stream: Stream) -> Result<Result<Seq, Stop>> {

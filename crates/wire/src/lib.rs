@@ -42,6 +42,15 @@ pub enum Request {
         stream: Stream,
         cursor: Seq,
     },
+    /// Independently sequenced encrypted stream. The device must be a
+    /// member of the parent at the exact epoch it originally joined.
+    FollowSpace {
+        version: u16,
+        parent: Stream,
+        stream: Stream,
+        cursor: Seq,
+        create: bool,
+    },
     Push(Envelope),
     Ping,
 }
