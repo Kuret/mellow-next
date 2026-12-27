@@ -54,7 +54,8 @@ class MobileWindowTest {
         }
     }
 
-    private class Surface(private val tab: MobileTab? = null) : NativePage {
+    private class Surface(private val tab: MobileTab? = null, private val form: Boolean? = null) :
+        NativePage {
         var attached = 0
         var releases = 0
         var closed = false
@@ -65,10 +66,20 @@ class MobileWindowTest {
             this.muted = muted
         }
 
-        override fun attach(context: Context): View = View(context).also { attached++ }
+        override fun attach(context: Context): View =
+            View(context).also {
+                attached++
+                if (form != null) {
+                    val manager =
+                        context.getSystemService(android.view.autofill.AutofillManager::class.java)
+                    org.robolectric.Shadows.shadowOf(manager).setEnabled(form)
+                    tab?.forms?.attach(it) { true }
+                }
+            }
 
         override fun release(view: View) {
             releases++
+            tab?.forms?.detach(view)
             tab?.lifecycle(false, false)
         }
 
@@ -299,6 +310,79 @@ class MobileWindowTest {
             compose.runOnIdle { page.started() }
             compose.onNodeWithText("Notice").assertDoesNotExist()
             compose.runOnIdle { assertEquals(listOf("Willow pass", null, null), replies) }
+        }
+
+    @Test
+    fun autofillNeedsAnEnabledService() =
+        window(factory = { Surface(it, form = false) }) {
+            compose.runOnIdle {
+                open("https://lake.test")
+                runBlocking { drain() }
+            }
+            compose.runOnIdle {
+                val tab = current!!
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                show(Card.Shield)
+            }
+            compose.onNodeWithText("Android Autofill…").performClick()
+            compose
+                .onNodeWithText("Choose an Autofill service", substring = true)
+                .assertIsDisplayed()
+            compose.onNodeWithText("Allow Autofill for this page").assertDoesNotExist()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle {
+                assertFalse(current!!.forms.approved)
+                current!!.started()
+                current!!.committed("http://lake.test/", true)
+                current!!.finished(true)
+            }
+            compose.onNodeWithText("Unencrypted HTTP").assertIsDisplayed()
+            compose.onNodeWithText("Android Autofill…").assertDoesNotExist()
+        }
+
+    @Test
+    fun autofillReviewExpiresOnNavigationAndNeverPersistsAnApproval() =
+        window(factory = { Surface(it, form = true) }) {
+            compose.runOnIdle {
+                open("https://lake.test:8443/path?private")
+                runBlocking { drain() }
+            }
+            val tab = compose.runOnIdle {
+                val tab = current!!
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                show(Card.Shield)
+                tab
+            }
+            compose.onNodeWithText("Android Autofill…").performClick()
+            compose.onNodeWithText("https://lake.test:8443").assertIsDisplayed()
+            compose.onNodeWithText("Allow Autofill for this page").assertExists()
+            compose.onRoot().saveScreen("autofill")
+            compose.runOnIdle {
+                assertFalse(tab.forms.approved)
+                tab.started()
+                tab.committed("https://ridge.test/", true)
+                tab.finished(true)
+            }
+            compose.onNodeWithText("Allow Autofill for this page").assertDoesNotExist()
+            compose.onNodeWithText("Android Autofill…").performClick()
+            compose.onNodeWithText("https://ridge.test").assertIsDisplayed()
+            compose.onNodeWithText("Allow Autofill for this page").performScrollTo().performClick()
+            compose.runOnIdle {
+                assertNull(sheet)
+                assertFalse(revealing)
+                assertTrue(tab.forms.approved)
+                show(Card.Shield)
+            }
+            compose.onNodeWithText("Turn off Autofill").performClick()
+            compose.onNodeWithText("Android Autofill…").performClick()
+            compose.onNodeWithText("Allow Autofill for this page").performScrollTo().performClick()
+            compose.runOnIdle {
+                assertTrue(tab.forms.approved)
+                park()
+                assertFalse(tab.forms.approved)
+            }
         }
 
     @Test

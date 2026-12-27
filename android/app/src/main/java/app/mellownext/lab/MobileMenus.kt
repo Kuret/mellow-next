@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import android.view.autofill.AutofillManager
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -782,6 +783,51 @@ private fun TabSound(state: BrowserState, id: String) {
 }
 
 @Composable
+private fun FormPermission(state: BrowserState, page: MobileTab) {
+    val forms = page.forms
+    val site = forms.offer ?: return
+    var review by remember(site) { mutableStateOf(false) }
+    if (forms.approved) {
+        Option(R.drawable.ic_key_round, "Turn off Autofill", "On for this page") {
+            forms.revoke()
+            review = false
+        }
+    } else if (!review) {
+        Option(R.drawable.ic_key_round, "Android Autofill…", "Off") { review = true }
+    } else {
+        val context = LocalContext.current
+        val enabled =
+            state.foreground &&
+                runCatching {
+                        context.getSystemService(AutofillManager::class.java)?.isEnabled == true
+                    }
+                    .getOrDefault(false)
+        if (enabled) {
+            Note(
+                "Your Autofill service can read form details on this page, including forms embedded from other sites. Check the website in the suggestion before filling. Use test logins only."
+            )
+            Note(
+                "Autofill turns off when you reload, change the address, switch panes or tabs, or leave Mellow Next."
+            )
+            Option(R.drawable.ic_key_round, "Allow Autofill for this page") {
+                if (
+                    state.sheet?.card == Card.Shield &&
+                        state.current === page &&
+                        forms.approve(site)
+                ) {
+                    state.dismiss()
+                    state.revealing = false
+                    state.message = "Tap a form field to check for Autofill suggestions."
+                }
+            }
+        } else {
+            Note("Choose an Autofill service in Android settings, then return to this page.")
+        }
+        Option(R.drawable.ic_x, "Cancel") { review = false }
+    }
+}
+
+@Composable
 private fun Protections(state: BrowserState, actions: MobileActions) {
     val tab = state.current
     val origin = tab?.activeOrigin
@@ -806,6 +852,7 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             }
             Text(origin, color = shades.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
+        if (!state.separate) FormPermission(state, tab)
         if (!state.protectedSpace)
             Option(R.drawable.ic_link, "Copy origin") {
                 if (state.current === tab && tab.activeOrigin == origin) context.copyUrl(origin)
@@ -816,13 +863,13 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     TabSound(state, state.selected)
     if (state.protectedSpace) {
         Note(
-            "Private GeckoView tabs use tracking protection. Extensions, including uBlock Origin, stay outside this Space. Locking closes each temporary session."
+            "Private GeckoView tabs use tracking protection. Android Autofill and extensions, including uBlock Origin, are off in this Space. Locking closes all pages in this Space."
         )
         return
     }
     if (state.partition != null) {
         Note(
-            "GeckoView uses private storage and tracking protection in this Space. Extensions stay out. Sign-ins last for this browser session."
+            "GeckoView uses private storage and tracking protection in this Space. Extensions and Android Autofill are off. Sign-ins last for this browser session."
         )
         if (state.canUseChromium)
             Note(
