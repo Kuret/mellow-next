@@ -2,6 +2,8 @@ package app.mellownext.lab
 
 import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
+import app.mellownext.core.LinkCommand
+import app.mellownext.core.LinkStep
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
 import app.mellownext.core.address
@@ -173,6 +175,71 @@ class SessionTest {
         } finally {
             relay.destroy()
             if (!relay.waitFor(2, TimeUnit.SECONDS)) relay.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test(timeout = 45000)
+    fun personalSyncWithSwift() {
+        val swift = System.getProperty("mellow.swiftPeer")
+        org.junit.Assume.assumeTrue("Run scripts/test-interop.sh with Swift", swift != null)
+        withPersonalRelay(folder.root) { code ->
+            val other =
+                ProcessBuilder(swift, "--link", folder.newFolder().path)
+                    .redirectError(ProcessBuilder.Redirect.INHERIT)
+                    .start()
+            try {
+                val reader = other.inputStream.bufferedReader()
+                val writer = other.outputStream.bufferedWriter()
+                fun send(value: String) {
+                    writer.appendLine(value)
+                    writer.flush()
+                }
+                fun receive(): String {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+                    while (!reader.ready() && other.isAlive && System.nanoTime() < deadline) Thread
+                        .sleep(10)
+                    check(reader.ready())
+                    return checkNotNull(reader.readLine())
+                }
+                send(code)
+                Session.openBrowser(folder.newFolder().path, testStore()).use { local ->
+                    local.changeLink("", LinkCommand.REVIEW, receive())
+                    assertEquals(LinkStep.REVIEW, local.deviceLink().step)
+                    val request = local.deviceLink().id
+                    local.changeLink(request, LinkCommand.NEXT, "")
+                    send(local.deviceLinkText(request))
+                    check(receive() == "approved")
+                    checkNotNull(local.changeLink(request, LinkCommand.NEXT, "")).use { current ->
+                        current.openUrl("", "https://android.test/")
+                        current.awaitState { side ->
+                            side.rows.any { it.url == "https://apple.test/" }
+                        }
+                        current.changeLink("", LinkCommand.INVITE, "")
+                        val offer = current.deviceLink()
+                        assertEquals(LinkStep.SHARE, offer.step)
+                        send(current.deviceLinkText(offer.id))
+                        val digits = receive()
+                        current.changeLink(offer.id, LinkCommand.NEXT, "")
+                        current.changeLink(offer.id, LinkCommand.APPROVE, digits)
+                        send("approved")
+                        check(receive() == "complete")
+                        current.changeLink(offer.id, LinkCommand.NEXT, "")
+                        assertEquals(LinkStep.LINKED, current.deviceLink().step)
+                        val state = current.awaitState { it.rows.size == 3 && it.pending == 0uL }
+                        assertEquals(
+                            setOf(
+                                "https://android.test/",
+                                "https://apple.test/",
+                                "https://another.test/",
+                            ),
+                            state.rows.map { it.url }.toSet(),
+                        )
+                    }
+                }
+                check(other.waitFor(4, TimeUnit.SECONDS) && other.exitValue() == 0)
+            } finally {
+                if (other.isAlive) other.destroyForcibly().waitFor()
+            }
         }
     }
 

@@ -826,3 +826,76 @@ private func exerciseTabPositions() async throws {
   precondition(browser.side.rows.map(\.id) == [folder, second.id, link.id])
   precondition(browser.active == nil)
 }
+// Arguments and logs never carry codes. The JVM parent owns the other end
+// of these pipes, which stand in for the QR and user-verified digits.
+@MainActor
+func exercisePersonalLink(directory: String) async throws {
+  func send(_ text: String) throws {
+    try FileHandle.standardOutput.write(contentsOf: Data((text + "\n").utf8))
+  }
+  func receive() throws -> String {
+    guard let line = readLine(), !line.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+    return line
+  }
+  func seen(_ url: String, on session: Session) async throws {
+    for _ in 0..<900 {
+      let side = session.sidebar()
+      if side.connected && side.pending == 0 && side.rows.contains(where: { $0.url == url }) {
+        return
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    fatalError("Missing linked tab")
+  }
+
+  let first = try Session.openBrowser(directory: directory + "/owner", storage: TestDeviceStorage())
+  _ = try first.openUrl(space: "", url: "https://local.test/")
+  let setup = DeviceSetup(session: first)
+  precondition(setup.page?.step == .enter && setup.acceptsCode && !setup.canCancel)
+  _ = await setup.submit(try receive())
+  precondition(setup.page?.step == .first && setup.canCancel && !first.sidebar().paired)
+  guard case .connected(let owner?) = await setup.submit() else {
+    fatalError("Could not start sync")
+  }
+  precondition(owner.sidebar().rows.isEmpty)
+  let approval = DeviceSetup(session: owner)
+  precondition(approval.page?.step == .linked)
+  _ = await approval.submit()
+  guard let link = approval.invitation(), let png = approval.image() else {
+    fatalError("Missing invitation")
+  }
+  precondition(png.starts(with: [137, 80, 78, 71]))
+  try send(link)
+  let digits = try receive()
+  _ = await approval.submit()
+  precondition(
+    approval.page?.step == .approve && approval.invitation() == nil && approval.image() == nil)
+  _ = await approval.submit(digits == "00000000" ? "11111111" : "00000000")
+  precondition(approval.page?.step == .approve && approval.failure != nil)
+  _ = await approval.submit(digits)
+  precondition(approval.page?.step == .sent && approval.failure == nil)
+  try send("approved")
+  try await seen("https://android.test/", on: owner)
+  guard case .connected(nil) = await approval.submit() else { fatalError("Missing confirmation") }
+  _ = try owner.openUrl(space: "", url: "https://apple.test/")
+
+  // Reverse roles on a fresh Swift client, including dismissing the check sheet.
+  let local = try Session.openBrowser(directory: directory + "/new", storage: TestDeviceStorage())
+  let joining = DeviceSetup(session: local)
+  _ = await joining.submit(try receive())
+  precondition(joining.page?.step == .review && joining.verification() == nil)
+  _ = await joining.submit()
+  let resumed = DeviceSetup(session: local)
+  guard let code = resumed.verification() else { fatalError("Missing verification") }
+  precondition(code.count == 9 && code == joining.verification())
+  try send(code.replacingOccurrences(of: " ", with: ""))
+  guard try receive() == "approved" else { fatalError("Missing approval") }
+  guard case .connected(let last?) = await resumed.submit() else {
+    fatalError("Request not installed")
+  }
+  try await seen("https://apple.test/", on: last)
+  precondition(last.sidebar().rows.count == 2 && first.sidebar().rows.count == 1)
+  _ = try last.openUrl(space: "", url: "https://another.test/")
+  try await seen("https://another.test/", on: owner)
+  try send("complete")
+}

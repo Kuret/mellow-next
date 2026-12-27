@@ -34,6 +34,10 @@ struct BindingSmoke {
   }
 
   static func main() async throws {
+    if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--link" {
+      try await exercisePersonalLink(directory: CommandLine.arguments[2])
+      return
+    }
     if CommandLine.arguments.count == 3 {
       try join(directory: CommandLine.arguments[1], profile: CommandLine.arguments[2])
       return
