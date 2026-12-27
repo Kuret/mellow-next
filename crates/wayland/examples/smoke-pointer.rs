@@ -42,6 +42,7 @@ fn main() -> anyhow::Result<()> {
     let pointer = manager.create_virtual_pointer(None, &handle, ());
     queue.roundtrip(&mut Seat)?;
     const BTN_LEFT: u32 = 0x110;
+    const BTN_MIDDLE: u32 = 0x112;
     let started = std::time::Instant::now();
     for line in io::stdin().lines() {
         let now = started.elapsed().as_millis() as u32;
@@ -54,6 +55,11 @@ fn main() -> anyhow::Result<()> {
                 width.parse()?,
                 height.parse()?,
             ),
+            ["middle"] => {
+                pointer.button(now, BTN_MIDDLE, ButtonState::Pressed);
+                pointer.frame();
+                pointer.button(now, BTN_MIDDLE, ButtonState::Released);
+            }
             ["press"] => pointer.button(now, BTN_LEFT, ButtonState::Pressed),
             ["release"] => pointer.button(now, BTN_LEFT, ButtonState::Released),
             _ => bail!("invalid pointer input"),
