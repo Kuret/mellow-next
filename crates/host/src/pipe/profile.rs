@@ -375,6 +375,7 @@ struct Pool {
     wake: SyncSender<()>,
     next: u32,
     inspectable: bool,
+    capture: bool,
 }
 impl Pool {
     fn start(binary: PathBuf, backend: Backend, store: Option<(Store, Engine)>) -> Result<Self> {
@@ -406,6 +407,8 @@ impl Pool {
             wake,
             next: 0,
             inspectable: backend.inspectable(),
+            capture: cfg!(any(target_os = "linux", target_os = "windows"))
+                && matches!(backend, Backend::Chromium { .. }),
         })
     }
 
@@ -463,6 +466,7 @@ impl Pool {
             size,
             web: true,
             inspectable: self.inspectable,
+            capture: self.capture,
         }))
     }
 }

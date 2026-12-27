@@ -196,6 +196,7 @@ pub struct PipeHost {
     size: Size,
     web: bool,
     inspectable: bool,
+    capture: bool,
 }
 
 impl PipeHost {
@@ -247,6 +248,7 @@ impl PipeHost {
             size,
             web,
             inspectable: backend.inspectable(),
+            capture: false,
         })
     }
     fn notify(&self) {
@@ -296,6 +298,19 @@ impl Host for PipeHost {
         if self.web && !self.frozen() {
             self.post(Control::Pulse { id, document });
         }
+    }
+    fn can_request_capture(&self) -> bool {
+        self.capture && self.view.is_some() && !self.state.stop.load(Ordering::Acquire)
+    }
+    fn capture(&self, command: crate::CaptureCommand) -> bool {
+        if !self.can_request_capture()
+            || !command.valid()
+            || self.frozen() && !matches!(command, crate::CaptureCommand::Cancel(_))
+        {
+            return false;
+        }
+        self.post(Control::Capture(command));
+        !self.state.stop.load(Ordering::Acquire)
     }
     fn answer_dialog(&self, reply: crate::DialogReply) -> bool {
         if self.view.is_none()

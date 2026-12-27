@@ -11,6 +11,9 @@ pub use mellow_surface::{
     InspectorCommand, InspectorEvent, MAX_TEXT, PageDialog, Pointer, Size, Surface, WebAction,
     WebEvent, download_name,
 };
+pub use mellow_surface::{
+    CaptureCommand, CaptureEvent, CaptureId, CaptureRequest, Devices, capture_origin,
+};
 pub use mellow_surface::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, UploadEvent, UploadId, UploadRequest};
 use pipe::{Backend, PipeHost};
 pub use pipe::{FileSelection, PreparedUpload, SiteData, UploadTarget, cleanup_temporary_profiles};
@@ -20,6 +23,12 @@ pub trait Host: Send {
     fn web(&self, _action: WebAction) {}
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
+        false
+    }
+    fn can_request_capture(&self) -> bool {
+        false
+    }
+    fn capture(&self, _command: CaptureCommand) -> bool {
         false
     }
     fn answer_dialog(&self, _reply: DialogReply) -> bool {
