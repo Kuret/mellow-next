@@ -44,16 +44,28 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 |---|---|
 | Linux and Windows with both helpers | Chromium through CEF by default. Gecko with full uBlock Origin is available from the engine picker. |
 | macOS | CEF in the browser bundle. Native testing and additional engines are pending. |
-| Android | GeckoView by default. Open **Page protections** to install the signed uBlock Origin extension. Chromium uses Android System WebView. |
+| Android | GeckoView by default. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
 **Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. **Compare with Gecko** or **Compare with Chromium** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
 
-On desktop, ordinary Spaces share one temporary profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium has separate cookies and storage. Closing a tab leaves that engine’s session available. Quitting the browser ends it. Preview and password-protected pages each use a fresh profile.
+On desktop, ordinary Spaces share one profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium has separate cookies and storage.
 
-Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile until you quit. The desktop extension ships with the helper and has no automatic update path yet.
+Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+
+## Site data on this device
+
+**Desktop sessions are temporary by default.** Closing a tab leaves its sign-ins available to other tabs in the same profile. Quitting clears them. Preview and protected Spaces always use temporary profiles.
+
+To keep a test sign-in, choose **Settings → Site data → Keep site data after quitting** or type `> site data` in Finder. Save any edits first. Confirming starts a fresh profile. Sign in after you turn the setting on. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit.
+
+Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in both engines, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
+
+**Engine files rely on your operating system for protection.** The browser encrypts its own sync credentials separately. Use disposable accounts only. If old files are still in use, Mellow Next starts with empty site data and retries removal the next time you open that profile.
+
+Android and iOS keep separate site data for local and paired profiles. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
 
 ## Save a file
 
@@ -98,7 +110,7 @@ On another device, choose **Isolated Space 1**. The name appears after that devi
 
 Anyone with the ordinary profile keys can open these Spaces. For a separate password, create a protected Space instead.
 
-- On desktop, each isolated Space has its own temporary profile per engine. Tabs in the same Space that use the same engine share sign-ins on this device until you quit.
+- On desktop, each isolated Space has a separate profile per engine and its own [site data setting](#site-data-on-this-device).
 - Android keeps GeckoView tabs in a private [session context](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html) with tracking protection. These tabs share sign-ins only inside the same Space for this browser session. Extensions, including uBlock Origin, stay out. Chromium keeps a separate [WebView profile](https://developer.android.com/reference/androidx/webkit/Profile) for each Space. Devices without WebView profile support use GeckoView here.
 - The iOS client selects a separate named WebKit data store for each isolated Space. Native verification is pending.
 
@@ -117,7 +129,7 @@ Choose the name of the current Space in the sidebar, then **New protected Space*
 **Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. Five minutes without input also locks the Space. A suspended process or clock change can lock it sooner.
 
 - Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
-- Desktop helpers use temporary profiles. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
+- Desktop helpers always use temporary profiles for protected Spaces. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
 - The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
 
 ## Saved device credentials
