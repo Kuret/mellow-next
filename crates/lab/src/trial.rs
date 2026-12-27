@@ -289,6 +289,11 @@ const REGULAR: [(&str, &str); 5] = [
     ("SHA256SUMS", "text/plain"),
 ];
 
+const APPLE: [(&str, &str); 2] = [
+    ("Mellow-Next-iOS.zip", "application/zip"),
+    ("Mellow-Next-Apple-source.zip", "application/zip"),
+];
+
 fn download(app: Router, prefix: &str, folder: &Path, name: &str, mime: &str) -> Result<Router> {
     let file = folder.join(name);
     let meta = fs::symlink_metadata(&file)?;
@@ -377,7 +382,31 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         app = download(app, "", files, name, mime)?;
     }
     if available {
-        let start = || async { Html(include_str!("trial/personal.html")) };
+        let apple = APPLE
+            .iter()
+            .any(|(name, _)| personal.join(name).symlink_metadata().is_ok());
+        let (cards, instructions) = if apple {
+            for (name, mime) in APPLE {
+                app = download(app, "/personal", &personal, name, mime)?;
+            }
+            app = app.route(
+                "/personal/apple",
+                get(|| async { include_str!("../../../docs/APPLE.md") }),
+            );
+            (
+                include_str!("trial/apple.html"),
+                r#"<a href="/personal/apple">Apple build instructions</a>"#,
+            )
+        } else {
+            ("", "")
+        };
+        let start = move || async move {
+            Html(
+                include_str!("trial/personal.html")
+                    .replace("<!-- apple -->", cards)
+                    .replace("<!-- apple instructions -->", instructions),
+            )
+        };
         app = app
             .route("/personal", get(start))
             .route("/personal/", get(start))

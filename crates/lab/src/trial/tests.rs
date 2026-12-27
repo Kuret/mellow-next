@@ -318,12 +318,39 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     fs::remove_file(&link)?;
     fs::write(&link, "checksums")?;
     fs::write(personal.join("setup-code.txt"), "not available")?;
+    let previous = load()?;
+    let page = previous.clone().oneshot(request("/personal", true)).await?;
+    let html = to_bytes(page.into_body(), 65536).await?;
+    assert!(!std::str::from_utf8(&html)?.contains("/personal/apple"));
+    for (name, _) in APPLE {
+        let path = format!("/personal/{name}");
+        assert_eq!(
+            previous
+                .clone()
+                .oneshot(request(&path, true))
+                .await?
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    fs::write(personal.join(APPLE[0].0), "regular project")?;
+    assert!(load().is_err());
+    let source = personal.join(APPLE[1].0);
+    symlink(&link, &source)?;
+    assert!(load().is_err());
+    fs::remove_file(&source)?;
+    fs::write(&source, "regular source")?;
     let app = load()?;
+    let page = app.clone().oneshot(request("/personal", true)).await?;
+    let html = to_bytes(page.into_body(), 65536).await?;
+    let personal_page = std::str::from_utf8(&html)?;
+    assert!(personal_page.contains("/personal/apple"));
     for page in [
         "/personal",
         "/personal/",
         "/personal/setup",
         "/personal/guide",
+        "/personal/apple",
     ] {
         assert_eq!(
             app.clone().oneshot(request(page, false)).await?.status(),
@@ -339,9 +366,9 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
                 .contains("script-src 'none'")
         );
     }
-    for (name, mime) in REGULAR {
+    for (name, mime) in REGULAR.into_iter().chain(APPLE) {
         let path = format!("/personal/{name}");
-        assert!(include_str!("personal.html").contains(&path));
+        assert!(personal_page.contains(&path));
         assert_eq!(
             app.clone().oneshot(request(&path, false)).await?.status(),
             DENIED
