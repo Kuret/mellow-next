@@ -57,6 +57,11 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/edit" => br#"<!doctype html>
+                          <title>Unchanged</title><style>body{margin:0;background:#1470d0}
+                          input{display:block;width:100px;height:40px;margin:0}</style>
+                          <input type=checkbox id=box onchange="document.title=this.checked?'On':'Off'">
+                          <script>box.dispatchEvent(new Event('input',{bubbles:true}))</script>"#.to_vec(),
                         "/select" => br#"<!doctype html>
                           <title>Pick</title><style>body{margin:0;background:#1470d0}
                           select{display:block;font:24px sans-serif;width:224px;height:40px}</style>
@@ -289,6 +294,7 @@ fn browser_navigation() -> Result<()> {
         });
     }
     tab.title("Typed a")?;
+    tab.wait(|e| matches!(e, E::Edited))?;
     tab.host.web(A::Text("é🧩".into()));
     tab.title("Typed aé🧩")?;
     tab.host.web(A::Find {
@@ -455,6 +461,7 @@ fn gecko_navigation() -> Result<()> {
         });
     }
     tab.title("Typed a")?;
+    tab.wait(|e| matches!(e, E::Edited))?;
     tab.host.web(A::Text("é🧩".into()));
     tab.title("Typed aé🧩")?;
     tab.click(75.);
@@ -794,5 +801,23 @@ fn gecko_find() -> Result<()> {
         next: false,
     });
     tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
+    Ok(())
+}
+#[test]
+#[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
+fn browser_edits_without_typing() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::open(&format!("{}/edit", a.origin))?;
+    tab.title("Unchanged")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.seen.extend(tab.host.events());
+    assert!(!tab.seen.iter().any(|e| matches!(e, E::Edited)));
+    tab.click(18.);
+    tab.title("On")?;
+    tab.wait(|e| matches!(e, E::Edited))?;
+    tab.click(18.);
+    tab.title("Off")?;
+    tab.seen.extend(tab.host.events());
+    assert!(!tab.seen.iter().any(|e| matches!(e, E::Edited)));
     Ok(())
 }

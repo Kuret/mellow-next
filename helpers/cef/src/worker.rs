@@ -20,6 +20,8 @@ use url::Url;
 
 #[path = "display.rs"]
 mod display;
+#[path = "edits.rs"]
+mod edits;
 #[path = "files.rs"]
 mod files;
 #[path = "input.rs"]
@@ -440,6 +442,19 @@ wrap_client! {
         state: Arc<State>,
     }
     impl Client {
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            source: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            if source == ProcessId::RENDERER && message.is_some_and(|msg|CefString::from(&msg.name()).to_string()==edits::EDITED) {
+                self.state.emit(WebEvent::Edited);
+                return 1;
+            }
+            0
+        }
         fn render_handler(&self) -> Option<RenderHandler> {
             Some(Painter::new(self.state.clone()))
         }
@@ -618,7 +633,8 @@ fn run(probe: Option<String>) -> Result<()> {
 
 pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    let code = execute_process(Some(args), None::<&mut App>, sandbox);
+    let mut observer = edits::Observer::new();
+    let code = execute_process(Some(args), Some(&mut observer), sandbox);
     if code >= 0 {
         return Ok(code);
     }
@@ -645,7 +661,7 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         ..Default::default()
     };
     ensure!(
-        initialize(Some(args), Some(&settings), None::<&mut App>, sandbox) == 1,
+        initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
     let result = run(probe);
