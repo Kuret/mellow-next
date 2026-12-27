@@ -458,7 +458,9 @@ fn gecko_blocking() -> Result<()> {
             // 126 px from its right edge. Wait for the enabled blue ring.
             tab.paint(|f| {
                 f.pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter(|p| p[0] > 175 && p[2] < 100)
                     .count()
                     > 1500
@@ -479,7 +481,15 @@ fn gecko_blocking() -> Result<()> {
             tab.title("allowed visible")?;
         } else {
             // The test site is completely white. The dashboard has foreground controls.
-            tab.paint(|f| f.pixels.chunks_exact(4).filter(|p| p[0] < 180).count() > 1500)?;
+            tab.paint(|f| {
+                f.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[0] < 180)
+                    .count()
+                    > 1500
+            })?;
         }
     }
     ensure!(
