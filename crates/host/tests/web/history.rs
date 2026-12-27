@@ -64,3 +64,41 @@ fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     );
     Ok(())
 }
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_address_bar_history() -> Result<()> {
+    address_bar_history(Tab::open)
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_address_bar_history() -> Result<()> {
+    address_bar_history(Tab::gecko)
+}
+
+fn address_bar_history(open: fn(&str) -> Result<Tab>) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let b = Site::new(String::new())?;
+    let first = format!("{}/corner", a.origin);
+    let next = format!("{}/second", a.origin);
+    let last = format!("{}/corner", b.origin);
+    let mut tab = open(&first)?;
+    tab.address(&first, true)?;
+    tab.title("Corner")?;
+    // The person used Finder, without ever clicking or typing in content.
+    for (url, title) in [(&next, "Cliffs"), (&last, "Corner")] {
+        tab.host.web(A::Load(url.clone()));
+        tab.address(url, true)?;
+        tab.title(title)?;
+    }
+    for (action, url) in [
+        (A::Back, &next),
+        (A::Back, &first),
+        (A::Forward, &next),
+        (A::Forward, &last),
+    ] {
+        tab.host.web(action);
+        tab.address(url, true)?;
+    }
+    Ok(())
+}

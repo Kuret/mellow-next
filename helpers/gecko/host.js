@@ -424,6 +424,12 @@ function startView({ extension, action }, owners) {
       )
         dialogs?.input();
       if (action.Load && web(action.Load)) {
+        // Like Firefox's tab drop handler, count a navigation requested by
+        // browser chrome for Back. This only marks the existing history
+        // entry. The destination still loads with a null principal.
+        const entry = browser.browsingContext.activeSessionHistoryEntry;
+        if (entry && current && browser.currentURI?.spec === current)
+          entry.hasUserInteraction = true;
         browser.focus();
         browser.loadURI(Services.io.newURI(action.Load), {
           triggeringPrincipal:
