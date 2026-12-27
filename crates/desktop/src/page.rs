@@ -69,7 +69,7 @@ fn describe_failure(code: i32) -> String {
     match code {
         -299..=-200 => "The site’s certificate is invalid.",
         -106 => "Check your internet connection.",
-        -105 => "We couldn’t find this site. Check the address.",
+        -105 => "Couldn’t find this site. Check the address.",
         -102 => "This site refused the connection.",
         -118 | -7 => "The site took too long to respond.",
         -310 => "The site redirected too many times.",
