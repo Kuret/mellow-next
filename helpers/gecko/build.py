@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Build a private Gecko test renderer from a pinned release using mach artifacts."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+OUT = REPO / "target/gecko-build"
+CACHE = OUT / "archives"
+SOURCE = OUT / "src"
+BUILD_ID = "20261218144139"
+VERSION = "162.0.2"
+RELEASE = f"https://archive.mozilla.org/pub/firefox/releases/{VERSION}/"
+FILES = {
+    "source.tar.xz": (
+        RELEASE + f"source/firefox-{VERSION}.source.tar.xz",
+        "312432a0453baa759c94f2470a2b3010a87e3b6ade026dc24eb3488b0872c233308c12c9a65ea04776f89393531259e90de2fa153fdf8146a295a625db8e8bb7",
+    ),
+    "firefox.tar.xz": (
+        RELEASE + f"linux-x86_64/en-US/firefox-{VERSION}.tar.xz",
+        "838bb64bf6d99e525fcff914ee0cbfe3a27c2644299eb1af717a50a6653301abf3f92d65c7ec8ef74b9c54c32cb9d01bfdb7eac14c02bc56a6804c6ac79b39aa",
+    ),
+    "setup-x64.exe": (
+        RELEASE + f"win64/en-US/Firefox%20Setup%20{VERSION}.exe",
+        "c6c45593d5e366cd233c7eadb7dbd1a42d58a0a6fb4745f015f3be883500ec27f1cbd0f91e4a7c99a3ae0c34482140477720262319b51d0e41574a885a07bdbc",
+    ),
+    "ublock.xpi": (
+        "https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi",
+        "8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe",
+    ),
+}
+
+ACTORS = ("MellowParent.sys.mjs", "MellowChild.sys.mjs")
+SCRIPTS = ("surface.js", "input.js", "protection.js", "host.js")
+POLICIES = {
+    "DisableAppUpdate": True,
+    "DisableTelemetry": True,
+    "DisableDefaultBrowserAgent": True,
+    "DisableProfileImport": True,
+    "DisableFirefoxAccounts": True,
+    "DisableFirefoxStudies": True,
+    "DisableFeedbackCommands": True,
+    "DisablePocket": True,
+    "DontCheckDefaultBrowser": True,
+    "OfferToSaveLogins": False,
+    "PasswordManagerEnabled": False,
+    "PrintingEnabled": False,
+}
+
+
+def run(*command, cwd=OUT, **kwargs):
+    subprocess.run(command, cwd=cwd, check=True, **kwargs)
+
+
+def digest(path, algorithm="sha256"):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, algorithm).hexdigest()
+
+
+def verify(path, expected):
+    if digest(path, "sha512" if len(expected) == 128 else "sha256") != expected:
+        raise ValueError(f"Incorrect checksum for {path.name}")
+
+
+def fetch(name):
+    url, expected = FILES[name]
+    dest = CACHE / name
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+            temp = Path(folder) / name
+            cache = os.getenv("MELLOW_DOWNLOAD_CACHE")
+            if cache and (Path(cache) / name).is_file():
+                shutil.copyfile(Path(cache) / name, temp)
+            else:
+                run(
+                    "curl",
+                    "--fail",
+                    "--show-error",
+                    "--silent",
+                    "--location",
+                    "--retry",
+                    "2",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--output",
+                    temp,
+                    url,
+                )
+            verify(temp, expected)
+            temp.rename(dest)
+    else:
+        verify(dest, expected)
+    return dest
+
+
+def change(path, original, new):
+    text = path.read_text()
+    if text.count(original) != 1:
+        raise ValueError(f"Unexpected source layout in {path.name}")
+    path.write_text(text.replace(original, new))
+
+
+def prepare_source():
+    if SOURCE.exists():
+        if (SOURCE / "sourcestamp.txt").read_text().splitlines()[0] != BUILD_ID:
+            raise ValueError("The Gecko source tree has a different build ID.")
+        return
+    archive = fetch("source.tar.xz")
+    with tempfile.TemporaryDirectory(dir=OUT) as folder:
+        root = Path(folder)
+        run(
+            "tar", "-xf", archive, "--no-same-owner", "--strip-components=1", "-C", root
+        )
+        if (root / "sourcestamp.txt").read_text().splitlines()[0] != BUILD_ID:
+            raise ValueError("The Gecko source archive has a different build ID.")
+        # mach artifact install requires a VCS checkout, even with a local
+        # input. Keep this identity strictly inside the ignored build tree.
+        run("git", "init", "-q", "-b", "master", cwd=root)
+        run("git", "add", "-f", "--", "sourcestamp.txt", cwd=root)
+        run(
+            "git",
+            "-c",
+            "user.name=Mellow build",
+            "-c",
+            "user.email=build@localhost",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-q",
+            "-m",
+            "Record the upstream Gecko revision",
+            "--",
+            "sourcestamp.txt",
+            cwd=root,
+        )
+        base = root / "browser/base"
+        change(
+            base / "jar.mn",
+            "(content/browser-init.js)\n",
+            "(content/browser-init.js)\n"
+            + "".join(
+                f"        content/browser/{name}     (content/{name})\n"
+                for name in ("mellow-host.js", *ACTORS)
+            ),
+        )
+        mark = "    this.delayedStartupFinished = true;\n"
+        change(
+            base / "content/browser-init.js",
+            mark,
+            mark + '    if (Services.env.exists("MELLOW_SURFACE")) {\n'
+            '      Services.scriptloader.loadSubScript("chrome://browser/content/mellow-host.js", window);\n'
+            "    }\n",
+        )
+        branding = root / "browser/branding/unofficial/configure.sh"
+        change(branding, "MOZ_APP_DISPLAYNAME=Nightly", "MOZ_APP_DISPLAYNAME=Mellow")
+        change(
+            branding,
+            "MOZ_MACBUNDLE_ID=nightlyunofficial",
+            "MOZ_MACBUNDLE_ID=mellownexthelper",
+        )
+        root.rename(SOURCE)
+
+
+def modules():
+    body = "\n".join((HERE / name).read_text() for name in SCRIPTS)
+    host = '(() => { "use strict";\n' + body + "\n})();\n"
+    return {
+        "mellow-host.js": host.encode(),
+        **{a: (HERE / a).read_bytes() for a in ACTORS},
+    }
+
+
+def install_modules():
+    for name, data in modules().items():
+        path = SOURCE / "browser/base/content" / name
+        path.write_bytes(data)
+        run("node", "--check", path)
+
+
+def artifact(platform):
+    if platform == "windows":
+        original = fetch("setup-x64.exe")
+        archive = CACHE / "firefox-win64.zip"
+        native = CACHE / "win64"
+        if not archive.exists():
+            with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+                run(
+                    "7z", "x", original, "core/*", cwd=folder, stdout=subprocess.DEVNULL
+                )
+                (Path(folder) / "core").rename(Path(folder) / "firefox")
+                run(
+                    "7z",
+                    "a",
+                    "-mx=1",
+                    "win64.zip",
+                    "firefox",
+                    cwd=folder,
+                    stdout=subprocess.DEVNULL,
+                )
+                if native.exists():
+                    shutil.rmtree(native)
+                (Path(folder) / "firefox").rename(native)
+                (Path(folder) / "win64.zip").rename(archive)
+        return archive, native
+    archive = fetch("firefox.tar.xz")
+    native = CACHE / "linux"
+    if not native.exists():
+        with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+            run(
+                "tar",
+                "-xf",
+                archive,
+                "--no-same-owner",
+                "--strip-components=1",
+                "-C",
+                folder,
+            )
+            Path(folder).rename(native)
+    return archive, native
+
+
+def config(platform):
+    path = OUT / f"{platform}.mozconfig"
+    path.write_text(
+        "ac_add_options --enable-application=browser\n"
+        "ac_add_options --enable-artifact-builds\n"
+        "ac_add_options --disable-tests\n"
+        "ac_add_options --disable-bootstrap\n"
+        "ac_add_options --with-branding=browser/branding/unofficial\n"
+        "mk_add_options AUTOCLOBBER=1\n"
+        f"mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/../{platform}\n"
+        + (
+            "ac_add_options --target=x86_64-pc-windows-msvc\n"
+            if platform == "windows"
+            else ""
+        )
+    )
+    return path
+
+
+def verify_stage(stage):
+    app = (stage / "application.ini").read_text().splitlines()
+    for entry in ("CodeName=Mellow", f"Version={VERSION}", f"BuildID={BUILD_ID}"):
+        if entry not in app:
+            raise ValueError(f"Unexpected Gecko application.ini, expected {entry}")
+    with ZipFile(stage / "browser/omni.ja") as archive:
+        for name, contents in modules().items():
+            if archive.read("chrome/browser/content/browser/" + name) != contents:
+                raise ValueError(f"Rebuild Gecko to update {name}")
+    verify(stage / "mellow-ubo.xpi", FILES["ublock.xpi"][1])
+    if json.loads((stage / "distribution/policies.json").read_text()) != {
+        "policies": POLICIES
+    }:
+        raise ValueError("The private renderer policies are missing.")
+
+
+def build(platform, refresh):
+    obj = OUT / platform
+    installer = obj / "browser/installer"
+    archive, native = artifact(platform)
+    addon = fetch("ublock.xpi")
+    state = OUT / "build-state"
+    state.mkdir(exist_ok=True)
+    env = dict(
+        os.environ,
+        MOZBUILD_STATE_PATH=str(state),
+        MOZCONFIG=str(config(platform)),
+        MOZ_ARTIFACT_FILE=str(archive),
+        MOZ_BUILD_DATE=BUILD_ID,
+        MACH_NO_INTERACTIVE="1",
+        DISABLE_TELEMETRY="1",
+        MOZ_NOSPAM="1",
+        MOZ_CRASHREPORTER_DISABLE="1",
+        MOZBUILD_TELEMETRY="0",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    if not refresh or not (installer / "Makefile").exists():
+        run("./mach", "--no-interactive", "configure", cwd=SOURCE, env=env)
+        run("./mach", "--no-interactive", "build", "-j", "10", cwd=SOURCE, env=env)
+    run("make", "-C", installer, "-s", "stage-package", cwd=SOURCE, env=env)
+    stage = obj / "dist/firefox"
+    for sig in native.rglob("*.sig"):
+        path = sig.relative_to(native)
+        if digest(stage / path.with_suffix("")) != digest(sig.with_suffix("")):
+            raise ValueError(f"Upstream binary changed for {path}")
+        shutil.copyfile(sig, stage / path)
+    policies = stage / "distribution/policies.json"
+    policies.parent.mkdir(exist_ok=True)
+    policies.write_text(json.dumps({"policies": POLICIES}, indent=2) + "\n")
+    shutil.copyfile(addon, stage / "mellow-ubo.xpi")
+    shutil.copyfile(addon, obj / "dist/bin/mellow-ubo.xpi")
+    with ZipFile(stage / "omni.ja") as omni:
+        (stage / "Gecko-license.html").write_bytes(
+            omni.read("chrome/toolkit/content/global/license.html")
+        )
+    with ZipFile(addon) as xpi:
+        (stage / "uBlock-Origin-license.txt").write_bytes(xpi.read("LICENSE.txt"))
+    verify_stage(stage)
+    print(stage)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("platform", choices=["linux", "windows"], nargs="+")
+    cli.add_argument(
+        "--refresh",
+        action="store_true",
+        help="repackage an existing build after JavaScript edits",
+    )
+    opts = cli.parse_args()
+    os.umask(0o077)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    prepare_source()
+    install_modules()
+    for platform in opts.platform:
+        build(platform, opts.refresh)
