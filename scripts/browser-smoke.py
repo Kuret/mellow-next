@@ -2994,6 +2994,125 @@ class PrivateWindow(Window):
         return active_protected_window(self.parent)
 
 
+def exercise_zen_private(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        source = {
+            "spaces": [
+                {"uuid": "travel", "name": "Travel"},
+                {"uuid": "folio", "name": "Field itinerary", "locked": True},
+            ],
+            "tabs": [
+                {
+                    "zenSyncId": "studio",
+                    "zenWorkspace": "travel",
+                    "userContextId": 4,
+                    "entries": [{"url": base + "/ridge", "title": "Photo editors"}],
+                },
+                {
+                    "zenSyncId": "journey",
+                    "zenWorkspace": "folio",
+                    "entries": [{"url": base + "/lake", "title": "East lookout"}],
+                },
+            ],
+        }
+        data = json.dumps(source)
+        snapshot = root / "container.json"
+        snapshot.write_text(data)
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+                "--import-zen",
+                snapshot,
+            )
+
+        first = launch(1)
+        wait("import window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.5)
+        left.focus()
+        key("p")
+        checked("wtype", "-s", "120", "-k", "Return")
+        type_password()
+        type_password()
+        child = PrivateWindow(left)
+        checked("wtype", "-k", "Down", "-s", "100", "-k", "Return", "-s", "175")
+        key("Return")
+        time.sleep(0.45)
+        assert not requests, requests
+        key("1")
+        child.pixel(BLUE, x=420)
+        if mixed:
+            choose_engine(True)
+            child.pixel(GECKO, x=420)
+        child.title(PROTECTED_TITLE)
+        key("l", shift=True)
+        wait("Space lock", lambda: len(windows(APP_ID)) == 2)
+        before = requests.copy()
+        key("1")
+        left.title(EMPTY)
+        assert not visits["/ridge"], visits
+        print(
+            "The locked Zen Space opens only in the new protected Space. The other container stays out."
+        )
+
+        right.focus()
+        key("p")
+        checked("wtype", "-s", "175", "-k", "Return")
+        type_password()
+        child = PrivateWindow(right)
+        # Reusing the existing destination still requires source selection
+        # and a separate confirmation. Enter alone must leave the review up.
+        checked("wtype", "-k", "Return", "-s", "150", "-k", "Return", "-s", "150")
+        key("2")
+        time.sleep(0.15)
+        assert requests == before, requests
+        key("Return")
+        time.sleep(0.6)
+        assert requests == before, requests
+        key("2")
+        child.pixel(PLUM, x=420)
+        key("1")
+        child.pixel(GECKO if mixed else BLUE, x=420)
+        child.title(PROTECTED_TITLE)
+        key("l", shift=True)
+        wait("Space lock", lambda: len(windows(APP_ID)) == 2)
+        before = requests.copy()
+        for peer in left, right:
+            peer.focus()
+            key("1")
+            key("t", shift=True)
+            time.sleep(0.2)
+            peer.title(EMPTY)
+        assert requests == before, requests
+        assert visits["/ridge"] == 1, visits
+        assert snapshot.read_text() == data
+        for path in [*db.rglob("*.sqlite*"), *root.glob("db-*/**/*.sqlite*")]:
+            raw = path.read_bytes()
+            for secret in [
+                SPACE_PASSWORD,
+                "Field itinerary",
+                "East lookout",
+                "Photo editors",
+                "/ridge",
+                "/lake",
+            ]:
+                assert secret.encode() not in raw, path.name
+        print(
+            "A second device can add one container after unlocking. Neither ordinary sidebar can reopen these pages."
+        )
+
+
 def exercise_protected(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -3203,6 +3322,11 @@ if __name__ == "__main__":
     )
     mode.add_argument("--zen", action="store_true", help="exercise one-way Zen import")
     mode.add_argument(
+        "--zen-private",
+        action="store_true",
+        help="review containers in a protected Space",
+    )
+    mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
@@ -3249,6 +3373,8 @@ if __name__ == "__main__":
             if args.protected
             else exercise_large
             if args.large
+            else exercise_zen_private
+            if args.zen_private
             else exercise_zen
             if args.zen
             else exercise_incoming
