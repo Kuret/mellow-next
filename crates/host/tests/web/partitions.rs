@@ -172,6 +172,9 @@ fn gecko_partition_sizes() -> Result<()> {
     };
     let mut left = open(Size::new(720, 460))?;
     let mut right = open(Size::new(460, 380).scaled(1.5))?;
+    for page in [&mut left, &mut right] {
+        page.address(&format!("{}/screen", a.origin), true)?;
+    }
     let mut check = |l: Size, r: Size| -> Result<()> {
         for (page, size) in [(&mut left, l), (&mut right, r)] {
             page.host.send(Input::Resize(size));
