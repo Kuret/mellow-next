@@ -21,7 +21,7 @@ The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 
 
 ## Desktop
 
-**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon and Pixman development files. The app needs fonts and a Vulkan driver. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
+**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon, GBM and Pixman development files. The app needs fonts and a Vulkan driver. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
 
 ```sh
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
@@ -31,6 +31,24 @@ scripts/linux-package.sh
 ```
 
 The [desktop launcher](../scripts/desktop-lab.sh) builds the CEF helper, picks up a staged Linux Gecko build and also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
+
+### Chromium graphics on Linux
+
+The browser uses software rendering for Chromium pages by default. On Wayland, set `MELLOW_ACCELERATED=1` to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. That mode still sends pixels to the desktop window. Set `MELLOW_ACCELERATED=shared` to try sharing GPU buffers. Preview and protected Spaces keep using software rendering. Quit all windows and unset the variable to return to the default.
+
+The helper copies CEF’s borrowed image into a separate linear DMA-BUF while the paint callback is running. GPUI imports that copy as a Vulkan texture. If the window driver cannot import the buffer, the shell reads the same frame into memory. The [vendored GPUI renderer](../vendor/gpui_renderer_wgpu/Cargo.toml) comes from gpui_renderer_wgpu 0.3.0 at revision `531fd5d`. The local changes add external images, enable an optional Vulkan device extension and fix shader validation for SPIR-V 1.6.
+
+To run the [graphics test](../scripts/graphics-smoke.py), use the display tools listed under [Reproduce the checks](#reproduce-the-checks) and a render node you can access. Replace the example node with yours. Install Vulkan validation layers for `--validate` and SPIRV-Tools for the shader test.
+
+```sh
+export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
+scripts/desktop-lab.sh python3 scripts/graphics-smoke.py --validate
+scripts/desktop-lab.sh python3 scripts/graphics-smoke.py --timings
+cargo test --locked -p mellow-desktop --test vulkan -- --include-ignored
+unset MELLOW_TEST_RENDER_NODE
+```
+
+To exercise readback, add `--window-icd /path/to/lvp_icd.json --expect-readback` on a machine with Lavapipe. To log texture sizes and import intervals in a regular run, set `MELLOW_GRAPHICS_TRACE=1` with `MELLOW_ACCELERATED=shared`. The measurements cover all windows in that process.
 
 ### Desktop Gecko
 
