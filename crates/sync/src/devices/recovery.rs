@@ -29,6 +29,47 @@ struct Record {
     history: KeyHistory,
 }
 
+impl Record {
+    fn open(code: &LinkCode, body: &str) -> Result<Self> {
+        if body.len() > MAX_RECORD {
+            return Err(Error::Invalid);
+        }
+        let data: Record = key(code)?
+            .open(context(code), body)
+            .map_err(|_| Error::RecoveryClosed)?;
+        data.history.check().map_err(|_| Error::Invalid)?;
+        Key::decode(&data.proof).map_err(|_| Error::Invalid)?;
+        let management = Key::decode(&data.vault)
+            .and_then(|k| k.management(code.stream))
+            .map_err(|_| Error::Invalid)?;
+        data.installation
+            .validate(
+                &management,
+                Binding {
+                    device: data.slot,
+                    stream: code.stream,
+                },
+            )
+            .map_err(|_| Error::Invalid)?;
+        Ok(data)
+    }
+
+    fn extend(&mut self, code: &LinkCode, package: &devices::Package) -> Result<()> {
+        let management = Key::decode(&self.vault)
+            .and_then(|k| k.management(code.stream))
+            .map_err(|_| Error::Invalid)?;
+        let updated = self
+            .installation
+            .receive(&management, code.stream, package)
+            .map_err(|_| Error::Invalid)?;
+        if !updated.extends(&self.history) {
+            return Err(Error::Invalid);
+        }
+        self.history = updated;
+        Ok(())
+    }
+}
+
 fn context(code: &LinkCode) -> impl Serialize + '_ {
     (
         "ordinary-vault-recovery",
@@ -60,20 +101,18 @@ pub struct Backup {
 impl Backup {
     pub fn new(client: &Client) -> Result<Self> {
         let account = client.manage()?;
-        let owner = account.auth.binding;
+        Self::prepare(account.auth.binding, &account.auth.endpoint, &account.key)
+    }
+
+    fn prepare(owner: Binding, endpoint: &str, management: &Key) -> Result<Self> {
         let permit = Zeroizing::new(Key::generate().encode());
         let transfer = Zeroizing::new(Key::generate().encode());
-        let raw = LinkCode::new(
-            &account.auth.endpoint,
-            owner.stream,
-            &permit,
-            Some(&transfer),
-        )
-        .and_then(|code| code.encode_recovery())
-        .ok_or(Error::Invalid)?;
+        let raw = LinkCode::new(endpoint, owner.stream, &permit, Some(&transfer))
+            .and_then(|code| code.encode_recovery())
+            .ok_or(Error::Invalid)?;
         let slot = Id::new_v4();
         let installation = Installation::new(
-            &account.key,
+            management,
             Binding {
                 device: slot,
                 ..owner
@@ -122,28 +161,7 @@ impl Backup {
             )
             .map_err(|_| Error::Invalid)?;
         account.read().await?;
-        let keys = account.history();
-        let data = Record {
-            slot: self.slot,
-            proof: self.proof.clone(),
-            installation: self.installation.clone(),
-            vault: profile.key.clone(),
-            history: (*keys).clone(),
-        };
-        let body = key(&code)?
-            .seal(context(&code), &data)
-            .map_err(|_| Error::Invalid)?;
-        if body.len() > MAX_RECORD {
-            return Err(Error::Full);
-        }
-        let request = Create {
-            revision: keys.revision(),
-            slot: self.slot,
-            permit: code.ticket().permit,
-            proof: credential_digest(&self.proof),
-            card: self.installation.card.clone(),
-            body,
-        };
+        let request = self.request(&code, &profile.key, &account.history())?;
         match account.request(devices::Action::Reserve(request)).await? {
             devices::Reply::Reserved => {
                 self.ready = true;
@@ -152,6 +170,30 @@ impl Backup {
             devices::Reply::Busy => Err(Error::Reserved),
             _ => Err(Error::Invalid),
         }
+    }
+
+    fn request(&self, code: &LinkCode, vault: &str, keys: &KeyHistory) -> Result<Create> {
+        let data = Record {
+            slot: self.slot,
+            proof: self.proof.clone(),
+            installation: self.installation.clone(),
+            vault: vault.to_owned(),
+            history: keys.clone(),
+        };
+        let body = key(code)?
+            .seal(context(code), &data)
+            .map_err(|_| Error::Invalid)?;
+        if body.len() > MAX_RECORD {
+            return Err(Error::Full);
+        }
+        Ok(Create {
+            revision: keys.revision(),
+            slot: self.slot,
+            permit: code.ticket().permit,
+            proof: credential_digest(&self.proof),
+            card: self.installation.card.clone(),
+            body,
+        })
     }
 }
 
@@ -217,27 +259,7 @@ impl Recovering {
             let Reply::Sealed(body) = send(&code, code.permit(), Action::Read).await? else {
                 return Err(Error::Invalid);
             };
-            if body.len() > MAX_RECORD {
-                return Err(Error::Invalid);
-            }
-            let data: Record = key(&code)?
-                .open(context(&code), &body)
-                .map_err(|_| Error::RecoveryClosed)?;
-            data.history.check().map_err(|_| Error::Invalid)?;
-            Key::decode(&data.proof).map_err(|_| Error::Invalid)?;
-            let management = Key::decode(&data.vault)
-                .and_then(|k| k.management(code.stream))
-                .map_err(|_| Error::Invalid)?;
-            data.installation
-                .validate(
-                    &management,
-                    Binding {
-                        device: data.slot,
-                        stream: code.stream,
-                    },
-                )
-                .map_err(|_| Error::Invalid)?;
-            self.data = Some(data);
+            self.data = Some(Record::open(&code, &body)?);
             return Ok(());
         };
         let known = record.history.revision();
@@ -249,17 +271,7 @@ impl Recovering {
         match send(&code, &record.proof, action).await {
             Ok(Reply::Active(id)) if id == self.device => self.active = true,
             Ok(Reply::NewKeys(package)) if package.revision.number > known.number => {
-                let management = Key::decode(&record.vault)
-                    .and_then(|k| k.management(code.stream))
-                    .map_err(|_| Error::Invalid)?;
-                let updated = record
-                    .installation
-                    .receive(&management, code.stream, &package)
-                    .map_err(|_| Error::Invalid)?;
-                if !updated.extends(&record.history) {
-                    return Err(Error::Invalid);
-                }
-                record.history = updated;
+                record.extend(&code, &package)?;
             }
             Err(Error::RecoveryClosed) => {
                 // A definite refusal allows a stale checkpoint to be dismissed.
