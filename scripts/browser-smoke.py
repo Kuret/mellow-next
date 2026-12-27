@@ -1193,6 +1193,47 @@ def exercise_isolated(root, mixed):
             "A remote close while away preserves the editable draft inside its isolated Space."
         )
 
+        def move(confirm):
+            key("t", value="> move to")
+            checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+            if confirm:
+                checked("wtype", "-s", "120", "-k", "Down")
+            checked("wtype", "-s", "110", "-k", "Return", "-s", "180")
+
+        left.focus()
+        move(False)
+        left.title(journal)
+        right.title(journal)
+        left.pixel(GREEN)
+        move(True)
+        right.title(EMPTY)
+        left.title(EMPTY)
+        left.pixel(GREEN)
+        checked("wtype", "-s", "100", "s")
+        left.pixel("ffdddd")
+        checked("wtype", "-s", "75", "-k", "BackSpace")
+        left.pixel(GREEN)
+        assert visits["/lake"] == 2, visits
+        right.focus()
+        key("t", value="> workshop")
+        right.title(space)
+        assert visits["/lake"] == 2, visits
+        key("2")
+        right.pixel(BLUE)
+        time.sleep(0.35)
+        assert visits["/lake"] == 3, visits
+        move(True)
+        key("l", shift=True)
+        right.title(EMPTY)
+        key("1")
+        right.title(journal)
+        right.pixel(BLUE)
+        left.pixel(GREEN)
+        assert visits["/lake"] == 4, visits
+        print(
+            "Moving an address in either direction requires confirmation. The original form stays editable in its own Space."
+        )
+
 
 def exercise_protected(root, mixed):
     with (
