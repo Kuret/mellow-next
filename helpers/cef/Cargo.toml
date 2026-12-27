@@ -27,6 +27,7 @@ sandbox = ["cef/sandbox"]
 [dependencies]
 anyhow = "1"
 mellow-surface = { path = "../../crates/surface" }
+mellow-blocking = { path = "../../crates/blocking" }
 url = "2"
 cef = { version = "=158.1.1", default-features = false }
 
