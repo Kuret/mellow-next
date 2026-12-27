@@ -27,9 +27,99 @@ pub fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
     ENGINE.check_network_request(&req).should_block()
 }
 
+/// Accept a limited selector syntax. None of the lists' scriptlets,
+/// replacement resources, declarations, media URLs or procedural actions
+/// can enter the page. A malformed selector can invalidate only its own rule.
+fn selector(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 256
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || br##"-_ .#[]=*^$|~:()>+"'"##.contains(&c))
+}
+
+fn stylesheet(url: &str) -> String {
+    let rules = ENGINE.url_cosmetic_resources(url);
+    let mut selectors = rules.hide_selectors;
+    if !rules.generichide {
+        // Query a small, fixed list of common advertising slots. No page
+        // text or site-defined class names have to cross a process boundary.
+        let names = [
+            "ad-slot",
+            "ad-banner",
+            "ad-holder",
+            "ad-unit",
+            "ad-container",
+            "ad-wrapper",
+            "ads-banner",
+            "adsbygoogle",
+            "leaderboard-ad",
+            "google-ads",
+            "sponsored-ad",
+            "ad-placement",
+            "ad-leaderboard",
+            "ad-banner-top",
+            "adBox",
+            "adBoxContainer",
+            "display-ad",
+            "in-content-ad",
+        ];
+        selectors.extend(ENGINE.hidden_class_id_selectors(names, names, &rules.exceptions));
+    }
+    let mut output = String::new();
+    let mut selectors: Vec<_> = selectors.into_iter().filter(|s| selector(s)).collect();
+    selectors.sort_unstable();
+    for rule in selectors.into_iter().take(512) {
+        output.push_str(&rule);
+        output.push_str("{display:none!important}\n");
+    }
+    output
+}
+
+/// Inject the same fixed stylesheet installer into our two Chromium adapters.
+/// Origin comparison prevents a delayed callback affecting a different site.
+pub fn cosmetic_script(url: &str) -> Option<String> {
+    let parsed = mellow_address::parse_web(url)?;
+    let css = stylesheet(url);
+    if css.is_empty() {
+        return None;
+    }
+    let origin = serde_json::to_string(&parsed.origin().ascii_serialization()).ok()?;
+    let encoded = serde_json::to_string(&css).ok()?;
+    Some(format!(
+        r#"(() => {{
+      if (location.origin !== {origin}) return;
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync({encoded});
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }})()"#
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepts_css_selectors_but_no_external_content_or_code() {
+        for bad in [
+            "div{{",
+            "a}body",
+            "a\\b",
+            "a;display",
+            "a@import",
+            "a,url(https://tracker.test)",
+            "<style>",
+            "script\n",
+        ] {
+            assert!(!selector(bad), "{bad}");
+        }
+        let site = "https://developer.mozilla.org/en-US/?private=token";
+        let script = cosmetic_script(site).unwrap();
+        assert!(script.contains(".page-layout__banner{display:none!important}"));
+        assert!(script.contains(".ad-slot{display:none!important}"));
+        assert!(script.contains("https://developer.mozilla.org"));
+        assert!(!script.contains("private=token"));
+        assert!(cosmetic_script("file:///local").is_none());
+    }
     #[test]
     fn embedded_network_rules_match_the_resource_and_document_context() {
         let source = "https://developer.mozilla.org/en-US/";
