@@ -281,3 +281,40 @@ fn isolation_never_falls_back_to_an_extension_with_shared_access() {
         .is_none()
     );
 }
+#[test]
+fn page_titles_follow_the_navigation_and_never_undo_a_rename() {
+    let mut m = Model::default();
+    edit(&mut m, 1, new(1));
+    let title = |n| Command::DocumentTitle {
+        id: id(1),
+        navigation: id(n),
+        title: format!("Title {n}"),
+    };
+    edit(&mut m, 2, title(1));
+    assert_eq!(m.label(id(1)), Some("Title 1"));
+    let nav = |prior| Command::Navigate {
+        id: id(1),
+        prior: id(prior),
+        url: "https://fresh.test/a".into(),
+    };
+    edit(&mut m, 3, nav(1));
+    edit(&mut m, 4, title(1));
+    assert_eq!(m.label(id(1)), Some("fresh.test"));
+    edit(&mut m, 5, title(3));
+    assert_eq!(m.label(id(1)), Some("Title 3"));
+    edit(
+        &mut m,
+        6,
+        Command::Rename {
+            id: id(1),
+            prior: id(1),
+            title: "Handbook".into(),
+        },
+    );
+    edit(&mut m, 7, nav(3));
+    edit(&mut m, 8, title(7));
+    assert_eq!(m.label(id(1)), Some("Handbook"));
+    reject(&mut m, nav(3), Conflict::Stale);
+    edit(&mut m, 9, Command::Close { id: id(1) });
+    reject(&mut m, title(7), Conflict::Missing);
+}

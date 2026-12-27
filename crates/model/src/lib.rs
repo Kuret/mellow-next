@@ -60,6 +60,11 @@ impl Placement {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
+    /// A page title never competes with a name the user chose.
+    #[serde(default)]
+    pub page_title: Option<String>,
+    #[serde(default)]
+    pub renamed: bool,
     pub url: Field<String>,
     pub engine: Field<Option<Engine>>,
 }
@@ -155,6 +160,11 @@ pub enum Command {
         id: Id,
         prior: Revision,
         url: String,
+    },
+    DocumentTitle {
+        id: Id,
+        navigation: Revision,
+        title: String,
     },
     Close {
         id: Id,
@@ -259,6 +269,16 @@ impl Model {
             }
         }
         None
+    }
+
+    pub fn label(&self, id: Id) -> Option<&str> {
+        let node = self.nodes.get(&id)?;
+        Some(match &node.item {
+            Item::Tab(tab) if !tab.renamed => {
+                tab.page_title.as_deref().unwrap_or(&node.title.value)
+            }
+            _ => &node.title.value,
+        })
     }
 
     pub fn tab(&self, id: Id) -> Option<&Tab> {
@@ -457,6 +477,8 @@ impl Model {
                     at,
                     title,
                     Item::Tab(Tab {
+                        page_title: None,
+                        renamed: false,
                         url: Field::new(url.clone(), rev),
                         engine: Field::new(None, rev),
                     }),
@@ -475,17 +497,32 @@ impl Model {
                 if !valid_title(title) {
                     return Err(Conflict::Invalid);
                 }
-                self.nodes
-                    .get_mut(&id)
-                    .ok_or(Conflict::Missing)?
-                    .title
-                    .replace(title.clone(), prior, rev)?;
+                let node = self.nodes.get_mut(&id).ok_or(Conflict::Missing)?;
+                node.title.replace(title.clone(), prior, rev)?;
+                if let Item::Tab(tab) = &mut node.item {
+                    tab.renamed = true;
+                }
             }
             Command::Navigate { id, prior, ref url } => {
-                if !valid_url(url) {
+                let page = mellow_address::page(url).ok_or(Conflict::Invalid)?;
+                let tab = self.tab_mut(id)?;
+                tab.url.replace(url.clone(), prior, rev)?;
+                tab.page_title = Some(page.host);
+            }
+            Command::DocumentTitle {
+                id,
+                navigation,
+                ref title,
+            } => {
+                if title.is_empty() || !valid_title(title) {
                     return Err(Conflict::Invalid);
                 }
-                self.tab_mut(id)?.url.replace(url.clone(), prior, rev)?;
+                let tab = self.tab_mut(id)?;
+                // Delayed metadata is disposable. A no-op keeps a page that
+                // finished loading offline from generating a user conflict.
+                if tab.url.revision == navigation && !tab.renamed {
+                    tab.page_title = Some(title.clone());
+                }
             }
             Command::Close { id } => self.close(id, rev)?,
             Command::Engine {
@@ -564,7 +601,12 @@ impl Model {
                     return Err(Conflict::Invalid);
                 }
                 match &node.item {
-                    Item::Tab(tab) if !valid_url(&tab.url.value) => return Err(Conflict::Invalid),
+                    Item::Tab(tab)
+                        if !valid_url(&tab.url.value)
+                            || tab.page_title.as_deref().is_some_and(|s| !valid_title(s)) =>
+                    {
+                        return Err(Conflict::Invalid);
+                    }
                     Item::Folder(_) if parent == Parent::Essentials => {
                         return Err(Conflict::Invalid);
                     }
