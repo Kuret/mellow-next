@@ -206,6 +206,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun attach(context: Context): View {
         check(!closed)
+        if (page.sites != null && session.promptDelegate == null) {
+            session.promptDelegate = GeckoQuestions(page, GeckoHeadings(context)) { it.valid() }
+        }
         val view =
             object : GeckoView(context) {
                 override fun onCreateInputConnection(outAttrs: EditorInfo) =
@@ -296,6 +299,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     override fun close() {
         if (closed) return
         closed = true
+        page.questions.cancel()
+        session.promptDelegate = null
         screen?.releaseSession()
         screen = null
         if (privateContext == null) blocker.detach(session)
