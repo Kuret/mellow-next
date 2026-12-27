@@ -34,7 +34,7 @@ pub(super) enum Panel {
     Interrupted,
     Space(String),
     Engine(Edit, String),
-    Page(String, bool, bool, (u32, u32)),
+    Page(Arc<PageLink>, bool, bool, (u32, u32)),
     Protection,
     Media(capture::PanelState),
     About,
@@ -62,6 +62,7 @@ pub(super) enum Op {
     RestoreTab(String),
     ReopenAddress(String, String),
     Visit(String, bool),
+    OpenLink(Arc<PageLink>, &'static str, bool),
     Submit,
     NewHome,
     Copy(String),
@@ -366,6 +367,9 @@ impl Browser {
                     self.switch_space(space, cx);
                 }
                 self.select(id, cx);
+            }
+            Op::OpenLink(link, engine, background) => {
+                self.follow(&self.active.clone(), &link, engine, background, cx);
             }
             Op::Visit(url, background) => {
                 self.dismiss();

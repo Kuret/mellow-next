@@ -33,7 +33,7 @@ use mellow_desktop::{
     editor::Line,
     incoming::Inbox,
     layout::{self, Pos, Rect, rect},
-    page::{Adapters, Page, Signal},
+    page::{Adapters, Page, PageLink, Signal},
 };
 use mellow_host::{BlockerPanel, Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{
@@ -512,6 +512,12 @@ impl Browser {
             self.menu = None;
             change = true;
         }
+        if let Some((Panel::Page(link, ..), _)) = &self.menu
+            && self.page().is_none_or(|page| !page.owns_link(link))
+        {
+            self.dismiss();
+            change = true;
+        }
         for (id, signal) in signals {
             match signal {
                 Signal::Icon(revision, image) => {
@@ -521,10 +527,8 @@ impl Browser {
                 }
                 Signal::Open(..) | Signal::Context { .. }
                     if self.gate.is_some() || self.transfer.is_some() || self.importing => {}
-                Signal::Open(url, background) => {
-                    if self.preview.is_none() && self.pages.get(&id).is_some_and(|p| p.visible) {
-                        self.open(url, background, cx);
-                    }
+                Signal::Open(link, background) => {
+                    self.follow(&id, &link, "Inherit", background, cx);
                 }
                 Signal::Preserve(original) => {
                     self.preserve(&id, *original);
@@ -560,7 +564,7 @@ impl Browser {
                     editable,
                     selection,
                 } => {
-                    if let Some(page) = self.pages.get(&id).filter(|p| p.visible) {
+                    if let Some(page) = self.pages.get(&id).filter(|p| p.owns_link(&link)) {
                         let at = page.bounds.origin + point(px(x as f32), px(y as f32));
                         if self.active == id {
                             self.popup(
@@ -665,8 +669,49 @@ impl Browser {
         self.saved();
         cx.notify();
     }
+    fn follow(
+        &mut self,
+        source: &str,
+        link: &PageLink,
+        engine: &str,
+        background: bool,
+        cx: &mut Cx,
+    ) {
+        let Some(page) = self.pages.get(source).filter(|page| page.owns_link(link)) else {
+            return;
+        };
+        if self.preview.is_some() || link.url.is_empty() {
+            return;
+        }
+        let Some(revision) = page.document.navigation_id() else {
+            return;
+        };
+        if engine != "Inherit" && !Adapters::installed().supports(engine) {
+            self.tell("This engine is unavailable on this device.");
+            return;
+        }
+        let visit = self.core.open_page_link(
+            self.sidebar.space_id.clone(),
+            source.into(),
+            revision.into(),
+            link.url.clone(),
+            engine.into(),
+        );
+        self.show_opened(visit, background, cx);
+    }
+
     fn open(&mut self, url: String, background: bool, cx: &mut Cx) {
-        match self.core.open_url(self.sidebar.space_id.clone(), url) {
+        let visit = self.core.open_url(self.sidebar.space_id.clone(), url);
+        self.show_opened(visit, background, cx);
+    }
+
+    fn show_opened(
+        &mut self,
+        visit: Result<Visit, mellow_session::LabError>,
+        background: bool,
+        cx: &mut Cx,
+    ) {
+        match visit {
             Ok(Visit { id, .. }) => {
                 self.update_side(cx);
                 if !background {

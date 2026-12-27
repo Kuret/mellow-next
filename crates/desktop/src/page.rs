@@ -49,6 +49,7 @@ impl PendingInput {
 pub struct Page {
     pending_input: PendingInput,
     pub document: Document,
+    context: Arc<()>,
     capture: Option<Capture>,
     question: Option<dialog::Question>,
     upload: Option<upload::Selection>,
@@ -87,11 +88,24 @@ pub struct Page {
     replacement: Option<switching::Switch>,
 }
 
+/// Tied to one live document, including same-URL reloads. A menu owns
+/// no renderer, and logging an action must not include the destination.
+pub struct PageLink {
+    document: std::sync::Weak<()>,
+    pub url: String,
+}
+
+impl std::fmt::Debug for PageLink {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("PageLink")
+    }
+}
+
 pub enum Signal {
-    Open(String, bool),
+    Open(Arc<PageLink>, bool),
     Icon(String, Arc<RenderImage>),
     Context {
-        link: String,
+        link: Arc<PageLink>,
         x: i32,
         y: i32,
         editable: bool,
@@ -280,11 +294,26 @@ impl Page {
             char_key: None,
             size,
             started: Instant::now(),
+            context: Arc::new(()),
             health: health::Health::default(),
             replacement: None,
             engine,
             version: String::new(),
         }
+    }
+
+    fn link(&self, url: &str) -> Arc<PageLink> {
+        Arc::new(PageLink {
+            document: Arc::downgrade(&self.context),
+            url: mellow_address::page(url).map(|p| p.url).unwrap_or_default(),
+        })
+    }
+
+    pub fn owns_link(&self, link: &PageLink) -> bool {
+        self.visible
+            && !self.crashed()
+            && self.switching().is_none()
+            && link.document.ptr_eq(&Arc::downgrade(&self.context))
     }
 
     /// An unloaded sidebar row, an error screen or a provisional navigation
@@ -560,6 +589,7 @@ impl Page {
                     share,
                     same_document,
                 } => {
+                    self.context = Arc::new(());
                     if self.document.url != url || !share {
                         self.keep_current();
                     }
@@ -588,6 +618,7 @@ impl Page {
                     self.back = back;
                     self.forward = forward;
                     if running && !self.loading {
+                        self.context = Arc::new(());
                         self.failure = None;
                         self.blocked = 0;
                     }
@@ -597,6 +628,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
+                    self.context = Arc::new(());
                     self.decline_capture();
                     self.cancel_dialog();
                     self.cancel_upload();
@@ -612,7 +644,7 @@ impl Page {
                     }
                 }
                 WebEvent::Open { url, background } if self.visible && !self.document.detached() => {
-                    out.push(Signal::Open(url, background))
+                    out.push(Signal::Open(self.link(&url), background))
                 }
                 WebEvent::Cursor(p) => self.cursor = cursor(p),
                 WebEvent::Hover(url) => self.hover = url,
@@ -638,7 +670,7 @@ impl Page {
                     editable,
                     selection,
                 } if self.visible => out.push(Signal::Context {
-                    link,
+                    link: self.link(&link),
                     x,
                     y,
                     editable,
@@ -658,6 +690,7 @@ impl Page {
                     self.shield = enabled;
                     self.badge = badge;
                     if panel != self.panel {
+                        self.context = Arc::new(());
                         self.selection.clear();
                         self.hover.clear();
                         self.cursor = CursorStyle::Arrow;

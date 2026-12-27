@@ -785,21 +785,36 @@ impl Browser {
             Keep(url) => return self.keep_spaces(url),
             Destination(offer) => return offer.choices(),
             Page(link, editable, selection, at) => {
-                if !link.is_empty() {
+                if !link.url.is_empty() {
                     if self.preview.is_some() {
                         v.push(Item::new(
                             "arrow-right",
                             "Open link in Preview",
-                            Op::Web(Web::Load(link.clone())),
+                            Op::Web(Web::Load(link.url.clone())),
                         ));
-                    } else {
+                    } else if self.page().is_some_and(|p| !p.document.detached()) {
                         v.push(Item::new(
                             "plus",
                             "Open link in new tab",
-                            Op::Visit(link.clone(), false),
+                            Op::OpenLink(link.clone(), "Inherit", false),
                         ));
+                        v.push(Item::new(
+                            "panels-top-left",
+                            "Open in background",
+                            Op::OpenLink(link.clone(), "Inherit", true),
+                        ));
+                        let installed = Adapters::installed();
+                        if installed.supports("Chromium") && installed.supports("Gecko") {
+                            for engine in ["Chromium", "Gecko"] {
+                                v.push(Item::new(
+                                    "globe",
+                                    format!("Open link in {engine}"),
+                                    Op::OpenLink(link.clone(), engine, false),
+                                ));
+                            }
+                        }
                     }
-                    v.push(Item::new("link", "Copy link", Op::Copy(link.clone())));
+                    v.push(Item::new("link", "Copy link", Op::Copy(link.url.clone())));
                 }
                 if *selection {
                     v.push(Item::new(
@@ -1153,6 +1168,7 @@ impl Browser {
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
+            Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) => 336.,
             Media(_) => 370.,
             _ => 278.,
@@ -1167,7 +1183,9 @@ impl Browser {
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
             + if !title.is_empty() { 38. } else { 0. }
-            + if matches!(panel, Destination(_)) {
+            + if matches!(panel, Destination(_))
+                || matches!(panel,Page(link,..) if !link.url.is_empty())
+            {
                 129.
             } else {
                 0.
@@ -1262,6 +1280,11 @@ impl Browser {
                     .text_color(p.sub)
                     .child(detail),
             );
+        }
+        if let Page(link, ..) = panel
+            && !link.url.is_empty()
+        {
+            header = header.child(keep::address_row("page-link-address", &link.url, p));
         }
         if let Destination(offer) = panel {
             header = header.child(offer.address_row(p));
