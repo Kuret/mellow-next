@@ -187,6 +187,12 @@ impl PipeHost {
             web,
         })
     }
+    fn notify(&self) {
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+    }
+
     fn post(&self, message: Control) {
         if self.state.stop.load(Ordering::Acquire) {
             return;
@@ -221,6 +227,7 @@ impl Host for PipeHost {
             #[cfg(target_os = "linux")]
             if let Some(output) = self.state.output.as_ref() {
                 *output.viewport.lock().unwrap() = NativeOutput::extent(size);
+                self.notify();
             }
         }
         self.post(Control::Input(input));
@@ -247,6 +254,7 @@ impl Host for PipeHost {
     fn freeze(&self, frozen: bool) {
         self.post(Control::Freeze(frozen));
         self.state.frozen.store(frozen, Ordering::Release);
+        self.notify();
     }
     fn frozen(&self) -> bool {
         self.state.frozen.load(Ordering::Acquire)
@@ -256,6 +264,7 @@ impl Host for PipeHost {
             self.state.frame.lock().unwrap().take();
             self.control.push(Control::Close);
             let _ = self.wake.try_send(());
+            self.notify();
         }
     }
 }
@@ -403,6 +412,8 @@ fn serve(
         output,
     } = backend.connect(binary, dir.0.path(), probe, &target.stop, native)?;
     let frame_target = target.clone();
+    #[cfg(target_os = "linux")]
+    let supervisor = thread::current();
     let web = probe.is_none();
     let frames = thread::Builder::new()
         .name(format!("{label}-frames"))
@@ -424,6 +435,7 @@ fn serve(
                             && matches!(event, WebEvent::Address { .. })
                         {
                             output.present.store(true, Ordering::Release);
+                            supervisor.unpark();
                         }
                         let mut events = frame_target.events.lock().unwrap();
                         // Never let an unresponsive UI turn a stream into an unbounded allocation.
@@ -473,7 +485,10 @@ fn serve(
                 *target.frame.lock().unwrap() = Some(frame);
             }
         }
-        thread::sleep(Duration::from_millis(if native { 4 } else { 12 }));
+        // The socket readers and renderer run independently. Only the
+        // process liveness check needs a timer. Native frames, resizes and
+        // shutdown all wake the supervisor immediately.
+        thread::park_timeout(Duration::from_millis(200));
     }
     let deadline = Instant::now() + Duration::from_millis(600);
     while child.0.try_wait()?.is_none() && Instant::now() < deadline {
