@@ -79,8 +79,8 @@ fn describe_failure(code: i32) -> String {
 }
 
 impl Page {
-    pub fn open(row: &Row, bounds: Bounds<Pixels>) -> Self {
-        let size = viewport(bounds);
+    pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
+        let size = viewport(bounds).scaled(scale);
         let visit = Visit {
             id: row.id.clone(),
             url: row.url.clone(),
@@ -121,11 +121,11 @@ impl Page {
     pub fn crashed(&self) -> bool {
         self.host.is_none()
     }
-    pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>) {
+    pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
         let Some(host) = &mut self.host else { return };
         if visible {
             self.bounds = bounds;
-            let size = viewport(bounds);
+            let size = viewport(bounds).scaled(scale);
             if size != self.size {
                 self.size = size;
                 host.send(Input::Resize(size));

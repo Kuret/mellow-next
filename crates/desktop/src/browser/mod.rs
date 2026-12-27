@@ -47,6 +47,7 @@ pub struct Browser {
     theme: Theme,
     layout: Option<Layout>,
     content: Rect,
+    scale: f32,
     full: bool,
     peek: bool,
     edge: Option<Instant>,
@@ -119,6 +120,7 @@ impl Browser {
             closed: HashSet::new(),
             pages: HashMap::new(),
             content: rect(232., 7., 920., 752.),
+            scale: window.scale_factor(),
             full: false,
             peek: false,
             edge: None,
@@ -375,7 +377,7 @@ impl Browser {
             if let Some(row) = self.row(&id)
                 && mellow_address::page(&row.url).is_some()
             {
-                let page = Page::open(row, bounds);
+                let page = Page::open(row, bounds, self.scale);
                 if row.requested != "Inherit" && row.requested != page.engine {
                     self.tell(format!(
                         "{} is unavailable here. This tab is using {}.",

@@ -341,6 +341,7 @@ impl Browser {
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let rects = self.rectangles();
+        self.scale = w.scale_factor();
         for (id, page) in &mut self.pages {
             let shown = rects.iter().find(|(key, _)| key == id).map(|v| v.1);
             let focused = shown.is_some()
@@ -348,7 +349,12 @@ impl Browser {
                 && self.editing.is_none()
                 && self.menu.is_none()
                 && w.is_window_active();
-            page.display(shown.is_some(), focused, shown.unwrap_or_default());
+            page.display(
+                shown.is_some(),
+                focused,
+                shown.unwrap_or_default(),
+                self.scale,
+            );
         }
         if rects.is_empty() {
             return root.child(self.start_page(cx));
