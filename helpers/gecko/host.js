@@ -91,6 +91,7 @@ async function runBrowser() {
   const view = makeSurface();
   const input = makeInput(view);
   const protection = await prepareBrowser(view);
+  enforcePolicy();
   if (closed) return;
   let navigation = 0;
   let previousTitle = "";

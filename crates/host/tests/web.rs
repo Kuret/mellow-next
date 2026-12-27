@@ -78,7 +78,7 @@ impl Site {
                             setInterval(observe,20);
                           </script>"#.to_vec(),
                         "/ads/cbr.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
-                        "/screen" => br#"<!doctype html>
+                        "/screen"|"/screen?reset" => br#"<!doctype html>
                           <style>body{margin:0;background:#1470d0}
                           button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
                           <button onclick="document.title='click '+devicePixelRatio+' '+innerWidth+' '+innerHeight">test</button>"#.to_vec(),
@@ -94,6 +94,14 @@ impl Site {
                         "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
                         "/download" => {mime="application/octet-stream"; b"file".to_vec()}
+                        "/attachment" => {
+                            status.push_str("\r\nContent-Disposition: attachment; filename=sample.html");
+                            b"<title>Attachment</title>".to_vec()
+                        }
+                        "/relay-download" => {
+                            status="302 Found\r\nLocation: /download".into();
+                            Vec::new()
+                        }
                         _ => {status="404 Not Found".into(); b"<title>Not found</title>".to_vec()}
                     };
                     write!(
@@ -445,6 +453,39 @@ fn gecko_scale() -> Result<()> {
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
         tab.click(128.);
         tab.title(&format!("click {scale} {width} {height}"))?;
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_restrictions() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let root = format!("{}/screen", a.origin);
+    let mut tab = Tab::gecko(&root)?;
+    tab.address(&root, true)?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for (i, route) in ["download", "attachment", "relay-download"]
+        .into_iter()
+        .enumerate()
+    {
+        tab.seen.clear();
+        tab.host.web(A::Load(format!("{}/{route}", a.origin)));
+        tab.wait(|e| matches!(e, E::Refused))?;
+        tab.click(128.);
+        tab.title("click 1 720 460")?;
+        ensure!(
+            !tab.seen
+                .iter()
+                .any(|e| matches!(e, E::Address { .. } | E::Open { .. }))
+        );
+        let next = if i % 2 == 0 {
+            format!("{root}?reset")
+        } else {
+            root.clone()
+        };
+        tab.host.web(A::Load(next.clone()));
+        tab.address(&next, true)?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     }
     Ok(())
 }
