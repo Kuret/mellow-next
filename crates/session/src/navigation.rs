@@ -35,6 +35,20 @@ pub fn search_engines() -> Vec<String> {
         .collect()
 }
 
+/// Applied locally to subresources. The embedded host list has no network access.
+#[uniffi::export]
+pub fn blocked_request(url: String) -> bool {
+    mellow_address::blocked(&url)
+}
+
+#[uniffi::export]
+pub fn filter_domains() -> Vec<String> {
+    mellow_address::filter_domains()
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
 #[uniffi::export]
 pub fn address(input: String, provider: String) -> Option<Address> {
     resolve(&input, &provider).map(Into::into)

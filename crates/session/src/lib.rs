@@ -7,7 +7,9 @@ pub use layout::{Layout, Region};
 mod organize;
 pub use organize::{DropTarget, TabMatch};
 mod navigation;
-pub use navigation::{Address, Visit, address, search_engines, web_address};
+pub use navigation::{
+    Address, Visit, address, blocked_request, filter_domains, search_engines, web_address,
+};
 mod sidebar;
 pub use sidebar::{Action, Row, Sidebar, SpaceInfo};
 
