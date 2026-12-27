@@ -201,6 +201,12 @@ internal class BrowserState(
         }
     }
 
+    private var writer: Job? = null
+
+    fun start(scope: CoroutineScope) {
+        if (active && writer == null) writer = scope.launch { serve() }
+    }
+
     suspend fun serve() {
         while (active && currentCoroutineContext().isActive) {
             val next =
@@ -305,6 +311,8 @@ internal class BrowserState(
 
     fun close() {
         active = false
+        writer?.cancel()
+        writer = null
         pending.cancel()
         clearPages()
         partition?.close()

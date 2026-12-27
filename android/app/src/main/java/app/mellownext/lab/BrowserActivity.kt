@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,26 +29,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.webkit.WebViewFeature
-import app.mellownext.core.LabException
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.*
 
 class BrowserActivity : ComponentActivity() {
     private val app
         get() = application as LabApplication
 
-    private var partitions: BrowserPartitions? by mutableStateOf(null)
+    internal val owner by
+        viewModels<BrowserWindowModel> {
+            viewModelFactory { initializer { BrowserWindowModel(app.profiles) } }
+        }
+    private val partitions
+        get() = owner.partitions
+
     private val model: BrowserState?
         get() = partitions?.current
 
     private var awake by mutableStateOf(false)
     private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
-
-    private fun namedWebViews() = runCatching {
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    }
-        .getOrDefault(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,45 +59,13 @@ class BrowserActivity : ComponentActivity() {
         }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         setContent {
-            val scope = rememberCoroutineScope()
-            val profiles = app.profiles
             val state = model
-            var failure by remember { mutableStateOf<String?>(null) }
-            var busy by remember { mutableStateOf(false) }
-            var welcome by remember { mutableStateOf(false) }
-            fun connect(pair: Boolean = false, uri: android.net.Uri? = null) {
-                if (busy) return
-                busy = true
-                scope.launch {
-                    val chromium = namedWebViews()
-                    val result =
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                val core = if (pair) profiles.pair(uri) else profiles.open()
-                                BrowserState(core, profiles = chromium) to
-                                    (core.hasTrial() && !profiles.localOnly)
-                            }
-                        }
-                    result
-                        .onSuccess { (next, join) ->
-                            partitions = BrowserPartitions(next)
-                            welcome = join
-                        }
-                        .onFailure {
-                            failure =
-                                when {
-                                    !pair -> "Couldn’t open this browser profile."
-                                    uri != null -> "Couldn’t import the selected device profile."
-                                    else ->
-                                        "Couldn’t join the test. Check that Tailscale is connected and try again."
-                                }
-                        }
-                    busy = false
-                }
-            }
+            val busy = owner.busy
+            val welcome = owner.welcome
+            val profiles = app.profiles
             val choose =
                 rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-                    if (it != null) connect(true, it)
+                    if (it != null) owner.connect(true, it)
                 }
             var snapshot by remember { mutableStateOf<android.net.Uri?>(null) }
             val chooseZen =
@@ -112,18 +82,9 @@ class BrowserActivity : ComponentActivity() {
                     snapshot = null
                 }
             }
-            LaunchedEffect(Unit) { connect() }
-            partitions?.let { windowState ->
-                for (space in windowState.states) key(space) {
-                    SideEffect { space.foreground = awake && state === space }
-                    LaunchedEffect(space) { space.serve() }
-                }
-                DisposableEffect(windowState) {
-                    onDispose {
-                        windowState.close()
-                        profiles.release(windowState.root.core)
-                    }
-                }
+            LaunchedEffect(Unit) { owner.connect() }
+            SideEffect {
+                partitions?.states?.forEach { it.foreground = awake && state === it }
             }
             MellowTheme(state?.prefs?.appearance ?: "System") {
                 val p = LocalShades.current
@@ -141,14 +102,14 @@ class BrowserActivity : ComponentActivity() {
                             joining = welcome,
                             hidden = hidden,
                             busy = busy,
-                            join = { connect(true) },
+                            join = { owner.connect(true) },
                             local = {
                                 profiles.localOnly = true
-                                welcome = false
+                                owner.welcome = false
                             },
                             resume = {
                                 if (state != null && hidden) state.mutate { unlock() }
-                                else connect()
+                                else owner.connect()
                             },
                         )
                     } else
@@ -161,7 +122,7 @@ class BrowserActivity : ComponentActivity() {
                                                 .getOrNull()
                                                 ?.also { addon = it }
                                         },
-                                        join = { welcome = true },
+                                        join = { owner.welcome = true },
                                         profile = { choose.launch(arrayOf("*/*")) },
                                         zen = {
                                             runCatching { chooseZen.launch(arrayOf("*/*")) }
@@ -181,27 +142,13 @@ class BrowserActivity : ComponentActivity() {
                                             startActivity(intent)
                                         },
                                         isolate = { id, title ->
-                                            if (!busy && !state.separate) {
+                                            if (!owner.busy && !state.separate) {
                                                 state.dismiss()
                                                 addon?.dismiss()
-                                                busy = true
-                                                scope.launch {
-                                                    try {
-                                                        partitions?.open(id, title, namedWebViews())
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (e: LabException) {
-                                                        failure =
-                                                            e.message ?: "Couldn’t open this Space."
-                                                    } catch (_: Exception) {
-                                                        failure = "Couldn’t open this Space."
-                                                    } finally {
-                                                        busy = false
-                                                    }
-                                                }
+                                                owner.openIsolated(id, title)
                                             }
                                         },
-                                        leave = { if (!busy) partitions?.main() },
+                                        leave = { if (!owner.busy) partitions?.main() },
                                         otherEdits = { partitions?.hasParkedEdits() == true },
                                         lock = {
                                             addon?.dismiss()
@@ -247,12 +194,12 @@ class BrowserActivity : ComponentActivity() {
                             Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         }
                 }
-                failure?.let { message ->
+                owner.failure?.let { message ->
                     AlertDialog(
-                        onDismissRequest = { failure = null },
+                        onDismissRequest = { owner.failure = null },
                         title = { Text(message) },
                         confirmButton = {
-                            TextButton(onClick = { failure = null }) { Text("OK") }
+                            TextButton(onClick = { owner.failure = null }) { Text("OK") }
                         },
                     )
                 }
@@ -263,12 +210,14 @@ class BrowserActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         awake = true
+        model?.foreground = true
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onPause() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         awake = false
+        model?.foreground = false
         model?.cancelSwitch()
         model?.tabs?.values?.toList()?.forEach { it.lifecycle(false, false) }
         super.onPause()

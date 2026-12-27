@@ -28,7 +28,14 @@ internal class MobilePartition(val id: String, val profile: String) {
  * Park the whole state, including live drafts, rather than passing IDs between sessions. Only
  * explicitly activated tabs acquire a renderer.
  */
-internal class BrowserPartitions(val root: BrowserState) {
+internal class BrowserPartitions(
+    val root: BrowserState,
+    private val scope: CoroutineScope? = null,
+) {
+    init {
+        scope?.let(root::start)
+    }
+
     val states = mutableStateListOf(root)
     var current by mutableStateOf(root)
         private set
@@ -60,6 +67,7 @@ internal class BrowserPartitions(val root: BrowserState) {
                 return
             }
             states.add(child)
+            scope?.let(child::start)
             opened = null
             switchTo(child)
         } finally {

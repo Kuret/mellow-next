@@ -17,6 +17,15 @@ import org.robolectric.annotation.GraphicsMode
 class BrowserActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    // The retained window runs its writer on Android's main dispatcher, which
+    // has a different clock than the Compose test rule on Robolectric.
+    private fun waitForCore(condition: () -> Boolean) {
+        compose.waitUntil(7500) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            condition()
+        }
+    }
+
     @Test
     fun startupUsesSeparateStorage() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
@@ -37,7 +46,7 @@ class BrowserActivityTest {
             compose.onNodeWithContentDescription("New folder").performClick()
             compose.onNode(hasSetTextAction()).performTextInput("A local folder")
             compose.onNode(hasSetTextAction()).performImeAction()
-            compose.waitUntil(5000) { core.sidebar().rows.any { it.title == "A local folder" } }
+            waitForCore { core.sidebar().rows.any { it.title == "A local folder" } }
             screen.pause().stop()
             screen.restart().start().resume().visible()
             compose.onNodeWithText("A local folder").assertIsDisplayed()
@@ -80,13 +89,18 @@ class BrowserActivityTest {
             compose.onNodeWithText(name).performClick()
             compose.onNodeWithText("New isolated Space").performScrollTo().performClick()
             create("Private office")
-            compose.waitUntil(5000) {
+            waitForCore {
                 core.isolatedSpaces().singleOrNull()?.label == "Private office"
             }
             reveal()
             compose.onNodeWithContentDescription("New folder").performClick()
             create("Receipts")
             waitFor("Receipts")
+            val isolated = screen.get().owner.partitions?.current
+            assertNotNull(isolated?.partition)
+            screen.recreate()
+            waitFor("Receipts")
+            assertSame(isolated, screen.get().owner.partitions?.current)
             compose.onNodeWithText("Private office").performClick()
             compose.onRoot().saveScreen("isolated")
             compose.onNodeWithText("Back to Spaces").performClick()
@@ -96,10 +110,10 @@ class BrowserActivityTest {
             compose.onNodeWithContentDescription("Mellow Next menu").performClick()
             compose.onNodeWithText("Hide session").performScrollTo().performClick()
             compose.onNodeWithText("Hide session").performClick()
-            compose.waitUntil(5000) { core.sidebar().locked }
+            waitForCore { core.sidebar().locked }
             assertTrue(core.isolatedSpaces().isEmpty())
             compose.onNodeWithText("Show session").performClick()
-            compose.waitUntil(5000) { !core.sidebar().locked }
+            waitForCore { !core.sidebar().locked }
             if (compose.onAllNodesWithText(name).fetchSemanticsNodes().isEmpty()) reveal()
             compose.onNodeWithText(name).performClick()
             val label = core.isolatedSpaces().single().label
@@ -145,11 +159,105 @@ class BrowserActivityTest {
             }
             assertTrue(core.sidebar().essentials.isEmpty())
             compose.onNodeWithText("Import").performClick()
-            compose.waitUntil(5000) { core.sidebar().essentials.isNotEmpty() }
+            waitForCore { core.sidebar().essentials.isNotEmpty() }
             assertEquals("https://lake.test/", core.sidebar().essentials.single().url)
         } finally {
             screen.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun replacingTheActivityKeepsLiveAndRecoveredPages() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        fun owner() = screen.get().owner
+        val holder = owner()
+        val driver = RetainedSurface()
+        lateinit var draft: MobileTab
+        try {
+            waitForCore { holder.partitions != null }
+            val spaces = checkNotNull(holder.partitions)
+            val state = spaces.root
+            val url = "https://lake.test/notes"
+            val next = "https://lake.test/notes?section=2"
+            compose.runOnIdle {
+                holder.welcome = false
+                val visit = state.core.openUrl("", url)
+                state.observe()
+                state.select(visit.id)
+                draft = requireNotNull(state.current)
+                draft.driver = driver
+                draft.started()
+                draft.committed(url, true)
+                draft.finished(true)
+                draft.userInput()
+                draft.committed(next, true, sameDocument = true)
+                draft.finished(true)
+            }
+            waitForCore { state.core.recent().firstOrNull()?.url == next }
+            compose.waitForIdle()
+            val old = screen.get()
+            screen.recreate()
+            compose.waitForIdle()
+            assertNotSame(old, screen.get())
+            assertSame(holder, owner())
+            assertSame(spaces, owner().partitions)
+            assertSame(draft, state.current)
+            assertTrue(draft.alive && draft.edited && state.foreground)
+            assertFalse(driver.closed)
+            assertTrue(driver.attached >= 2)
+            assertTrue(driver.released > 0)
+
+            // Simulate an accepted close from another client, then a theme change.
+            state.core.closeTab(draft.id)
+            compose.runOnIdle { state.observe() }
+            assertTrue(draft.recovered)
+            val night = android.content.res.Configuration(screen.get().resources.configuration)
+            night.uiMode =
+                (night.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+            screen.configurationChange(night)
+            compose.waitForIdle()
+            assertSame(draft, owner().partitions?.current?.current)
+            assertTrue(draft.alive && draft.edited && draft.recovered)
+            assertTrue(state.core.sidebar().rows.isEmpty())
+            assertEquals(1, state.recovered.size)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+        assertFalse(draft.alive)
+        assertTrue(driver.closed)
+        assertNull(holder.partitions)
+    }
+
+    private class RetainedSurface : NativePage {
+        var attached = 0
+        var released = 0
+        var closed = false
+
+        override fun attach(context: android.content.Context) =
+            android.view.View(context).also { attached++ }
+
+        override fun release(view: android.view.View) {
+            released++
+        }
+
+        override fun close() {
+            closed = true
+        }
+
+        override fun present(visible: Boolean, focused: Boolean) = Unit
+
+        override fun back() = Unit
+
+        override fun forward() = Unit
+
+        override fun stop() = Unit
+
+        override fun go(url: String) = Unit
+
+        override fun reload() = Unit
+
+        override fun find(text: String, backward: Boolean) = Unit
     }
 
     @Test
