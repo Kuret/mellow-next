@@ -485,7 +485,31 @@ impl Browser {
                 })
                 .child(self.site_icon(&row.id, 16.))
                 .child(ellipsis(label));
-            if row.split {
+            if row.split
+                && let Some(page) = self.pages.get(&row.id)
+                && page.visible
+                && self
+                    .pages
+                    .values()
+                    .any(|other| other.visible && other.engine != page.engine)
+            {
+                elem = elem.child(
+                    center()
+                        .flex_none()
+                        .rounded(px(5.))
+                        .bg(p.hover)
+                        .h(px(19.))
+                        .px(px(5.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(10.))
+                        .text_color(if page.engine == "Gecko" {
+                            p.accent
+                        } else {
+                            p.sub
+                        })
+                        .child(page.engine),
+                );
+            } else if row.split {
                 elem = elem.child(
                     icon(if row.vertical { "rows-2" } else { "columns-2" }, 13.)
                         .text_color(p.quiet),

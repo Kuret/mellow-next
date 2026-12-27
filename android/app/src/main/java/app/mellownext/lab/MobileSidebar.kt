@@ -162,6 +162,13 @@ private fun TabRow(state: BrowserState, id: String, row: Item?) {
             )
             if (page?.recovered == true)
                 Text("Only on this device", fontSize = 12.sp, color = p.quiet)
+            else if (
+                row?.split == true &&
+                    page != null &&
+                    id in state.panes &&
+                    state.panes.mapNotNull { state.tabs[it]?.engine }.any { it != page.engine }
+            )
+                Text(page.engine.name, fontSize = 12.sp, color = p.quiet)
         }
         if (row?.split == true) {
             Spacer(Modifier.width(4.dp))
