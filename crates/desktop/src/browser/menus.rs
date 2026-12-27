@@ -1187,6 +1187,7 @@ impl Browser {
         let top = f32::from(at.y).clamp(9., (f32::from(view.height) - height - 9.).max(9.));
         let mut menu = popup_card(p)
             .id("main-popup")
+            .track_scroll(&self.choice_scroll)
             .occlude()
             .absolute()
             .left(px(left))
@@ -1197,8 +1198,10 @@ impl Browser {
             .p(px(6.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        // Keyboard selection counts one header, even when it is empty.
+        let mut header = vbox().flex_none();
         if !title.is_empty() {
-            menu = menu.child(
+            header = header.child(
                 div()
                     .flex_none()
                     .px(px(10.))
@@ -1211,7 +1214,7 @@ impl Browser {
         if let (Some(origin), Some(page)) = (origin, self.page()) {
             let https = origin.starts_with("https://");
             let transport = if https { "HTTPS" } else { "Unencrypted HTTP" };
-            menu = menu.child(
+            header = header.child(
                 div()
                     .flex_none()
                     .mx(px(6.))
@@ -1243,10 +1246,10 @@ impl Browser {
             );
         }
         if let Media(state) = panel {
-            menu = menu.child(state.origin_row(p));
+            header = header.child(state.origin_row(p));
         }
         if !detail.is_empty() {
-            menu = menu.child(
+            header = header.child(
                 div()
                     .flex_none()
                     .px(px(10.))
@@ -1258,8 +1261,9 @@ impl Browser {
             );
         }
         if let Destination(offer) = panel {
-            menu = menu.child(offer.address_row(p));
+            header = header.child(offer.address_row(p));
         }
+        menu = menu.child(header);
         for (i, item) in entries.into_iter().enumerate() {
             let color = if item.danger { p.danger } else { p.ink };
             if item.line {

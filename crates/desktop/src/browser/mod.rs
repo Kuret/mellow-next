@@ -89,6 +89,7 @@ pub struct Browser {
     field: input::Field,
     menu: Option<(Panel, Pos)>,
     pointer: usize,
+    choice_scroll: ScrollHandle,
     mouse_page: Option<(String, WebButton)>,
     importing: bool,
     interrupted: Vec<mellow_session::AddressMove>,
@@ -186,6 +187,7 @@ impl Browser {
             field: input::Field::default(),
             menu: None,
             pointer: 0,
+            choice_scroll: ScrollHandle::new(),
             mouse_page: None,
             importing: false,
             interrupted: vec![],
@@ -741,6 +743,7 @@ impl Browser {
         self.editing = None;
         self.menu = None;
         self.pointer = 0;
+        self.choice_scroll = ScrollHandle::new();
         self.field = input::Field::default();
     }
     fn popup(&mut self, panel: Panel, at: Pos) {

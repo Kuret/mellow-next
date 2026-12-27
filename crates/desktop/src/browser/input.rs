@@ -43,6 +43,8 @@ impl Browser {
         self.field.lit = true;
         self.field.blink = Instant::now();
         self.pointer = 0;
+        self.choice_scroll.set_offset(Point::default());
+        self.choice_scroll.scroll_to_item(0);
         w.notify_text_input_changed(&self.focus);
         if matches!(self.editing, Some(Sheet::Find)) {
             self.web(Web::Find {

@@ -113,7 +113,60 @@ fn key(k: &Keystroke, down: bool) -> Option<Web> {
     })
 }
 
+// Arrow keys wrap, page keys stop at the boundary. Home and End
+// belong to the text field when Finder is active.
+fn choice_index(
+    key: &str,
+    shift: bool,
+    index: usize,
+    count: usize,
+    page: usize,
+    menu: bool,
+) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let index = index.min(last);
+    let backwards = key == "up" || key == "tab" && shift;
+    match key {
+        "up" | "down" | "tab" => Some(if backwards {
+            index.checked_sub(1).unwrap_or(last)
+        } else {
+            (index + 1) % count
+        }),
+        "home" if menu => Some(0),
+        "end" if menu => Some(last),
+        "pageup" | "page-up" => Some(index.saturating_sub(page.max(1))),
+        "pagedown" | "page-down" => Some(index.saturating_add(page.max(1)).min(last)),
+        _ => None,
+    }
+}
+
 impl Browser {
+    fn move_choice(&mut self, key: &str, shift: bool, entries: &[Entry], menu: bool) -> bool {
+        let row_height = if menu { 32. } else { 48. };
+        let page = (f32::from(self.choice_scroll.bounds().size.height) / row_height) as usize;
+        let Some(index) = choice_index(
+            key,
+            shift,
+            self.pointer,
+            entries.len(),
+            page.saturating_sub(1),
+            menu,
+        ) else {
+            return false;
+        };
+        self.pointer = index;
+        // The menu's header and separators are separate scroll children.
+        let before = if menu {
+            1 + entries[..=index].iter().filter(|entry| entry.line).count()
+        } else {
+            0
+        };
+        if index == 0 {
+            self.choice_scroll.set_offset(Point::default());
+        }
+        self.choice_scroll.scroll_to_item(before + index);
+        true
+    }
     pub(super) fn tools_clipboard_blocked(&mut self) -> bool {
         if self.page().is_some_and(Page::tools_focused) {
             self.tell("Clipboard shortcuts aren’t available in Gecko’s Developer Tools.");
@@ -276,27 +329,24 @@ impl Browser {
         }
         if let Some((panel, _)) = &self.menu {
             let entries = self.items(panel);
-            if matches!(keyname, "down" | "up" | "tab" | "enter") && !entries.is_empty() {
-                let n = entries.len();
-                if keyname == "enter" {
-                    if e.is_held
-                        && matches!(
-                            panel,
-                            Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_)
-                        )
-                    {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    self.run(entries[self.pointer.min(n - 1)].op.clone(), w, cx);
+            if keyname == "enter" && !entries.is_empty() {
+                if e.is_held
+                    && matches!(
+                        panel,
+                        Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_)
+                    )
+                {
+                    cx.stop_propagation();
                     return;
                 }
-                let delta = if keyname == "up" || keyname == "tab" && shift {
-                    n - 1
-                } else {
-                    1
-                };
-                self.pointer = (self.pointer + delta) % n;
+                self.run(
+                    entries[self.pointer.min(entries.len() - 1)].op.clone(),
+                    w,
+                    cx,
+                );
+                return;
+            }
+            if !cmd && self.move_choice(keyname, shift, &entries, true) {
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -416,10 +466,8 @@ impl Browser {
                     };
                     self.run(op, w, cx);
                 }
-                "down" | "up" | "tab" => {
-                    let n = self.choices().len().max(1);
-                    let back = keyname == "up" || keyname == "tab" && shift;
-                    self.pointer = (self.pointer + if back { n - 1 } else { 1 }) % n;
+                "down" | "up" | "tab" | "pageup" | "page-up" | "pagedown" | "page-down" => {
+                    self.move_choice(keyname, shift, &self.choices(), false);
                     cx.notify();
                 }
                 _ => {
@@ -513,7 +561,25 @@ impl Browser {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Keystroke, Modifiers, Web, key, shortcut, system_key};
+    use super::{Keystroke, Modifiers, Web, choice_index, key, shortcut, system_key};
+
+    #[test]
+    fn keyboard_selection_wraps_one_row_at_a_time_and_keeps_finder_text_keys() {
+        let step = |key, shift, index| choice_index(key, shift, index, 19, 6, true);
+        assert_eq!(step("up", false, 0), Some(18));
+        assert_eq!(step("tab", true, 0), Some(18));
+        assert_eq!(step("down", false, 18), Some(0));
+        assert_eq!(step("tab", false, 4), Some(5));
+        assert_eq!(step("home", false, 12), Some(0));
+        assert_eq!(step("end", false, 12), Some(18));
+        assert_eq!(step("page-down", false, 9), Some(15));
+        assert_eq!(step("pagedown", false, 17), Some(18));
+        assert_eq!(step("pageup", false, 3), Some(0));
+        assert_eq!(step("page-up", false, 40), Some(12));
+        assert_eq!(choice_index("tab", false, 0, 0, 0, false), None);
+        assert_eq!(choice_index("home", false, 1, 3, 4, false), None);
+        assert_eq!(choice_index("end", false, 1, 3, 4, false), None);
+    }
 
     #[test]
     fn shifted_digits_send_vk_digit_codes_with_their_actual_characters() {

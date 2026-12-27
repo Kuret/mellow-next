@@ -40,7 +40,7 @@ impl Browser {
                         .to_lowercase()
                         .contains(&query.to_lowercase())
                 })
-                .take(7)
+                .take(80)
                 .map(|r| {
                     Entry::new(
                         if *stacked { "rows-2" } else { "columns-2" },
@@ -97,7 +97,7 @@ impl Browser {
                     .note("On this device")
                 }))
                 .filter(|e| e.label.to_lowercase().contains(&cmd))
-                .take(8)
+                .take(80)
                 .collect();
         }
         let mut out = vec![];
@@ -340,6 +340,7 @@ impl Browser {
         if !entries.is_empty() {
             let mut rows = vbox()
                 .id("options")
+                .track_scroll(&self.choice_scroll)
                 .max_h(px(max_height))
                 .overflow_y_scroll()
                 .border_t_1()
