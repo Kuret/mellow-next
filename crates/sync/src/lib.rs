@@ -4,6 +4,8 @@ pub mod link;
 mod records;
 pub mod recovery;
 mod replica;
+#[cfg(all(feature = "restore", target_os = "linux"))]
+pub mod restore;
 pub use crypto::Key;
 pub use replica::{Binding, LostEdit, Replica};
 mod client;

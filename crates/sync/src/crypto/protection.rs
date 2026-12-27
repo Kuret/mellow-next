@@ -90,6 +90,31 @@ impl Key {
         self.unwrap_space_key(parent, entry)
     }
 
+    // Retain the stable object ID for historical references and generate a
+    // fresh epoch, salt and data key. A password Space cannot change policy.
+    #[cfg(all(feature = "restore", target_os = "linux"))]
+    pub(crate) fn renew_space(
+        &self,
+        parent: Stream,
+        original: &ProtectedSpace,
+        password: Option<&str>,
+    ) -> Result<(ProtectedSpace, Key)> {
+        let mut entry = new_entry(original.format)?;
+        entry.id = original.id;
+        let password_key;
+        let wrapper = match (entry.format, password) {
+            (ProtectedSpace::VAULT, None) => self,
+            (ProtectedSpace::PASSWORD, Some(secret)) => {
+                password_key = wrapping_key(secret, &entry.salt)?;
+                &password_key
+            }
+            _ => return Err(anyhow!("The Space protection setting has changed.")),
+        };
+        let (entry, _) = wrapper.wrap_space_key(parent, entry)?;
+        let key = wrapper.unwrap_space_key(parent, &entry)?;
+        Ok((entry, key))
+    }
+
     pub fn valid_space_password(password: &str) -> bool {
         normalized(password).is_some()
     }

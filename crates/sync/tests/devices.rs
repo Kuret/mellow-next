@@ -531,3 +531,6 @@ async fn personal_https_round_trip() {
     until(a, |s| s.applied == seq + 2).await;
     assert_eq!(a.snapshot().model, restored.snapshot().model);
 }
+#[cfg(all(feature = "restore", target_os = "linux"))]
+#[path = "devices/restore.rs"]
+mod restore_tests;

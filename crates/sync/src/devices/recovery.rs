@@ -304,3 +304,50 @@ impl Recovering {
         ))
     }
 }
+#[cfg(all(feature = "restore", target_os = "linux"))]
+pub(crate) mod offline {
+    use super::{Backup, Binding, Create, Key, KeyHistory, LinkCode, Record, credential_digest};
+    use anyhow::{Context, Result, ensure};
+    use mellow_relay::Archive;
+    use zeroize::Zeroizing;
+
+    /// A snapshot can outlive a key rotation. Only an unspent slot listed
+    /// in this snapshot can open its current delivery package.
+    pub(crate) fn read(archive: &Archive<'_>, code: &LinkCode) -> Result<(Key, KeyHistory)> {
+        let mut data = Record::open(code, archive.sealed())
+            .map_err(|_| anyhow::anyhow!("Could not open this backup with the recovery code."))?;
+        let package = archive.package(data.slot, credential_digest(&data.proof))?;
+        let current = package.as_ref().map(|p| p.revision).unwrap_or_default();
+        if let Some(keys) = &package
+            && keys.revision.number > data.history.revision().number
+        {
+            data.extend(code, keys)
+                .map_err(|_| anyhow::anyhow!("Could not recover the delivery keys."))?;
+        }
+        ensure!(
+            data.history.revision() == current,
+            "Inconsistent delivery keys."
+        );
+        Ok((Key::decode(&data.vault)?, std::mem::take(&mut data.history)))
+    }
+
+    /// The new installation gets a fresh vault through the existing one-use
+    /// recovery flow. No old credentials or recipients enter this account.
+    pub(crate) fn create(
+        owner: Binding,
+        endpoint: &str,
+        vault: &Key,
+    ) -> Result<(Zeroizing<String>, Create)> {
+        let backup = Backup::prepare(owner, endpoint, &vault.management(owner.stream)?)
+            .map_err(|_| anyhow::anyhow!("Could not prepare a recovery code."))?;
+        let code = LinkCode::parse_recovery(&backup.raw).context("Invalid new recovery code.")?;
+        let request = backup
+            .request(
+                &code,
+                &Zeroizing::new(vault.encode()),
+                &KeyHistory::default(),
+            )
+            .map_err(|_| anyhow::anyhow!("Could not seal the new vault."))?;
+        Ok((Zeroizing::new(backup.raw.clone()), request))
+    }
+}

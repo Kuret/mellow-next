@@ -8,6 +8,8 @@ mod management;
 mod recovery;
 pub(crate) use account::Account;
 pub use management::{DeviceError, DeviceList, LinkedDevice};
+#[cfg(all(feature = "restore", target_os = "linux"))]
+pub(crate) use recovery::offline;
 pub use recovery::{Backup, Recovering};
 
 use crate::{Key, link::Error};

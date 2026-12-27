@@ -1,0 +1,340 @@
+//! Trusted-device restore drill. All credentials, websites and storage are
+//! disposable. Registration and replay after restore use the real sockets.
+use super::{Connection, Peer, Revision, Stream, TcpListener, page, router, setup, tempdir, until};
+use anyhow::Result;
+use mellow_model::{Command, Id, ProtectedSpace};
+use mellow_relay::{Log, credential_digest};
+use mellow_sync::{
+    Client, Key,
+    devices::{Backup, DeviceError, Recovering},
+    restore::restore,
+};
+use mellow_wire::link::LinkCode;
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+const SECRET: &str = "local hiking observations";
+const NEXT: &str = "wss://restore.test/v1/live";
+
+async fn reserve(peer: &Peer) -> String {
+    let mut slot = Backup::new(&peer.client).unwrap();
+    slot.reserve(&peer.client, &peer.profile).await.unwrap();
+    slot.code().unwrap().to_owned()
+}
+
+fn child(peer: &Peer, entry: &ProtectedSpace) -> Stream {
+    Stream {
+        server: peer.profile.binding.stream.server,
+        scope: entry.id,
+        epoch: entry.epoch,
+    }
+}
+
+async fn settle(client: &Client, expected: u64) {
+    until(client, |s| {
+        s.applied == expected && s.pending == 0 && s.connection == Connection::Connected
+    })
+    .await;
+}
+
+async fn recover(code: &str, path: &Path) -> Peer {
+    let mut claim = Recovering::review(code).unwrap();
+    claim.advance().await.unwrap();
+    claim.advance().await.unwrap();
+    let (profile, keys) = claim.finish().unwrap();
+    let client = Client::start_borrowed(path, &profile, false).unwrap();
+    client.enable_personal(&profile, Some(keys)).unwrap();
+    client.set_online(true);
+    until(&client, |s| s.connection == Connection::Connected).await;
+    Peer { client, profile }
+}
+
+fn private(path: &Path, mode: u32) {
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        mode
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
+    let (origin, owner) = setup().await;
+    let lost = owner.add(&origin).await;
+    let old_account = owner.profile.binding.stream;
+    let code = reserve(&owner).await;
+    let (isolated, work_key) = owner.client.isolated_space_key(None)?;
+    let (protected, secret_key) = Key::protect_space(old_account, SECRET)?;
+    owner.client.edit(Command::Protect(isolated.clone()))?;
+    owner.client.edit(Command::Protect(protected.clone()))?;
+    let private_dir = tempdir()?;
+    let vault = owner
+        .child(
+            &private_dir,
+            child(&owner, &protected),
+            &secret_key.encode(),
+        )
+        .await;
+    let work = owner
+        .child(&origin, child(&owner, &isolated), &work_key.encode())
+        .await;
+    work.edit(page())?;
+    vault.edit(page())?;
+    owner.client.edit(page())?;
+    settle(&owner.client, 3).await;
+    settle(&work, 1).await;
+    settle(&vault, 1).await;
+    owner
+        .client
+        .remove_device(lost.id(), Revision::default())
+        .await
+        .unwrap();
+    for _ in 0..68 {
+        owner.client.edit(page())?;
+    }
+    let tab = *owner
+        .client
+        .snapshot()
+        .model
+        .as_ref()
+        .unwrap()
+        .nodes
+        .keys()
+        .next()
+        .unwrap();
+    owner.client.edit(Command::Close { id: tab })?;
+    vault.edit(page())?;
+    work.edit(page())?;
+    settle(&owner.client, 72).await;
+    settle(&vault, 2).await;
+    settle(&work, 2).await;
+    let backup = origin.path().join("archive.sqlite");
+    let file = origin.path().join("relay.sqlite");
+    Log::open(&file)?.backup(&backup)?;
+    let original = fs::read(&backup)?;
+    let host = tempdir()?;
+    let target = host.path().join("restore");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    let mut asked = vec![];
+    let result = restore(&backup, &target, &endpoint, &code, |id| {
+        asked.push(id);
+        Ok(SECRET.to_string().into())
+    })?;
+    assert_eq!(asked, [protected.id]);
+    assert_eq!((result.entries, result.streams), (76, 3));
+    assert_ne!(result.server, old_account.server);
+    assert_eq!(fs::read(&backup)?, original);
+    Log::verify_backup(&backup)?;
+    let folder = target.join("relay");
+    let new_file = folder.join("relay.sqlite");
+    let new_code_file = target.join("recovery-code.txt");
+    private(&target, 0o700);
+    private(&folder, 0o700);
+    private(&new_file, 0o600);
+    private(&new_code_file, 0o600);
+    private(&folder.join("endpoint"), 0o600);
+    assert_eq!(fs::read_dir(&target)?.count(), 2);
+    assert_eq!(fs::read_dir(&folder)?.count(), 2);
+    let new_code = fs::read_to_string(&new_code_file)?;
+    let new_setup = LinkCode::parse_recovery(&new_code).unwrap();
+    let account = new_setup.stream;
+    assert_eq!(new_setup.endpoint, endpoint);
+    assert_eq!(account.server, result.server);
+    assert_ne!(account.scope, old_account.scope);
+    assert_ne!(account.epoch, old_account.epoch);
+    let bytes = fs::read(&new_file)?;
+    for item in [
+        &code,
+        &new_code,
+        &owner.profile.token,
+        &owner.profile.key,
+        &secret_key.encode(),
+        &work_key.encode(),
+        &lost.profile.token,
+        SECRET,
+        "control.test",
+        &owner.id().to_string(),
+    ] {
+        assert!(!bytes.windows(item.len()).any(|p| p == item.as_bytes()));
+    }
+    let restored = Log::open(&new_file)?;
+    for old in [&owner, &lost] {
+        assert!(
+            restored
+                .authenticate(&credential_digest(&old.profile.token))?
+                .is_none()
+        );
+        assert!(restored.follow(old.id(), account, 0)?.is_err());
+    }
+    let old_setup = LinkCode::parse_recovery(&code).unwrap();
+    assert!(!restored.recognizes_recovery(&old_setup.ticket().permit)?);
+    let server =
+        tokio::spawn(async move { axum::serve(listener, router(restored)).await.unwrap() });
+    let device_dir = tempdir()?;
+    let receiver = recover(&new_code, &device_dir.path().join("receiving")).await;
+    settle(&receiver.client, 72).await;
+    assert!(receiver.profile.key != owner.profile.key);
+    let devices = receiver.client.devices().await.unwrap();
+    assert_eq!(devices.devices.len(), 1);
+    assert_eq!(devices.devices[0].id, receiver.id());
+    assert_eq!(
+        Recovering::review(&new_code).unwrap().advance().await,
+        Err(DeviceError::RecoveryClosed)
+    );
+    let state = receiver.client.snapshot();
+    let now = state.model.as_ref().unwrap();
+    let mut expected = owner.client.snapshot().model.as_deref().unwrap().clone();
+    assert_eq!(now.protected.len(), 2);
+    for (old, new) in expected.protected.iter().zip(&now.protected) {
+        assert_eq!((old.id, old.format), (new.id, new.format));
+        assert_ne!(old.epoch, new.epoch);
+        assert_ne!(old.salt, new.salt);
+        assert_ne!(old.wrapped, new.wrapped);
+    }
+    expected.protected.clone_from(&now.protected);
+    assert_eq!(&expected, now.as_ref());
+    let (isolated2, key2) = receiver.client.isolated_space_key(Some(isolated.id))?;
+    assert!(key2.encode() != work_key.encode());
+    let work2 = receiver
+        .child(&device_dir, child(&receiver, &isolated2), &key2.encode())
+        .await;
+    settle(&work2, 2).await;
+    assert_eq!(work2.snapshot().model, work.snapshot().model);
+    let protected2 = &now.protected[1];
+    assert!(
+        receiver
+            .client
+            .isolated_space_key(Some(protected2.id))
+            .is_err()
+    );
+    assert!(Key::open_space(account, protected2, "the wrong password").is_err());
+    let secret2 = Key::open_space(account, protected2, SECRET)?;
+    assert!(secret_key.encode() != secret2.encode());
+    let other_dir = tempdir()?;
+    let vault2 = receiver
+        .child(&other_dir, child(&receiver, protected2), &secret2.encode())
+        .await;
+    settle(&vault2, 2).await;
+    assert_eq!(vault.snapshot().model, vault2.snapshot().model);
+    let phone = receiver.add(&device_dir).await;
+    settle(&phone.client, 72).await;
+    phone.client.edit(page())?;
+    settle(&receiver.client, 73).await;
+    assert_eq!(
+        phone.client.snapshot().model,
+        receiver.client.snapshot().model
+    );
+    assert_eq!(owner.client.snapshot().applied, 72);
+    server.abort();
+    Ok(())
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
+    let (source, peer) = setup().await;
+    let active = reserve(&peer).await;
+    let blocked = LinkCode::parse_recovery(&active).unwrap();
+    let wrong = LinkCode::new(
+        &blocked.endpoint,
+        blocked.stream,
+        blocked.permit(),
+        Some(&Key::generate().encode()),
+    )
+    .unwrap()
+    .encode_recovery()
+    .unwrap();
+    let (entry, _) = Key::protect_space(peer.profile.binding.stream, SECRET)?;
+    peer.client.edit(page())?;
+    peer.client.edit(Command::Protect(entry.clone()))?;
+    settle(&peer.client, 2).await;
+    let log = Log::open(&source.path().join("relay.sqlite"))?;
+    let snapshot = source.path().join("no-child.sqlite");
+    log.backup(&snapshot)?;
+    let bytes = fs::read(&snapshot)?;
+    let output = tempdir()?;
+    let target = output.path().join("restored");
+    let run = |code: &str, password: &str| {
+        restore(&snapshot, &target, NEXT, code, |id| {
+            assert_eq!(id, entry.id);
+            Ok(password.to_owned().into())
+        })
+    };
+    let bad_code = run(&wrong, SECRET).unwrap_err();
+    assert!(bad_code.to_string().contains("recovery code"));
+    let bad_password = run(&active, "this is a different secret").unwrap_err();
+    assert!(bad_password.to_string().contains("Space password"));
+    let incomplete = run(&active, SECRET).unwrap_err();
+    assert!(
+        incomplete
+            .to_string()
+            .contains("Space directory is incomplete")
+    );
+    assert_eq!(fs::read(&snapshot)?, bytes);
+    assert_eq!(fs::read_dir(output.path())?.count(), 0);
+    // A competing directory appearing mid-restore must also stay intact.
+    let (other, second) = setup().await;
+    let code = reserve(&second).await;
+    let (secret, key) = Key::protect_space(second.profile.binding.stream, SECRET)?;
+    second.client.edit(Command::Protect(secret.clone()))?;
+    let c = second
+        .child(&other, child(&second, &secret), &key.encode())
+        .await;
+    c.edit(page())?;
+    settle(&c, 1).await;
+    settle(&second.client, 1).await;
+    let complete = other.path().join("complete.sqlite");
+    Log::open(&other.path().join("relay.sqlite"))?.backup(&complete)?;
+    assert!(
+        restore(&complete, &target, NEXT, &code, |_| {
+            fs::create_dir(&target)?;
+            fs::write(target.join("owner"), b"existing")?;
+            Ok(SECRET.to_string().into())
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(target.join("owner"))?, b"existing");
+    assert_eq!(fs::read_dir(&target)?.count(), 1);
+    assert_eq!(fs::read_dir(output.path())?.count(), 1);
+    assert!(restore(&complete, &target, NEXT, &code, |_| unreachable!()).is_err());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> {
+    let (source, peer) = setup().await;
+    let code = reserve(&peer).await;
+    peer.client.edit(page())?;
+    settle(&peer.client, 1).await;
+    let mut relay = Log::open(&source.path().join("relay.sqlite"))?;
+    let file = source.path().join("bad-body.sqlite");
+    relay.backup(&file)?;
+    // The SQL structure passes even when the sealed content is damaged.
+    {
+        let copy = rusqlite::Connection::open(&file)?;
+        let bytes: Vec<u8> =
+            copy.query_row("SELECT envelope FROM log WHERE seq=1", [], |row| row.get(0))?;
+        let mut item: mellow_wire::Envelope = serde_json::from_slice(&bytes)?;
+        item.sealed = "a".repeat(80);
+        copy.execute(
+            "UPDATE log SET envelope=? WHERE seq=1",
+            [serde_json::to_vec(&item)?],
+        )?;
+    }
+    Log::verify_backup(&file)?;
+    let output = tempdir()?;
+    let target = output.path().join("restored");
+    let damaged = restore(&file, &target, NEXT, &code, |_| unreachable!()).unwrap_err();
+    assert!(damaged.to_string().contains("authenticate edit"));
+    let dormant = Stream {
+        server: relay.server,
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    assert_eq!(
+        relay.follow_space(peer.id(), peer.profile.binding.stream, dormant, 0, true)?,
+        Ok(0)
+    );
+    let extra = source.path().join("orphaned.sqlite");
+    relay.backup(&extra)?;
+    assert!(restore(&extra, &target, NEXT, &code, |_| unreachable!()).is_err());
+    assert_eq!(fs::read_dir(output.path())?.count(), 0);
+    Ok(())
+}
