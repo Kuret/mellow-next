@@ -26,10 +26,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private var opened = false
     private var active = false
     private var focused = false
-    private var typed: String? = page.url
-    private var proof: String? = null
-    private var location: String? = null
-    private var share = false
+    private val navigation = GeckoLocation(page.url)
     private var success = false
     private var name: String? = null
 
@@ -75,12 +72,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         ) {
             if (!session.valid() || url == null) return
             val next = webAddress(url)?.url ?: return
-            val anchor = location?.substringBefore('#') == next.substringBefore('#')
-            share = (share && anchor) || proof == next || typed == next
-            typed = null
-            location = next
-            page.committed(next, share)
-            if (!page.loading && share) page.finished(true)
+            val sameDocument = navigation.move(next)
+            page.committed(next, navigation.share, sameDocument)
+            if (!page.loading && navigation.share && page.failure == null) page.finished(true)
         }
 
         override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -97,6 +91,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             error: WebRequestError,
         ): GeckoResult<String>? {
             if (session.valid()) {
+                navigation.typed = null
                 page.failure =
                     when (error.code) {
                         WebRequestError.ERROR_UNKNOWN_HOST -> "Couldn’t find this site."
@@ -115,10 +110,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private inner class Progress : GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
             if (!session.valid()) return
-            proof = null
-            location = null
+            navigation.start()
             name = null
-            share = false
             success = false
             page.started()
         }
@@ -138,7 +131,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         override fun onTitleChange(session: GeckoSession, title: String?) {
             if (!session.valid()) return
             name = title
-            location?.let { page.named(it, title) }
+            navigation.current?.let { page.named(it, title) }
         }
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
@@ -167,26 +160,18 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             )
                 return null
             val source = webAddress(sender.url)?.url ?: return null
-            if (
-                message is String &&
-                    page.icon == null &&
-                    source == location &&
-                    share &&
-                    proof == source
-            ) {
+            if (message is String && page.icon == null && navigation.acceptsIcon(source)) {
                 readGeckoIcon(message)?.let { page.receivedIcon(source, it) }
             }
             when (message) {
-                "edited" -> if (source == location) page.userInput()
-                "get" -> {
-                    proof = source
-                    if (location == source && !share && page.failure == null) {
-                        share = true
-                        page.committed(source, true)
-                        page.named(source, name)
-                        if (success) page.finished(true)
-                    }
-                }
+                "edited" -> if (navigation.belongs(source)) page.userInput()
+                "get" ->
+                    if (page.failure == null)
+                        navigation.verifiedGet(source)?.let { live ->
+                            page.committed(live, true)
+                            page.named(live, name)
+                            if (success) page.finished(true)
+                        }
             }
             return null
         }
@@ -201,7 +186,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         screen?.setSession(session)
         session.setActive(active)
         if (focused && privateContext == null) blocker.activate(session)
-        session.loadUri(typed ?: page.url)
+        session.loadUri(navigation.typed ?: page.url)
     }
 
     override fun attach(context: Context): View {
@@ -264,11 +249,12 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun go(url: String) {
         val dest = webAddress(url) ?: return
-        typed = dest.url
+        navigation.typed = dest.url
         if (session.isOpen) session.loadUri(dest.url)
     }
 
     override fun stop() {
+        navigation.typed = null
         if (session.isOpen) session.stop()
         page.loading = false
     }
