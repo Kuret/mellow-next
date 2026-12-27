@@ -106,6 +106,9 @@ extension Layout {
 @MainActor @Observable
 final class Browsing {
   let session: Session
+  let access: SpaceAccess?
+  var protectedSpace: Bool { access == nil }
+  @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
   private(set) var selected: String
   private(set) var layout: Layout?
@@ -141,6 +144,7 @@ final class Browsing {
 
   init(session: Session) {
     self.session = session
+    access = session.isProtected() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()
     self.prefs = prefs
     currentRevision = session.revision()
@@ -383,9 +387,10 @@ final class Browsing {
   }
 
   func incoming(_ url: String) {
-    guard live, !side.locked, let link = webAddress(url: url) else { return }
+    guard live, !protectedSpace, !side.locked, let link = webAddress(url: url) else { return }
     sheet = nil
     offered = nil
+    access?.close()
     preview?.close()
     preview = BrowserPage(preview: link)
   }
@@ -427,7 +432,16 @@ final class Browsing {
     folded = []
   }
 
+  func input() {
+    if live && protectedSpace && !session.protectedInput() { lockWindow?() }
+  }
+
   func hide() {
+    if protectedSpace {
+      lockWindow?()
+      return
+    }
+    access?.close()
     clear()
     write { try $0.lock() }
   }
@@ -438,6 +452,13 @@ final class Browsing {
 
   func dispose() {
     live = false
+    access?.close()
     clear()
+    if protectedSpace {
+      try? session.lock()
+      update()
+      prefs = session.preferences()
+      lockWindow = nil
+    }
   }
 }

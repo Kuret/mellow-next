@@ -201,5 +201,75 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
+}
+
+@MainActor
+private func exerciseProtectedWindow() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let phrase = "cedar trees under the snow"
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  access.start()
+  guard let request = access.prompt else { fatalError("Missing password prompt") }
+  request.password = "short"
+  await access.submit(request)
+  precondition(request.error != nil && request.first == nil && request.password.isEmpty)
+  request.password = phrase
+  await access.submit(request)
+  request.password = "mistyped password"
+  await access.submit(request)
+  precondition(request.error != nil && root.protectedSpaces().isEmpty)
+  for _ in 1...2 {
+    request.password = phrase
+    await access.submit(request)
+  }
+  guard let entry = root.protectedSpaces().first else { fatalError("No protected Space") }
+  precondition(request.password.isEmpty && request.first == nil && access.prompt == nil)
+
+  func edit() async {
+    guard let child = access.child else { fatalError("Missing private browser") }
+    precondition(child.protectedSpace && child.access == nil)
+    child.submit("https://winter.test/mountain")
+    await child.drain()
+    child.input()
+    child.incoming("https://ordinary.test/")
+    precondition(child.preview == nil && root.sidebar().rows.isEmpty)
+    guard let page = child.active else { fatalError("Missing active protected page") }
+    child.hide()
+    precondition(access.child == nil && page.closed && child.pages.isEmpty)
+    precondition(!child.session.protectedInput() && child.side.locked)
+    child.resume()
+    await child.drain()
+    precondition(child.side.locked)
+  }
+  await edit()
+  access.start(entry)
+  guard let retry = access.prompt else { fatalError("Missing second password prompt") }
+  retry.password = "a different password"
+  await access.submit(retry)
+  precondition(retry.error != nil && access.child == nil)
+  retry.password = phrase
+  await access.submit(retry)
+  access.poll()
+  precondition(access.child?.side.rows.first?.host == "winter.test")
+  precondition(access.child?.active == nil)
+  ordinary.incoming("https://ordinary.test/")
+  precondition(access.child == nil && ordinary.preview != nil)
+  ordinary.dismissPreview()
+
+  access.start(entry)
+  guard let cancelled = access.prompt else { fatalError("Missing final prompt") }
+  cancelled.password = phrase
+  let work = Task { await access.submit(cancelled) }
+  while cancelled.ticket == nil && access.child == nil && cancelled.error == nil {
+    await Task.yield()
+  }
+  access.close()
+  await work.value
+  precondition(access.child == nil && access.prompt == nil && cancelled.password.isEmpty)
+  ordinary.dispose()
 }
