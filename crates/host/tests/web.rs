@@ -249,6 +249,28 @@ impl Tab {
             thread::sleep(Duration::from_millis(8));
         }
     }
+    fn wait_for_ubo_popup(&mut self) -> Result<()> {
+        // Wait for the enabled blue ring, then the rendered tools below it.
+        // On cold extension startup a white frame can precede both.
+        self.paint(|f| {
+            let at = |x: usize, y: usize| {
+                let start = (y * 720 + x) * 4;
+                &f.pixels[start..start + 4]
+            };
+            at(2, 2)[2] > 170
+                && (42..144)
+                    .filter(|y| {
+                        (542..646).any(|x| {
+                            let color = at(x, *y);
+                            color[0] > 175 && color[2] < 100
+                        })
+                    })
+                    .count()
+                    > 56
+                && (330..346).any(|y| (535..551).any(|x| at(x, y)[2] < 60))
+        })
+        .map(drop)
+    }
     fn key(&self, code: u16) {
         for down in [true, false] {
             self.host.web(A::Key {
@@ -500,22 +522,15 @@ fn gecko_blocking() -> Result<()> {
     use mellow_host::BlockerPanel::*;
     // The browser may start extra subrequests. The fixture itself checks
     // both the blocked script and the cosmetic rule independently.
-    tab.wait(|e| matches!(e,E::Protection{panel:Closed,enabled:true,badge} if badge.parse::<u32>().is_ok_and(|n| n >= 1)))?;
+    tab.wait(|e| {
+        matches!(e, E::Protection { panel: Closed, enabled:true, badge }
+            if badge.parse::<u32>().is_ok_and(|n| n >= 1))
+    })?;
     for state in [Controls, Dashboard, Closed] {
         tab.host.web(A::Blocker(state));
         tab.wait(|e| matches!(e,E::Protection{panel,..} if *panel==state))?;
         if state == Controls {
-            // The power button of the pinned desktop popup is centered
-            // 126 px from its right edge. Wait for the enabled blue ring.
-            tab.paint(|f| {
-                f.pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[0] > 175 && p[2] < 100)
-                    .count()
-                    > 1500
-            })?;
+            tab.wait_for_ubo_popup()?;
             tab.click_at(594., 85., Button::Left);
             tab.wait(|e| {
                 matches!(
@@ -577,7 +592,7 @@ fn gecko_picker() -> Result<()> {
             }
         )
     })?;
-    tab.paint(|f| pixel(f, 590, 340)[2] > 195 && pixel(f, 590, 55)[2] > 210)?;
+    tab.wait_for_ubo_popup()?;
     tab.click_at(543., 338., Button::Left);
     tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
     // The pinned extension overlays its picker in an isolated frame. Neither
@@ -586,8 +601,24 @@ fn gecko_picker() -> Result<()> {
         let corner = pixel(f, 15, 20);
         corner[0] > 50 && corner[0] < 170 && corner[2] < 30
     })?;
-    tab.host.send(Input::Motion(112., 100.));
-    tab.paint(|f| pixel(f, 85, 110)[2] > 125)?;
+    // Move over the target as the picker installs its pointer listeners.
+    // The dimmed background can be composited before those listeners exist.
+    let start = Instant::now();
+    for x in (100..190).cycle() {
+        tab.host.send(Input::Motion(x as f64, 100.));
+        thread::sleep(Duration::from_millis(24));
+        if tab
+            .host
+            .take_frame()
+            .is_some_and(|f| pixel(&f, 85, 110)[2] > 125 && pixel(&f, 15, 20)[2] < 30)
+        {
+            break;
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(5),
+            "No picker highlight"
+        );
+    }
     tab.click_at(116., 110., Button::Left);
     // Wait for the active blue Create button before applying the filter.
     tab.paint(|f| pixel(f, 340, 740)[2] > 230 && pixel(f, 654, 824)[2] < 80)?;
