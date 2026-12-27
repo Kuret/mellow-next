@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 import subprocess as sp
 import time
@@ -135,6 +136,12 @@ def headless_display(directory, width, height=760, *, keyring=False):
             WLR_LIBINPUT_NO_DEVICES="1",
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(directory / "bus"),
         )
+        if node := os.environ.get("MELLOW_TEST_RENDER_NODE"):
+            if not re.fullmatch(r"/dev/dri/renderD[0-9]+", node) or not Path(
+                node
+            ).is_char_device():
+                raise RuntimeError("Choose a DRM render node for the GPU test.")
+            os.environ.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=node)
         if keyring:
             _private_keyring(directory, start)
         config = directory / "sway.conf"
