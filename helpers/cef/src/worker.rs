@@ -658,12 +658,32 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         Some(page)
     };
     let dir = env::var("MELLOW_HOST_HOME")?;
+    let profiled = probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
+    let store = if profiled {
+        env::var_os("MELLOW_SITES")
+            .map(|path| {
+                let path = std::path::PathBuf::from(path);
+                ensure!(
+                    path.is_absolute() && path.is_dir(),
+                    "Site data folder is unavailable."
+                );
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("Invalid site data path."))
+            })
+            .transpose()?
+    } else {
+        None
+    };
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");
     let settings = Settings {
         log_file: CefString::from(log_file.to_string_lossy().as_ref()),
-        root_cache_path: CefString::from(dir.as_str()),
+        root_cache_path: CefString::from(store.as_deref().unwrap_or(&dir)),
+        // Use the default profile in this exclusive root. Keep cookies
+        // without an expiry time session-only on both storage modes.
+        cache_path: CefString::from(store.as_deref().unwrap_or_default()),
         windowless_rendering_enabled: 1,
         log_severity: if probe.is_some() {
             LogSeverity::ERROR
@@ -676,8 +696,8 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
-    let result = if probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1") {
-        profile::run()
+    let result = if profiled {
+        profile::run(store.is_some())
     } else {
         run(probe)
     };

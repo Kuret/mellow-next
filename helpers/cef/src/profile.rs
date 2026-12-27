@@ -1,4 +1,4 @@
-//! One sandboxed CEF browser process per temporary partition. These handles
+//! One sandboxed CEF browser process per storage partition. These handles
 //! exist on the UI thread only. No cookie data is serialized by Mellow.
 use super::*;
 use mellow_surface::{ProfileCommand, ViewId};
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 const MAX_VIEWS: usize = 32;
 
-pub(super) fn run() -> Result<()> {
+pub(super) fn run(saved: bool) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
@@ -18,9 +18,19 @@ pub(super) fn run() -> Result<()> {
         }
     });
     let writer = output::Writer::start();
-    let mut profile =
+    let mut profile = if saved {
+        request_context_get_global_context()
+    } else {
         request_context_create_context(Some(&RequestContextSettings::default()), None)
-            .context("CEF could not create a temporary partition.")?;
+    }
+    .context("CEF could not open this partition.")?;
+    ensure!(
+        CefString::from(&profile.cache_path())
+            .to_string()
+            .is_empty()
+            != saved,
+        "Chromium could not use the requested storage."
+    );
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
     loop {
