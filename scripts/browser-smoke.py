@@ -597,12 +597,12 @@ def exercise_tools(root, mixed):
 
             wait("Gecko viewport", web_page)
             checked("wtype", "-s", "180", "-k", "F12")
-            wait("embedded Firefox Inspector", inspector)
+            wait("embedded Gecko Inspector", inspector)
             assert not tools_windows()
             key("i", shift=True)
             wait("Gecko viewport restored", web_page)
             key("t", value="> developer tools")
-            wait("Firefox Inspector from Finder", inspector)
+            wait("Gecko Inspector from Finder", inspector)
             key("1")
             left.pixel(PLUM)
             key("2")
@@ -611,7 +611,7 @@ def exercise_tools(root, mixed):
             assert visits == {"/lake": 1, "/ridge": 1, "/lake?west": 2}, visits
             right.title(EMPTY)
             print(
-                "Gecko opened the embedded Inspector for the active tab. Closing it restored the viewport. It stayed closed after a tab switch."
+                "Gecko opened the embedded Inspector for the active tab. Closing it restored the viewport. The Inspector stayed closed after a tab switch."
             )
 
 
@@ -1061,7 +1061,7 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
-        "--tools", action="store_true", help="exercise native developer tools"
+        "--tools", action="store_true", help="exercise developer tools"
     )
     mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"

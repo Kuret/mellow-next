@@ -14,6 +14,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+L or Ctrl+K | Edit the current address or switch to an open tab |
 | Ctrl+F | Find in the page |
 | Ctrl+E | Set this tab’s engine or compare it with another engine |
+| F12 or Ctrl+Shift+I | Toggle Developer Tools for the active desktop pane |
 | Ctrl+Shift+S | Split with an existing tab |
 | Ctrl+N or Ctrl+Shift+N | Make a folder or a Space |
 | F2 | Rename the selected tab |
@@ -50,6 +51,12 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings last for that tab’s session. The desktop extension ships with the helper and has no automatic update path yet.
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+
+## Inspect a page
+
+Right-click an element in an ordinary desktop tab and choose **Inspect**. You can also use **Developer Tools** in the sidebar menu or type `> developer tools` in Finder. In a split, each pane has its own tools. Switching to a tab outside the split closes them.
+
+Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/devtools/overview). On Linux, Chromium Developer Tools require Wayland. Gecko docks its [Inspector](https://firefox-source-docs.mozilla.org/devtools-user/page_inspector/how_to/open_the_inspector/) below the page. Drag the top of the toolbox to resize it. Clipboard shortcuts are unavailable in Gecko’s Developer Tools. Preview, recovered pages and protected Spaces have no developer tools. The tools stay local and neither engine starts a remote debugging service.
 
 ## Open an incoming link in Preview
 
