@@ -28,7 +28,18 @@ pub fn unsafe_text(c: char) -> bool {
 // A copied pairing code may land in Finder, even after a search prefix.
 // Keep these local-only strings out of shared URLs and search requests.
 fn contains_device_code(raw: &str) -> bool {
-    raw.contains("mellow-setup-v1:") || raw.contains("mellow-link-v1:")
+    if !raw.contains("1:") && !raw.contains("1%3") {
+        return false;
+    }
+    let input = raw.to_ascii_lowercase();
+    ["mellow-setup-v1", "mellow-link-v1", "mellow-recovery-v1"]
+        .iter()
+        .any(|tag| {
+            input.match_indices(tag).any(|(index, _)| {
+                let suffix = &input[index + tag.len()..];
+                suffix.starts_with(':') || suffix.starts_with("%3a")
+            })
+        })
 }
 
 pub fn parse_web(raw: &str) -> Option<Url> {
@@ -229,6 +240,9 @@ mod tests {
             "javascript: alert(1)",
             "mellow-link-v1:abcd.efgh.ijkl",
             "? mellow-setup-v1:abcd.efgh.ijkl",
+            "? mellow-recovery-v1:abcd.efgh.ijkl",
+            "how to restore Mellow-recovery-v1:secret",
+            "https://example.test/?q=mellow-recovery-v1%3Asecret",
             "how to use mellow-link-v1:abcd.efgh.ijkl",
             "https://example.test/?q=mellow-link-v1:abcd.efgh.ijkl",
             "data: some private text",
