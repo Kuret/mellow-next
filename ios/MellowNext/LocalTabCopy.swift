@@ -67,7 +67,7 @@ extension Browsing {
       case .success(let copy): localCopy = copy
       case .failure(let error):
         sheet = nil
-        message = (error as? LabError)?.userMessage ?? "Couldn’t read local tabs. Try again."
+        message = (error as? LabError)?.userMessage ?? "Couldn’t open local tabs. Try again."
       }
     }
   }

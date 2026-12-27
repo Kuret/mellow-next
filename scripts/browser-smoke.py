@@ -1046,7 +1046,7 @@ def exercise_link(root, mixed):
         key("q")
         assert replacement.wait(timeout=8) == 0
         print(
-            "PASS Personal sync. QR approval, open on selection, remote close, reviewed local copy after restart, removal, key change and recovery from a fresh install."
+            "PASS Personal sync. QR approval, open on selection, remote close, reviewed copy of local tabs after restart, removal, key change and recovery from a fresh install."
         )
 
 

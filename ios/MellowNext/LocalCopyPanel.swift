@@ -30,7 +30,7 @@ struct LocalCopyPanel: View {
         Section {
           Text("No new local tabs or folders").font(.headline)
           Text(
-            "Only ordinary Spaces and Essentials are eligible. Items already copied or closed in sync stay as they are."
+            "You can copy ordinary Spaces and Essentials. Items you already copied stay as they are, even if you closed them in sync."
           )
         }
       } else {
@@ -76,11 +76,11 @@ struct LocalCopyPanel: View {
         Text(items.group.name + " · " + items.group.counts)
         Text(items.group.target).font(.headline)
         Text(
-          "Linked devices will receive the names and full addresses below. Check for private links. Sign-ins and history stay local."
+          "Linked devices will receive the names and full addresses below. Check the links for private information. Sign-ins and history stay local."
         )
         if items.group.skipped > 0 {
           Text(
-            "Previously copied items and items in folders closed or moved to another Space are skipped."
+            "Previously copied items are skipped. New items are also skipped when their folder was closed or moved to another Space."
           )
         }
       }

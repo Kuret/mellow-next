@@ -126,7 +126,7 @@ internal fun LocalCopyDialog(state: BrowserState) {
                                 item {
                                     InfoLine(
                                         R.drawable.ic_check,
-                                        "Only ordinary Spaces and Essentials are eligible. Items already copied or closed in sync stay as they are.",
+                                        "You can copy ordinary Spaces and Essentials. Items you already copied stay as they are, even if you closed them in sync.",
                                     )
                                 }
                             } else {
@@ -159,12 +159,12 @@ internal fun LocalCopyDialog(state: BrowserState) {
                                 InfoLine(R.drawable.ic_arrow_right, review.group.target())
                                 InfoLine(
                                     R.drawable.ic_cloud,
-                                    "Linked devices will receive the names and full addresses below. Check for private links. Sign-ins and history stay local.",
+                                    "Linked devices will receive the names and full addresses below. Check the links for private information. Sign-ins and history stay local.",
                                 )
                                 if (review.group.skipped > 0u)
                                     InfoLine(
                                         R.drawable.ic_check,
-                                        "Previously copied items and items in folders closed or moved to another Space are skipped.",
+                                        "Previously copied items are skipped. New items are also skipped when their folder was closed or moved to another Space.",
                                     )
                             }
                             itemsIndexed(review.items) { _, row -> CopyRow(row) }

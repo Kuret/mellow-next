@@ -45,12 +45,12 @@ impl Copy {
                     p,
                     "hard-drive",
                     "No new local tabs or folders",
-                    "Only ordinary Spaces and Essentials are eligible.".into(),
+                    "You can copy ordinary Spaces and Essentials.".into(),
                 ))
                 .child(vbox().px(px(23.)).child(note(
                     p,
                     "info",
-                    "Items already copied or closed in sync stay as they are.",
+                    "Items you already copied stay as they are, even if you closed them in sync.",
                 )))
                 .child(hbox().justify_end().p(px(20.)).child(key(
                     p,
@@ -162,11 +162,34 @@ fn review_copy(p: Theme, review: &LocalReview, offset: usize, max: f32, cx: &mut
     if g.engine != "Inherit" {
         target.push_str(&format!(" · {}", g.engine));
     }
-    let body = vbox().id(("local-review",offset)).overflow_y_scroll().max_h(px(max)).px(px(23.)).pb(px(10.)).gap(px(5.))
-        .child(div().flex_none().w_full().font_weight(FontWeight::MEDIUM).child(target))
-        .child(note(p,"cloud","Linked devices will receive the names and full addresses below. Check for private links. Sign-ins and history stay local."))
-        .when(g.skipped>0,|b|b.child(note(p,"info","Previously copied items and items in folders closed or moved to another Space are skipped.")))
-        .children(review.items.iter().skip(offset).take(PAGE).map(|row| item(p,row)));
+    let notice = "Linked devices will receive the names and full addresses below. \
+                  Check the links for private information. Sign-ins and history stay local.";
+    let skipped = "Previously copied items are skipped. New items are also skipped when their \
+                   folder was closed or moved to another Space.";
+    let body = vbox()
+        .id(("local-review", offset))
+        .overflow_y_scroll()
+        .max_h(px(max))
+        .px(px(23.))
+        .pb(px(10.))
+        .gap(px(5.))
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .font_weight(FontWeight::MEDIUM)
+                .child(target),
+        )
+        .child(note(p, "cloud", notice))
+        .when(g.skipped > 0, |b| b.child(note(p, "info", skipped)))
+        .children(
+            review
+                .items
+                .iter()
+                .skip(offset)
+                .take(PAGE)
+                .map(|row| item(p, row)),
+        );
     popup_card(p)
         .w(px(566.))
         .child(heading(
