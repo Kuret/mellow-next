@@ -268,6 +268,52 @@ internal class ChromiumPage(
             SitePixels.from(icon)?.let { page.receivedIcon(address, it) }
         }
 
+        private fun ask(
+            view: WebView,
+            url: String?,
+            message: String?,
+            initial: String?,
+            kind: QuestionKind,
+            result: JsResult,
+        ): Boolean {
+            val offered =
+                if (!closed && view === browser && url != null && view.url == committed) {
+                    page.questions.offer(kind, url, message, initial) { answer ->
+                        when {
+                            answer == null -> result.cancel()
+                            result is JsPromptResult -> result.confirm(answer)
+                            else -> result.confirm()
+                        }
+                    }
+                } else null
+            if (offered == null) result.cancel()
+            return true
+        }
+
+        override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult) =
+            ask(view, url, message, null, QuestionKind.Alert, result)
+
+        override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult) =
+            ask(view, url, message, null, QuestionKind.Confirm, result)
+
+        override fun onJsPrompt(
+            view: WebView,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult,
+        ) = ask(view, url, message, defaultValue, QuestionKind.Prompt, result)
+
+        override fun onJsBeforeUnload(
+            view: WebView,
+            url: String?,
+            message: String?,
+            result: JsResult,
+        ): Boolean {
+            result.confirm()
+            return true
+        }
+
         override fun onPermissionRequest(request: PermissionRequest) = request.deny()
 
         override fun onGeolocationPermissionsShowPrompt(
@@ -345,6 +391,7 @@ internal class ChromiumPage(
 
     override fun close() {
         closed = true
+        page.questions.cancel()
         val old = browser ?: return
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)

@@ -20,6 +20,73 @@ class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun onlyTheActiveSiteCanReceivePromptReplies() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://lake.example/path")
+            val tab =
+                MobileTab(
+                    core.sidebar().rows.single(),
+                    Engine.Chromium,
+                    { page, action -> page.document.action(core) },
+                    { _, _ -> fail() },
+                    sites = MobileSites(core.mobileSiteId()),
+                )
+            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            tab.driver = adapter
+            val view = adapter.attach(screen.get()) as WebView
+            tab.lifecycle(true, true)
+            view.webViewClient.onPageStarted(view, start.url, null)
+            view.webViewClient.onPageCommitVisible(view, start.url)
+            val chrome = view.webChromeClient!!
+            val answers = mutableListOf<String?>()
+            fun result(): JsPromptResult {
+                // Android's public callback returns this framework-owned object.
+                // The constructor lives outside the app SDK.
+                val receiver = Class.forName("android.webkit.JsResult\$ResultReceiver")
+                val callback =
+                    java.lang.reflect.Proxy.newProxyInstance(
+                        receiver.classLoader,
+                        arrayOf(receiver),
+                    ) { _, method, args ->
+                        check(method.name == "onJsResultComplete")
+                        val result = args[0]
+                        answers.add(
+                            if (
+                                JsResult::class.java.getMethod("getResult").invoke(result)
+                                    as Boolean
+                            )
+                                JsPromptResult::class
+                                    .java
+                                    .getMethod("getStringResult")
+                                    .invoke(result) as String?
+                            else null
+                        )
+                        null
+                    }
+                return JsPromptResult::class.java.getConstructor(receiver).newInstance(callback)
+            }
+            val other = result()
+            assertTrue(chrome.onJsPrompt(view, "https://elsewhere.test", "Foreign", "", other))
+            assertNull(tab.questions.current)
+            assertTrue(org.robolectric.Shadows.shadowOf(other).wasCancelled())
+            assertTrue(chrome.onJsPrompt(view, start.url, "Lookout", "Hill", result()))
+            val pending = checkNotNull(tab.questions.current)
+            assertEquals("https://lake.example", pending.text.origin)
+            assertTrue(tab.questions.answer(pending, "Ridge"))
+            assertFalse(tab.questions.answer(pending, "Late"))
+            val hidden = result()
+            assertTrue(chrome.onJsPrompt(view, start.url, "Leave?", "", hidden))
+            adapter.release(view)
+            assertNull(tab.questions.current)
+            tab.destroy()
+            assertTrue(org.robolectric.Shadows.shadowOf(hidden).wasCancelled())
+            assertEquals(listOf("Ridge"), answers)
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
     fun explicitlyAttachedViewSurvivesFolding() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->
