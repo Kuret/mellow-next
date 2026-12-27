@@ -455,7 +455,7 @@ internal fun BlockerPopup(blocker: Blocker) {
                         TextButton(onClick = blocker::dismiss) { Text("Close uBlock Origin") }
                         AndroidView(
                             factory = { context ->
-                                GeckoView(context).also {
+                                GeckoSurface(context).also {
                                     it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                                     it.setSession(session)
                                 }

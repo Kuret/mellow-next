@@ -273,7 +273,7 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
-            WebView(context).apply {
+            ChromiumSurface(context).apply {
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
                     WebViewCompat.setProfile(
                         this,
@@ -378,7 +378,7 @@ private fun GeckoPane(
                 }
             native.open(blocker.runtime)
             if (!isolated) blocker.attach(native)
-            GeckoView(context).apply {
+            GeckoSurface(context).apply {
                 setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 setSession(native)
                 native.loadUri(page.url)

@@ -77,6 +77,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 if (request.hasUserGesture) page.openLink(request.uri)
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
+            page.forms.invalidate()
             return GeckoResult.fromValue(AllowOrDeny.ALLOW)
         }
 
@@ -215,7 +216,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 }
         }
         val view =
-            object : GeckoView(context) {
+            object : GeckoSurface(context, page.forms) {
                 override fun onCreateInputConnection(outAttrs: EditorInfo) =
                     super.onCreateInputConnection(outAttrs).observeInput(page)
 
@@ -225,8 +226,12 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 }
             }
         view.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+        screen?.let(page.forms::detach)
         screen?.releaseSession()
         screen = view
+        page.forms.attach(view) { address ->
+            !closed && screen === view && navigation.current == address && session.isOpen
+        }
         if (!opened) {
             opened = true
             if (privateContext == null) blocker.navigation.accept({ open(it) }, { open(null) })
@@ -248,6 +253,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun release(view: View) {
         if (screen !== view) return
+        screen?.let(page.forms::detach)
         screen?.releaseSession()
         screen = null
         page.lifecycle(false, false)
@@ -266,6 +272,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun go(url: String) {
         val dest = webAddress(url) ?: return
+        page.forms.invalidate()
         navigation.typed = dest.url
         if (session.isOpen) session.loadUri(dest.url)
     }
@@ -277,14 +284,17 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     }
 
     override fun reload() {
+        page.forms.invalidate()
         if (session.isOpen) session.reload()
     }
 
     override fun back() {
+        page.forms.invalidate()
         if (session.isOpen) session.goBack()
     }
 
     override fun forward() {
+        page.forms.invalidate()
         if (session.isOpen) session.goForward()
     }
 
@@ -309,6 +319,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.uploads.close()
         session.promptDelegate = null
         session.mediaSessionDelegate = null
+        screen?.let(page.forms::detach)
         screen?.releaseSession()
         screen = null
         if (privateContext == null) blocker.detach(session)

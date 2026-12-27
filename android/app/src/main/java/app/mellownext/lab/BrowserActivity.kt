@@ -57,7 +57,17 @@ class BrowserActivity : ComponentActivity() {
             runCatching { UploadCache.directory(applicationContext) }
         }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
-        setBrowserContent {
+        setBrowserContent(
+            activeForm = {
+                val state = model
+                awake &&
+                    showingUi &&
+                    state != null &&
+                    state.sheet == null &&
+                    !state.revealing &&
+                    state.current?.forms?.available() == true
+            }
+        ) {
             val state = model
             val busy = owner.busy
             val welcome = owner.welcome

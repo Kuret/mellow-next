@@ -434,6 +434,14 @@ internal class BrowserState(
                             partition.context
                         else -> null
                     },
+                formOwner = {
+                    active &&
+                        foreground &&
+                        !side.locked &&
+                        !separate &&
+                        current === it &&
+                        replacement == null
+                },
                 interaction = { if (protectedSpace && active && foreground) core.protectedInput() },
             )
             .also {

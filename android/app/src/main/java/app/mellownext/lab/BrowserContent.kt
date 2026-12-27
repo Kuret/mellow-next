@@ -22,21 +22,33 @@ internal fun View.excludeForms() {
 
 // Compose exposes text fields as virtual children. Importance alone is a hint:
 // an explicit system Autofill request can still visit a private window.
-private class BrowserContent(
-    context: Context,
-    private val content: @Composable () -> Unit,
-) : AbstractComposeView(context) {
+private abstract class BrowserContent(context: Context) : AbstractComposeView(context) {
     init {
         excludeForms()
     }
 
-    override fun dispatchProvideAutofillStructure(structure: ViewStructure, flags: Int) = Unit
+    open fun hasActiveForm() = false
 
-    @Composable override fun Content() = content()
+    override fun getImportantForAutofill(): Int =
+        if (hasActiveForm()) View.IMPORTANT_FOR_AUTOFILL_YES
+        else View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+
+    override fun dispatchProvideAutofillStructure(structure: ViewStructure, flags: Int) {
+        if (hasActiveForm()) super.dispatchProvideAutofillStructure(structure, flags)
+    }
 }
 
-internal fun ComponentActivity.setBrowserContent(content: @Composable () -> Unit) {
-    setContentView(BrowserContent(this, content))
+internal fun ComponentActivity.setBrowserContent(
+    activeForm: (() -> Boolean)? = null,
+    content: @Composable () -> Unit,
+) {
+    setContentView(
+        object : BrowserContent(this) {
+            override fun hasActiveForm() = activeForm?.invoke() == true
+
+            @Composable override fun Content() = content()
+        }
+    )
 }
 
 // A Compose dialog has its own window, outside the activity's protected root.
@@ -48,6 +60,12 @@ internal fun PrivateDialog(
 ) {
     Dialog(onDismissRequest, properties) {
         val current by rememberUpdatedState(content)
-        AndroidView(factory = { context -> BrowserContent(context) { current() } })
+        AndroidView(
+            factory = { context ->
+                object : BrowserContent(context) {
+                    @Composable override fun Content() = current()
+                }
+            }
+        )
     }
 }

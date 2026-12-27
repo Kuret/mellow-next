@@ -121,7 +121,7 @@ internal class ChromiumPage(
 
     private fun create(context: Context): WebView {
         val view =
-            object : WebView(context) {
+            object : ChromiumSurface(context, page.forms) {
                 override fun onCreateInputConnection(outAttrs: EditorInfo) =
                     super.onCreateInputConnection(outAttrs).observeInput(page)
 
@@ -207,6 +207,7 @@ internal class ChromiumPage(
             if (!request.isForMainFrame)
                 return request.url.scheme !in listOf("https", "http", "about", "data", "blob")
             if (webAddress(url) == null) return true
+            page.forms.invalidate()
             navigation.request(url, request.method == "GET", request.isRedirect)
             return false
         }
@@ -418,10 +419,20 @@ internal class ChromiumPage(
         }
     }
 
+    private fun connectForms(view: WebView) {
+        page.forms.attach(view) { address ->
+            !closed &&
+                view === browser &&
+                view.url == committed &&
+                committed?.let { webAddress(it)?.url } == address
+        }
+    }
+
     override fun attach(context: Context): View {
         check(!closed)
         browser?.let {
             window?.baseContext = context
+            connectForms(it)
             return it
         }
         // Keep the live WebView through a configuration change without holding
@@ -430,6 +441,7 @@ internal class ChromiumPage(
         val native = create(host)
         window = host
         browser = native
+        connectForms(native)
         muteOutput(!visible || page.muted)
         go(page.url)
         return native
@@ -443,6 +455,7 @@ internal class ChromiumPage(
 
     override fun release(view: View) {
         if (view !== browser) return
+        page.forms.detach(view)
         page.lifecycle(false, false)
         window?.baseContext = view.context.applicationContext
     }
@@ -460,14 +473,17 @@ internal class ChromiumPage(
     }
 
     override fun reload() {
+        page.forms.invalidate()
         browser?.reload()
     }
 
     override fun back() {
+        page.forms.invalidate()
         browser?.goBack()
     }
 
     override fun forward() {
+        page.forms.invalidate()
         browser?.goForward()
     }
 
@@ -483,6 +499,7 @@ internal class ChromiumPage(
         page.questions.cancel()
         page.uploads.close()
         val old = browser ?: return
+        page.forms.detach(old)
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)
         old.destroy()

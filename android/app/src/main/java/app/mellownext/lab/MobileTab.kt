@@ -58,6 +58,7 @@ internal class MobileTab(
     val privateContext: String? = null,
     val partition: MobilePartition? = null,
     val downloads: MobileDownloads? = null,
+    formOwner: (MobileTab) -> Boolean = { false },
     private val interaction: () -> Unit = {},
 ) {
     val id = row.id
@@ -90,6 +91,7 @@ internal class MobileTab(
     var title by mutableStateOf(row.title)
         private set
 
+    val forms = PageAutofill(this, formOwner)
     val questions = SiteQuestions(this)
     val uploads = SiteUploads(this)
     var hasCommit = false
@@ -147,6 +149,7 @@ internal class MobileTab(
 
     fun started() {
         if (!alive) return
+        forms.invalidate()
         hasCommit = false
         uploads.reset()
         questions.cancel()
@@ -162,6 +165,7 @@ internal class MobileTab(
         val dest = webAddress(value) ?: return
         val allowed =
             share && (!sameDocument || (hasCommit && !localResult && sameWebOrigin(url, dest.url)))
+        if (!sameDocument || dest.url != url || !allowed) forms.invalidate()
         if (dest.url != url) {
             uploads.reset()
             questions.cancel()
@@ -214,6 +218,7 @@ internal class MobileTab(
         loaded = hasCommit && success
         loading = false
         progress = 100
+        if (loaded) forms.ready() else forms.invalidate()
         send { finish(it, success) }
     }
 
@@ -234,6 +239,7 @@ internal class MobileTab(
 
     fun recover(previous: Boolean = false) {
         this.previous = previous
+        forms.invalidate()
         uploads.reset()
         questions.cancel()
         downloads?.release(this)
@@ -248,6 +254,7 @@ internal class MobileTab(
         // engine switch. It can't play audio or ask for user input yet.
         visible = show && !candidate
         focused = visible && select
+        forms.update()
         syncSound()
         if (!focused) questions.cancel()
         if (show && !focused) uploads.reset()
@@ -268,6 +275,7 @@ internal class MobileTab(
 
     fun destroy() {
         if (!alive) return
+        forms.invalidate()
         alive = false
         questions.cancel()
         downloads?.release(this)

@@ -143,7 +143,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
 
     private fun attach(context: Context, engine: GeckoRuntime): GeckoView {
         check(!closed && browser == null)
-        val view = GeckoView(context).also { it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
+        val view = GeckoSurface(context).also { it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
         surface = view
         runtime = engine
         engine.inspectPrivateExtensions { safe ->

@@ -20,7 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 
 // Use Android's real structure writer. The constructor is outside the public SDK.
-internal fun captureForm(view: View): AssistStructure.ViewNode {
+internal fun captureForm(view: View, explicit: Boolean = true): AssistStructure.ViewNode {
     val tree = AssistStructure::class.java.getConstructor().newInstance()
     val node = AssistStructure.ViewNode::class.java.getConstructor().newInstance()
     val writer =
@@ -32,7 +32,10 @@ internal fun captureForm(view: View): AssistStructure.ViewNode {
             )
             .apply { isAccessible = true }
             .newInstance(tree, node, false) as ViewStructure
-    view.dispatchProvideAutofillStructure(writer, View.AUTOFILL_FLAG_INCLUDE_NOT_IMPORTANT_VIEWS)
+    view.dispatchProvideAutofillStructure(
+        writer,
+        if (explicit) View.AUTOFILL_FLAG_INCLUDE_NOT_IMPORTANT_VIEWS else 0,
+    )
     return node
 }
 

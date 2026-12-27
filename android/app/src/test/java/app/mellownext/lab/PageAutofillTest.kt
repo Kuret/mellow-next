@@ -1,0 +1,325 @@
+package app.mellownext.lab
+
+import android.util.SparseArray
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewStructure
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
+import android.webkit.ServiceWorkerController
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.viewinterop.AndroidView
+import app.mellownext.core.Session
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAutofillManager
+import org.robolectric.shadows.ShadowWebView
+
+@RunWith(BrowserTestRunner::class)
+@Config(sdk = [35], shadows = [ShadowWorkers::class, FakeFormEngine::class, FormService::class])
+class PageAutofillTest {
+    @get:Rule val folder = TemporaryFolder()
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private val address = "https://lake.example:8443/path"
+    private val response =
+        SparseArray<AutofillValue>().apply {
+            put(1, AutofillValue.forText("test item"))
+        }
+
+    private fun create(
+        core: Session,
+        engine: Engine = Engine.Chromium,
+        owner: (MobileTab) -> Boolean = { true },
+    ): MobileTab {
+        core.openUrl("", address)
+        return MobileTab(
+            core.sidebar().rows.single(),
+            engine,
+            { tab, action -> tab.document.action(core) },
+            { _, _ -> fail() },
+            MobileSites(core.mobileSiteId()),
+            formOwner = owner,
+        )
+    }
+
+    @Test
+    fun onlyAReviewedDocumentReachesTheProviderThroughCompose() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val tab = create(core)
+                val engine = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                tab.driver = engine
+                val activity = window.get()
+                val native = engine.attach(activity) as WebView
+                val driver = Shadow.extract<FakeFormEngine>(native)
+                val manager =
+                    Shadow.extract<FormService>(
+                        activity.getSystemService(AutofillManager::class.java)
+                    )
+                val forms = tab.forms
+                activity.setBrowserContent(activeForm = { forms.available() }) {
+                    AndroidView(factory = { native })
+                }
+                compose.waitForIdle()
+                window.windowFocusChanged(true)
+                compose.runOnIdle {
+                    val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                    tab.lifecycle(true, true)
+                    native.webViewClient.onPageStarted(native, address, null)
+                    native.webViewClient.onPageCommitVisible(native, address)
+                    assertNull(forms.offer)
+                    native.webViewClient.onPageFinished(native, address)
+                    val offer = requireNotNull(forms.offer)
+                    assertEquals("https://lake.example:8443", offer.origin)
+                    checkPrivateForm(root.getChildAt(0))
+                    checkPrivateForm(native)
+                    native.autofill(response)
+                    assertEquals(0, driver.structures)
+                    assertFalse(tab.edited)
+
+                    tab.lifecycle(true, false)
+                    assertTrue(forms.approve(offer))
+                    assertFalse(forms.available())
+                    tab.lifecycle(true, true)
+                    assertTrue(forms.available())
+                    assertEquals(View.IMPORTANT_FOR_AUTOFILL_YES, native.importantForAutofill)
+                    native.autofill(response)
+                    assertEquals(0, driver.fills)
+                    captureForm(root, explicit = false)
+                    assertEquals(1, driver.structures)
+                    native.autofill(response)
+                    assertEquals(1, driver.fills)
+                    assertTrue(tab.edited)
+                    native.webViewClient.onPageStarted(native, address, null)
+                    assertEquals(1, manager.cancellations)
+                    assertFalse(forms.approved)
+                    native.webViewClient.onPageCommitVisible(native, address)
+                    native.webViewClient.onPageFinished(native, address)
+                    assertFalse(forms.approve(offer))
+                    native.autofill(response)
+                    checkPrivateForm(native)
+                    assertTrue(forms.approve(requireNotNull(forms.offer)))
+                    // Consent for a reload cannot release a prior response.
+                    native.autofill(response)
+                    assertEquals(1, driver.fills)
+                    captureForm(root)
+                    assertEquals(2, driver.structures)
+                    tab.recover()
+                    assertEquals(2, manager.cancellations)
+                    assertNull(forms.offer)
+                    native.autofill(response)
+                    assertEquals(1, driver.fills)
+                    tab.destroy()
+                }
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun leavingThePageOrChangingItsOriginWithdrawsPendingRequests() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                var primary = true
+                var engineAddress = address
+                val tab = create(core) { primary }
+                val forms = tab.forms
+                val activity = window.get()
+                val native = ChromiumSurface(activity, forms)
+                activity.setContentView(native)
+                window.windowFocusChanged(true)
+                forms.attach(native) { it == engineAddress }
+                tab.lifecycle(true, true)
+                tab.started()
+                tab.committed(address, true)
+                tab.finished(true)
+                val offer = requireNotNull(forms.offer)
+                assertTrue(forms.approve(offer))
+                assertTrue(forms.provide(native))
+
+                val sibling = ChromiumSurface(activity, forms)
+                assertFalse(forms.provide(sibling))
+                assertFalse(forms.accept(sibling))
+                primary = false
+                assertFalse(forms.accept(native))
+                tab.lifecycle(true, false)
+                primary = true
+                tab.lifecycle(true, true)
+                assertFalse(forms.approved)
+                assertFalse(forms.accept(native))
+
+                assertTrue(forms.approve(offer))
+                assertTrue(forms.provide(native))
+                engineAddress = "https://ridge.example/"
+                assertFalse(forms.accept(native))
+                assertNull(forms.offer)
+                engineAddress = address + "?step=2"
+                tab.committed(engineAddress, true, sameDocument = true)
+                tab.finished(true)
+                assertFalse(forms.approve(offer))
+                val second = requireNotNull(forms.offer)
+                assertTrue(forms.approve(second))
+                assertTrue(forms.provide(native))
+                tab.lifecycle(false, false)
+                tab.lifecycle(true, true)
+                assertFalse(forms.approved)
+                assertFalse(forms.accept(native))
+
+                forms.detach(native)
+                forms.attach(sibling) { true }
+                assertFalse(forms.approve(second))
+                checkPrivateForm(native)
+                checkPrivateForm(sibling)
+                assertFalse(tab.edited)
+                tab.destroy()
+                native.destroy()
+                sibling.destroy()
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun localResultsErrorsInsecureAndSeparatePagesCannotBeApproved() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val tab = create(core)
+                val surface = View(window.get())
+                tab.forms.attach(surface) { true }
+                tab.lifecycle(true, true)
+                fun tryPage(url: String, share: Boolean, success: Boolean) {
+                    tab.started()
+                    tab.committed(url, share)
+                    tab.finished(success)
+                    assertNull(tab.forms.offer)
+                }
+                tryPage(address, true, false)
+                tryPage(address, false, true)
+                tryPage("http://lake.example:8443/path", true, true)
+                tab.destroy()
+
+                val store = MobileSites(core.mobileSiteId())
+                val scope = MobilePartition("private", store.webView)
+                for ((engine, context, partition) in
+                    listOf(
+                        Triple(Engine.Gecko, "protected", null),
+                        Triple(Engine.Gecko, scope.context, scope),
+                        Triple(Engine.Chromium, null, scope),
+                    )) {
+                    val separate =
+                        MobileTab(
+                            core.sidebar().rows.single(),
+                            engine,
+                            { _, _ -> },
+                            { _, _ -> },
+                            if (partition == null) null else store,
+                            privateContext = context,
+                            partition = partition,
+                            formOwner = { true },
+                        )
+                    separate.forms.attach(surface) { true }
+                    separate.lifecycle(true, true)
+                    separate.started()
+                    separate.committed(address, true)
+                    separate.finished(true)
+                    assertEquals("https://lake.example:8443", separate.activeOrigin)
+                    assertNull(separate.forms.offer)
+                    separate.destroy()
+                }
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun theGeckoDelegateFollowsApprovalEvenWhenTheShieldIsOpen() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val tab = create(core, Engine.Gecko)
+                val view = GeckoSurface(window.get(), tab.forms)
+                tab.forms.attach(view) { it == address }
+                tab.lifecycle(true, true)
+                tab.started()
+                tab.committed(address, true)
+                tab.finished(true)
+                assertFalse(view.autofillEnabled)
+                tab.lifecycle(true, false)
+                assertTrue(tab.forms.approve(requireNotNull(tab.forms.offer)))
+                assertFalse(view.autofillEnabled)
+                tab.lifecycle(true, true)
+                assertTrue(view.autofillEnabled)
+                tab.lifecycle(true, false)
+                assertFalse(view.autofillEnabled)
+                assertTrue(tab.forms.approved)
+                tab.forms.revoke()
+                tab.lifecycle(true, true)
+                assertFalse(view.autofillEnabled)
+                assertFalse(tab.forms.approved)
+                tab.destroy()
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun privateGeckoStartsWithoutAnAutofillDelegate() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val view = GeckoSurface(window.get())
+            assertFalse(view.autofillEnabled)
+            checkPrivateForm(view)
+            view.autofill(response)
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+}
+
+// Chromium itself requires a device. These shadows stand in for the engine and
+// system service at the Android SDK boundary, never for the app's gate.
+@Implements(WebView::class)
+class FakeFormEngine : ShadowWebView() {
+    var structures = 0
+    var fills = 0
+
+    @Implementation
+    fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        structures++
+        structure.setChildCount(1)
+        structure.newChild(0).setWebDomain("lake.example")
+    }
+
+    @Implementation
+    fun autofill(values: SparseArray<AutofillValue>) {
+        fills++
+    }
+}
+
+@Implements(AutofillManager::class)
+class FormService : ShadowAutofillManager() {
+    var cancellations = 0
+
+    @Implementation
+    fun cancel() {
+        cancellations++
+    }
+}
