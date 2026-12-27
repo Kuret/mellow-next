@@ -3505,6 +3505,7 @@ dependencies = [
  "image",
  "jiff",
  "mellow-address",
+ "mellow-downloads",
  "mellow-host",
  "mellow-model",
  "mellow-session",
@@ -3515,6 +3516,20 @@ dependencies = [
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "mellow-downloads"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "mellow-address",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.24",
+ "windows 0.62.2",
 ]
 
 [[package]]

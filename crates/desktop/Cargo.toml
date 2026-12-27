@@ -11,6 +11,7 @@ tempfile.workspace = true
 zeroize.workspace = true
 unicode-segmentation = "1"
 mellow-address.workspace = true
+mellow-downloads = { path = "../downloads" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 mellow-session.workspace = true
