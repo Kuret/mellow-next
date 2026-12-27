@@ -3645,7 +3645,12 @@ name = "mellow-zen"
 version = "0.1.0"
 dependencies = [
  "lz4_flex",
+ "mellow-address",
+ "mellow-model",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
+ "uuid",
  "zeroize",
 ]
 

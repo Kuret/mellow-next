@@ -1,6 +1,18 @@
 //! Read-only projection of an explicitly selected Zen session snapshot.
 //! No filesystem discovery, browser integration, session keys or network.
+mod project;
+mod raw;
+mod tree;
+
+pub use project::{PinChoice, Plan, Summary, prepare};
+use uuid::Uuid;
 use zeroize::Zeroizing;
+
+// Object identity follows the stable source record, never its title, URL,
+// index or snapshot timestamp. A different vault gets unrelated IDs.
+fn id(scope: Uuid, kind: &str, key: &str) -> Uuid {
+    Uuid::new_v5(&scope, format!("mellow/zen/1/{kind}/{key}").as_bytes())
+}
 
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DECODED: usize = 64 * 1024 * 1024;
@@ -18,7 +30,7 @@ pub enum Error {
     Limit,
 }
 
-pub fn decode(bytes: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, Error> {
+fn decode(bytes: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, Error> {
     let input = Zeroizing::new(bytes);
     if input.is_empty() || input.len() > MAX_FILE_BYTES {
         return Err(Error::Size);
