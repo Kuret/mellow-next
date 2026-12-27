@@ -59,6 +59,9 @@ async function prepareBrowser(view) {
 function controls(extension, action, view) {
   const page = gBrowser.getTabForBrowser(browser);
   const tabId = extension.tabManager.getWrapper(page).id;
+  const { listenToPopup } = ChromeUtils.importESModule(
+    "chrome://browser/content/MellowParent.sys.mjs",
+  );
   const origin = extension.getURL("");
   let overlay = null;
   let creating = false;
@@ -99,14 +102,17 @@ function controls(extension, action, view) {
       gBrowser.removeTab(old, { animate: false, skipPermitUnload: true });
     browser.focus();
   }
+  const resources = new Map([
+    ["Controls", "popup-fenix.html?tabId=" + tabId + "&intab=1"],
+    ["Dashboard", "dashboard.html"],
+    ["Logger", "logger-ui.html#_+" + tabId],
+  ]);
   function show(kind) {
     if (kind === panel) return;
+    if (kind !== "Closed" && !resources.has(kind)) return;
     close();
     if (kind !== "Closed") {
-      const resource =
-        kind === "Controls"
-          ? "popup-fenix.html?tabId=" + tabId + "&intab=1"
-          : "dashboard.html";
+      const resource = resources.get(kind);
       creating = true;
       try {
         overlay = gBrowser.addTab(extension.getURL(resource), {
@@ -119,6 +125,19 @@ function controls(extension, action, view) {
       }
       gBrowser.selectedTab = overlay;
       const target = overlay.linkedBrowser;
+      if (kind === "Controls") {
+        listenToPopup(target, (choice) => {
+          if (
+            panel !== "Controls" ||
+            target !== overlay?.linkedBrowser ||
+            target !== gBrowser.selectedBrowser ||
+            target.currentURI?.spec !== extension.getURL(resource) ||
+            target.contentPrincipal?.addonId !== extension.id
+          )
+            return;
+          if (choice === "Dashboard" || choice === "Logger") show(choice);
+        });
+      }
       target.focus();
       view.show(target, origin);
       panel = kind;
@@ -129,6 +148,9 @@ function controls(extension, action, view) {
     show,
     origin,
     frame,
+    get logging() {
+      return panel === "Logger";
+    },
     get creating() {
       return creating;
     },

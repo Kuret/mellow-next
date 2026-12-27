@@ -115,7 +115,11 @@ async function runBrowser() {
   const protection = await prepareBrowser(view);
   const input = makeInput(view, protection);
   ChromeUtils.registerWindowActor("MellowAddon", {
-    child: { esModuleURI: "chrome://browser/content/MellowChild.sys.mjs" },
+    parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
+    child: {
+      esModuleURI: "chrome://browser/content/MellowChild.sys.mjs",
+      events: { click: { capture: true } },
+    },
     matches: [protection.origin + "*"],
     allFrames: true,
     messageManagerGroups: ["browsers"],
@@ -252,15 +256,18 @@ async function runBrowser() {
           input.web(action);
           return;
         }
-        if (
-          !action.Load &&
-          action !== "Back" &&
-          action !== "Forward" &&
-          !action.Reload
-        )
-          return;
-        protection.show("Closed");
-        if (action === "Back" || action === "Forward") return;
+        // Reload the inspected page while keeping its logger open.
+        if (!action.Reload || !protection.logging) {
+          if (
+            !action.Load &&
+            action !== "Back" &&
+            action !== "Forward" &&
+            !action.Reload
+          )
+            return;
+          protection.show("Closed");
+          if (action === "Back" || action === "Forward") return;
+        }
       }
       if (action.Load && web(action.Load)) {
         browser.focus();

@@ -74,6 +74,7 @@ pub enum BlockerPanel {
     Closed,
     Controls,
     Dashboard,
+    Logger,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

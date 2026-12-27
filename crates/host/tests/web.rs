@@ -608,6 +608,78 @@ fn gecko_behind_controls() -> Result<()> {
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_logger() -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let url = format!("{origin}/protection");
+    let mut tab = Tab::gecko_at(&url, Size::new(720, 780))?;
+    tab.title("blocked hidden")?;
+    for (x, expected) in [(696., Dashboard), (645., Logger)] {
+        tab.host.web(A::Blocker(Controls));
+        tab.wait(|e| {
+            matches!(
+                e,
+                E::Protection {
+                    panel: Controls,
+                    ..
+                }
+            )
+        })?;
+        tab.wait_for_ubo_popup()?;
+        tab.click_at(x, 338., Button::Left);
+        tab.wait(|e| matches!(e,E::Protection { panel, .. } if *panel==expected))?;
+        if expected == Logger {
+            // The pinned logger shows a blue filter icon over its table.
+            tab.paint(|f| {
+                f.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .chunks_exact(720)
+                    .skip(48)
+                    .take(40)
+                    .flat_map(|row| &row[150..192])
+                    .filter(|pixel| pixel[0] > 170 && pixel[1] > 75 && pixel[2] < 80)
+                    .count()
+                    > 70
+            })?;
+            tab.host.web(A::Reload { fresh: true });
+            tab.title("blocked hidden")?;
+            // Its red request row confirms the logger stayed open, rather
+            // than simply loading the page in place of the logger tab.
+            tab.paint(|f| {
+                f.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .chunks_exact(720)
+                    .skip(90)
+                    .any(|row| {
+                        row.iter()
+                            .filter(|pixel| {
+                                pixel[2] >= 215
+                                    && pixel[2].saturating_sub(pixel[1]) > 17
+                                    && pixel[0].abs_diff(pixel[1]) < 8
+                            })
+                            .count()
+                            > 415
+                    })
+            })?;
+        }
+        tab.host.web(A::Blocker(Closed));
+        tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
+        tab.painted([0xff; 4])?;
+    }
+    tab.seen.extend(tab.host.events());
+    ensure!(tab.seen.iter().all(|e| match e {
+        E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
+        E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
+        _ => true,
+    }));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_picker() -> Result<()> {
     use mellow_host::BlockerPanel::*;
     let a = Site::new(String::new())?;
