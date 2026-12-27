@@ -224,6 +224,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
 }
@@ -255,7 +256,7 @@ private func exerciseProtectedWindow() async throws {
 
   func edit() async {
     guard let child = access.child else { fatalError("Missing private browser") }
-    precondition(child.protectedSpace && child.access == nil)
+    precondition(child.protectedSpace && child.access == nil && child.dataStore == nil)
     child.submit("https://winter.test/mountain")
     await child.drain()
     child.input()
@@ -294,5 +295,57 @@ private func exerciseProtectedWindow() async throws {
   access.close()
   await work.value
   precondition(access.child == nil && access.prompt == nil && cancelled.password.isEmpty)
+  ordinary.dispose()
+}
+@MainActor
+private func exerciseIsolatedWindow() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let home = ordinary.dataStore
+  guard let access = ordinary.access else { fatalError("Missing partition directory") }
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  guard let draft = ordinary.active else { fatalError("No ordinary tab") }
+  draft.input()
+
+  access.open(nil, title: "Office", from: ordinary)
+  await ordinary.drain()
+  guard let entry = root.isolatedSpaces().first else { fatalError("No isolated Space") }
+  let key = UUID(uuidString: entry.id)
+  precondition(key != nil && home != nil && key != home)
+  func switchAway() async throws {
+    guard let work = access.isolated else { fatalError("Missing separate window") }
+    precondition(work.access == nil && !work.protectedSpace && work.dataStore == key)
+    precondition(work.side.rows.isEmpty && work.active == nil)
+    work.submit("https://notes.test")
+    await work.drain()
+    guard let page = work.active else { fatalError("Missing draft") }
+    page.input()
+    work.hide()
+    precondition(access.isolated == nil && ordinary.active === draft && draft.edited)
+    try work.session.closeTab(tab: page.tab)
+    access.trim()
+    access.open(entry.id, title: "", from: ordinary)
+    precondition(access.isolated === work && !page.closed)
+    precondition(work.active === page && page.local && work.side.rows.isEmpty)
+    work.incoming("https://arrival.test")
+    precondition(work.preview != nil && ordinary.preview == nil)
+    work.dismissPreview()
+    work.hide()
+    precondition(!page.closed && access.isolated == nil)
+    ordinary.hide()
+    await ordinary.drain()
+    precondition(page.closed && draft.closed && ordinary.side.locked)
+    precondition(root.isolatedSpaces().isEmpty)
+  }
+  try await switchAway()
+  ordinary.resume()
+  await ordinary.drain()
+  access.open(entry.id, title: "", from: ordinary)
+  await ordinary.drain()
+  precondition(access.isolated?.dataStore == key && access.isolated?.active == nil)
+  precondition(ordinary.side.rows.count == 1 && ordinary.dataStore == home)
   ordinary.dispose()
 }

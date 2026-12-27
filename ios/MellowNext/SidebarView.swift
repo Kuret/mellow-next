@@ -208,7 +208,7 @@ struct SidebarView: View {
   private var structure: some View {
     HStack(spacing: 0) {
       Menu {
-        if !browser.protectedSpace {
+        if !browser.separate {
           Button("New Space", systemImage: "plus") { browser.sheet = .createSpace }
         }
         AccessControls(browser: browser)
@@ -237,7 +237,10 @@ struct SidebarView: View {
         }
       } label: {
         HStack(spacing: 8) {
-          Image(systemName: browser.protectedSpace ? "lock" : "square.stack.3d.up").foregroundStyle(
+          Image(
+            systemName: browser.protectedSpace
+              ? "lock" : browser.isolatedID != nil ? "cube" : "square.stack.3d.up"
+          ).foregroundStyle(
             look.accent)
           Text(browser.side.spaceName).font(.headline.weight(.semibold)).lineLimit(1)
           Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(look.sub)
@@ -320,7 +323,7 @@ struct SidebarView: View {
             browser.settings { $0.compact = false }
           }
         }
-        if browser.protectedSpace { AccessControls(browser: browser) }
+        if browser.separate { AccessControls(browser: browser) }
         Button("Settings", systemImage: "gearshape") { browser.sheet = .settings }
       } label: {
         Image(systemName: "ellipsis").font(.title3.weight(.medium))

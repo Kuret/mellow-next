@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum Panel: Hashable, Identifiable {
-  case newTab, location, newFolder, createSpace, renameSpace
+  case newTab, location, newFolder, createSpace, createIsolated, renameSpace
   case rename(String)
   case settings, history, find, keep, sync, importZen, beforeImport
   case split(String)
@@ -107,7 +107,21 @@ extension Layout {
 final class Browsing {
   let session: Session
   let access: SpaceAccess?
-  var protectedSpace: Bool { access == nil }
+  let protectedSpace: Bool
+  let isolatedID: String?
+  var separate: Bool { access == nil }
+
+  var dataStore: UUID? {
+    guard !protectedSpace else { return nil }
+    let paired = UUID(uuidString: "E9346DF7-0869-4C04-AA1F-2B111E027363")
+    let local = UUID(uuidString: "A4B454A5-6521-480F-B450-5DDD0EFDBF3D")
+    if separate {
+      guard let isolatedID, let id = UUID(uuidString: isolatedID), id != paired, id != local
+      else { return nil }
+      return id
+    }
+    return side.paired ? paired : local
+  }
   @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
   private(set) var selected: String
@@ -144,7 +158,9 @@ final class Browsing {
 
   init(session: Session) {
     self.session = session
-    access = session.isProtected() ? nil : SpaceAccess(root: session)
+    protectedSpace = session.isProtected()
+    isolatedID = session.isolatedId()
+    access = session.isIsolated() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()
     self.prefs = prefs
     currentRevision = session.revision()
@@ -377,9 +393,9 @@ final class Browsing {
     select(id)
   }
 
-  func trim(_ limit: Int) {
+  func trim(_ limit: Int, parked: Bool = false) {
     let idle = pages.filter {
-      !panes.contains($0.key) && !$0.value.edited && !$0.value.local
+      (parked || !panes.contains($0.key)) && !$0.value.edited && !$0.value.local
         && (!$0.value.committed || $0.value.shareable)
     }
     .sorted { $0.value.lastUse < $1.value.lastUse }
@@ -437,11 +453,11 @@ final class Browsing {
   }
 
   func hide() {
-    if protectedSpace {
+    if separate {
       lockWindow?()
       return
     }
-    access?.close()
+    access?.dispose()
     clear()
     write { try $0.lock() }
   }
@@ -452,13 +468,13 @@ final class Browsing {
 
   func dispose() {
     live = false
-    access?.close()
+    access?.dispose()
     clear()
+    lockWindow = nil
     if protectedSpace {
       try? session.lock()
       update()
       prefs = session.preferences()
-      lockWindow = nil
     }
   }
 }

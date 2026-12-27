@@ -63,7 +63,11 @@ private final class AppleProfile {
 
   func preview(_ url: URL) {
     guard let link = webAddress(url: url.absoluteString) else { return }
-    if let browser { browser.incoming(link.url) } else { incoming = link.url }
+    if let browser {
+      (browser.access?.isolated ?? browser).incoming(link.url)
+    } else {
+      incoming = link.url
+    }
   }
 }
 
@@ -108,14 +112,15 @@ struct AppleBrowser: View {
   }
 
   var body: some View {
-    let current = profile.browser?.access?.child ?? profile.browser
+    let current =
+      profile.browser?.access?.child ?? profile.browser?.access?.isolated ?? profile.browser
     let look = Appearance(current?.prefs.appearance ?? "System", scheme)
     ZStack {
       look.wash.ignoresSafeArea()
       if let browser = profile.browser {
         if let access = browser.access, let prompt = access.prompt {
           PasswordView(access: access, request: prompt)
-        } else if let child = browser.access?.child {
+        } else if let child = browser.access?.child ?? browser.access?.isolated {
           if phase == .active, !child.side.locked {
             BrowserWindow(browser: child, pair: { _ in }, lab: {})
               .id(ObjectIdentifier(child))
@@ -163,11 +168,13 @@ struct AppleBrowser: View {
       NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
     ) { _ in
       profile.browser?.trim(2)
+      profile.browser?.access?.trim()
     }
     .onChange(of: phase) { _, state in
-      guard let browser = profile.browser else { return }
+      guard let root = profile.browser else { return }
+      let browser = root.access?.isolated ?? root
       if state != .active {
-        browser.access?.close()
+        root.access?.close()
         browser.sheet = nil
         browser.reveal = false
         browser.offered = nil

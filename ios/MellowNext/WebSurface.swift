@@ -80,13 +80,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     self.browser = browser
     self.page = page
     let config = WKWebViewConfiguration()
-    if page.preview || browser.protectedSpace {
-      config.websiteDataStore = .nonPersistent()
+    if !page.preview, let profile = browser.dataStore {
+      config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
     } else {
-      let profile =
-        browser.side.paired
-        ? "E9346DF7-0869-4C04-AA1F-2B111E027363" : "A4B454A5-6521-480F-B450-5DDD0EFDBF3D"
-      config.websiteDataStore = WKWebsiteDataStore(forIdentifier: UUID(uuidString: profile)!)
+      config.websiteDataStore = .nonPersistent()
     }
     if !page.preview {
       let user = config.userContentController

@@ -48,14 +48,67 @@ final class SpaceAccess {
   private let root: Session
   private(set) var prompt: PasswordRequest?
   private(set) var child: Browsing?
+  private(set) var isolated: Browsing?
+  @ObservationIgnored private var parked = [String: Browsing]()
+  @ObservationIgnored private var request: UUID?
 
   init(root: Session) {
     self.root = root
   }
 
   func start(_ entry: ProtectedEntry? = nil) {
-    guard prompt == nil, child == nil, !root.sidebar().locked else { return }
+    guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
+    request = nil
     prompt = PasswordRequest(entry: entry)
+  }
+
+  func open(_ id: String?, title: String, from parent: Browsing) {
+    guard parent.session === root, prompt == nil, child == nil, isolated == nil,
+      !parent.side.locked, parent.preview == nil
+    else { return }
+    parent.sheet = nil
+    parent.reveal = false
+    request = nil
+    if let id, let known = parked[id] {
+      known.refresh()
+      if !known.side.locked { isolated = known }
+      return
+    }
+    let intent = UUID()
+    request = intent
+    parent.write({ core in
+      if let id { return try core.openIsolated(space: id) }
+      return try core.createIsolated(title: title)
+    }) { [weak self] session in
+      guard let self, request == intent, let id = session.isolatedId(), !session.sidebar().locked
+      else { return }
+      request = nil
+      let window = Browsing(session: session)
+      window.lockWindow = { [weak self] in self?.leave() }
+      parked[id] = window
+      isolated = window
+    }
+  }
+
+  private func leave() {
+    isolated?.sheet = nil
+    isolated?.reveal = false
+    isolated?.dismissPreview()
+    isolated?.offered = nil
+    isolated = nil
+  }
+
+  func trim() {
+    for window in parked.values {
+      window.trim(window === isolated ? 2 : 0, parked: window !== isolated)
+    }
+  }
+
+  func dispose() {
+    close()
+    leave()
+    for window in parked.values { window.dispose() }
+    parked = [:]
   }
 
   func submit(_ request: PasswordRequest) async {
@@ -90,6 +143,7 @@ final class SpaceAccess {
   }
 
   func poll() {
+    isolated?.refresh()
     guard let child else { return }
     guard child.session.protectedActive() else {
       close()
@@ -99,6 +153,7 @@ final class SpaceAccess {
   }
 
   func close() {
+    request = nil
     guard child != nil || prompt != nil else { return }
     prompt?.clear()
     prompt = nil

@@ -8,6 +8,7 @@ extension Panel {
     case .location: "Address"
     case .newFolder: "New folder"
     case .createSpace: "New Space"
+    case .createIsolated: "New isolated Space"
     case .renameSpace: "Rename Space"
     case .rename: "Rename"
     case .settings: "Settings"
@@ -33,7 +34,8 @@ private struct Finder: View {
   @Environment(\.look) private var look
 
   var commands: [Panel] {
-    var values: [Panel] = [.newTab, .newFolder, .createSpace, .history, .sync, .settings]
+    var values: [Panel] = [.newTab, .newFolder, .history, .sync, .settings]
+    if !browser.separate { values.insert(contentsOf: [.createSpace, .createIsolated], at: 2) }
     if let row = browser.row, !browser.side.essentials.contains(row) {
       values.insert(.split(row.id), at: 1)
       if browser.active != nil { values.insert(.find, at: 1) }
@@ -155,6 +157,7 @@ private struct EditName: View {
     guard !title.isEmpty else { return }
     switch panel {
     case .createSpace: browser.newSpace(title)
+    case .createIsolated: browser.access?.open(nil, title: title, from: browser)
     case .renameSpace: browser.write { try $0.renameSpace(space: space, title: title) }
     case .rename(let id): browser.edit(.rename, id, title)
     case .newFolder: browser.edit(.newFolder, space, title)
@@ -165,6 +168,11 @@ private struct EditName: View {
 
   var body: some View {
     Form {
+      if panel == .createIsolated {
+        Text(
+          "Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password."
+        )
+      }
       TextField("Name", text: $name).focused($focus).onSubmit(submit)
       Button("Save", action: submit).disabled(
         name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -215,10 +223,10 @@ private struct PreferencesView: View {
       }
       Section {
         Button("Sync") { browser.sheet = .sync }
-        if !browser.protectedSpace { Button("Hide session") { browser.hide() } }
+        if !browser.separate { Button("Hide session") { browser.hide() } }
       }
-      Section("Protected Spaces") { AccessControls(browser: browser) }
-      if !browser.protectedSpace {
+      Section("Spaces") { AccessControls(browser: browser) }
+      if !browser.separate {
         Section("Import") {
           Button("Import from Zen…") { chooseZen = true }
           Button("Sidebar before import") { browser.showBeforeImport() }
@@ -226,7 +234,7 @@ private struct PreferencesView: View {
       }
       Section("Experimental build") {
         Text("Use test pages and synthetic data. Site permissions and downloads are unavailable.")
-        if !browser.protectedSpace {
+        if !browser.separate {
           Button("Open engine tests") {
             browser.sheet = nil
             lab()
@@ -264,6 +272,8 @@ struct BrowserPanels: View {
         LabeledContent("Conflicts", value: String(browser.side.conflicts))
         if browser.protectedSpace {
           Text("Lock this Space to manage sync.")
+        } else if browser.isolatedID != nil {
+          AccessControls(browser: browser)
         } else if browser.side.paired {
           Button(browser.offline ? "Reconnect" : "Work offline") {
             browser.offline.toggle()
@@ -350,7 +360,8 @@ struct BrowserPanels: View {
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
-    case .newFolder, .createSpace, .renameSpace, .rename: EditName(browser: browser, panel: panel)
+    case .newFolder, .createSpace, .createIsolated, .renameSpace, .rename:
+      EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
     case .importZen, .beforeImport: ZenPanel(browser: browser)

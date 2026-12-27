@@ -80,16 +80,23 @@ struct AccessControls: View {
 
   var body: some View {
     if let access = browser.access {
+      ForEach(browser.session.isolatedSpaces(), id: \.id) { item in
+        Button(item.label, systemImage: "cube") { access.open(item.id, title: "", from: browser) }
+      }
       ForEach(browser.session.protectedSpaces(), id: \.id) { item in
         Button(item.label, systemImage: "lock") {
           browser.sheet = nil
           access.start(item)
         }
       }
+      Button("New isolated Space", systemImage: "cube") { browser.sheet = .createIsolated }
       Button("New protected Space", systemImage: "key") {
         browser.sheet = nil
         access.start()
       }
+    } else if browser.isolatedID != nil {
+      Button("Back to Spaces", systemImage: "square.stack.3d.up") { browser.hide() }
+        .keyboardShortcut("l", modifiers: [.command, .shift])
     } else {
       Button("Lock Space", systemImage: "lock") { browser.hide() }
         .keyboardShortcut("l", modifiers: [.command, .shift])
