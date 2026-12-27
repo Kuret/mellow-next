@@ -447,22 +447,25 @@ fn command(
         )
         .env("MELLOW_HOST_HOME", home)
         .env("MELLOW_FILTER", if filtering { "1" } else { "0" })
-        .args([
-            "--disable-background-networking",
-            "--disable-gpu",
-            "--no-first-run",
-        ]);
+        .args(["--disable-background-networking", "--no-first-run"]);
     if let Some(url) = probe {
         child.env("MELLOW_PROBE", url);
     } else if inspector {
         child.env("MELLOW_INSPECTABLE", "1");
     }
+    #[cfg(not(target_os = "linux"))]
+    child.arg("--disable-gpu");
     #[cfg(target_os = "linux")]
     {
         if inspector
             && probe.is_none()
             && let Some(display) = wayland_socket()
         {
+            // Let Chromium check the driver and create its own sandboxed
+            // GPU process. Never force a blocked driver or a software GL API.
+            if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("1") {
+                child.arg("--disable-gpu");
+            }
             child
                 .arg("--ozone-platform=wayland")
                 // Chromium 158's per-surface scale overrides GetScreenInfo.
@@ -476,6 +479,7 @@ fn command(
         } else {
             child
                 .arg("--ozone-platform=headless")
+                .arg("--disable-gpu")
                 .env_remove("MELLOW_INSPECTABLE");
         }
         child.env("LD_LIBRARY_PATH", binary.parent().unwrap());
@@ -739,6 +743,7 @@ mod tools {
                     assert!(value.is_none());
                 }
             }
+            assert!(cmd.get_args().any(|arg| arg == "--disable-gpu"));
             assert!(
                 !cmd.get_args()
                     .any(|arg| arg.to_string_lossy().contains("remote-debugging"))
