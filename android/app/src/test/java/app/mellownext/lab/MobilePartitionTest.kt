@@ -11,6 +11,42 @@ class MobilePartitionTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun reviewingAnotherSpacesFoldersKeepsTheCurrentDraftAliveUntilConfirmation() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val spaces = BrowserPartitions(root)
+            try {
+                root.open("https://lake.test")
+                root.drain()
+                val draft = requireNotNull(root.current)
+                draft.userInput()
+                val id = core.createIsolated("Office").use { requireNotNull(it.isolatedId()) }
+                val office = requireNotNull(spaces.reviewIsolated(id))
+                assertSame(root, spaces.current)
+                assertFalse(office.foreground)
+                assertTrue(office.tabs.isEmpty())
+                assertFalse(office.canUseChromium)
+                assertSame(office, spaces.reviewIsolated(id))
+                assertSame(draft, root.current)
+                root.foreground = false
+                assertFalse(spaces.chooseForLink(root, office))
+                root.foreground = true
+                assertTrue(spaces.chooseForLink(root, office))
+                assertTrue(office.foreground && draft.alive)
+                assertEquals(2, spaces.states.size)
+                assertFalse(spaces.chooseForLink(root, root))
+                assertTrue(spaces.chooseForLink(office, root))
+                assertSame(draft, root.current)
+                spaces.clearIsolated()
+                assertFalse(spaces.chooseForLink(root, office))
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun isolatedDraftSurvivesItsRemoteCloseWhileOrdinaryTabsStayIndependent() = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             val root = BrowserState(core)

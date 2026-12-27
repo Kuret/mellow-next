@@ -44,12 +44,38 @@ internal class BrowserPartitions(
     private var opening = false
 
     suspend fun open(id: String?, name: String, chromium: Boolean) {
-        if (closed || opening || current !== root || root.side.locked) return
-        val live = id?.let { key -> states.firstOrNull { it.partition?.id == key } }
-        if (live != null) {
-            switchTo(live)
-            return
-        }
+        if (current !== root) return
+        val child = load(id, name, chromium) ?: return
+        if (current === root) switchTo(child)
+    }
+
+    // Reading folder choices must not change which page is live or load a site.
+    suspend fun reviewIsolated(id: String): BrowserState? = load(id, "", root.canUseChromium)
+
+    fun chooseForLink(source: BrowserState, destination: BrowserState): Boolean {
+        if (
+            closed ||
+                opening ||
+                current !== source ||
+                !source.foreground ||
+                destination !in states ||
+                source.side.locked ||
+                root.core.sidebar().locked ||
+                destination.core.sidebar().locked
+        )
+            return false
+        if (destination !== source) switchTo(destination)
+        return true
+    }
+
+    private suspend fun load(id: String?, name: String, chromium: Boolean): BrowserState? {
+        if (closed || opening || root.side.locked) return null
+        if (id != null)
+            states
+                .firstOrNull { it.partition?.id == id }
+                ?.let {
+                    return it
+                }
         opening = true
         var opened: Session? = null
         try {
@@ -60,16 +86,16 @@ internal class BrowserPartitions(
                         else root.core.openIsolated(id)
                     opened = session
                     check(session.isolatedId() != null && !session.isProtected())
-                    BrowserState(session, profiles = chromium)
+                    BrowserState(session, profiles = chromium).also { it.foreground = false }
                 }
             if (closed || root.core.sidebar().locked || child.side.locked) {
                 child.close()
-                return
+                return null
             }
             states.add(child)
             scope?.let(child::start)
             opened = null
-            switchTo(child)
+            return child
         } finally {
             opened?.close()
             opening = false
