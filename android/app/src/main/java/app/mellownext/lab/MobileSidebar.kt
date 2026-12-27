@@ -327,12 +327,12 @@ private fun Tools(state: BrowserState) {
                 state.reload()
             }
         Tool(
-            R.drawable.ic_code_xml,
-            "Rendering engine",
-            state.row != null,
+            if (state.protectedSpace) R.drawable.ic_lock else R.drawable.ic_code_xml,
+            if (state.protectedSpace) "Lock Space" else "Rendering engine",
+            state.protectedSpace || state.row != null,
             color = if (state.row?.tabEngine?.let { it != "Inherit" } == true) p.accent else p.sub,
         ) {
-            state.show(Card.TabEngine)
+            state.show(if (state.protectedSpace) Card.Hide else Card.TabEngine)
         }
         Tool(R.drawable.ic_ellipsis, "Mellow Next menu") { state.show(Card.App) }
     }
@@ -435,7 +435,11 @@ internal fun MobileSidebar(state: BrowserState, modifier: Modifier = Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Glyph(marker(index), size = 19.dp, color = spaceTint(index))
+                    Glyph(
+                        if (state.protectedSpace) R.drawable.ic_lock else marker(index),
+                        size = 19.dp,
+                        color = spaceTint(index),
+                    )
                     Text(
                         side.spaceName,
                         fontSize = 16.sp,

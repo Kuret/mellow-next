@@ -83,6 +83,11 @@ internal fun BrowserState.suggestions(
             listOf(
                 Triple("Settings", R.drawable.ic_settings, Card.Settings),
                 Triple("New Space", R.drawable.ic_layers, Card.NewSpace),
+                Triple(
+                    if (protectedSpace) "Lock Space" else "Protected Spaces",
+                    R.drawable.ic_lock,
+                    if (protectedSpace) Card.Hide else Card.Space,
+                ),
                 Triple("New folder", R.drawable.ic_folder_plus, Card.NewFolder),
                 Triple("Appearance", R.drawable.ic_palette, Card.Appearance),
                 Triple("History", R.drawable.ic_history, Card.History),
@@ -90,6 +95,7 @@ internal fun BrowserState.suggestions(
                 Triple("Split with…", R.drawable.ic_columns_2, Card.Split),
                 Triple("Rendering engine", R.drawable.ic_code_xml, Card.TabEngine),
             )) {
+            if (card == Card.NewSpace && protectedSpace) continue
             if (card in listOf(Card.Split, Card.TabEngine) && current == null) continue
             if (label.contains(filter, true))
                 add(

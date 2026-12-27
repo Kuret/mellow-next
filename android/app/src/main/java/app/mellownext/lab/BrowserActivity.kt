@@ -151,6 +151,17 @@ class BrowserActivity : ComponentActivity() {
                                                     state.message = "No file picker is available."
                                                 }
                                         },
+                                        protect = { id ->
+                                            addon?.dismiss()
+                                            val intent =
+                                                Intent(
+                                                    this@BrowserActivity,
+                                                    ProtectedActivity::class.java,
+                                                )
+                                            if (id != null)
+                                                intent.putExtra(ProtectedActivity.SPACE, id)
+                                            startActivity(intent)
+                                        },
                                         lock = {
                                             addon?.dismiss()
                                             state.mutate { lock() }

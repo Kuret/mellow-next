@@ -32,6 +32,7 @@ internal class MobileActions(
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
     val lock: () -> Unit = {},
+    val protect: (String?) -> Unit = {},
     val lab: () -> Unit = {},
 )
 
@@ -121,7 +122,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.ConfirmEngine -> "Switch engines?"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
-        Card.Hide -> "Hide this session?"
+        Card.Hide -> if (protectedSpace) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
         Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
@@ -175,7 +176,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         Option(
                             R.drawable.ic_code_xml,
                             "Rendering engine",
-                            state.current?.engine?.name ?: engineFor(item.requested).name,
+                            state.current?.engine?.name ?: state.localEngine(item.requested).name,
                         ) {
                             state.show(Card.TabEngine)
                         }
@@ -186,7 +187,9 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Option(R.drawable.ic_cloud, "Sync", side.status) { state.show(Card.Sync) }
                     Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
-                    Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
+                    if (state.protectedSpace)
+                        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
+                    else Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
                 }
                 Card.Settings -> Settings(state, actions)
                 Card.Appearance -> {
@@ -222,11 +225,16 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Note(
                         if (side.paired)
                             "${side.status} · ${side.pending} pending · ${side.conflicts} conflicts"
-                        else if (state.tabs.values.any { it.edited || it.recovered })
+                        else if (
+                            !state.protectedSpace &&
+                                state.tabs.values.any { it.edited || it.recovered }
+                        )
                             "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device."
                         else "Only this device has these tabs."
                     )
-                    if (side.paired) {
+                    if (state.protectedSpace) {
+                        Note("Manage sync in the main window.")
+                    } else if (side.paired) {
                         val status = side.status == "Offline"
                         Option(
                             if (status) R.drawable.ic_cloud else R.drawable.ic_cloud_off,
@@ -259,7 +267,21 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.changeSpace(space.id)
                         }
                     }
-                    Option(R.drawable.ic_plus, "New Space") { state.show(Card.NewSpace) }
+                    if (state.protectedSpace) {
+                        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
+                    } else {
+                        state.core.protectedSpaces().forEach { entry ->
+                            Option(R.drawable.ic_lock, entry.label) {
+                                state.dismiss()
+                                actions.protect(entry.id)
+                            }
+                        }
+                        Option(R.drawable.ic_plus, "New Space") { state.show(Card.NewSpace) }
+                        Option(R.drawable.ic_key_round, "New protected Space") {
+                            state.dismiss()
+                            actions.protect(null)
+                        }
+                    }
                     Divider()
                     Option(R.drawable.ic_pencil, "Rename Space") {
                         state.show(Card.RenameSpace, side.spaceId)
@@ -352,9 +374,15 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.Hide -> {
                     Note(
-                        "Open pages will stop and unsaved edits will be lost. Tabs stay in the sidebar. Anyone who can use this device can show the session again."
+                        if (state.protectedSpace)
+                            "Locking closes all pages in this Space and discards unsaved edits. You’ll need the password to reopen it."
+                        else
+                            "Open pages will stop and unsaved edits will be lost. Tabs stay in the sidebar. Anyone who can use this device can show the session again."
                     )
-                    Option(R.drawable.ic_eye_off, "Hide session") {
+                    Option(
+                        if (state.protectedSpace) R.drawable.ic_lock else R.drawable.ic_eye_off,
+                        if (state.protectedSpace) "Lock Space" else "Hide session",
+                    ) {
                         state.dismiss()
                         actions.lock()
                     }
@@ -395,10 +423,11 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_book_open, "AdAway sources") {
                         state.open("https://github.com/AdAway/adaway.github.io")
                     }
-                    Option(R.drawable.ic_flask_conical, "Open engine lab") {
-                        state.dismiss()
-                        actions.lab()
-                    }
+                    if (!state.protectedSpace)
+                        Option(R.drawable.ic_flask_conical, "Open engine lab") {
+                            state.dismiss()
+                            actions.lab()
+                        }
                 }
                 else -> Unit
             }
@@ -436,11 +465,18 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
     Divider()
-    Option(R.drawable.ic_file_up, "Import from Zen…") {
-        state.dismiss()
-        actions.zen()
+    if (state.protectedSpace) {
+        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
+    } else {
+        Option(R.drawable.ic_lock, "Protected Spaces") {
+            state.show(Card.Space, state.side.spaceId)
+        }
+        Option(R.drawable.ic_file_up, "Import from Zen…") {
+            state.dismiss()
+            actions.zen()
+        }
+        Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     }
-    Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     Divider()
     Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
 }
@@ -462,7 +498,7 @@ private fun TabActions(state: BrowserState, id: String) {
             Option(
                 R.drawable.ic_code_xml,
                 "Rendering engine",
-                tab?.engine?.name ?: engineFor(item.requested).name,
+                tab?.engine?.name ?: state.localEngine(item.requested).name,
             ) {
                 state.show(Card.TabEngine, id)
             }
@@ -531,23 +567,29 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
                 if (state.side.essentials.any { it.id == sheet.id }) "Use global default"
                 else "Use Space default"
         }
+    if (state.protectedSpace)
+        Note(
+            "This device uses private GeckoView tabs in protected Spaces. Your engine choice still applies on other devices."
+        )
     for (engine in listOf("Inherit", "Gecko", "Chromium", "WebKit")) {
         Option(
             R.drawable.ic_code_xml,
             if (engine == "Inherit") inherit else engine,
-            if (engine == "WebKit") "Other devices" else "",
+            if (engine == "WebKit" || state.protectedSpace && engine == "Chromium") "Other devices"
+            else "",
             selected == engine,
         ) {
             if (action == Action.TAB_ENGINE) state.requestEngine(sheet.id, engine)
             else state.action(action, sheet.id, engine)
         }
     }
+    if (state.protectedSpace) return
     if (action == Action.TAB_ENGINE && row != null) {
         state.comparison(sheet.id)?.let { other ->
             Divider()
             Option(R.drawable.ic_columns_2, "Compare with $other") { state.compare(sheet.id) }
         }
-        val active = state.tabs[sheet.id]?.engine ?: engineFor(row.requested)
+        val active = state.tabs[sheet.id]?.engine ?: state.localEngine(row.requested)
         Note(
             "This device uses $active. Switching engines reopens the address. Sign-ins and page history stay with the original engine."
         )
@@ -557,6 +599,12 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
 
 @Composable
 private fun Protections(state: BrowserState, actions: MobileActions) {
+    if (state.protectedSpace) {
+        Note(
+            "Private GeckoView tabs use tracking protection. Extensions, including uBlock Origin, stay outside this Space. Locking closes each temporary session."
+        )
+        return
+    }
     val tab = state.current
     if (tab?.engine == Engine.Chromium) {
         Note(
