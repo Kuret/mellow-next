@@ -109,6 +109,64 @@ class SessionTest {
     }
 
     @Test(timeout = 45000)
+    fun offlineZenImportReplaysWithoutSharingTheRecoveryCopy() {
+        val profiles = File(folder.root, "zen")
+        val relay =
+            ProcessBuilder(System.getProperty("mellow.lab"), "local", profiles.path, "2")
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        fun client(n: Int) =
+            Session.open(
+                File(folder.root, "import-$n").path,
+                File(profiles, "peer-$n.mellow.json").path,
+            )
+        val tabs =
+            (1..72).joinToString(",") { n ->
+                """{"zenSyncId":"$n","zenWorkspace":"w","groupId":"f","entries":[{"url":"https://lake.test/$n"}]}"""
+            }
+        val bytes =
+            """{"spaces":[{"uuid":"w","name":"Reading"}],"folders":[{"id":"f","workspaceId":"w","name":"Saved"}],"tabs":[$tabs]}"""
+                .toByteArray()
+        try {
+            checkNotNull(relay.inputStream.bufferedReader().readLine())
+            client(1).use { a ->
+                client(2).use { b ->
+                    a.through(0u)
+                    b.through(0u)
+                    val outdated = b.reviewZen(bytes)
+                    a.setOnline(false)
+                    a.awaitState { it.status == "Offline" }
+                    val review = a.reviewZen(bytes)
+                    assertTrue(review.paired)
+                    assertEquals(72u, review.tabs)
+                    assertTrue(b.sidebar().rows.isEmpty())
+                    val work = a.confirmZen(review.ticket, emptyList())
+                    assertEquals(74uL, a.sidebar().pending)
+                    assertEquals(1, a.beforeImport("")?.spaces?.size)
+                    assertEquals(1, b.sidebar().spaces.size)
+                    a.setOnline(true)
+                    a.through(74u)
+                    b.through(74u)
+                    assertEquals(a.workspace(work), b.workspace(work))
+                    val rows = b.workspace(work).rows
+                    assertEquals(73, rows.size)
+                    assertEquals(rows[0].id, rows[72].parentId)
+                    assertEquals("https://lake.test/72", rows.last().url)
+                    assertNull(b.beforeImport(""))
+                    assertTrue(runCatching { b.confirmZen(outdated.ticket, emptyList()) }.isFailure)
+                    val same = b.reviewZen(bytes)
+                    assertFalse(same.canImport)
+                    assertEquals(74u, same.existing)
+                    assertTrue(a.recent().isEmpty() && b.recent().isEmpty())
+                }
+            }
+        } finally {
+            relay.destroy()
+            if (!relay.waitFor(2, TimeUnit.SECONDS)) relay.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test(timeout = 45000)
     fun offlineSplitAndLiveNavigationConverge() {
         val profiles = File(folder.root, "profiles")
         val swift = System.getProperty("mellow.swiftPeer")

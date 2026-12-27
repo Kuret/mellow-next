@@ -90,7 +90,8 @@ struct BindingSmoke {
     let studio = try session.createSpace(title: "Studio")
     let target = address(input: "docs.example.test", provider: "DuckDuckGo")!
     let guide = try session.openUrl(space: studio, url: target.url)
-    let doc = try session.navigate(tab: guide.id, expected: guide.navigationId, url: target.url + "guide")
+    let doc = try session.navigate(
+      tab: guide.id, expected: guide.navigationId, url: target.url + "guide")
     _ = try session.describe(tab: guide.id, expected: doc.navigationId, title: "Guide")
     try session.rememberVisit(tab: guide.id, expected: doc.navigationId)
     precondition(session.recent().first?.title == "Guide")
@@ -106,6 +107,18 @@ struct BindingSmoke {
     try session.relocate(item: restored.id, placement: .essentials, anchor: "")
     precondition(session.layout(tab: copy.id) == nil)
     precondition(session.workspace(space: studio).essentials.first?.id == restored.id)
+    let snapshot = Data(
+      #"{"spaces":[{"uuid":"w","name":"Zen"}],"tabs":[{"zenSyncId":"a","zenWorkspace":"w","entries":[{"url":"https://lake.test/"}]}]}"#
+        .utf8)
+    let review = try session.reviewZen(bytes: snapshot)
+    precondition(review.canImport && review.tabs == 1)
+    let books = try session.confirmZen(ticket: review.ticket, useCurrent: [])
+    let before = try session.beforeImport(space: studio)
+    precondition(before?.spaces.count == 2 && before?.essentials.first?.id == restored.id)
+    precondition(session.workspace(space: books).rows.first?.url == "https://lake.test/")
+    let repeatReview = try session.reviewZen(bytes: snapshot)
+    precondition(!repeatReview.canImport && repeatReview.existing == 2)
+    try session.forgetBeforeImport()
     print("Swift session checks passed")
     try await exerciseBrowser()
   }
