@@ -1,9 +1,9 @@
 Mellow Next · Private Gecko renderer
 
-This experimental renderer uses Gecko from Mozilla's 162.0.2 release.
-It runs a Mellow browser interface built with Mozilla's artifact tools.
+This experimental renderer uses Gecko from Mozilla Firefox 162.0.2.
+It uses Mozilla artifact builds to run the Mellow browser interface.
 Mozilla does not publish or support Mellow Next. The renderer is for
-private tests. Replace it with a fresh build for engine updates.
+private tests. Replace it with a fresh build when you update the engine.
 
 Gecko is distributed under the Mozilla Public License 2.0. See the
 Gecko-license.html file in the gecko folder for component licenses.
@@ -17,6 +17,6 @@ https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html
 
 The signed uBlock Origin 1.78.2 package is unmodified. Copyright
 Raymond Hill and contributors. See uBlock-Origin-license.txt for the
-GNU General Public License v3 and mellow-ubo.xpi for bundled notices.
+GNU General Public License v3. Bundled notices are in mellow-ubo.xpi.
 https://github.com/gorhill/uBlock/releases/tag/1.78.2
 https://addons.mozilla.org/firefox/addon/ublock-origin/

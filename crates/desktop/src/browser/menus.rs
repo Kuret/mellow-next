@@ -557,12 +557,12 @@ impl Browser {
             Space(_) => (&*s.space_name, ""),
             ConfirmEngine(..) => (
                 "Switch engines?",
-                "This opens the last shared address in a new session. Unsaved changes and form results will be lost.",
+                "This opens the last shared address in a new session. You’ll lose any unsaved edits. Mellow won’t resubmit forms.",
             ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
                     format!(
-                        "Running in {}. Switching engines opens a fresh session. Sign-ins and page history stay behind.",
+                        "Running in {}. Switching opens a fresh session without the current sign-ins or page history.",
                         page.engine
                     )
                 } else {
@@ -603,7 +603,7 @@ impl Browser {
                 };
                 return (
                     "uBlock Origin".into(),
-                    format!("{status}. Extension settings last for this tab’s session."),
+                    format!("{status}. Extension settings apply only for this tab’s session."),
                 );
             }
             Protection => {
