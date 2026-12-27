@@ -524,14 +524,11 @@ impl Browser {
             About => v.push(Item::new("settings", "Settings", Menu(Settings))),
             ConfirmEngine(id, value) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
-                v.push(
-                    Item::new(
-                        "refresh-cw",
-                        "Switch engine",
-                        Op::SwitchEngine(id.clone(), value.clone()),
-                    )
-                    .danger(),
-                );
+                v.push(Item::new(
+                    "refresh-cw",
+                    "Switch engine",
+                    Op::SwitchEngine(id.clone(), value.clone()),
+                ));
             }
             Discard(id) => v.push(
                 Item::new(
@@ -590,7 +587,7 @@ impl Browser {
             Space(_) => (&*s.space_name, ""),
             ConfirmEngine(..) => (
                 "Switch engines?",
-                "This opens the last shared address in a new session. You’ll lose any unsaved edits. Mellow won’t resubmit forms.",
+                "Mellow will open the last shared address without resubmitting forms. The original page will stay in Recovered on this device.",
             ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {

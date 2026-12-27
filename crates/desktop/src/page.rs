@@ -49,6 +49,7 @@ pub enum Signal {
     },
     Refused,
     SwitchFailed(&'static str),
+    Preserve(Box<Page>),
 }
 
 fn image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -181,6 +182,10 @@ impl Page {
         } else {
             format!("{} {}", self.engine, self.version)
         }
+    }
+
+    pub fn needs_recovery(&self) -> bool {
+        self.document.dirty || self.document.private_result
     }
 
     pub fn crashed(&self) -> bool {

@@ -210,12 +210,10 @@ impl Browser {
         }
         for id in detach {
             if let Some(page) = self.pages.remove(&id) {
-                self.recovery += 1;
-                let kept = format!("local-{}", self.recovery);
+                let kept = self.preserve(&id, page);
                 if self.active == id {
-                    self.active = kept.clone();
+                    self.active = kept;
                 }
-                self.pages.insert(kept, page);
                 self.tell("This tab changed elsewhere. Your edits are still open here.");
             }
         }
@@ -235,6 +233,25 @@ impl Browser {
             self.resize = None;
         }
         cx.notify();
+    }
+    fn recovered(&self) -> Vec<(&String, &Page)> {
+        let mut pages: Vec<_> = self
+            .pages
+            .iter()
+            .filter(|(_, page)| page.document.detached())
+            .collect();
+        pages.sort_by_key(|(_, page)| std::cmp::Reverse(page.touched));
+        pages
+    }
+    fn preserve(&mut self, id: &str, page: Page) -> String {
+        debug_assert!(page.document.detached());
+        self.recovery += 1;
+        let kept = format!("local-{}", self.recovery);
+        if let Some(icon) = self.icons.remove(id) {
+            self.icons.insert(kept.clone(), icon);
+        }
+        self.pages.insert(kept.clone(), page);
+        kept
     }
     fn retire(&mut self, id: &str, cx: &mut Cx) {
         if let Some(mut page) = self.pages.remove(id) {
@@ -324,6 +341,10 @@ impl Browser {
                         self.open(url, background, cx);
                     }
                 }
+                Signal::Preserve(original) => {
+                    self.preserve(&id, *original);
+                    self.tell("The original page is in Recovered on this device.");
+                }
                 Signal::SwitchFailed(engine) => self.tell(format!(
                     "Couldn’t open this page in {engine}. The original is still open."
                 )),
@@ -363,7 +384,10 @@ impl Browser {
                 .pages
                 .iter()
                 .filter(|(id, p)| {
-                    !p.visible && !p.document.dirty && !p.document.detached() && **id != self.active
+                    !p.visible
+                        && !p.needs_recovery()
+                        && !p.document.detached()
+                        && **id != self.active
                 })
                 .min_by_key(|(_, p)| p.touched)
                 .map(|(id, _)| id.clone())

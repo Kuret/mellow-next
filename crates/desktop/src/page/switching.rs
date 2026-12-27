@@ -144,9 +144,14 @@ impl Page {
                     pending.next.retire(cx);
                     return true;
                 }
-                let target = *pending.next;
-                self.retire(cx);
-                *self = target;
+                let mut previous = std::mem::replace(self, *pending.next);
+                if previous.needs_recovery() && !previous.crashed() {
+                    previous.document.detach();
+                    previous.display(false, false, previous.bounds, previous.size.factor());
+                    out.push(Signal::Preserve(Box::new(previous)));
+                } else {
+                    previous.retire(cx);
+                }
                 self.apply(core, pending.pending.events, pending.pending.paint, out, cx);
                 self.blocked = self.blocked.saturating_add(pending.pending.blocked);
             }

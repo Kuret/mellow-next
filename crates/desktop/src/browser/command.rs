@@ -132,9 +132,10 @@ impl Browser {
         };
         let effective = adapters.resolve(desired);
         if !confirmed
-            && self.pages.get(&id).is_some_and(|p| {
-                p.engine != effective && (p.document.dirty || p.document.private_result)
-            })
+            && self
+                .pages
+                .get(&id)
+                .is_some_and(|p| p.visible && p.engine != effective && p.needs_recovery())
         {
             self.popup(Panel::ConfirmEngine(id, value), at);
             return;
@@ -161,7 +162,11 @@ impl Browser {
                     page.begin_switch(&row, self.scale, cx);
                 }
             }
-        } else if self.pages.get(&id).is_some_and(|p| p.engine != effective) {
+        } else if self
+            .pages
+            .get(&id)
+            .is_some_and(|p| p.engine != effective && !p.needs_recovery())
+        {
             self.retire(&id, cx);
         }
         if let Some(row) = self.row(&id)

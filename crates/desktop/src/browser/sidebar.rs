@@ -822,11 +822,15 @@ impl Browser {
             self.sidebar.space_id.clone(),
             cx,
         ));
-        for (id, page) in self
-            .pages
-            .iter()
-            .filter(|(_, page)| page.document.detached())
-        {
+        let copies = self.recovered();
+        if !copies.is_empty() {
+            stack = stack.child(
+                caption("Recovered on this device", p.quiet)
+                    .px(px(10.))
+                    .mt(px(12.)),
+            );
+        }
+        for (id, page) in copies {
             let select = id.clone();
             let close = id.clone();
             stack = stack.child(
@@ -837,11 +841,12 @@ impl Browser {
                     .cursor_pointer()
                     .h(px(34.))
                     .px(px(7.))
-                    .bg(p.field)
+                    .when(self.active == *id, |el| el.bg(p.field))
                     .rounded(px(8.))
-                    .text_color(p.sub)
+                    .hover(|el| el.bg(p.hover))
+                    .text_color(if self.active == *id { p.ink } else { p.sub })
                     .child(icon("hard-drive", 15.).text_color(p.sub))
-                    .child(ellipsis(format!("Local · {}", page.document.title)))
+                    .child(ellipsis(page.document.title.clone()))
                     .child(
                         self.tool("close-local", "x", "Close local copy", Op::Close(close), cx)
                             .size(px(21.)),

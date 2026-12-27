@@ -57,6 +57,14 @@ impl Browser {
                 .items(&Panel::App)
                 .into_iter()
                 .chain(self.items(&Panel::Settings))
+                .chain(self.recovered().into_iter().map(|(id, page)| {
+                    Entry::new(
+                        "hard-drive",
+                        format!("Recovered · {}", page.document.title),
+                        Op::Select(id.clone()),
+                    )
+                    .note("On this device")
+                }))
                 .filter(|e| e.label.to_lowercase().contains(&cmd))
                 .take(8)
                 .collect();

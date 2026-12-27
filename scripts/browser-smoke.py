@@ -235,8 +235,16 @@ def exercise(root, mixed):
             right.pixel(BLUE, x=375)
             right.pixel(PLUM, x=775)
             assert visits == {"/lake": 8, "/ridge": 2}, visits
+            key("t", value="> recovered")
+            right.pixel(GREEN)
+            checked("wtype", "-s", "90", "x")
+            right.pixel("ffdddd")
+            key("2")
+            right.pixel(BLUE, x=375)
+            right.pixel(PLUM, x=775)
+            assert visits == {"/lake": 8, "/ridge": 2}, visits
             print(
-                "A split can use both engines. Changing one keeps the other live and asks before discarding a draft."
+                "Switching one pane keeps its neighbor live. The original draft stays editable in Recovered."
             )
             left.focus()
             key("2")
