@@ -145,9 +145,8 @@ impl Page {
         Self::spawn(Document::preview(dest), requested, bounds, scale)
     }
 
-    pub fn keep_address(&self) -> Option<&str> {
-        (self.preview
-            && self.document.detached()
+    pub fn detached_address(&self) -> Option<&str> {
+        (self.document.detached()
             && !self.document.private_result
             && self.panel == BlockerPanel::Closed
             && !self.loading

@@ -43,6 +43,7 @@ pub(super) enum Op {
     Close(String),
     Retry(String),
     Reopen,
+    ReopenAddress(String, String),
     Visit(String, bool),
     Submit,
     NewHome,
@@ -261,6 +262,29 @@ impl Browser {
                 }
             }
             Op::Edit(Edit::Close, id, _) => self.close(&id, cx),
+            Op::ReopenAddress(id, expected) => {
+                let Some(page) = self
+                    .pages
+                    .get(&id)
+                    .filter(|p| p.detached_address() == Some(&expected))
+                else {
+                    return;
+                };
+                match page.document.reopen_address(
+                    &self.core,
+                    self.sidebar.space_id.clone(),
+                    expected,
+                ) {
+                    Ok(visit) => {
+                        self.update_side(cx);
+                        self.select(visit.id, cx);
+                        self.tell(
+                            "Opened the address in a new tab. Your draft is still in Recovered.",
+                        );
+                    }
+                    Err(e) => self.tell(e.to_string()),
+                }
+            }
             Op::Reopen => match self.core.reopen(self.sidebar.space_id.clone()) {
                 Ok(v) => {
                     self.update_side(cx);

@@ -74,6 +74,15 @@ impl Browser {
                             .hint("Ctrl E"),
                         );
                     }
+                    if self.recovered_here(active)
+                        && let Some(url) = self.page().and_then(|page| page.detached_address())
+                    {
+                        v.push(Item::new(
+                            "arrow-up-right",
+                            "Reopen address in a new tab",
+                            Op::ReopenAddress(active.clone(), url.to_owned()),
+                        ));
+                    }
                     v.push(Item::new("link", "Copy address", Op::Copy(self.url())));
                 }
                 v.push(

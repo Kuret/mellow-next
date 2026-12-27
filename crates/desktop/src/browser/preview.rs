@@ -72,7 +72,7 @@ impl Browser {
 
     pub(super) fn preview_address(&self) -> Option<&str> {
         self.preview.as_ref()?;
-        self.pages.get(KEY)?.keep_address()
+        self.pages.get(KEY)?.detached_address()
     }
 
     pub(super) fn keep_preview(&mut self, url: String, space: String, folder: String, cx: &mut Cx) {

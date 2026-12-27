@@ -123,8 +123,9 @@ impl Browser {
                 let new = Page::open(&row, page.bounds, self.scale);
                 page.retire(cx);
                 *page = new;
+                page.document.viewed_in(&self.core, &self.sidebar.space_id);
             } else {
-                page.begin_switch(&row, self.scale, cx);
+                page.begin_switch(&row, self.scale, &self.core, &self.sidebar.space_id, cx);
             }
         }
         if row.requested != "Inherit" && row.requested != engine {

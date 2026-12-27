@@ -101,7 +101,14 @@ impl Page {
             pending.cancelled = true;
         }
     }
-    pub fn begin_switch(&mut self, row: &Row, scale: f32, cx: &mut App) {
+    pub fn begin_switch(
+        &mut self,
+        row: &Row,
+        scale: f32,
+        core: &Session,
+        space: &str,
+        cx: &mut App,
+    ) {
         self.cancel_switch(cx);
         if self.document.detached()
             || !self.visible
@@ -109,7 +116,8 @@ impl Page {
         {
             return;
         }
-        let next = Page::open(row, self.bounds, scale);
+        let mut next = Page::open(row, self.bounds, scale);
+        next.document.viewed_in(core, space);
         self.replacement = Some(Switch {
             next: Box::new(next),
             id: row.id.clone(),

@@ -237,8 +237,15 @@ impl Browser {
         }
         for id in detach {
             if let Some(page) = self.pages.remove(&id) {
+                let owner = page.document.recovery_space(&self.core);
                 let kept = self.preserve(&id, page);
+                if let Some(space) = owner
+                    && self.history.get(&space) == Some(&id)
+                {
+                    self.history.insert(space, kept.clone());
+                }
                 if self.active == id {
+                    self.tab_list.reveal(&kept);
                     self.active = kept.clone();
                 }
                 if let Some(preview) = self.preview.as_mut().filter(|p| p.previous == id) {
@@ -249,7 +256,8 @@ impl Browser {
         }
         if !self.active.is_empty()
             && self.row(&self.active).is_none()
-            && !self.page().is_some_and(|p| p.document.detached())
+            && self.active != preview::KEY
+            && !self.recovered_here(&self.active)
         {
             self.active.clear();
         }
@@ -264,11 +272,17 @@ impl Browser {
         }
         cx.notify();
     }
+    fn recovered_here(&self, id: &str) -> bool {
+        self.pages
+            .get(id)
+            .and_then(|p| p.document.recovery_space(&self.core))
+            .is_some_and(|s| s == self.sidebar.space_id)
+    }
     fn recovered(&self) -> Vec<(&String, &Page)> {
         let mut pages: Vec<_> = self
             .pages
             .iter()
-            .filter(|(id, page)| id.as_str() != preview::KEY && page.document.detached())
+            .filter(|(id, _)| self.recovered_here(id))
             .collect();
         pages.sort_by_key(|(_, page)| std::cmp::Reverse(page.touched));
         pages
@@ -473,9 +487,7 @@ impl Browser {
         }
     }
     fn select(&mut self, id: String, cx: &mut Cx) {
-        if !self.pages.contains_key(&id)
-            && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty())
-        {
+        if !self.recovered_here(&id) && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty()) {
             return;
         }
         if sidebar::expand_path(&self.sidebar.rows, &id, &mut self.closed) {
@@ -485,14 +497,16 @@ impl Browser {
         self.active = id;
         self.layout = self.core.layout(self.active.clone());
         for (id, bounds) in self.rectangles() {
-            if self.pages.contains_key(&id) {
+            if let Some(page) = self.pages.get_mut(&id) {
+                page.document.viewed_in(&self.core, &self.sidebar.space_id);
                 continue;
             }
             // Only a local selection reaches this path, never sidebar reconciliation.
             if let Some(row) = self.row(&id)
                 && mellow_address::page(&row.url).is_some()
             {
-                let page = Page::open(row, bounds, self.scale);
+                let mut page = Page::open(row, bounds, self.scale);
+                page.document.viewed_in(&self.core, &self.sidebar.space_id);
                 if row.requested != "Inherit" && row.requested != page.engine {
                     self.tell(format!(
                         "{} is unavailable here. This tab is using {}.",
@@ -526,7 +540,7 @@ impl Browser {
             .insert(self.sidebar.space_id.clone(), self.active.clone());
         self.sidebar = self.core.workspace(id.clone());
         let selected = self.history.get(&id).cloned().unwrap_or_default();
-        self.active = if self.row(&selected).is_some() {
+        self.active = if self.row(&selected).is_some() || self.recovered_here(&selected) {
             selected
         } else {
             String::new()

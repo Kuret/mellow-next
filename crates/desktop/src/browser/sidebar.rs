@@ -784,6 +784,18 @@ impl Browser {
             .text_color(if self.active == *id { p.ink } else { p.sub })
             .child(icon("hard-drive", 15.).text_color(p.sub))
             .child(ellipsis(page.document.title.clone()))
+            .when_some(page.detached_address(), |el, url| {
+                el.child(
+                    self.tool(
+                        "reopen-local",
+                        "arrow-up-right",
+                        "Reopen address in a new tab",
+                        Op::ReopenAddress(id.into(), url.into()),
+                        cx,
+                    )
+                    .size(px(21.)),
+                )
+            })
             .child(
                 self.tool("close-local", "x", "Close local copy", Op::Close(close), cx)
                     .size(px(21.)),
