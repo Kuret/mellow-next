@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -27,6 +29,10 @@ FILES = {
     "firefox.tar.xz": (
         RELEASE + f"linux-x86_64/en-US/firefox-{VERSION}.tar.xz",
         "838bb64bf6d99e525fcff914ee0cbfe3a27c2644299eb1af717a50a6653301abf3f92d65c7ec8ef74b9c54c32cb9d01bfdb7eac14c02bc56a6804c6ac79b39aa",
+    ),
+    "firefox.dmg": (
+        RELEASE + f"mac/en-US/Firefox%20{VERSION}.dmg",
+        "4ecd0c830233f86713f67e27876f912b77fff567a9f469872b91203ffef19d7d6f9cb9e6218a45c76bb3adc6434f35698e14b8b728f1084c4ae42e8e45a4293e",
     ),
     "setup-x64.exe": (
         RELEASE + f"win64/en-US/Firefox%20Setup%20{VERSION}.exe",
@@ -211,7 +217,46 @@ def install_modules():
         run("node", "--check", path)
 
 
+def mac_artifact():
+    # Give mach an archive it can open without mounting the disk image or
+    # bootstrapping libdmg-hfsplus. Keep both slices of the release binaries.
+    original = fetch("firefox.dmg")
+    archive = CACHE / f"firefox-macos-{VERSION}.tar"
+    channel = CACHE / f"ChannelPrefs-{VERSION}"
+    if not archive.exists() or not channel.exists():
+        with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+            root = Path(folder)
+            run(
+                shutil.which("7zz") or "7z",
+                "x",
+                original,
+                "Firefox/Firefox.app/*",
+                cwd=root,
+                stdout=subprocess.DEVNULL,
+            )
+            app = root / "Firefox/Firefox.app"
+            contents = app / "Contents"
+            version = (contents / "Resources/application.ini").read_text().splitlines()
+            if f"BuildID={BUILD_ID}" not in version:
+                raise ValueError("The Mac renderer has a different build ID.")
+            # mach needs the separate ChannelPrefs input even with the
+            # application updater disabled. The release image carries it.
+            framework = contents / "Frameworks/ChannelPrefs.framework/ChannelPrefs"
+            with tarfile.open(root / "mac.tar", "w") as tar:
+                tar.add(app, arcname=app.name)
+            framework.replace(channel)
+            (root / "mac.tar").replace(archive)
+    out = (
+        OUT / "macos/dist/update_framework_artifacts/ChannelPrefs-localbuild.framework"
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(channel, out / "ChannelPrefs")
+    return archive, None
+
+
 def artifact(platform):
+    if platform == "macos":
+        return mac_artifact()
     if platform == "windows":
         original = fetch("setup-x64.exe")
         archive = CACHE / "firefox-win64.zip"
@@ -254,6 +299,16 @@ def artifact(platform):
 
 
 def config(platform):
+    options = {
+        "linux": "",
+        "windows": "ac_add_options --target=x86_64-pc-windows-msvc\n",
+        "macos": "ac_add_options --disable-updater\n"
+        + (
+            "ac_add_options --target=aarch64-apple-darwin\n"
+            if sys.platform != "darwin"
+            else ""
+        ),
+    }
     path = OUT / f"{platform}.mozconfig"
     path.write_text(
         "ac_add_options --enable-application=browser\n"
@@ -262,12 +317,7 @@ def config(platform):
         "ac_add_options --disable-bootstrap\n"
         "ac_add_options --with-branding=browser/branding/unofficial\n"
         "mk_add_options AUTOCLOBBER=1\n"
-        f"mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/../{platform}\n"
-        + (
-            "ac_add_options --target=x86_64-pc-windows-msvc\n"
-            if platform == "windows"
-            else ""
-        )
+        f"mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/../{platform}\n" + options[platform]
     )
     return path
 
@@ -366,13 +416,17 @@ def build(platform, refresh):
     ):
         run("./mach", "--no-interactive", "configure", cwd=SOURCE, env=env)
         run("./mach", "--no-interactive", "build", "-j", "10", cwd=SOURCE, env=env)
-    run("make", "-C", installer, "-s", "stage-package", cwd=SOURCE, env=env)
+    make = shutil.which("gmake") or "make"
+    run(make, "-C", installer, "-s", "stage-package", cwd=SOURCE, env=env)
     stage = obj / "dist/firefox"
-    for sig in native.rglob("*.sig"):
-        path = sig.relative_to(native)
-        if digest(stage / path.with_suffix("")) != digest(sig.with_suffix("")):
-            raise ValueError(f"Upstream binary changed for {path}")
-        shutil.copyfile(sig, stage / path)
+    if platform == "macos":
+        stage = stage / "Mellow.app/Contents/Resources"
+    else:
+        for sig in native.rglob("*.sig"):
+            path = sig.relative_to(native)
+            if digest(stage / path.with_suffix("")) != digest(sig.with_suffix("")):
+                raise ValueError(f"Upstream binary changed for {path}")
+            shutil.copyfile(sig, stage / path)
     policies = stage / "distribution/policies.json"
     policies.parent.mkdir(exist_ok=True)
     policies.write_text(json.dumps({"policies": POLICIES}, indent=2) + "\n")
@@ -390,7 +444,7 @@ def build(platform, refresh):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("platform", choices=["linux", "windows"], nargs="+")
+    cli.add_argument("platform", choices=["linux", "windows", "macos"], nargs="+")
     cli.add_argument(
         "--refresh",
         action="store_true",
