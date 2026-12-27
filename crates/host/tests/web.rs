@@ -64,6 +64,20 @@ impl Site {
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
                           </select>"#.to_vec(),
+                        "/protection" => br#"<!doctype html><meta charset=utf-8>
+                          <title>Checking</title>
+                          <div id=slot class=ad-slot>Test slot</div>
+                          <script src="/ads/cbr.js"></script>
+                          <script>
+                            const observe = () => {
+                              const request = window.promoted ? "allowed" : "blocked";
+                              const visible = getComputedStyle(document.getElementById("slot")).display !== "none";
+                              const label = request + (visible ? " visible" : " hidden");
+                              if (document.title !== label) document.title = label;
+                            };
+                            setInterval(observe,20);
+                          </script>"#.to_vec(),
+                        "/ads/cbr.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
                         "/screen" => br#"<!doctype html>
                           <style>body{margin:0;background:#1470d0}
                           button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
@@ -275,6 +289,22 @@ fn browser_navigation() -> Result<()> {
     tab.title("Private form")?;
     tab.host.web(A::Load(next.clone()));
     tab.address(&next, true)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
+fn browser_protection() -> Result<()> {
+    let a = Site::new(String::new())?;
+    // Generic cosmetic blocking is disabled on 127.0.0.1 by EasyList.
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let mut tab = Tab::open(&format!("{origin}/protection"))?;
+    tab.wait(|e| matches!(e, E::Blocked))?;
+    tab.title("blocked hidden")?;
+    tab.host.web(A::Shield(false));
+    tab.title("allowed visible")?;
+    tab.host.web(A::Shield(true));
+    tab.title("blocked hidden")?;
     Ok(())
 }
 

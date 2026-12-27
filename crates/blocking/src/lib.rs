@@ -113,6 +113,9 @@ mod tests {
             assert!(!selector(bad), "{bad}");
         }
         let site = "https://developer.mozilla.org/en-US/?private=token";
+        // EasyList explicitly exempts 127.0.0.1 from generic cosmetic filters.
+        assert!(!stylesheet("http://127.0.0.1:4991/protection").contains(".ad-slot{"));
+        assert!(stylesheet("http://rules.localhost:4991/protection").contains(".ad-slot{"));
         let script = cosmetic_script(site).unwrap();
         assert!(script.contains(".page-layout__banner{display:none!important}"));
         assert!(script.contains(".ad-slot{display:none!important}"));

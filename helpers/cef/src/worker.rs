@@ -60,6 +60,47 @@ impl State {
             });
         }
     }
+    fn permit(&self, request: &Request, url: &str, origin: &str) -> bool {
+        let kind = request.resource_type();
+        let main = matches!(
+            kind,
+            ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME
+        );
+        if !self.allowed(url, main) {
+            return false;
+        }
+        if main || !self.web || !self.filtering() || !url.starts_with("http") {
+            return true;
+        }
+        let kind = match kind {
+            ResourceType::SCRIPT
+            | ResourceType::WORKER
+            | ResourceType::SHARED_WORKER
+            | ResourceType::SERVICE_WORKER => "script",
+            ResourceType::SUB_FRAME | ResourceType::NAVIGATION_PRELOAD_SUB_FRAME => "sub_frame",
+            ResourceType::STYLESHEET => "stylesheet",
+            ResourceType::IMAGE | ResourceType::FAVICON => "image",
+            ResourceType::FONT_RESOURCE => "font",
+            ResourceType::XHR => "xhr",
+            ResourceType::MEDIA => "media",
+            ResourceType::OBJECT => "object",
+            ResourceType::PING => "ping",
+            ResourceType::CSP_REPORT => "csp_report",
+            _ => "other",
+        };
+        let referer = CefString::from(&request.referrer_url()).to_string();
+        let source = if web_url(origin) {
+            origin
+        } else {
+            referer.as_str()
+        };
+        let method = CefString::from(&request.method()).to_string();
+        if mellow_blocking::blocked(url, source, kind, &method) {
+            self.emit(WebEvent::Blocked);
+            return false;
+        }
+        true
+    }
     fn allowed(&self, raw: &str, main: bool) -> bool {
         if self.web {
             let ok = web_resource(raw, main, self.filtering());
@@ -162,6 +203,7 @@ wrap_render_handler! {
 wrap_resource_request_handler! {
     struct Filter {
         state: Arc<State>,
+        origin: String,
     }
     impl ResourceRequestHandler {
         fn on_before_resource_load(
@@ -172,10 +214,7 @@ wrap_resource_request_handler! {
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
             if request.is_some_and(|request| {
-                self.state.allowed(
-                    &CefString::from(&request.url()).to_string(),
-                    request.resource_type() == ResourceType::MAIN_FRAME,
-                )
+                self.state.permit(request,&CefString::from(&request.url()).to_string(),&self.origin)
             }) {
                 ReturnValue::CONTINUE
             } else {
@@ -201,9 +240,8 @@ wrap_resource_request_handler! {
             _response: Option<&mut Response>,
             target: Option<&mut CefString>,
         ) {
-            let main = request.is_some_and(|r| r.resource_type() == ResourceType::MAIN_FRAME);
             if let Some(target) = target
-                && !self.state.allowed(&target.to_string(), main)
+                && !request.is_some_and(|r|self.state.permit(r,&target.to_string(),&self.origin))
             {
                 *target = CefString::from("about:blank");
             }
@@ -225,10 +263,10 @@ wrap_request_context_handler! {
             _request: Option<&mut Request>,
             _navigation: i32,
             _download: i32,
-            _origin: Option<&CefString>,
+            origin: Option<&CefString>,
             _disable: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            Some(Filter::new(self.state.clone()))
+            Some(Filter::new(self.state.clone(),origin.map(ToString::to_string).unwrap_or_default()))
         }
     }
 }
@@ -303,10 +341,10 @@ wrap_request_handler! {
             _request: Option<&mut Request>,
             _navigation: i32,
             _download: i32,
-            _origin: Option<&CefString>,
+            origin: Option<&CefString>,
             _disable: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            Some(Filter::new(self.state.clone()))
+            Some(Filter::new(self.state.clone(),origin.map(ToString::to_string).unwrap_or_default()))
         }
     }
 }
@@ -353,16 +391,16 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _status: i32,
         ) {
-            if !self.state.web
-                && self.state.filtering()
-                && let Some(frame) = frame
-                && frame.is_main() == 1
-            {
-                let script = CefString::from(
-                    "document.querySelector('.ad-banner')?.style.setProperty('display','none','important')",
-                );
-                frame.execute_java_script(Some(&script), None, 0);
-            }
+            if !self.state.filtering() {return}
+            let Some(frame) = frame else {return};
+            let source = if self.state.web {
+                let url=CefString::from(&frame.url()).to_string();
+                let Some(css) = mellow_blocking::cosmetic_script(&url) else {return};
+                CefString::from(css.as_str())
+            } else if frame.is_main()==1 {
+                CefString::from("document.querySelector('.ad-banner')?.style.setProperty('display','none','important')")
+            } else {return};
+            frame.execute_java_script(Some(&source), None, 0);
         }
     }
 }
