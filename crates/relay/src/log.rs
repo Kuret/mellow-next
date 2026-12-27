@@ -2,6 +2,10 @@
 mod archive;
 #[cfg(feature = "restore")]
 pub use archive::Archive;
+#[cfg(feature = "restore")]
+mod rebuild;
+#[cfg(feature = "restore")]
+pub use rebuild::Rebuild;
 mod devices;
 mod invitation;
 mod recovery;

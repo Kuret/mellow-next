@@ -1,9 +1,9 @@
 mod log;
 mod presence;
 mod register;
-#[cfg(feature = "restore")]
-pub use log::Archive;
 pub use log::{Admission, Commit, Log, Snapshot, credential_digest};
+#[cfg(feature = "restore")]
+pub use log::{Archive, Rebuild};
 pub use presence::Presence;
 
 use anyhow::{Result, anyhow, bail};
