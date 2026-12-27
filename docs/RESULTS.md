@@ -2,7 +2,7 @@
 
 **27 December 2026 · Private test build**
 
-The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. The five-device target is still open. No result here measures the Fold, a physical display, Wi-Fi, Tailscale or cellular service.
+The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. The five-device target is still open. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
@@ -38,7 +38,13 @@ The table combines complete batches. Two further runs ended with a termination s
 
 The seeded five-client run (`20261226`) converged after 10,000 edits across 481 rounds. It dropped 4,988 receipts, delivered 16,356 duplicates, rejected 2,405 gaps and retained 669 conflicts for recovery. Every client ended with the same shared state and an empty pending queue.
 
-The Rust workspace passed 35 tests. The Python trace reader passed four tests. Three more tests that launch real engines passed separately. The suite covers concurrent reconnects, a stalled subscriber, malformed batches, missing outbox rows, duplicate receipts, abrupt process exit on either side of a commit, SQLite disk-full errors, locked replay, backup rollback, a different relay history at the same sequence and revocation. A missing log prefix stops replay. The lab retains the full log and local checkpoints. It has no production checkpoint distribution, log pruning, re-enrollment or automatic repair of old backups. Ordering uses relay sequence numbers. Clock changes on physical devices are still untested.
+The Rust workspace passed 41 tests. Four Python tests covered the trace reader. Two covered Windows packaging. Three more tests that launch real engines passed separately. The suite covers concurrent reconnects, a stalled subscriber, malformed batches, missing outbox rows, duplicate receipts, abrupt process exit on either side of a commit, SQLite disk-full errors, locked replay, backup rollback, a different relay history at the same sequence and revocation. A missing log prefix stops replay. The lab retains the full log and local checkpoints. It has no production checkpoint distribution, log pruning, re-enrollment or automatic repair of old backups. Ordering uses relay sequence numbers. Clock changes on physical devices are still untested.
+
+## Windows and Android sync check
+
+Before the [two-device test](TWO-DEVICE.md), a Windows x64 client under Wine exchanged six edits with the Android app’s Kotlin bindings on a Linux JVM. Both clients used secure WebSockets through Tailscale Serve on the same host. The test used a dedicated relay and simulated Tailscale device identities. The Windows client opened a tab. The Android client renamed it. Windows opened a second tab and Android added a third while offline. After Android reconnected, Windows created a split and Android closed one tab in the split. Both clients agreed on the remaining two tabs and final edit ID after restart.
+
+This checked the shared sync code and enrollment flow. Native Windows and Android views, real device identity checks and timing filmed on both screens still need a hardware run.
 
 ## Platform and engine evidence
 
