@@ -164,6 +164,7 @@ async function runBrowser() {
     safeForUntrustedWebProcess: true,
   });
   const owners = new Map();
+  installPageDialogs(owners);
   const transfers = await installDownloads(owners);
   enforcePolicy(owners);
   listenForCommands(
@@ -180,7 +181,8 @@ function startView({ extension, action }, owners) {
   const find = findInPage(view);
   const protection = controls(extension, action, view);
   const files = attached ? downloadController(attached.transfers) : null;
-  owners.set(browser, { protection, emit, files });
+  const dialogs = attached ? pageDialogs(view) : null;
+  owners.set(browser, { protection, emit, files, dialogs });
   guardTabs(protection);
   browser.focus();
   view.wake();
@@ -270,6 +272,7 @@ function startView({ extension, action }, owners) {
       )
         return;
       if (flags & wp.STATE_START) {
+        dialogs?.navigate();
         loading = true;
         loadStatus();
       } else if (flags & wp.STATE_STOP) {
@@ -324,6 +327,8 @@ function startView({ extension, action }, owners) {
       quit();
     } else if (data.Pulse) {
       pulse(data.Pulse);
+    } else if (data.Dialog) {
+      dialogs?.answer(data.Dialog);
     } else if (data.Download) {
       files?.answer(data.Download);
     } else if (data.Inspector) {
@@ -332,6 +337,7 @@ function startView({ extension, action }, owners) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
+      dialogs?.freeze(data.Freeze);
       files?.freeze(data.Freeze);
       tools.suspend(data.Freeze);
       view.suspend(data.Freeze);
@@ -375,6 +381,19 @@ function startView({ extension, action }, owners) {
           if (action === "Back" || action === "Forward") return;
         }
       }
+      if (
+        action.Load ||
+        action.Reload ||
+        action === "Back" ||
+        action === "Forward"
+      )
+        dialogs?.navigate();
+      if (
+        action.Click?.down ||
+        action.Key?.down ||
+        typeof action.Text === "string"
+      )
+        dialogs?.input();
       if (action.Load && web(action.Load)) {
         browser.focus();
         browser.loadURI(Services.io.newURI(action.Load), {

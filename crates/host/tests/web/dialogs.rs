@@ -137,3 +137,12 @@ fn browser_dialogs() -> Result<()> {
         Tab::open,
     )
 }
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_dialogs() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    exercise(
+        |profile, url, size| profile.gecko(binary.clone().into(), url, size),
+        Tab::gecko,
+    )
+}
