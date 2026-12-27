@@ -6,9 +6,16 @@ const session = /^v1:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
   env.get("MELLOW_SURFACE"),
 );
 env.set("MELLOW_SURFACE", "");
+const nativeWayland =
+  env.get("MELLOW_WAYLAND") === "1" &&
+  Services.appinfo.OS === "Linux" &&
+  env.get("GDK_BACKEND") === "wayland" &&
+  env.get("WAYLAND_DISPLAY") === "wayland-0";
+env.set("MELLOW_WAYLAND", "");
 if (
   !session ||
-  !Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless ||
+  (!nativeWayland &&
+    !Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless) ||
   Number(session[1]) > 65535
 )
   return;
@@ -89,7 +96,7 @@ async function runBrowser() {
         auxclick: {},
         contextmenu: { capture: true },
         mouseover: { capture: true },
-        MozAfterPaint: { capture: true },
+        ...(!nativeWayland ? { MozAfterPaint: { capture: true } } : {}),
         select: { capture: true },
         focusin: { capture: true },
         input: { capture: true },

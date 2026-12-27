@@ -6,6 +6,13 @@ function makeSurface() {
   // Its negative margins are measured in the previous monitor's pixels.
   document.documentElement.style.setProperty("min-width", "0", "important");
   document.documentElement.style.setProperty("min-height", "0", "important");
+  if (nativeWayland) {
+    for (const id of ["navigator-toolbox", "titlebar", "statuspanel"]) {
+      document
+        .getElementById(id)
+        ?.style.setProperty("visibility", "hidden", "important");
+    }
+  }
   let active = browser;
   let extensionOrigin = "";
   function prepare() {
@@ -72,7 +79,7 @@ function makeSurface() {
     );
   }
   function schedule(ms) {
-    if (busy || frozen || !width || closed) return;
+    if (nativeWayland || busy || frozen || !width || closed) return;
     const deadline = Date.now() + ms;
     if (timer && due <= deadline) return;
     if (timer) clearTimeout(timer);
@@ -190,6 +197,13 @@ function makeSurface() {
     wake,
     invalidate,
     menu,
+    point(x, y) {
+      // The widget owns a whole number of physical pixels. Gecko's nearest
+      // app-unit density can differ from the compositor's fractional scale.
+      if (!nativeWayland || !width || !height) return [x, y];
+      const rect = active.getBoundingClientRect();
+      return [(x * rect.width) / width, (y * rect.height) / height];
+    },
     get origin() {
       return extensionOrigin;
     },
@@ -241,7 +255,7 @@ function makeSurface() {
           String(density),
         );
       }
-      window.resizeTo(width, height);
+      if (!nativeWayland) window.resizeTo(width, height);
       wake();
     },
     suspend(value) {

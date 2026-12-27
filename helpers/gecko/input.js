@@ -1,6 +1,7 @@
 function makeInput(view) {
   let x = 0;
   let y = 0;
+  let local = [0, 0];
   let buttons = 0;
   let permittedUntil = 0;
   let contextUntil = 0;
@@ -23,8 +24,8 @@ function makeInput(view) {
       contextUntil = 0;
       emit({
         Context: {
-          x: Math.round(x),
-          y: Math.round(y),
+          x: Math.round(local[0]),
+          y: Math.round(local[1]),
           link: web(data?.url) ? data.url : "",
           editable: data?.editable === true,
           selection: data?.selection === true,
@@ -96,7 +97,8 @@ function makeInput(view) {
     },
     pointer(input) {
       if (input.Motion) {
-        [x, y] = input.Motion;
+        local = input.Motion;
+        [x, y] = view.point(...local);
         if (!view.menu.motion(x, y)) mouse("mousemove");
       } else if (input.Scroll) {
         const [dx, dy] = input.Scroll;

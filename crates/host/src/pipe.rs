@@ -23,6 +23,26 @@ struct State {
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
+    #[cfg(target_os = "linux")]
+    output: Option<NativeOutput>,
+}
+
+// Only the private compositor can supply frames in native mode. The helper
+// still controls document state over the authenticated event connection.
+#[cfg(target_os = "linux")]
+struct NativeOutput {
+    viewport: Mutex<Size>,
+    present: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl NativeOutput {
+    fn extent(size: Size) -> Size {
+        // A compositor configures physical pixels. Always rounding up could
+        // change a 721 CSS px viewport into 722 CSS px at 125% scaling.
+        let axis = |logical: u32| (logical as f32 * size.factor()).round() as u32;
+        Size::new(axis(size.width()), axis(size.height()))
+    }
 }
 
 /// Consecutive motion or resize samples supersede each other. Preserve the
@@ -81,9 +101,10 @@ impl Backend {
         home: &Path,
         probe: Option<&str>,
         stop: &AtomicBool,
+        native: bool,
     ) -> Result<Connection> {
         match self {
-            Self::Gecko => gecko::connect(binary, home, stop),
+            Self::Gecko => gecko::connect(binary, home, stop, native),
             Self::Probe { filtering } | Self::Chromium { filtering } => {
                 let mut child = Process(command(binary, home, probe, filtering).spawn()?);
                 let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
@@ -135,7 +156,16 @@ impl PipeHost {
         } else {
             Some(url)
         };
-        let state = Arc::new(State::default());
+        let state = Arc::new(State {
+            #[cfg(target_os = "linux")]
+            output: (matches!(backend, Backend::Gecko)
+                && std::env::var("MELLOW_GECKO_WAYLAND").as_deref() != Ok("0"))
+            .then(|| NativeOutput {
+                viewport: Mutex::new(NativeOutput::extent(size)),
+                present: AtomicBool::new(false),
+            }),
+            ..State::default()
+        });
         let target = state.clone();
         let pending = control.clone();
         wake.try_send(())?;
@@ -188,6 +218,10 @@ impl Host for PipeHost {
                 return;
             }
             self.size = size;
+            #[cfg(target_os = "linux")]
+            if let Some(output) = self.state.output.as_ref() {
+                *output.viewport.lock().unwrap() = NativeOutput::extent(size);
+            }
         }
         self.post(Control::Input(input));
     }
@@ -350,11 +384,24 @@ fn serve(
             .prefix(&format!("mellow-{}-", label.to_ascii_lowercase()))
             .tempdir()?,
     );
+    #[cfg(target_os = "linux")]
+    let mut surface = target
+        .output
+        .as_ref()
+        .map(|output| {
+            let size = *output.viewport.lock().unwrap();
+            mellow_wayland::Host::attach(dir.0.path(), size)
+        })
+        .transpose()?;
+    #[cfg(target_os = "linux")]
+    let native = surface.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let native = false;
     let Connection {
         mut child,
         input,
         output,
-    } = backend.connect(binary, dir.0.path(), probe, &target.stop)?;
+    } = backend.connect(binary, dir.0.path(), probe, &target.stop, native)?;
     let frame_target = target.clone();
     let web = probe.is_none();
     let frames = thread::Builder::new()
@@ -366,10 +413,18 @@ fn serve(
                     break;
                 }
                 match packet {
-                    Packet::Pixels(frame) if !frame_target.frozen.load(Ordering::Acquire) => {
+                    Packet::Pixels(frame)
+                        if !native && !frame_target.frozen.load(Ordering::Acquire) =>
+                    {
                         *frame_target.frame.lock().unwrap() = Some(frame);
                     }
                     Packet::Event(event) if web => {
+                        #[cfg(target_os = "linux")]
+                        if let Some(output) = frame_target.output.as_ref()
+                            && matches!(event, WebEvent::Address { .. })
+                        {
+                            output.present.store(true, Ordering::Release);
+                        }
                         let mut events = frame_target.events.lock().unwrap();
                         // Never let an unresponsive UI turn a stream into an unbounded allocation.
                         if events.len() >= 512 {
@@ -401,7 +456,24 @@ fn serve(
             !events.is_finished() && !frames.is_finished(),
             "The {label} host connection closed."
         );
-        thread::sleep(Duration::from_millis(12));
+        #[cfg(target_os = "linux")]
+        if let (Some(host), Some(output)) = (&mut surface, &target.output) {
+            if let Some(error) = host.error() {
+                bail!(error);
+            }
+            host.send(Input::Resize(*output.viewport.lock().unwrap()));
+            let frozen = target.frozen.load(Ordering::Acquire);
+            if frozen != host.frozen() {
+                host.freeze(frozen)
+            }
+            if output.present.load(Ordering::Acquire)
+                && !frozen
+                && let Some(frame) = host.take_frame()
+            {
+                *target.frame.lock().unwrap() = Some(frame);
+            }
+        }
+        thread::sleep(Duration::from_millis(if native { 4 } else { 12 }));
     }
     let deadline = Instant::now() + Duration::from_millis(600);
     while child.0.try_wait()?.is_none() && Instant::now() < deadline {

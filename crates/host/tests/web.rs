@@ -86,6 +86,11 @@ impl Site {
                               document.title = 'Updated';
                             }, 2000);
                           </script>"#.to_vec(),
+                        "/corner" => br#"<!doctype html>
+                          <title>Corner</title>
+                          <style>body{margin:0;background:#1470d0}
+                          button{position:fixed;right:2px;bottom:2px;width:7px;height:7px;border:0;padding:0;background:#b3ca81}</style>
+                          <button onclick="document.title='edge '+Math.round(devicePixelRatio*100)"></button>"#.to_vec(),
                         "/zoom" => br#"<!doctype html>
                           <style>body{margin:0}button{position:absolute;top:70px;left:25px;height:28px;width:40px}</style>
                           <button onclick="document.title='click '+Math.round(devicePixelRatio*100)">test</button>
@@ -156,9 +161,13 @@ impl Tab {
         Self::at(url, Size::new(720, 460))
     }
     fn gecko(url: &str) -> Result<Self> {
+        Self::gecko_at(url, Size::new(720, 460))
+    }
+
+    fn gecko_at(url: &str, size: Size) -> Result<Self> {
         let path = env::var("MELLOW_GECKO")?;
         Ok(Self {
-            host: mellow_host::browse_gecko(path.into(), url.into(), Size::new(720, 460))?,
+            host: mellow_host::browse_gecko(path.into(), url.into(), size)?,
             seen: Vec::new(),
         })
     }
@@ -596,7 +605,9 @@ fn gecko_idle() -> Result<()> {
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_zoom() -> Result<()> {
     let a = Site::new(String::new())?;
-    let mut tab = Tab::gecko(&format!("{}/zoom", a.origin))?;
+    let url = format!("{}/zoom", a.origin);
+    let mut tab = Tab::gecko(&url)?;
+    tab.address(&url, true)?;
     tab.painted([100, 112, 20, 255])?;
     for (width, height, density) in [
         (720, 460, 1.0f32),
@@ -626,9 +637,58 @@ fn gecko_zoom() -> Result<()> {
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_narrow() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/screen", a.origin);
+    let mut tab = Tab::gecko_at(&url, Size::new(302, 614))?;
+    tab.address(&url, true)?;
+    for (width, height) in [(302, 614), (464, 660), (160, 192), (812, 534), (385, 618)] {
+        let size = Size::new(width, height);
+        tab.host.send(Input::Resize(size));
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        tab.click(128.);
+        tab.title(&format!("click 1 {width} {height}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_corner() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/corner", a.origin))?;
+    tab.title("Corner")?;
+    for (width, height, density) in [
+        (720, 460, 1.0_f32),
+        (905, 531, 1.75),
+        (967, 547, 1.3),
+        (850, 513, 2.25),
+        (816, 509, 1.1),
+        (802, 535, 1.5),
+    ] {
+        let size = Size::new(width, height).scaled(density);
+        tab.host.send(Input::Resize(size));
+        let x = width as f64 - 5.;
+        let y = height as f64 - 5.;
+        tab.paint(|frame| {
+            let at = (x * size.factor() as f64).round() as u32
+                + (y * size.factor() as f64).round() as u32 * frame.size.width();
+            frame.pixels.as_chunks::<4>().0[at as usize] == [0x81, 0xca, 0xb3, 0xff]
+        })?;
+        tab.click_at(x, y, Button::Left);
+        let ratio = (6000. / (60. / size.factor()).round()).round() as u32;
+        tab.title(&format!("edge {ratio}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_scale() -> Result<()> {
     let a = Site::new(String::new())?;
-    let mut tab = Tab::gecko(&format!("{}/screen", a.origin))?;
+    let url = format!("{}/screen", a.origin);
+    let mut tab = Tab::gecko(&url)?;
+    tab.address(&url, true)?;
     for (width, height, scale) in [
         (720, 460, 1.),
         (810, 500, 1.5),

@@ -38,7 +38,12 @@ fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
     Ok(bool::from(bytes.ct_eq(token.as_bytes())))
 }
 
-pub(super) fn connect(binary: &Path, home: &Path, stop: &AtomicBool) -> Result<Connection> {
+pub(super) fn connect(
+    binary: &Path,
+    home: &Path,
+    stop: &AtomicBool,
+    native: bool,
+) -> Result<Connection> {
     let profile = home.join("profile");
     fs::create_dir(&profile)?;
     fs::write(
@@ -58,10 +63,21 @@ pub(super) fn connect(binary: &Path, home: &Path, stop: &AtomicBool) -> Result<C
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .env("MOZ_HEADLESS", "1")
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
         .env("MELLOW_SURFACE", format!("v1:{port}:{token}"))
-        .args(["--headless", "--no-remote"]);
+        .arg("--no-remote");
+    if native {
+        ensure!(cfg!(target_os = "linux"), "Gecko Wayland requires Linux.");
+        command
+            .env("MOZ_ENABLE_WAYLAND", "1")
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("GDK_BACKEND", "wayland")
+            .env("NO_AT_BRIDGE", "1")
+            .env("WAYLAND_DISPLAY", "wayland-0")
+            .env("MELLOW_WAYLAND", "1");
+    } else {
+        command.arg("--headless").env("MOZ_HEADLESS", "1");
+    }
     #[cfg(target_os = "windows")]
     command.arg("--wait-for-browser");
     if cfg!(debug_assertions) && std::env::var_os("MELLOW_GECKO_LOG").is_some() {
