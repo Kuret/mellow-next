@@ -691,7 +691,7 @@ def exercise_zen(root, mixed):
 def exercise_large(root, mixed):
     with (
         site() as (base, visits, requests),
-        private_display(root, 2, WIDTH // 2) as (start, _),
+        private_display(root, 2, WIDTH // 2, keyring=True) as (start, _),
     ):
         snapshot = root / "large.json"
         tabs = [

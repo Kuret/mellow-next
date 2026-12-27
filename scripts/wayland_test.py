@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 import subprocess as sp
 import time
 from contextlib import contextmanager
@@ -39,15 +40,73 @@ def windows(app_id="app.mellownext.lab"):
     return list(visit(sway("-t", "get_tree")))
 
 
+def _private_keyring(directory, start):
+    # The local-only app exercises its actual system keyring path. Never send
+    # a request or a prompt to the user's desktop. Both services die with Sway.
+    home = directory / "home"
+    home.mkdir(mode=0o700)
+    env = {
+        key: os.environ[key]
+        for key in (
+            "XDG_RUNTIME_DIR",
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "DBUS_SESSION_BUS_ADDRESS",
+        )
+    }
+    env.update(HOME=str(home), PATH="/usr/bin:/bin", LANG="C.UTF-8")
+    start(
+        "bus-log",
+        "dbus-daemon",
+        "--session",
+        "--nofork",
+        "--nopidfile",
+        "--address=" + env["DBUS_SESSION_BUS_ADDRESS"],
+        env=env,
+    )
+    wait_for(lambda: (directory / "bus").is_socket())
+    # Only the daemon sees the throwaway login input.
+    daemon = start(
+        "keyring-log",
+        "gnome-keyring-daemon",
+        "--unlock",
+        "--foreground",
+        "--components=secrets",
+        f"--control-directory={home}",
+        env=env,
+        stdin=sp.PIPE,
+    )
+    with daemon.stdin as stream:
+        stream.write(secrets.token_urlsafe(32).encode())
+
+    def ready():
+        if daemon.poll() is not None:
+            raise RuntimeError("The isolated test keyring stopped.")
+        return (
+            sp.run(
+                ["busctl", "--user", "status", "org.freedesktop.secrets"],
+                env=env,
+                check=False,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                timeout=3,
+            ).returncode
+            == 0
+        )
+
+    wait_for(ready)
+
+
 @contextmanager
-def private_display(directory, count, width, height=760):
+def private_display(directory, count, width, height=760, *, keyring=False):
     previous = os.environ.copy()
     children = []
 
-    def start(name, *args, env=None):
+    def start(name, *args, env=None, stdin=sp.DEVNULL):
         with (directory / name).open("wb") as stream:
             child = sp.Popen(
-                args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT, env=env
+                args, stdin=stdin, stdout=stream, stderr=sp.STDOUT, env=env
             )
         children.append(child)
         return child
@@ -76,6 +135,8 @@ def private_display(directory, count, width, height=760):
             WLR_LIBINPUT_NO_DEVICES="1",
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(directory / "bus"),
         )
+        if keyring:
+            _private_keyring(directory, start)
         config = directory / "sway.conf"
         config.write_text(
             f"output * mode {count * width}x{height}\ndefault_border none\n"
