@@ -147,8 +147,12 @@ impl Browser {
         }
         match self.core.device_link_text(link.page.id.clone()) {
             Ok(raw) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(raw));
-                link.copied = true;
+                link.copied = clipboard::write(&Zeroizing::new(raw));
+                if !link.copied {
+                    gate.error("Couldn’t copy the code.", cx);
+                } else {
+                    gate.password.update(cx, |field, _| field.error = None);
+                }
             }
             Err(e) => gate.error(e.to_string(), cx),
         }

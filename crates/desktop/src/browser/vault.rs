@@ -1,6 +1,7 @@
 //! A protected browser has its own GPUI window, engine processes, callbacks,
 //! clipboard commands, view state and Session. Only the opaque unlock prompt
 //! is rendered in the ordinary browser.
+mod clipboard;
 mod link;
 mod password;
 mod view;

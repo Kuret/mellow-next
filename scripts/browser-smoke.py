@@ -770,6 +770,11 @@ def exercise_link(root, mixed):
             "clipboard matches invitation",
             lambda: clipboard() == code,
         )
+        assert b"x-kde-passwordManagerHint" in checked("wl-paste", "--list-types")
+        assert (
+            checked("wl-paste", "--no-newline", "--type", "x-kde-passwordManagerHint")
+            == b"secret"
+        )
         right.focus()
         key("l", value=">link this device")
         expect(right, "link this device")
