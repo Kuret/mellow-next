@@ -233,7 +233,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         else "Only this device has these tabs."
                     )
                     if (state.protectedSpace) {
-                        Note("Manage sync in the main window.")
+                        Note("Lock this Space to manage sync.")
                     } else if (side.paired) {
                         val status = side.status == "Offline"
                         Option(

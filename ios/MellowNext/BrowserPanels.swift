@@ -263,7 +263,7 @@ struct BrowserPanels: View {
         LabeledContent("Pending", value: String(browser.side.pending))
         LabeledContent("Conflicts", value: String(browser.side.conflicts))
         if browser.protectedSpace {
-          Text("Manage sync in the main window.")
+          Text("Lock this Space to manage sync.")
         } else if browser.side.paired {
           Button(browser.offline ? "Reconnect" : "Work offline") {
             browser.offline.toggle()
