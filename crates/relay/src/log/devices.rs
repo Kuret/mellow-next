@@ -127,6 +127,10 @@ fn remove(tx: &Connection, actor: Id, request: Removal) -> Result<Reply> {
 }
 
 impl Log {
+    pub(crate) fn delivery_revision(&self) -> Result<Revision> {
+        latest(&self.db)
+    }
+
     pub fn register_card(
         &mut self,
         device: Id,

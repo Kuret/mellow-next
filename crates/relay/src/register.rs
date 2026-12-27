@@ -64,11 +64,18 @@ pub(super) async fn upgrade(
             let Ok(Some(Ok(Message::Text(data)))) = timeout(IO, ws.next()).await else {
                 return;
             };
+            let changes = relay.changes.clone();
             let Ok(text) = relay
                 .with_log(move |db| {
                     Ok(if manage {
                         let request = serde_json::from_slice::<devices::Request>(data.as_bytes())?;
-                        serde_json::to_string(&db.manage(digest, request)?)?
+                        let result = db.manage(digest, request)?;
+                        if let devices::Reply::Removed(revision) = &result {
+                            // Even if the caller loses its reply, all other
+                            // streams must stop using the previous version.
+                            changes.send_replace(*revision);
+                        }
+                        serde_json::to_string(&result)?
                     } else {
                         let input = serde_json::from_slice::<link::Request>(data.as_bytes())?;
                         serde_json::to_string(&db.register(digest, input)?)?

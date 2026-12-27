@@ -27,6 +27,7 @@ use tokio::{
 struct Relay {
     db: Arc<Mutex<Log>>,
     events: broadcast::Sender<Arc<Entry>>,
+    changes: tokio::sync::watch::Sender<mellow_wire::devices::Revision>,
     trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
 }
 
@@ -52,6 +53,7 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
     routes.with_state(Relay {
         db: Arc::new(Mutex::new(db)),
         events,
+        changes: tokio::sync::watch::channel(Default::default()).0,
         trace,
     })
 }
@@ -235,12 +237,27 @@ async fn session(
     if version != VERSION {
         return send(ws, &Reply::Stop(Stop::Unsupported)).await;
     }
+    // Subscribe before registration so a change cannot fall between
+    // accepting the client's revision and waiting for the next update.
+    let mut changes = relay.changes.subscribe();
+    let known = linked.as_ref().map(|(r, _)| *r).unwrap_or_default();
     if let Some((revision, card)) = linked {
         let account = child.map(|(parent, _)| parent).unwrap_or(stream);
         let registration = relay
             .with_log(move |log| log.register_card(device, account, revision, &card))
             .await?;
         checked(ws, registration).await?;
+    } else if relay
+        .with_log(|db| {
+            if db.is_personal() {
+                Ok(db.delivery_revision()?.number > 0)
+            } else {
+                Ok(false)
+            }
+        })
+        .await?
+    {
+        return send(ws, &Reply::Stop(Stop::Rekey)).await;
     }
     if let Some((parent, create)) = child {
         let registration = relay
@@ -262,6 +279,12 @@ async fn session(
     let mut socket = ws.ready_chunks(32);
     loop {
         tokio::select! {
+            _ = changes.changed() => {
+                let fresh = *changes.borrow_and_update();
+                if fresh.number > known.number {
+                    return send(socket.get_mut(),&Reply::Stop(Stop::Rekey)).await;
+                }
+            }
             messages = socket.next() => {
                 let Some(messages) = messages else { return Ok(()) };
                 let ws = socket.get_mut();
@@ -324,6 +347,7 @@ mod tests {
         let relay = Relay {
             db: Arc::new(Mutex::new(db)),
             events,
+            changes: tokio::sync::watch::channel(Default::default()).0,
             trace: None,
         };
         let edit = |counter| Envelope {
