@@ -218,9 +218,18 @@ class ChromiumPageTest {
             val editable = BaseInputConnection(view, true).observeInput(tab)!!
             editable.commitText("Draft", 1)
             assertTrue(tab.edited)
+            val host = view.context as android.content.MutableContextWrapper
+            assertSame(screen.get(), host.baseContext)
             adapter.release(view)
+            assertSame(screen.get().application, host.baseContext)
+            val previous = screen.get()
+            screen.recreate()
+            assertNotSame(previous, screen.get())
             assertSame(view, adapter.attach(screen.get()))
+            assertSame(screen.get(), host.baseContext)
+            assertTrue(tab.edited)
             tab.destroy()
+            assertSame(screen.get().application, host.baseContext)
         }
         screen.pause().stop().destroy()
     }

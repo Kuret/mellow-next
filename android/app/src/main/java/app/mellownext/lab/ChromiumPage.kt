@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -98,6 +99,7 @@ internal class ChromiumPage(
 
     @Volatile private var document = page.url
     private var browser: WebView? = null
+    private var window: MutableContextWrapper? = null
     private val navigation = NavigationPolicy()
     private val locations =
         ChromiumLocation(
@@ -408,11 +410,16 @@ internal class ChromiumPage(
     }
 
     override fun attach(context: Context): View {
+        check(!closed)
         browser?.let {
+            window?.baseContext = context
             return it
         }
-        check(!closed)
-        val native = create(context)
+        // Keep the live WebView through a configuration change without holding
+        // the previous Activity as its base context while the tab is parked.
+        val host = MutableContextWrapper(context)
+        val native = create(host)
+        window = host
         browser = native
         go(page.url)
         return native
@@ -425,7 +432,9 @@ internal class ChromiumPage(
     }
 
     override fun release(view: View) {
-        if (view === browser) page.lifecycle(false, false)
+        if (view !== browser) return
+        page.lifecycle(false, false)
+        window?.baseContext = view.context.applicationContext
     }
 
     override fun go(url: String) {
@@ -467,5 +476,7 @@ internal class ChromiumPage(
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)
         old.destroy()
+        window?.baseContext = old.context.applicationContext
+        window = null
     }
 }
