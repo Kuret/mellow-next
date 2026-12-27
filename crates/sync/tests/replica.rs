@@ -291,3 +291,33 @@ fn a_durable_receipt_reserves_its_position_even_before_replay() {
     assert_eq!(local.pending_count().unwrap(), 0);
     assert_eq!(local.view().unwrap().nodes.len(), 3);
 }
+#[test]
+fn local_records_never_enter_the_outbox_or_cross_the_lock_boundary() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("local.db");
+    let binding = peer(stream());
+    let key = Key::generate().encode();
+    let open = || Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+    let mut r = open();
+    let canary = "a-private-browser-action";
+    assert!(r.read_local::<String>(1).unwrap().is_empty());
+    r.write_local(1, &canary).unwrap();
+    r.checkpoint().unwrap();
+    assert!(r.pending().unwrap().is_empty());
+    assert_eq!(r.received(), 0);
+    r.lock();
+    assert!(r.read_local::<String>(1).is_err());
+    assert!(r.write_local(1, &"").is_err());
+    drop(r);
+    let r = open();
+    assert_eq!(r.read_local::<String>(1).unwrap(), canary);
+    drop(r);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.windows(canary.len()).any(|s| s == canary.as_bytes()));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE local_state SET slot=3 WHERE slot=1", [])
+        .unwrap();
+    let r = open();
+    assert!(r.read_local::<String>(3).is_err());
+    assert!(r.pending().unwrap().is_empty());
+}

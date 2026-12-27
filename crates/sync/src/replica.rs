@@ -221,6 +221,39 @@ impl Replica {
         Ok(())
     }
 
+    // The slot and device binding are authenticated separately from commands
+    // and checkpoints. Only numeric slots appear in the clear.
+    pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {
+        let state = self.state.as_ref().context("Locked.")?;
+        let sealed: Option<String> = self
+            .db
+            .query_row(
+                "SELECT sealed FROM local_state WHERE slot=?",
+                [slot],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match sealed {
+            Some(data) => state
+                .key
+                .open(("local", VERSION, self.binding, slot), &data),
+            None => Ok(T::default()),
+        }
+    }
+
+    pub fn write_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
+        let state = self.state.as_ref().context("Locked.")?;
+        let sealed = state
+            .key
+            .seal(("local", VERSION, self.binding, slot), value)?;
+        ensure!(sealed.len() <= 8 * 1024 * 1024, "Local record too large.");
+        self.db.execute(
+            "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
+            params![slot, sealed],
+        )?;
+        Ok(())
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         let state = self.state.as_ref().context("Locked.")?;
         let context = ("base", VERSION, self.binding, self.applied);

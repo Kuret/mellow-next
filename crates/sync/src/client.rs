@@ -181,6 +181,31 @@ impl Client {
         self.shared.publish(&db)
     }
 
+    pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {
+        self.shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .read_local(slot)
+    }
+
+    /// The update runs under the replica's write lock. It must not call back
+    /// into the client or perform IO. No subscription or network wakeup.
+    pub fn update_local<T: serde::de::DeserializeOwned + Default + Serialize>(
+        &self,
+        slot: u32,
+        update: impl FnOnce(&mut T),
+    ) -> Result<()> {
+        let db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let mut value: T = db.read_local(slot)?;
+        update(&mut value);
+        db.write_local(slot, &value)
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         self.shared
             .db
