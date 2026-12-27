@@ -1,4 +1,4 @@
-function makeInput(view, protection) {
+function makeInput(view, protection, tools) {
   let x = 0;
   let y = 0;
   let local = [0, 0];
@@ -99,7 +99,8 @@ function makeInput(view, protection) {
       if (input.Motion) {
         local = input.Motion;
         [x, y] = view.point(...local);
-        if (!view.menu.motion(x, y)) mouse("mousemove");
+        if (!tools.motion(y, buttons) && !view.menu.motion(x, y))
+          mouse("mousemove");
       } else if (input.Scroll) {
         const [dx, dy] = input.Scroll;
         if (view.menu.scroll(dy)) return view.wake();
@@ -124,8 +125,9 @@ function makeInput(view, protection) {
         buttons = 0;
         return;
       }
-      if (action.Focus) view.active.focus();
+      if (action.Focus && !tools.focused) view.active.focus();
       else if (action.Key || action.Text) {
+        if (tools.keys(action)) return;
         const target =
           Services.focus.focusedContentBrowsingContext ??
           view.active.browsingContext;
@@ -152,13 +154,18 @@ function makeInput(view, protection) {
             .sendAsyncMessage("Keyboard", action);
         }
       } else if (action.Click) {
+        if (tools.click(y, action.Click)) return;
         const { button, down, count, modifiers } = action.Click;
         const number = { Left: 0, Middle: 1, Right: 2 }[button];
         const bit = [1, 4, 2][number];
         buttons = down ? buttons | bit : buttons & ~bit;
-        if (down) view.active.focus();
-        else if (number === 2) contextUntil = performance.now() + 900;
-        else permittedUntil = performance.now() + 900;
+        if (!tools.focused) {
+          if (down) view.active.focus();
+          else if (number === 2) contextUntil = performance.now() + 900;
+          else permittedUntil = performance.now() + 900;
+        } else {
+          contextUntil = permittedUntil = 0;
+        }
         mouse(down ? "mousedown" : "mouseup", number, count, modifiers);
         if (!down && number === 2)
           mouse("contextmenu", number, count, modifiers);
@@ -172,6 +179,7 @@ function makeInput(view, protection) {
         }[action.Edit];
         if (cmd) goDoCommand("cmd_" + cmd);
       } else if (action === "Leave") {
+        tools.leave();
         hover = "";
         x = y = -1;
         mouse("mousemove");

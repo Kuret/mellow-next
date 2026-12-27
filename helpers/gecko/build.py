@@ -46,6 +46,7 @@ SCRIPTS = (
     "protection.js",
     "policy.js",
     "document.js",
+    "tools.js",
     "host.js",
 )
 POLICIES = {

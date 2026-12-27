@@ -20,6 +20,7 @@ if (
 )
   return;
 
+const inspectable = localToolsEnabled();
 const browser = gBrowser.selectedBrowser;
 const socket = new TCPSocket("127.0.0.1", Number(session[1]), {
   binaryType: "arraybuffer",
@@ -113,7 +114,8 @@ async function runBrowser() {
   const icon = siteIcon();
   const find = findInPage(view);
   const protection = await prepareBrowser(view);
-  const input = makeInput(view, protection);
+  const tools = developerTools(view);
+  const input = makeInput(view, protection, tools);
   ChromeUtils.registerWindowActor("MellowAddon", {
     parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
     child: {
@@ -231,16 +233,26 @@ async function runBrowser() {
   function control(data) {
     if (data === "Close") {
       quit();
+    } else if (data.Inspector) {
+      tools.command(data.Inspector);
     } else if (data.Input) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
+      tools.suspend(data.Freeze);
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;
     } else if (data.Web) {
-      const action = data.Web;
+      let action = data.Web;
       view.wake();
+      if (typeof action.Paste === "string") {
+        // The text bridge cannot issue a native paste event with the
+        // toolbox’s clipboard protections. Never retype it as a command.
+        if (tools.focused) return;
+        action = { Text: action.Paste };
+      }
       if (action.Blocker) {
+        tools.close();
         protection.show(action.Blocker);
         return;
       }

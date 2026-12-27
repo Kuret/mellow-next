@@ -14,13 +14,17 @@ function makeSurface() {
     }
   }
   let active = browser;
+  let toolbox = null;
   let extensionOrigin = "";
   function prepare() {
     for (const [key, value] of Object.entries({
       position: "fixed",
       inset: "0",
       width: "100vw",
-      height: "100vh",
+      height:
+        toolbox && active === browser
+          ? "calc(100vh - var(--mellow-developer-height))"
+          : "100vh",
       margin: "0",
       "min-width": "0",
       "min-height": "0",
@@ -56,9 +60,10 @@ function makeSurface() {
   async function ready(source) {
     if (source === observed) return true;
     const rect = active.getBoundingClientRect();
+    const pageHeight = height - (toolbox?.getBoundingClientRect().height || 0);
     if (
       Math.abs(rect.width - width) > 1 ||
-      Math.abs(rect.height - height) > 1 ||
+      Math.abs(rect.height - pageHeight) > 1 ||
       Math.abs(window.devicePixelRatio - 60 / Math.round(60 / density)) > 0.01
     ) {
       window.resizeTo(width, height);
@@ -74,7 +79,7 @@ function makeSurface() {
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
     return (
       Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
-      Math.abs(h * zoom - height) <= Math.max(1, zoom) &&
+      Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom) &&
       Math.abs(ratio - target) < 0.01
     );
   }
@@ -134,12 +139,31 @@ function makeSurface() {
         previous = null;
         observed = source;
       }
-      snapshot = await source.drawSnapshot(
-        new DOMRect(0, 0, Math.ceil(width / zoom), Math.ceil(height / zoom)),
-        density * zoom,
-        "#ffffff",
-        { drawView: true },
-      );
+      if (toolbox) {
+        // Only while the tab's genuine local toolbox is present, paint the
+        // chrome compositor so both the frame and the highlighter are visible.
+        const owner = toolbox.browsingContext?.currentWindowGlobal;
+        if (
+          active !== browser ||
+          !owner ||
+          toolbox.currentURI?.spec !== "about:devtools-toolbox" ||
+          owner.documentURI?.spec !== "about:devtools-toolbox"
+        )
+          throw new Error("Missing local toolbox.");
+        snapshot =
+          await window.browsingContext.currentWindowGlobal.drawSnapshot(
+            new DOMRect(0, 0, width, height),
+            density,
+            "#fff",
+            { drawView: true },
+          );
+      } else
+        snapshot = await source.drawSnapshot(
+          new DOMRect(0, 0, Math.ceil(width / zoom), Math.ceil(height / zoom)),
+          density * zoom,
+          "#ffffff",
+          { drawView: true },
+        );
       if (
         closed ||
         frozen ||
@@ -187,7 +211,7 @@ function makeSurface() {
         ? 18
         : activeUntil > Date.now()
           ? 28
-          : active === browser
+          : active === browser && !toolbox
             ? 1400
             : 240;
       schedule(Math.max(5, last + interval - Date.now()));
@@ -197,12 +221,59 @@ function makeSurface() {
     wake,
     invalidate,
     menu,
+    get toolbox() {
+      return toolbox;
+    },
+    toolsHeight(height) {
+      if (!toolbox) return;
+      document.documentElement.style.setProperty(
+        "--mellow-developer-height",
+        "clamp(min(120px, 45vh), " +
+          Math.round(height) +
+          "px, max(45vh, calc(100vh - 96px)))",
+      );
+      ++generation;
+      observed = null;
+      attempts = 0;
+      wake();
+    },
+    tools(frame) {
+      menu.hide();
+      if (toolbox)
+        toolbox.style.setProperty("visibility", "hidden", "important");
+      toolbox = frame;
+      if (frame) {
+        document.documentElement.style.setProperty(
+          "--mellow-developer-height",
+          "min(45vh, 390px)",
+        );
+        for (const [k, v] of Object.entries({
+          position: "fixed",
+          bottom: "0",
+          left: "0",
+          width: "100vw",
+          height: "var(--mellow-developer-height)",
+          "min-height": "0",
+          "min-width": "0",
+          "z-index": "77",
+        }))
+          frame.style.setProperty(k, v, "important");
+      }
+      prepare();
+      attempts = 0;
+      ++generation;
+      observed = null;
+      wake();
+    },
     point(x, y) {
       // The widget owns a whole number of physical pixels. Gecko's nearest
       // app-unit density can differ from the compositor's fractional scale.
       if (!nativeWayland || !width || !height) return [x, y];
       const rect = active.getBoundingClientRect();
-      return [(x * rect.width) / width, (y * rect.height) / height];
+      return [
+        (x * rect.width) / width,
+        (y * (toolbox ? window.innerHeight : rect.height)) / height,
+      ];
     },
     get origin() {
       return extensionOrigin;

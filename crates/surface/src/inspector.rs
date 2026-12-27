@@ -22,6 +22,7 @@ impl InspectorCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum InspectorEvent {
     Ready,
+    Focused(bool),
     Closed,
     Unavailable,
 }

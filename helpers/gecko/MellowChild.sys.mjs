@@ -1,4 +1,4 @@
-function keyboard(window) {
+export function keyboard(window) {
   const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
     Ci.nsITextInputProcessor,
   );
@@ -175,6 +175,14 @@ export class MellowChild extends JSWindowActorChild {
       this.keys ??= keyboard(this.contentWindow);
       this.keys(data);
       return true;
+    }
+    if (name === "InspectTarget") {
+      const element = this.document.elementFromPoint(...data);
+      if (!element) return null;
+      const { ContentDOMReference } = ChromeUtils.importESModule(
+        "resource://gre/modules/ContentDOMReference.sys.mjs",
+      );
+      return ContentDOMReference.get(element);
     }
     if (name === "Viewport") {
       const { innerWidth, innerHeight, devicePixelRatio } = this.contentWindow;

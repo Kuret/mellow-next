@@ -76,6 +76,14 @@ impl Site {
                               if (document.hidden) location.replace("/second");
                             });
                           </script>"#.to_vec(),
+                        "/tools" => br#"<!doctype html><meta charset=utf-8>
+                          <style>body{margin:0;background:#1470d0}
+                          #target{position:absolute;background:#d06a10;left:30px;top:50px;width:312px;height:135px}</style>
+                          <div id=target></div>
+                          <script>
+                            const report=()=>document.title="Viewport "+innerHeight;
+                            report();addEventListener("resize",report);
+                          </script>"#.to_vec(),
                         "/picker" => br#"<!doctype html><meta charset=utf-8>
                           <title>Target visible</title>
                           <style>body{margin:0;background:#1470d0}
@@ -1095,5 +1103,128 @@ fn browser_native_tools() -> Result<()> {
     private.title("Target visible")?;
     assert!(!private.host.can_inspect());
     assert!(!private.host.inspect(1, I::Open { at: None }));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_tools() -> Result<()> {
+    use mellow_host::{InspectorCommand as I, InspectorEvent as W};
+    let site = Site::new(String::new())?;
+    let url = format!("{}/tools", site.origin);
+    let mut tab = Tab {
+        host: mellow_host::browse_gecko_inspectable(
+            env::var("MELLOW_GECKO")?.into(),
+            url.clone(),
+            Size::new(900, 660),
+        )?,
+        seen: Vec::new(),
+    };
+    tab.title("Viewport 660")?;
+    tab.address(&url, true)?;
+    let base = [0xd0, 0x70, 0x14, 0xff];
+    tab.painted(base)?;
+    assert!(tab.host.can_inspect());
+    let ready = |id| move |ev: &E| matches!(ev,E::Inspector(n,W::Ready) if *n==id);
+    let closed = |id| move |ev: &E| matches!(ev,E::Inspector(n,W::Closed) if *n==id);
+    assert!(tab.host.inspect(1, I::Open { at: Some((91, 82)) }));
+    tab.wait(ready(1))?;
+    tab.title("Viewport 363")?;
+    // The pinned Mozilla toolbox highlights the selected DOM node in
+    // blue in the tree. Opening the console removes the tree entirely.
+    let tree = |f: &mellow_host::Frame| {
+        f.pixels
+            .as_chunks::<{ 900 * 4 }>()
+            .0
+            .iter()
+            .skip(424)
+            .take(154)
+            .flat_map(|row| row[..200 * 4].as_chunks::<4>().0)
+            .filter(|[b, g, r, _]| *b > 205 && *g > 80 && *g < 145 && *r < 16)
+            .count()
+    };
+    tab.paint(|f| tree(f) > 1200)?;
+    tab.click_at(49., 407., Button::Left);
+    tab.wait(|ev| matches!(ev, E::Inspector(1, W::Focused(true))))?;
+    // A clear button appears beside the typed Inspector search query.
+    let has_query = |f: &mellow_host::Frame| {
+        f.pixels
+            .as_chunks::<{ 900 * 4 }>()
+            .0
+            .iter()
+            .skip(399)
+            .take(17)
+            .flat_map(|row| row[88 * 4..106 * 4].as_chunks::<4>().0)
+            .filter(|[b, g, r, _]| *b < 119 && *g < 119 && *r < 119)
+            .count()
+            > 38
+    };
+    tab.host.web(A::Paste("never forward this query".into()));
+    thread::sleep(Duration::from_millis(220));
+    if let Some(frame) = tab.host.take_frame() {
+        assert!(!has_query(&frame));
+    }
+    for c in "seabirds".chars() {
+        for down in [true, false] {
+            tab.host.web(A::Key {
+                code: c.to_ascii_uppercase() as u16,
+                text: c.to_string(),
+                down,
+                modifiers: 0,
+            });
+        }
+    }
+    tab.paint(has_query)?;
+    tab.click_at(156., 380., Button::Left);
+    tab.paint(|f| tree(f) == 0 && !f.pixels.ends_with(&base))?;
+    tab.host.send(Input::Motion(470., 363.));
+    tab.wait(|e| matches!(e, E::Cursor(mellow_host::Pointer::Vertical)))?;
+    for down in [true, false] {
+        tab.host.web(A::Click {
+            button: Button::Left,
+            down,
+            count: 1,
+            modifiers: 0,
+        });
+        if down {
+            tab.host.send(Input::Motion(470., 410.));
+        }
+    }
+    tab.title("Viewport 410")?;
+    assert!(tab.host.inspect(1, I::Close));
+    tab.wait(closed(1))?;
+    tab.title("Viewport 660")?;
+    tab.painted(base)?;
+    assert!(tab.host.inspect(2, I::Open { at: None }));
+    tab.wait(ready(2))?;
+    tab.title("Viewport 363")?;
+    tab.host
+        .send(Input::Resize(Size::new(900, 660).scaled(1.5)));
+    tab.paint(|f| f.size == Size::new(1350, 990) && !f.pixels.ends_with(&base))?;
+    tab.host.send(Input::Resize(Size::new(900, 660)));
+    tab.paint(|f| f.size == Size::new(900, 660) && tree(f) > 1200)?;
+    // Old close messages cannot dismiss the new toolbox.
+    tab.host.inspect(1, I::Close);
+    tab.host.freeze(true);
+    tab.wait(closed(2))?;
+    tab.host.freeze(false);
+    tab.title("Viewport 660")?;
+    tab.painted(base)?;
+    assert!(
+        tab.seen.iter().all(|e| match e {
+            E::Title { url: u, title } => u == &url && title.starts_with("Viewport "),
+            E::Address { .. }
+            | E::Failure { .. }
+            | E::Refused
+            | E::Edited
+            | E::Open { .. }
+            | E::Inspector(..) => false,
+            _ => true,
+        }),
+        "{:#?}",
+        tab.seen
+    );
+    tab.host.web(A::Load(format!("{}/edit", site.origin)));
+    tab.title("Unchanged")?;
     Ok(())
 }
