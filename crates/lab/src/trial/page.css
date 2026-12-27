@@ -116,3 +116,13 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
   .builds small { font-size: 13px }
   .return { font-size: 13px }
 }
+.practice { --width: min(568px, 100% - 36px) }
+.practice .hero { padding-block: 36px 86px }
+.practice .hero h1 { font-size: clamp(32px, 7vw, 46px) }
+.practice article h2 { margin-top: 0 }
+.practice article p { margin-bottom: 4px }
+.practice form { display: flex; flex-direction: column }
+.practice label { margin: 15px 0 6px; font-size: 15px; font-weight: 580 }
+.practice input { background: var(--paper); color: var(--ink); padding: 12px; min-width: 0; border: 1px solid var(--rule); border-radius: 10px; font: inherit }
+.practice button { cursor: pointer; margin-top: 20px; border: 0; padding: 12px; border-radius: 10px; background: var(--wash); color: var(--link); font: inherit; font-weight: 580 }
+.practice button:hover { text-decoration: underline }

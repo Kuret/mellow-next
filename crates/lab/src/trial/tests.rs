@@ -183,6 +183,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/",
         "/lake",
         "/ridge",
+        "/autofill",
         "/mark.svg",
         "/mark.png",
         "/zen-sessions.jsonlz4",
@@ -243,6 +244,28 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         } else if path == "/trail-note.txt" {
             let bytes = to_bytes(response.into_body(), 128).await.unwrap();
             assert!(bytes.starts_with(b"Stillwater Lake\n"));
+        } else if path == "/autofill" {
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            for rule in [
+                "script-src 'none'",
+                "connect-src 'none'",
+                "form-action 'none'",
+                "frame-ancestors 'none'",
+            ] {
+                assert!(policy.contains(rule));
+            }
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(!html.contains("<script"));
+            let form = html.split_once("<form ").unwrap().1;
+            assert!(form.contains("autocomplete=\"username\""));
+            assert!(form.contains("type=\"password\" autocomplete=\"current-password\""));
+            assert!(form.contains("type=\"reset\""));
+            for attribute in [" name=", " action=", " value=", "type=\"submit\""] {
+                assert!(!form.contains(attribute));
+            }
         } else if matches!(path, "/lake" | "/ridge") {
             let policy = response.headers()["content-security-policy"]
                 .to_str()

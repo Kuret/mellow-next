@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Try Android Autofill · Field notes</title>
+  <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="practice">
+  <div class="sky">
+    <header>
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34">Field <span>notes</span></a>
+      <a href="/lake" class="return">Stillwater Lake →</a>
+    </header>
+    <div class="hero">
+      <h1>Try Android Autofill</h1>
+      <p>Use a made-up login. This practice form can’t sign you in or submit your login.</p>
+    </div>
+  </div>
+  <main>
+    <article>
+      <h2 id="practice">Practice login</h2>
+      <p id="guide">In the sidebar, tap the shield. Choose <strong>Android Autofill</strong>, check the origin and choose <strong>Allow Autofill for this page</strong>. Tap the username field to look for suggestions.</p>
+      <form aria-labelledby="practice" aria-describedby="guide">
+        <label for="username">Test username</label>
+        <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+        <label for="password">Test password</label>
+        <input id="password" type="password" autocomplete="current-password">
+        <button type="reset">Clear both fields</button>
+      </form>
+    </article>
+    <aside>Your password manager may skip this browser. Check the website in the suggestion before you fill anything. Never use a real login here.</aside>
+  </main>
+</body>
+</html>

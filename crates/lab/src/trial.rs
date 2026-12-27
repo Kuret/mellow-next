@@ -161,15 +161,15 @@ async fn access(
     let download = path.starts_with("/Mellow-Next")
         || path.starts_with("/personal/Mellow-Next")
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
-    let static_page =
-        matches!(path, "/lake" | "/ridge" | "/personal") || path.starts_with("/personal/");
+    let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
+        || path.starts_with("/personal/");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
     h.insert("referrer-policy", "no-referrer".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    // The sample journal has no scripts or form submission. The file
-    // input exercises the browser's picker entirely on the local device.
+    // Practice inputs never submit. The picker and native Autofill can be
+    // exercised without letting a page script or form send anything back.
     let policy = if static_page {
         "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     } else {
@@ -358,6 +358,10 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         .route(
             "/trail-note.txt",
             get(|| async { "Stillwater Lake\nTwo swifts above the reeds.\n" }),
+        )
+        .route(
+            "/autofill",
+            get(|| async { Html(include_str!("trial/autofill.html")) }),
         )
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))
