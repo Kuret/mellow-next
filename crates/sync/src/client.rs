@@ -1,7 +1,7 @@
 use crate::{Binding, Key, Replica, transport};
 use anyhow::{Context, Result};
 use mellow_model::{Command, Id, Model};
-use mellow_wire::{Entry, Seq, Stop};
+use mellow_wire::{Entry, Seq, Stop, Stream};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
@@ -63,6 +63,7 @@ impl Snapshot {
 }
 
 pub(crate) struct Shared {
+    pub parent: Option<Stream>,
     pub db: Mutex<Replica>,
     pub view: watch::Sender<Arc<Snapshot>>,
     pub outgoing: watch::Sender<u64>,
@@ -117,12 +118,45 @@ impl Client {
         Self::start_with_network(path, profile, true)
     }
 
-    pub fn start_with_network(path: &Path, mut profile: Profile, enabled: bool) -> Result<Self> {
-        transport::validate_endpoint(&profile.endpoint)?;
-        let db = Replica::open(path, profile.binding, Key::decode(&profile.key)?)?;
+    pub fn start_with_network(path: &Path, profile: Profile, enabled: bool) -> Result<Self> {
+        let key = Key::decode(&profile.key)?;
+        Self::connect(path, profile, enabled, None, key)
+    }
+
+    /// Keep a distinct cursor, outbox, AEAD key and connection for the child.
+    /// The ordinary device credential authenticates membership only.
+    pub fn start_space(
+        path: &Path,
+        mut profile: Profile,
+        stream: Stream,
+        key: Key,
+        enabled: bool,
+    ) -> Result<Self> {
+        let parent = profile.binding.stream;
+        anyhow::ensure!(
+            parent.server == stream.server
+                && parent.scope != stream.scope
+                && !stream.epoch.is_nil()
+                && !stream.scope.is_nil(),
+            "Invalid child stream."
+        );
+        profile.binding.stream = stream;
+        Self::connect(path, profile, enabled, Some(parent), key)
+    }
+
+    fn connect(
+        path: &Path,
+        mut profile: Profile,
+        enabled: bool,
+        parent: Option<Stream>,
+        key: Key,
+    ) -> Result<Self> {
         profile.key.zeroize();
+        transport::validate_endpoint(&profile.endpoint)?;
+        let db = Replica::open(path, profile.binding, key)?;
         let initial = Arc::new(Snapshot::new(&db, Connection::Connecting)?);
         let shared = Arc::new(Shared {
+            parent,
             db: Mutex::new(db),
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
@@ -143,6 +177,9 @@ impl Client {
     }
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.shared.view.borrow().clone()
+    }
+    pub fn network_enabled(&self) -> bool {
+        *self.online.borrow()
     }
     pub fn set_online(&self, enabled: bool) {
         self.online.send_replace(enabled);

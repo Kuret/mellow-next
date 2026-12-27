@@ -273,3 +273,74 @@ async fn a_restored_relay_that_has_caught_up_to_a_different_tip_pauses_before_up
     );
     task.abort();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn locked_stream_accumulates_ciphertext_without_delaying_the_same_devices_main_stream() {
+    let dir = tempdir().unwrap();
+    let relay = dir.path().join("relay.sqlite");
+    let mut log = Log::create(&relay).unwrap();
+    let ordinary = log.add_stream().unwrap();
+    let space = mellow_wire::Stream {
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+        ..ordinary
+    };
+    let main_key = Key::generate();
+    let space_key = Key::generate();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let users = [log.enroll(ordinary).unwrap(), log.enroll(ordinary).unwrap()];
+    let task = tokio::spawn(async move { axum::serve(listener, router(log)).await.unwrap() });
+    let profile = |i: usize| Profile {
+        endpoint: endpoint.clone(),
+        token: users[i].1.clone(),
+        binding: Binding {
+            device: users[i].0,
+            stream: ordinary,
+        },
+        key: main_key.encode(),
+    };
+    let start = |i: usize| {
+        let main = Client::start(&dir.path().join(format!("main{i}")), profile(i)).unwrap();
+        let private = Client::start_space(
+            &dir.path().join(format!("space{i}")),
+            profile(i),
+            space,
+            Key::decode(&space_key.encode()).unwrap(),
+            true,
+        )
+        .unwrap();
+        (main, private)
+    };
+    let (a, x) = start(0);
+    let (b, y) = start(1);
+    for p in [&a, &b, &x, &y] {
+        until(p, |s| s.connection == Connection::Connected).await;
+    }
+    y.lock().unwrap();
+    for _ in 0..95 {
+        x.edit(page()).unwrap();
+    }
+    b.edit(page()).unwrap();
+    until(&a, |s| s.applied == 1).await;
+    until(&y, |s| s.received == 95).await;
+    assert!(y.snapshot().model.is_none());
+    assert_eq!(y.snapshot().applied, 0);
+    assert_eq!(a.snapshot().model.as_ref().unwrap().nodes.len(), 1);
+    assert!(y.unlock(main_key).is_err());
+    assert!(y.snapshot().model.is_none());
+    y.unlock(space_key).unwrap();
+    until(&x, |s| s.applied == 95).await;
+    assert_eq!(y.snapshot().model, x.snapshot().model);
+    let db = Log::open(&relay).unwrap();
+    assert_eq!(db.follow(users[0].0, ordinary, 0).unwrap(), Ok(1));
+    assert_eq!(db.follow(users[1].0, space, 0).unwrap(), Ok(95));
+    db.revoke(users[1].0).unwrap();
+    a.edit(page()).unwrap();
+    x.edit(page()).unwrap();
+    for p in [&b, &y] {
+        until(p, |s| s.connection == Connection::Paused(Stop::Access)).await;
+    }
+    assert_eq!(b.snapshot().received, 1);
+    assert_eq!(y.snapshot().received, 95);
+    task.abort();
+}

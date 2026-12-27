@@ -158,15 +158,22 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     let cursor = shared.db.lock().unwrap().received();
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
-    send(
-        &mut socket,
-        Request::Follow {
+    let stream = profile.binding.stream;
+    let follow = match shared.parent {
+        Some(parent) => Request::FollowSpace {
             version: VERSION,
-            stream: profile.binding.stream,
+            parent,
+            stream,
+            cursor: cursor.saturating_sub(1),
+            create: cursor == 0,
+        },
+        None => Request::Follow {
+            version: VERSION,
+            stream,
             cursor: cursor.saturating_sub(1),
         },
-    )
-    .await?;
+    };
+    send(&mut socket, follow).await?;
     let mut ready = false;
     let mut sent = 0;
     let mut in_flight = BTreeSet::new();
