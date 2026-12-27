@@ -4,7 +4,7 @@ mod pipe;
 use anyhow::Result;
 pub use mellow_model::Engine;
 pub use mellow_surface::{
-    Button, Edit, Frame, Input, MAX_TEXT, Pointer, Size, WebAction, WebEvent,
+    BlockerPanel, Button, Edit, Frame, Input, MAX_TEXT, Pointer, Size, WebAction, WebEvent,
 };
 use pipe::{Backend, PipeHost};
 use std::path::PathBuf;

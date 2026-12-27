@@ -66,6 +66,16 @@ pub enum Pointer {
     Forbidden,
 }
 
+/// Fixed extension pages only. The shell can never pass an arbitrary
+/// privileged URL, path, addon ID or script through this interface.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum BlockerPanel {
+    #[default]
+    Closed,
+    Controls,
+    Dashboard,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WebAction {
     Load(String),
@@ -79,6 +89,7 @@ pub enum WebAction {
     /// Percent of standard page scale.
     Zoom(u16),
     Shield(bool),
+    Blocker(BlockerPanel),
     Find {
         text: String,
         forward: bool,
@@ -167,6 +178,12 @@ pub enum WebEvent {
     },
     Selection(String),
     Blocked,
+    Edited,
+    Protection {
+        enabled: bool,
+        badge: String,
+        panel: BlockerPanel,
+    },
     Refused,
 }
 impl WebEvent {
@@ -177,6 +194,12 @@ impl WebEvent {
             }
             Self::Hover(url) | Self::Context { link: url, .. } => url.is_empty() || web_url(url),
             Self::Selection(text) => text.len() <= MAX_TEXT,
+            Self::Protection { badge, .. } => {
+                badge.len() <= 12
+                    && badge
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || b" kKM.>+,".contains(&c))
+            }
             Self::Title { url, title } => {
                 web_url(url)
                     && title.len() <= 1024
@@ -312,5 +335,17 @@ mod tests {
                 .is_err()
         );
         assert!(!WebAction::Text("x".repeat(MAX_TEXT + 1)).valid());
+        assert!(
+            !WebEvent::Protection {
+                enabled: true,
+                panel: BlockerPanel::Controls,
+                badge: "unexpected".into()
+            }
+            .valid()
+        );
+        assert!(
+            super::super::Control::read(&mut &b"{\"Web\":{\"Blocker\":\"about:config\"}}\n"[..])
+                .is_err()
+        );
     }
 }
