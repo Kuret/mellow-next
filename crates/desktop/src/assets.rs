@@ -20,3 +20,13 @@ impl AssetSource for Assets {
             .collect())
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_bundled_icon_resolves_by_name() {
+        for (name, _) in ICONS {
+            assert!(Assets.load(name).unwrap().is_some(), "{name}");
+        }
+    }
+}

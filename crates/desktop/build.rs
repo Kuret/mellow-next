@@ -18,7 +18,7 @@ fn icons() {
         .map(|entry| entry.unwrap().path())
         .filter(|file| file.extension().is_some_and(|ext| ext == "svg"))
         .collect::<Vec<_>>();
-    files.sort();
+    files.sort_by_cached_key(|path| path.file_stem().unwrap().to_os_string());
     let mut data = String::from("static ICONS: &[(&str, &[u8])] = &[\n");
     for file in files {
         let name = file.file_stem().unwrap().to_str().unwrap();
