@@ -1,11 +1,11 @@
 use crate::{LabError, Session, Visit, navigation::space_id};
 use anyhow::Context;
-use mellow_model::{Command, Engine, Id, Parent, Placement};
+use mellow_model::{Command, Id, Parent, Placement};
+use mellow_sync::recovery::{CLOSED, ClosedTab};
 use serde::{Deserialize, Serialize};
 
 const PREFS: u32 = 1;
 const HISTORY: u32 = 2;
-const CLOSED: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize, uniffi::Record)]
 #[serde(default)]
@@ -66,50 +66,21 @@ pub struct Recent {
     pub host: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Closed {
-    title: String,
-    url: String,
-    renamed: bool,
-    engine: Option<Engine>,
-    at: Placement,
-}
-
 impl Session {
     /// Compare the address revision under the database writer lock, in
     /// the same transaction that saves the undo record and removes the tab.
     pub(super) fn close_at(&self, tab: String, revision: Option<Id>) -> Result<(), LabError> {
         let id = tab.parse().map_err(|_| LabError::Tab)?;
         self.client
-            .edit_with(CLOSED, |m, list: &mut Vec<Closed>| {
+            .edit_with(CLOSED, |m, list: &mut Vec<ClosedTab>| {
                 let tab = m.tab(id).context("This tab is gone.")?;
                 anyhow::ensure!(
                     revision.is_none_or(|expected| expected == tab.url.revision),
                     "The address changed."
                 );
-                let parent = m.nodes[&id].parent.value;
-                let siblings = m.children(parent);
-                let i = siblings
-                    .iter()
-                    .position(|v| *v == id)
-                    .context("This tab is missing.")?;
-                let at = Placement {
-                    parent,
-                    space: m.space_of(id).context("Missing Space.")?,
-                    before: siblings.get(i + 1).copied(),
-                    after: i.checked_sub(1).map(|p| siblings[p]),
-                };
-                list.insert(
-                    0,
-                    Closed {
-                        at,
-                        engine: tab.engine.value,
-                        renamed: tab.renamed,
-                        title: m.label(id).unwrap_or_default().to_owned(),
-                        url: tab.url.value.clone(),
-                    },
-                );
-                list.truncate(30);
+                ClosedTab::from_model(m, id)
+                    .context("This tab is missing.")?
+                    .push(list);
                 Ok(Command::Close { id })
             })
             .map_err(|_| LabError::Save)?;
@@ -181,28 +152,30 @@ impl Session {
         let space = space_id(&space)?;
         let id = Id::new_v4();
         let mut url = None;
-        let op = self.client.edit_with(CLOSED, |m, list: &mut Vec<Closed>| {
-            let pos = list
-                .iter()
-                .position(|c| c.at.space == space || c.at.parent == Parent::Essentials)
-                .context("There is no recently closed tab.")?;
-            let entry = list.remove(pos);
-            let mut at = entry.at;
-            if let Parent::Folder(folder) = at.parent
-                && m.space_of(folder) != Some(space)
-            {
-                at = Placement::end(space);
-            }
-            url = Some(entry.url.clone());
-            Ok(Command::Reopen {
-                id,
-                at,
-                url: entry.url,
-                title: entry.title,
-                engine: entry.engine,
-                renamed: entry.renamed,
-            })
-        });
+        let op = self
+            .client
+            .edit_with(CLOSED, |m, list: &mut Vec<ClosedTab>| {
+                let pos = list
+                    .iter()
+                    .position(|c| c.at.space == space || c.at.parent == Parent::Essentials)
+                    .context("There is no recently closed tab.")?;
+                let entry = list.remove(pos);
+                let mut at = entry.at;
+                if let Parent::Folder(folder) = at.parent
+                    && m.space_of(folder) != Some(space)
+                {
+                    at = Placement::end(space);
+                }
+                url = Some(entry.url.clone());
+                Ok(Command::Reopen {
+                    id,
+                    at,
+                    url: entry.url,
+                    title: entry.title,
+                    engine: entry.engine,
+                    renamed: entry.renamed,
+                })
+            });
         let Some(url) = url else {
             return Err(LabError::NoClosed);
         };
