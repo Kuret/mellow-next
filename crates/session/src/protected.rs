@@ -123,6 +123,7 @@ impl Session {
         if key.is_some() {
             private_directory(&files.directory)?;
         }
+        let fresh = key.is_some() && !files.database().try_exists()?;
         let mut child =
             Self::with_client(files, self.paired, self._runtime.clone(), |db| match key {
                 Some(key) if db.try_exists()? => {
@@ -140,6 +141,21 @@ impl Session {
             ProtectedSpace::VAULT => Access::Isolated,
             _ => anyhow::bail!("Unknown Space format."),
         };
+        if fresh {
+            // Inherit this device's presentation and history policy once.
+            // Selection, history and the actual page records stay separate.
+            let p = self.preferences();
+            child.save_preferences(crate::Preferences {
+                appearance: p.appearance,
+                search: p.search,
+                right_side: p.right_side,
+                sidebar_width: p.sidebar_width,
+                compact: p.compact,
+                remember_history: p.remember_history,
+                wallpaper: p.wallpaper,
+                ..Default::default()
+            })?;
+        }
         Ok(child)
     }
 

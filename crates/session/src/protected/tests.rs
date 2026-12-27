@@ -372,3 +372,38 @@ fn isolated_replicas_sync_without_a_password_or_an_ordinary_copy() {
     drop(service);
     scan(dir.path());
 }
+#[test]
+fn fresh_partitions_inherit_local_history_policy_but_never_the_parent_selection() {
+    let dir = tempdir().unwrap();
+    let local = Session::desktop(dir.path(), None).unwrap();
+    let space = local.create_space("Travel".into()).unwrap();
+    let selected_tab = local.open_url(space.clone(), LINK.into()).unwrap().id;
+    local
+        .save_preferences(crate::Preferences {
+            appearance: "Dusk".into(),
+            right_side: true,
+            remember_history: false,
+            space_id: space,
+            selected_tab,
+            ..Default::default()
+        })
+        .unwrap();
+    let work = local.create_isolated(NAME.into()).unwrap();
+    let id = work.isolated_id().unwrap();
+    let mut prefs = work.preferences();
+    assert!(prefs.right_side && !prefs.remember_history);
+    assert_eq!(prefs.appearance, "Dusk");
+    assert!(prefs.selected_tab.is_empty() && prefs.space_id.is_empty());
+    let opened = work.open_url(String::new(), LINK.into()).unwrap();
+    work.remember_visit(opened.id, opened.navigation_id)
+        .unwrap();
+    assert!(work.recent().is_empty());
+    prefs.appearance = "Mist".into();
+    work.save_preferences(prefs).unwrap();
+    assert_eq!(local.preferences().appearance, "Dusk");
+    drop((work, local));
+    let local = Session::desktop(dir.path(), None).unwrap();
+    let work = local.open_isolated(id).unwrap();
+    assert_eq!(work.preferences().appearance, "Mist");
+    assert!(!work.preferences().remember_history);
+}
