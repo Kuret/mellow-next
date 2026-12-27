@@ -250,7 +250,9 @@ unsafe fn packed(
 }
 
 mod sharing;
+mod transfer;
 pub use sharing::{SharedImage, probe};
+pub use transfer::{Exports, Imports, Offer};
 
 #[cfg(test)]
 mod tests;

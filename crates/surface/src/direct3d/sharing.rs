@@ -174,7 +174,7 @@ impl Device {
         }
     }
 
-    fn export(
+    pub(super) fn export(
         &self,
         input: &ID3D11Texture2D,
         channels: Channels,

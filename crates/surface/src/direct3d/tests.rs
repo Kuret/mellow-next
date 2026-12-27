@@ -132,3 +132,151 @@ fn copy_event_finishes_before_the_source_is_reused() {
 fn round_trip_between_d3d11_devices() {
     probe().unwrap();
 }
+#[test]
+fn rejects_truncated_frames_out_of_bounds_dimensions_and_pseudo_handles() {
+    let mut record = Vec::new();
+    record.extend_from_slice(&5_u64.to_le_bytes());
+    record.extend_from_slice(&323_u32.to_le_bytes());
+    record.extend_from_slice(&225_u32.to_le_bytes());
+    record.extend_from_slice(&8_u64.to_le_bytes());
+    assert!(Offer::read(&mut record.as_slice()).is_ok());
+    for end in 0..record.len() {
+        assert!(Offer::read(&mut &record[..end]).is_err());
+    }
+    for (offset, bad) in [
+        (0, 0),
+        (8, 159),
+        (12, 2561),
+        (16, 0),
+        (16, u32::MAX),
+        (20, 1),
+    ] {
+        let mut bytes = record.clone();
+        bytes[offset..offset + 4].copy_from_slice(&bad.to_le_bytes());
+        assert!(Offer::read(&mut bytes.as_slice()).is_err());
+    }
+}
+
+fn synthetic_handle() -> SharedImage {
+    let (reader, _writer) = std::io::pipe().unwrap();
+    SharedImage {
+        handle: reader.into(),
+        size: crate::Size::new(323, 225),
+    }
+}
+
+#[test]
+fn queued_handles_have_a_fixed_upper_bound_and_acks_only_release_their_own_prefix() {
+    let mut exports = Exports::default();
+    let index = |n| std::num::NonZeroU64::new(n).unwrap();
+    for _ in 0..3 {
+        assert!(exports.offer(synthetic_handle()).is_ok());
+    }
+    assert!(exports.offer(synthetic_handle()).is_err());
+    assert!(!exports.acknowledge(index(4)));
+    assert!(exports.acknowledge(index(2)));
+    assert!(!exports.acknowledge(index(1)));
+    assert!(!exports.acknowledge(index(2)));
+    assert!(exports.offer(synthetic_handle()).is_ok());
+    assert!(exports.offer(synthetic_handle()).is_ok());
+    assert!(exports.offer(synthetic_handle()).is_err());
+    assert!(exports.acknowledge(index(5)));
+    assert!(!exports.acknowledge(index(5)));
+}
+
+#[test]
+#[ignore = "child of transfers_real_surfaces_from_a_supervised_process"]
+fn produce_test_textures() {
+    use std::io::{Read, Write};
+    if std::env::var("MELLOW_TEST_DIRECT3D_CHILD").as_deref() != Ok("1") {
+        return;
+    }
+    let gpu = Device::new(None).unwrap();
+    let mut output = std::io::stdout().lock();
+    let mut exports = Exports::default();
+    output.write_all(b"\ntextures-ready\n").unwrap();
+    for format in [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM] {
+        let layout = D3D11_TEXTURE2D_DESC {
+            Format: format,
+            ..layout()
+        };
+        let source = upload(&gpu, &layout, &pattern(&layout));
+        let channels = validate(&layout, layout.Width, layout.Height).unwrap();
+        let size = crate::Size::new(layout.Width, layout.Height);
+        let outgoing = gpu.export(&source, channels, size).unwrap();
+        let offer = exports.offer(outgoing).ok().unwrap();
+        offer.write(&mut output).unwrap();
+    }
+    output.flush().unwrap();
+    let mut receipt = [0; 8];
+    std::io::stdin().read_exact(&mut receipt).unwrap();
+    let through = std::num::NonZeroU64::new(u64::from_le_bytes(receipt)).unwrap();
+    assert!(exports.acknowledge(through));
+    assert_eq!(through.get(), 2);
+}
+
+#[test]
+#[ignore = "requires keyed NT texture sharing on Windows"]
+fn transfers_real_surfaces_from_a_supervised_process() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "direct3d::tests::produce_test_textures",
+            "--nocapture",
+        ])
+        .env("MELLOW_TEST_DIRECT3D_CHILD", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut importer = Imports::new(&child).unwrap();
+    let mut stream = BufReader::new(child.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+        if line.trim() == "textures-ready" {
+            break;
+        }
+    }
+    let one = Offer::read(&mut stream).unwrap();
+    let mut first = Vec::new();
+    one.write(&mut first).unwrap();
+    let two = Offer::read(&mut stream).unwrap();
+    let mut later = Vec::new();
+    two.write(&mut later).unwrap();
+    assert!(
+        importer
+            .receive(Offer::read(&mut later.as_slice()).unwrap())
+            .is_err()
+    );
+    let a = importer.receive(one).unwrap();
+    assert!(
+        importer
+            .receive(Offer::read(&mut first.as_slice()).unwrap())
+            .is_err()
+    );
+    let b = importer.receive(two).unwrap();
+    let index = importer.take_receipt().unwrap();
+    assert_eq!(index.get(), 2);
+    assert!(importer.take_receipt().is_none());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&index.get().to_le_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    drop(importer);
+    // The writer is gone, including every sender-side texture and handle.
+    let mut original = pattern(&layout());
+    assert!(a.readback().unwrap().pixels == original);
+    for pixel in original.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    assert!(b.readback().unwrap().pixels == original);
+}
