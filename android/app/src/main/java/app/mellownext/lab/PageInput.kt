@@ -41,6 +41,7 @@ internal fun InputConnection?.observeInput(page: MobileTab): InputConnection? {
 }
 
 internal fun KeyEvent.observeInput(page: MobileTab) {
+    if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) page.uploads.userGesture()
     if (
         action == KeyEvent.ACTION_DOWN &&
             (isPrintingKey ||

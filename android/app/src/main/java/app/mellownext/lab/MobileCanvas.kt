@@ -101,6 +101,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                     selectPane = {
                         if (state.replacement !== page) {
                             page.questions.userGesture()
+                            page.uploads.userGesture()
                             state.cancelSwitch()
                             state.focus(id)
                         }

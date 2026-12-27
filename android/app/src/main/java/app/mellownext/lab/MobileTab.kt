@@ -64,6 +64,7 @@ internal class MobileTab(
         private set
 
     val questions = SiteQuestions(this)
+    val uploads = SiteUploads(this)
     var hasCommit = false
         private set
 
@@ -115,6 +116,7 @@ internal class MobileTab(
     fun started() {
         if (!alive) return
         hasCommit = false
+        uploads.reset()
         questions.cancel()
         questions.userGesture()
         loaded = false
@@ -127,6 +129,7 @@ internal class MobileTab(
         if (!alive) return
         val dest = webAddress(value) ?: return
         if (dest.url != url) {
+            uploads.reset()
             questions.cancel()
             if (dest.url.substringBefore('#') != url.substringBefore('#')) edited = false
             if (url.substringBefore('#') != dest.url.substringBefore('#')) {
@@ -169,7 +172,10 @@ internal class MobileTab(
 
     fun finished(success: Boolean) {
         if (!alive) return
-        if (!success) questions.cancel()
+        if (!success) {
+            questions.cancel()
+            uploads.reset()
+        }
         loaded = hasCommit && success
         loading = false
         progress = 100
@@ -184,6 +190,7 @@ internal class MobileTab(
         if (!alive || recovered) Change.UNCHANGED else document.change(session)
 
     fun recover() {
+        uploads.reset()
         questions.cancel()
         downloads?.release(this)
         document.detach()
@@ -195,6 +202,7 @@ internal class MobileTab(
         visible = show
         focused = show && select
         if (!focused) questions.cancel()
+        if (show && !focused) uploads.reset()
         driver?.present(show, focused)
     }
 
@@ -216,6 +224,7 @@ internal class MobileTab(
         downloads?.release(this)
         driver?.close()
         driver = null
+        uploads.close()
         document.close()
     }
 }

@@ -35,6 +35,7 @@ internal class SiteQuestions(private val page: MobileTab) {
             page.visible &&
             page.focused &&
             page.hasCommit &&
+            page.uploads.current == null &&
             page.sites != null &&
             page.failure == null &&
             !page.recovered

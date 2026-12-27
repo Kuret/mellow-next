@@ -137,6 +137,7 @@ internal class MobileDownloads(
             return false
         }
         return owns(page) &&
+            page.uploads.current == null &&
             state.foreground &&
             page.visible &&
             state.sheet == null &&
