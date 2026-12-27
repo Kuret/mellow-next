@@ -161,6 +161,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
                                     .build()
                             )
                         browser = session
+                        session.permissionDelegate = WebMediaPolicy
                         session.navigationDelegate = Navigation()
                         session.contentDelegate = Content()
                         session.progressDelegate = Progress()

@@ -358,6 +358,7 @@ private fun GeckoPane(
                     .useTrackingProtection(blocker.extension == null)
                     .build()
             val native = GeckoSession(settings)
+            native.permissionDelegate = WebMediaPolicy
             native.navigationDelegate =
                 object : GeckoSession.NavigationDelegate {
                     override fun onLoadRequest(

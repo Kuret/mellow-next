@@ -36,6 +36,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             val storage = blocker.runtime.storageController
             scope.erase = { storage.clearDataForSessionContext(scope.context) }
         }
+        session.permissionDelegate = WebMediaPolicy
         session.navigationDelegate = Navigation()
         session.contentDelegate = Content()
         session.progressDelegate = Progress()

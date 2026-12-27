@@ -317,6 +317,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         dismiss()
         val window = GeckoSession()
         extension?.let { window.webExtensionController.setTabDelegate(it, this) }
+        window.permissionDelegate = WebMediaPolicy
         window.navigationDelegate =
             object : GeckoSession.NavigationDelegate {
                 override fun onLoadRequest(
