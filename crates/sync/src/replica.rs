@@ -4,7 +4,11 @@ use mellow_model::{Command, Conflict, Model};
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    path::Path,
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
@@ -30,7 +34,7 @@ struct Base {
 struct Unlocked {
     key: Key,
     base: Base,
-    pending: Vec<(Id, Command)>,
+    pending: VecDeque<(Id, Command)>,
     overlay: Option<Arc<Model>>,
 }
 
@@ -179,7 +183,7 @@ impl Replica {
             }
             None => (0, Base::default()),
         };
-        let mut pending = Vec::new();
+        let mut pending = VecDeque::new();
         {
             let mut query = self.db.prepare(
                 "SELECT seq,envelope,op,local_counter FROM journal WHERE seq>? OR seq IS NULL
@@ -203,7 +207,7 @@ impl Replica {
                     base.apply(h, command, self.binding.device);
                     cursor = seq;
                 } else {
-                    pending.push((h.op, command));
+                    pending.push_back((h.op, command));
                 }
             }
         }
@@ -319,7 +323,7 @@ impl Replica {
         let state = self.state.as_ref()?;
         state
             .pending
-            .last()
+            .back()
             .map(|(op, _)| *op)
             .or(state.base.last_edit)
     }
@@ -385,7 +389,7 @@ impl Replica {
         );
         tx.commit()?;
         self.counter = counter;
-        state.pending.push((op, command));
+        state.pending.push_back((op, command));
         state.overlay = Some(Arc::new(view));
         Ok(envelope)
     }
@@ -516,13 +520,36 @@ impl Replica {
         self.received = received;
         self.applied = applied;
         if let Some(state) = &mut self.state {
-            for (h, command) in commands {
-                state.base.apply(h, command, self.binding.device);
-                if h.author == self.binding.device {
-                    state.pending.retain(|(op, _)| *op != h.op);
+            // Acknowledging an authenticated prefix of our own pending edits
+            // moves the base forward without changing the visible projection.
+            // Replaying the whole tail per receipt makes a large import quadratic.
+            let me = self.binding.device;
+            let prefix = commands.len() <= state.pending.len()
+                && commands
+                    .iter()
+                    .zip(&state.pending)
+                    .all(|((h, _), (op, _))| h.author == me && h.op == *op);
+            if prefix {
+                state.pending.drain(..commands.len());
+                if state.pending.is_empty() {
+                    state.overlay = None;
+                }
+            } else {
+                let accepted: BTreeSet<_> = commands
+                    .iter()
+                    .filter(|(h, _)| h.author == me)
+                    .map(|(h, _)| h.op)
+                    .collect();
+                if !accepted.is_empty() {
+                    state.pending.retain(|(op, _)| !accepted.contains(op));
                 }
             }
-            state.rebuild();
+            for (h, command) in commands {
+                state.base.apply(h, command, me);
+            }
+            if !prefix {
+                state.rebuild();
+            }
         }
         Ok(())
     }
@@ -613,6 +640,79 @@ mod tests {
         .unwrap();
         assert_eq!(old_base.nodes.len(), 2);
         assert_eq!(a.view().unwrap().nodes.len(), 3);
+    }
+
+    fn binding() -> Binding {
+        Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        }
+    }
+
+    #[test]
+    fn confirmations_reuse_the_overlay_until_another_writer_intervenes() {
+        let binding = binding();
+        let key = Key::generate();
+        let mut a = Replica::open(
+            Path::new(":memory:"),
+            binding,
+            Key::decode(&key.encode()).unwrap(),
+        )
+        .unwrap();
+        let mut b = Replica::open(
+            Path::new(":memory:"),
+            Binding {
+                device: Id::new_v4(),
+                ..binding
+            },
+            key,
+        )
+        .unwrap();
+        let action = |n| Command::CreateSpace {
+            id: Id::from_u128(n),
+            name: n.to_string(),
+        };
+        let first = a.local(action(1)).unwrap();
+        let second = a.local(action(2)).unwrap();
+        let third = a.local(action(3)).unwrap();
+        let remote = b.local(action(4)).unwrap();
+        let snapshot = a.snapshot().unwrap();
+        a.receive(Entry {
+            seq: 1,
+            envelope: first,
+        })
+        .unwrap();
+        assert!(Arc::ptr_eq(&snapshot, &a.snapshot().unwrap()));
+        a.receive_batch(&[
+            Entry {
+                seq: 2,
+                envelope: remote,
+            },
+            Entry {
+                seq: 3,
+                envelope: second,
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            a.view().unwrap().space_order,
+            [1, 4, 2, 3].map(Id::from_u128)
+        );
+        assert_eq!(a.pending_count().unwrap(), 1);
+        assert!(!Arc::ptr_eq(&snapshot, &a.snapshot().unwrap()));
+        let visible = a.snapshot().unwrap();
+        a.receive(Entry {
+            seq: 4,
+            envelope: third,
+        })
+        .unwrap();
+        assert_eq!(a.pending_count().unwrap(), 0);
+        assert_eq!(visible.as_ref(), a.view().unwrap());
+        assert_eq!(snapshot.space_order, [1, 2, 3].map(Id::from_u128));
     }
 
     #[test]
