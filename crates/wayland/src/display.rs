@@ -1,5 +1,6 @@
-//! A single fullscreen xdg-shell client. Advertise only shared-memory buffers.
+//! A private xdg-shell compositor. Advertise only shared-memory buffers.
 //! Each seat, output and selection lives inside one disposable process group.
+mod windows;
 use crate::{Frame, Input, Size};
 use anyhow::Result;
 use smithay::{
@@ -71,6 +72,7 @@ pub struct Scene {
     seat: Seat<Self>,
     output: Output,
     surface: Option<ToplevelSurface>,
+    windows: Option<windows::Windows>,
     size: Size,
     pub dirty: bool,
 }
@@ -104,13 +106,19 @@ impl Scene {
             dirty: false,
             data: DataDeviceState::new::<Self>(display),
             surface: None,
+            windows: None,
         };
         scene.resize(size);
         Ok(scene)
     }
 
     fn configure(&self, surface: &ToplevelSurface) {
-        Self::configure_size(surface, self.size);
+        let size = self
+            .windows
+            .as_ref()
+            .and_then(|windows| windows.extent(surface))
+            .unwrap_or(self.size);
+        Self::configure_size(surface, size);
     }
 
     fn configure_size(surface: &ToplevelSurface, size: Size) {
@@ -283,6 +291,12 @@ impl XdgShellHandler for Scene {
         &mut self.shell
     }
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        if let Some(windows) = &mut self.windows {
+            windows.add(&surface);
+            self.configure(&surface);
+            self.output.enter(surface.wl_surface());
+            return;
+        }
         if self.surface.is_some() {
             surface.send_close();
             return;
@@ -297,6 +311,11 @@ impl XdgShellHandler for Scene {
             SERIAL_COUNTER.next_serial(),
         );
     }
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(windows) = &mut self.windows {
+            windows.bind(&surface);
+        }
+    }
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<WlOutput>) {
         self.configure(&surface)
     }
@@ -304,6 +323,9 @@ impl XdgShellHandler for Scene {
         self.configure(&surface)
     }
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        if let Some(windows) = &mut self.windows {
+            windows.remove(&surface);
+        }
         if self.surface.as_ref() == Some(&surface) {
             self.surface = None;
         }
@@ -326,6 +348,9 @@ impl CompositorHandler for Scene {
     }
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        if let Some(windows) = &mut self.windows {
+            windows.committed(surface);
+        }
         self.dirty = true;
     }
 }

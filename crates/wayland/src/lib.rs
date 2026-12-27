@@ -2,6 +2,7 @@
 //! One private Wayland display per disposable engine process.
 mod display;
 mod process;
+mod profile;
 use anyhow::{Result, bail, ensure};
 use display::{Connection, Scene};
 pub use mellow_model::Engine;
@@ -12,6 +13,7 @@ use nix::{
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::eventfd::{EfdFlags, EventFd},
 };
+pub use profile::{Profile, Viewport};
 use smithay::{
     backend::renderer::pixman::PixmanRenderer,
     reexports::wayland_server::{Display, ListeningSocket},
@@ -66,7 +68,7 @@ impl Host {
                     .tempdir()?;
                 let socket = ListeningSocket::bind_absolute(dir.path().join("wayland-0"))?;
                 let child = process::Browser::spawn(engine, &binary, &url, dir.path())?;
-                run(socket, size, state, receiver, Some((engine, child)))
+                run(socket, size, state, receiver, Some((engine, child)), None)
             },
         )
     }
@@ -79,7 +81,7 @@ impl Host {
             size,
             "pane-wayland".into(),
             Some(thread::current()),
-            move |state, receiver| run(socket, size, state, receiver, None),
+            move |state, receiver| run(socket, size, state, receiver, None, None),
         )
     }
 
@@ -185,10 +187,14 @@ fn run(
     target: &Mailbox,
     events: Receiver<Input>,
     mut process: Option<(Engine, process::Browser)>,
+    profile: Option<(String, Arc<profile::Channels>)>,
 ) -> Result<()> {
     let mut display = Display::<Scene>::new()?;
     let mut handle = display.handle();
     let mut scene = Scene::new(&handle, size)?;
+    if let Some((namespace, _)) = &profile {
+        scene.share(namespace.clone());
+    }
     let mut renderer = PixmanRenderer::new()?;
     let start = Instant::now();
     let mut next = start;
@@ -214,12 +220,21 @@ fn run(
         }
         display.dispatch_clients(&mut scene)?;
         let time = start.elapsed().as_millis() as u32;
+        if let Some((_, channels)) = &profile {
+            scene.arrange(channels);
+        }
         for input in events.try_iter().take(256) {
             scene.input(input, time)
         }
         if scene.dirty && Instant::now() >= next && !frozen {
             next = Instant::now() + Duration::from_micros(16_667);
-            if let Some(frame) = scene.draw(&mut renderer, time)? {
+            if let Some((_, channels)) = &profile {
+                if scene.compose_windows(&mut renderer, time, channels)?
+                    && let Some(host) = &target.host
+                {
+                    host.unpark();
+                }
+            } else if let Some(frame) = scene.draw(&mut renderer, time)? {
                 *target.frame.lock().unwrap() = Some(frame);
                 if let Some(host) = &target.host {
                     host.unpark();
