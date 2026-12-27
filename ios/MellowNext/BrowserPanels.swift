@@ -1,0 +1,380 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+extension Panel {
+  fileprivate var name: String {
+    switch self {
+    case .newTab: "New tab"
+    case .location: "Address"
+    case .newFolder: "New folder"
+    case .createSpace: "New Space"
+    case .renameSpace: "Rename Space"
+    case .rename: "Rename"
+    case .settings: "Settings"
+    case .history: "History"
+    case .find: "Find on page"
+    case .keep: "Keep in a Space"
+    case .sync: "Sync"
+    case .move: "Move to"
+    case .split: "Split with"
+    case .close: "Unsaved changes"
+    }
+  }
+}
+
+private struct Finder: View {
+  let browser: Browsing
+  let panel: Panel
+  @State private var input = ""
+  @State private var recent = [Recent]()
+  @FocusState private var focus: Bool
+  @Environment(\.look) private var look
+
+  var commands: [Panel] {
+    var values: [Panel] = [.newTab, .newFolder, .createSpace, .history, .sync, .settings]
+    if let row = browser.row, !browser.side.essentials.contains(row) {
+      values.insert(.split(row.id), at: 1)
+      if browser.active != nil { values.insert(.find, at: 1) }
+    }
+    let query = input.dropFirst().trimmingCharacters(in: .whitespaces)
+    return values.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+  }
+
+  private func submit() {
+    if input.hasPrefix(">") {
+      if let first = commands.first { browser.sheet = first }
+    } else {
+      browser.submit(input, replace: panel == .location)
+    }
+  }
+
+  private func result(title: String, hint: String, host: String) -> some View {
+    HStack(spacing: 12) {
+      SiteBadge(host: host, size: 25)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.body).foregroundStyle(look.ink).lineLimit(1)
+        Text(hint).font(.caption).foregroundStyle(look.sub).lineLimit(1)
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass").foregroundStyle(look.sub)
+        TextField("Search or enter an address", text: $input)
+          .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
+          .focused($focus).onSubmit(submit)
+        if !input.isEmpty {
+          SymbolButton("Clear", "xmark.circle.fill") {
+            input = ""
+            focus = true
+          }
+        }
+      }.padding(.horizontal, 15).frame(minHeight: 52)
+        .background(look.selected, in: RoundedRectangle(cornerRadius: 15)).padding(.horizontal, 14)
+      List {
+        if input.hasPrefix(">") {
+          Section("Commands") {
+            ForEach(commands) { entry in
+              Button {
+                input = ""
+                browser.sheet = entry
+              } label: {
+                Label(entry.name, systemImage: "command")
+              }
+            }
+          }
+        } else {
+          if let target = address(input: input, provider: browser.prefs.search) {
+            Button(action: submit) {
+              Label(
+                target.search
+                  ? "Search \(browser.prefs.search) for “\(input)”" : "Go to \(target.host)",
+                systemImage: target.search ? "magnifyingglass" : "arrow.up.right"
+              ).lineLimit(2)
+            }
+          }
+          let matches = browser.session.findTabs(
+            space: browser.side.spaceId, query: input, limit: 10)
+          if !matches.isEmpty {
+            Section("Switch to tab") {
+              ForEach(matches, id: \.id) { tab in
+                Button {
+                  browser.choose(tab.spaceId)
+                  browser.select(tab.id)
+                } label: {
+                  result(title: tab.title, hint: "\(tab.spaceName) · \(tab.host)", host: tab.host)
+                }
+              }
+            }
+          }
+          let visits = recent.filter {
+            input.isEmpty || $0.title.localizedCaseInsensitiveContains(input)
+              || $0.url.localizedCaseInsensitiveContains(input)
+          }
+          if !visits.isEmpty {
+            Section("Recent on this device") {
+              ForEach(visits.prefix(6), id: \.url) { visit in
+                Button {
+                  browser.submit(visit.url, replace: panel == .location)
+                } label: {
+                  result(title: visit.title, hint: visit.url, host: visit.host)
+                }
+              }
+            }
+          }
+          Button {
+            input = ">"
+            focus = true
+          } label: {
+            Label("Commands", systemImage: "command")
+          }
+        }
+      }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+    }
+    .onAppear {
+      if panel == .location { input = browser.active?.url ?? browser.row?.url ?? "" }
+      recent = browser.session.recent()
+      focus = true
+    }
+  }
+}
+
+private struct EditName: View {
+  let browser: Browsing
+  let panel: Panel
+  @State private var name = ""
+  @FocusState private var focus: Bool
+
+  func submit() {
+    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let space = browser.side.spaceId
+    guard !title.isEmpty else { return }
+    switch panel {
+    case .createSpace: browser.newSpace(title)
+    case .renameSpace: browser.write { try $0.renameSpace(space: space, title: title) }
+    case .rename(let id): browser.edit(.rename, id, title)
+    case .newFolder: browser.edit(.newFolder, space, title)
+    default: return
+    }
+    browser.sheet = nil
+  }
+
+  var body: some View {
+    Form {
+      TextField("Name", text: $name).focused($focus).onSubmit(submit)
+      Button("Save", action: submit).disabled(
+        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .onAppear {
+      if panel == .renameSpace { name = browser.side.spaceName }
+      if case .rename(let id) = panel { name = browser.side.item(id)?.title ?? "" }
+      focus = true
+    }
+  }
+}
+
+private struct PreferencesView: View {
+  let browser: Browsing
+  let lab: () -> Void
+  @State private var question = false
+
+  private func value<T>(_ key: WritableKeyPath<Preferences, T>) -> Binding<T> {
+    Binding(
+      get: { browser.prefs[keyPath: key] },
+      set: { next in browser.settings { $0[keyPath: key] = next } })
+  }
+
+  var body: some View {
+    Form {
+      Section("Appearance") {
+        Picker("Theme", selection: value(\.appearance)) {
+          ForEach(Appearance.names, id: \.self) { Text($0) }
+        }
+        Toggle("Start page artwork", isOn: value(\.wallpaper))
+        Toggle("Sidebar on the right", isOn: value(\.rightSide))
+        Toggle("Collapse on iPad", isOn: value(\.compact))
+      }
+      Section("Browsing") {
+        Picker("Search", selection: value(\.search)) {
+          ForEach(searchEngines(), id: \.self) { Text($0) }
+        }
+        EngineChoice(
+          browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
+        LabeledContent("On this device", value: "WebKit")
+        Label("Tracker filtering", systemImage: "shield")
+        Toggle("Remember recent visits", isOn: value(\.rememberHistory))
+        Button("Clear history", role: .destructive) { question = true }
+          .confirmationDialog("Clear recent visits on this device?", isPresented: $question) {
+            Button("Clear history", role: .destructive) { browser.write { try $0.clearHistory() } }
+          }
+      }
+      Section {
+        Button("Sync") { browser.sheet = .sync }
+        Button("Hide session") { browser.hide() }
+      }
+      Section("Experimental build") {
+        Text("Use test pages and accounts. Site permissions and downloads are unavailable.")
+        Button("Open engine tests") {
+          browser.sheet = nil
+          lab()
+        }
+      }
+    }
+  }
+}
+
+struct BrowserPanels: View {
+  let browser: Browsing
+  let panel: Panel
+  let pair: (URL) -> Void
+  let lab: () -> Void
+  @State private var find = ""
+  @State private var stacked = false
+  @State private var importing = false
+  @State private var chosen = ""
+  @Environment(\.look) private var look
+
+  private var sync: some View {
+    Form {
+      Section {
+        LabeledContent("Status", value: browser.side.status)
+        LabeledContent("Pending", value: String(browser.side.pending))
+        LabeledContent("Conflicts", value: String(browser.side.conflicts))
+        if browser.side.paired {
+          Button(browser.offline ? "Reconnect" : "Work offline") {
+            browser.offline.toggle()
+            browser.session.setOnline(online: !browser.offline)
+          }
+        } else {
+          Button("Import device profile") { importing = true }
+        }
+      } footer: {
+        Text("Tab addresses, names and layout sync. History and sign-ins stay on this device.")
+      }
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
+      if let url = try? result.get() { pair(url) }
+    }
+  }
+
+  @ViewBuilder private func destinations(_ source: String?) -> some View {
+    List {
+      if source == nil, let link = browser.offered {
+        Section {
+          Text(link.url).textSelection(.enabled)
+        } footer: {
+          Text("Open a new tab in the selected Space. The preview’s sign-ins stay separate.")
+        }
+      }
+      if !chosen.isEmpty, let space = browser.side.spaces.first(where: { $0.id == chosen }) {
+        Section(space.name) {
+          Button("Top level", systemImage: "arrow.up.right") {
+            place(source, in: space.id, folder: "")
+          }
+          let available = browser.session.workspace(space: space.id).rows.filter {
+            $0.folder && $0.id != source
+          }
+          ForEach(available, id: \.id) { folder in
+            Button(folder.title, systemImage: "folder") {
+              place(source, in: space.id, folder: folder.id)
+            }
+            .padding(.leading, CGFloat(min(5, folder.depth)) * 13)
+          }
+        }
+        Button("All Spaces", systemImage: "chevron.left") { chosen = "" }
+      } else {
+        ForEach(browser.side.spaces, id: \.id) { space in
+          Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
+        }
+      }
+    }
+  }
+
+  private func place(_ item: String?, in space: String, folder: String) {
+    if let item {
+      browser.write {
+        try $0.relocate(
+          item: item, placement: folder.isEmpty ? .space : .inside,
+          anchor: folder.isEmpty ? space : folder)
+      }
+      browser.sheet = nil
+    } else {
+      browser.keep(space: space, folder: folder)
+    }
+  }
+
+  private func split(_ id: String) -> some View {
+    let other = browser.side.rows.filter { !$0.folder && !$0.split && $0.id != id }
+    return List {
+      Picker("Layout", selection: $stacked) {
+        Text("Side by side").tag(false)
+        Text("Stacked").tag(true)
+      }.pickerStyle(.segmented)
+      if other.isEmpty { Text("Open another tab in this Space to create a split.") }
+      ForEach(other, id: \.id) { tab in
+        Button(tab.title, systemImage: "rectangle.split.2x1") {
+          let stack = stacked
+          browser.write({ try $0.splitTabs(first: id, second: tab.id, stacked: stack) }) {
+            browser.select(id)
+          }
+          browser.sheet = nil
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var bodyPanel: some View {
+    switch panel {
+    case .newTab, .location: Finder(browser: browser, panel: panel)
+    case .newFolder, .createSpace, .renameSpace, .rename: EditName(browser: browser, panel: panel)
+    case .settings: PreferencesView(browser: browser, lab: lab)
+    case .sync: sync
+    case .move(let id): destinations(id)
+    case .keep: destinations(nil)
+    case .split(let id): split(id)
+    case .find:
+      Form {
+        TextField("Find on page", text: $find).onSubmit {
+          browser.active?.driver?.find(find, reverse: false)
+        }
+        Button("Next") { browser.active?.driver?.find(find, reverse: false) }
+        Button("Previous") { browser.active?.driver?.find(find, reverse: true) }
+      }
+    case .close(let id):
+      Form {
+        Text("Closing this page discards unsaved edits on this device.")
+        Button("Close tab", role: .destructive) {
+          browser.sheet = nil
+          browser.close(id, confirmed: true)
+        }
+      }
+    case .history:
+      let visits = browser.session.recent()
+      List {
+        if visits.isEmpty { Text("No recent visits on this device.") }
+        ForEach(visits, id: \.url) { visit in
+          Button {
+            browser.submit(visit.url)
+          } label: {
+            VStack(alignment: .leading, spacing: 5) {
+              Text(visit.title).font(.body).lineLimit(1)
+              Text(visit.url).font(.caption).foregroundStyle(look.sub).lineLimit(1)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      bodyPanel.navigationTitle(panel.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Done") { browser.sheet = nil } }
+        }
+        .scrollContentBackground(.hidden).background(look.wash)
+    }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+  }
+}

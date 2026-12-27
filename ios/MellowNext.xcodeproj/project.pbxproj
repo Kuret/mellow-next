@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */; };
 		2606A98D8454ABEC34BF005A /* LoadedPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 243A6A51C5DB17A37ED18646 /* LoadedPane.swift */; };
 		263576B460937D1F07216B74 /* WebPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA00E121C650F08ED136874A /* WebPolicy.swift */; };
 		69F111AD4182E46F858AE0C6 /* WebSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF19DC2BE381F7DC305F262E /* WebSurface.swift */; };
@@ -23,6 +24,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPanels.swift; sourceTree = "<group>"; };
 		0F1C3A41CFAA0718D8087882 /* adaway.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = adaway.txt; path = ../../crates/address/data/adaway.txt; sourceTree = "<group>"; };
 		11C7266CD73A6915591E3C89 /* stillwater.jpg */ = {isa = PBXFileReference; includeInIndex = 1; name = stillwater.jpg; path = ../../artwork/stillwater.jpg; sourceTree = "<group>"; };
 		15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MellowNextApp.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 				AA873D9B59317B380988ADAA /* Appearance.swift */,
 				11C7266CD73A6915591E3C89 /* stillwater.jpg */,
 				CE5C4ACB2B2504500455B582 /* SidebarView.swift */,
+				03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -209,6 +212,7 @@
 				69F111AD4182E46F858AE0C6 /* WebSurface.swift in Sources */,
 				FDAE04A7EE8A5FA62EA83C6C /* Appearance.swift in Sources */,
 				E3C007A9266FECA0263D8DF7 /* SidebarView.swift in Sources */,
+				0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
