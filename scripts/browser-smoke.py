@@ -240,14 +240,14 @@ def key(command, shift=False, value=None):
 
 
 class Window:
-    def __init__(self, process):
+    def __init__(self, process, width=WIDTH):
         self.pid = process.pid
         wait("window launch", lambda: self.get() or process.poll() is not None)
         if process.poll() is not None:
             raise RuntimeError(
                 f"Browser startup failed with exit status {process.returncode}"
             )
-        if self.get()["rect"]["width"] != WIDTH:
+        if self.get()["rect"]["width"] != width:
             raise RuntimeError("Unexpected window size")
 
     def get(self):
@@ -691,6 +691,27 @@ def exercise_cleanup(root, mixed):
         left.focus()
         key("2")
         left.pixel(PLUM)
+        # Leave one profile parked in the first browser and a dedicated
+        # Preview helper open in the second. Both need an orderly teardown.
+        key("t", value="> new isolated")
+        checked(
+            "wtype", "-s", "150", "-d", "10", "Workshop", "-s", "70", "-k", "Return"
+        )
+        left.title("Workshop · Isolated Space · Mellow Next")
+        key("t", value=base + "/stay")
+        left.pixel(color)
+        checked(
+            BIN / "mellow-desktop",
+            "--data",
+            root / "db-2",
+            "--profile",
+            db / "peer-2.mellow.json",
+            "--preview",
+            base + "/entry",
+        )
+        right.title("Preview · Mellow Next")
+        right.pixel(color)
+        assert len(leases()) == 4
         for process, window in [(back, left), (second, right)]:
             window.focus()
             key("q")
@@ -699,6 +720,27 @@ def exercise_cleanup(root, mixed):
                 raise RuntimeError(f"Browser exit status {status}")
         assert not leases()
         assert not owner.exists() and not stale.exists()
+        start("keyboard-final", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        solo = start(
+            "peer-solo",
+            BIN / "mellow-desktop",
+            "--data",
+            root / "db-2",
+            "--profile",
+            db / "peer-2.mellow.json",
+            "--preview",
+            base + "/entry",
+        )
+        wait("only Preview", lambda: len(windows(APP_ID)) == 1)
+        window = Window(solo, WIDTH * 2)
+        window.title("Preview · Mellow Next")
+        window.pixel(color)
+        assert len(leases()) == 1
+        window.focus()
+        key("q")
+        assert solo.wait(timeout=12) == 0
+        assert not leases(), "The standalone Preview left a temporary profile"
         print("Clean exits removed all temporary homes without another launch.")
 
 
