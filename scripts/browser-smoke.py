@@ -39,6 +39,29 @@ GECKO = "dc6d26"
 PLUM = "8251ab"
 DRAFT = "four swifts"
 TRAIL = b"North ridge. 887 metres. Clear sky.\n"
+CALL = """<!doctype html><meta charset="utf-8"><title>River call</title>
+<style>body{margin:0;background:#4979bc;color:white;font:18px system-ui}
+main{width:24em;max-width:84%;margin:30vh auto}h1{font-size:30px}
+button{color:#12283c;background:#eef5ff;padding:12px 20px;font:inherit;border:0;border-radius:8px}</style>
+<main><h1>River call</h1><p>Press Enter to test the camera and microphone.</p>
+<button onclick="call()">Check devices</button></main>
+<script>
+let stream;
+async function call(){
+    if(stream){
+        stream.getTracks().forEach(t=>t.stop());
+        stream = undefined;
+        document.title = "Call ended";
+        return;
+    }
+    document.title = "Checking devices";
+    try {
+        stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+        document.title=stream.getTracks().length===2 ? "In call" : "Missing a device";
+    } catch (e) { document.title="Blocked "+e.name; }
+}
+addEventListener('keydown',e=>{if(e.key==="Enter"&&!e.ctrlKey&&!e.metaKey){e.preventDefault();call()}})
+</script>"""
 JOURNAL = f"""<!doctype html>
 <title>Lake journal</title>
 <link rel="icon" type="image/png" href="/mark.png">
@@ -222,6 +245,7 @@ def site():
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
                 }});
                 </script>""",
+                "/call": CALL,
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
@@ -1645,6 +1669,96 @@ def exercise_uploads(root, mixed):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
+def exercise_capture(root, _mixed):
+    binary = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
+    wrapper = root / "test-capture"
+    wrapper.write_text(f"""#!/bin/sh
+set -eu
+exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \\
+  --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" --setenv LD_LIBRARY_PATH {shlex.quote(str(binary.parent))} \\
+  {shlex.quote(str(binary))} --use-fake-device-for-media-stream "$@"
+""")
+    wrapper.chmod(0o700)
+    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+                env={**os.environ, "MELLOW_CEF_OSR": str(wrapper)},
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+
+        def label(text):
+            left.title(f"{text} · Mellow Next")
+
+        def enter():
+            checked("wtype", "-s", "180", "-k", "Return", "-s", "120")
+
+        def panel(choice):
+            key("m", shift=True)
+            steps = ["-k", "Down", "-s", "100"] * choice
+            checked("wtype", "-s", "180", *steps, "-k", "Return", "-s", "180")
+
+        left.focus()
+        time.sleep(0.25)
+        key("t", value=base + "/call")
+        left.pixel(BLUE)
+        label("River call")
+        right.title(EMPTY)
+        enter()
+        label("Blocked NotAllowedError")
+        print("Unarmed capture blocked")
+
+        def ask():
+            panel(1)
+            enter()
+            label("Checking devices")
+            time.sleep(0.22)
+
+        ask()
+        panel(0)
+        label("Blocked NotAllowedError")
+        print("The initial keyboard choice is Block")
+        ask()
+        panel(1)
+        label("In call")
+        right.title(EMPTY)
+        print("One deliberate approval opened both synthetic streams")
+        enter()
+        label("Call ended")
+        enter()
+        label("Blocked NotAllowedError")
+        ask()
+        panel(1)
+        label("In call")
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        panel(1)
+        time.sleep(0.35)
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        assert visits["/call"] == 1, visits
+        key("Tab")
+        label("River call")
+        wait("new load after explicit selection", lambda: visits["/call"] == 2)
+        enter()
+        label("Blocked NotAllowedError")
+        print(
+            "Stopping an offscreen call preserved its tab and left its neighbor alone"
+        )
+
+
 def exercise_dialogs(root, mixed):
     with (
         site() as (base, visits, _),
@@ -3008,6 +3122,11 @@ if __name__ == "__main__":
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
+        "--capture",
+        action="store_true",
+        help="exercise one-time camera and microphone permission using synthetic devices in bubblewrap",
+    )
+    mode.add_argument(
         "--stall", action="store_true", help="suspend a page helper on Linux"
     )
     mode.add_argument(
@@ -3066,6 +3185,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_uploads
             if args.uploads
+            else exercise_capture
+            if args.capture
             else exercise_dialogs
             if args.dialogs
             else exercise_downloads
