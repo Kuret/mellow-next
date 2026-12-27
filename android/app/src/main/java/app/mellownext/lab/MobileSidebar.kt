@@ -436,7 +436,11 @@ internal fun MobileSidebar(state: BrowserState, modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(
-                        if (state.protectedSpace) R.drawable.ic_lock else marker(index),
+                        when {
+                            state.protectedSpace -> R.drawable.ic_lock
+                            state.partition != null -> R.drawable.ic_box
+                            else -> marker(index)
+                        },
                         size = 19.dp,
                         color = spaceTint(index),
                     )

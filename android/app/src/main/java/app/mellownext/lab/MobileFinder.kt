@@ -42,6 +42,7 @@ internal val entryCards =
         Card.RenameSpace,
         Card.NewFolder,
         Card.NewSpace,
+        Card.NewIsolated,
     )
 
 internal data class Suggestion(
@@ -56,6 +57,7 @@ internal fun BrowserState.suggestions(
     sheet: Sheet,
     raw: String,
     recent: List<Recent>,
+    actions: MobileActions = MobileActions(),
 ): List<Suggestion> = buildList {
     val query = raw.trim()
     if (sheet.card == Card.Find) return@buildList
@@ -63,11 +65,13 @@ internal fun BrowserState.suggestions(
     if (sheet.card !in listOf(Card.Address, Card.New, Card.History)) {
         if (query.isEmpty()) return@buildList
         val label =
-            if (sheet.card == Card.NewSpace || sheet.card == Card.NewFolder) "Create" else "Rename"
+            if (sheet.card in listOf(Card.NewSpace, Card.NewIsolated, Card.NewFolder)) "Create"
+            else "Rename"
         add(
             Suggestion(label, query, R.drawable.ic_check) {
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
+                    Card.NewIsolated -> actions.isolate(null, query)
                     Card.NewFolder -> action(Action.NEW_FOLDER, sheet.id, query)
                     Card.RenameSpace -> mutate { renameSpace(sheet.id, query) }
                     Card.Rename -> action(Action.RENAME, sheet.id, query)
@@ -83,6 +87,7 @@ internal fun BrowserState.suggestions(
             listOf(
                 Triple("Settings", R.drawable.ic_settings, Card.Settings),
                 Triple("New Space", R.drawable.ic_layers, Card.NewSpace),
+                Triple("New isolated Space", R.drawable.ic_box, Card.NewIsolated),
                 Triple(
                     if (protectedSpace) "Lock Space" else "Protected Spaces",
                     R.drawable.ic_lock,
@@ -95,7 +100,8 @@ internal fun BrowserState.suggestions(
                 Triple("Split with…", R.drawable.ic_columns_2, Card.Split),
                 Triple("Rendering engine", R.drawable.ic_code_xml, Card.TabEngine),
             )) {
-            if (card == Card.NewSpace && protectedSpace) continue
+            if (card in listOf(Card.NewSpace, Card.NewIsolated) && separate) continue
+            if (card == Card.Space && partition != null) continue
             if (card in listOf(Card.Split, Card.TabEngine) && current == null) continue
             if (label.contains(filter, true))
                 add(
@@ -104,6 +110,17 @@ internal fun BrowserState.suggestions(
                     }
                 )
         }
+        if (!separate) {
+            for (record in core.isolatedSpaces()) {
+                if (record.label.contains(filter, true))
+                    add(
+                        Suggestion(record.label, "Isolated", R.drawable.ic_box) {
+                            actions.isolate(record.id, "")
+                        }
+                    )
+            }
+        } else if (partition != null && "Back to Spaces".contains(filter, true))
+            add(Suggestion("Back to Spaces", icon = R.drawable.ic_layers, click = actions.leave))
         return@buildList
     }
     if (sheet.card != Card.History && query.isNotEmpty()) {
@@ -151,7 +168,11 @@ internal fun BrowserState.suggestions(
 }
 
 @Composable
-internal fun MobileFinder(state: BrowserState, sheet: Sheet) {
+internal fun MobileFinder(
+    state: BrowserState,
+    sheet: Sheet,
+    actions: MobileActions = MobileActions(),
+) {
     val p = LocalShades.current
     val kind = sheet.card
     val find = kind == Card.Find
@@ -165,6 +186,7 @@ internal fun MobileFinder(state: BrowserState, sheet: Sheet) {
     val hint =
         when (kind) {
             Card.NewSpace -> "New Space name"
+            Card.NewIsolated -> "Isolated Space name"
             Card.NewFolder -> "New folder name"
             Card.Rename,
             Card.RenameSpace -> "New name"
@@ -183,8 +205,8 @@ internal fun MobileFinder(state: BrowserState, sheet: Sheet) {
                 value = withContext(Dispatchers.IO) { state.core.recent() }
         }
     val choices =
-        remember(sheet, state.side, query, recent) {
-            state.suggestions(sheet, query, recent)
+        remember(sheet, state.side, query, recent, actions) {
+            state.suggestions(sheet, query, recent, actions)
         }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     fun submit() {
@@ -212,6 +234,7 @@ internal fun MobileFinder(state: BrowserState, sheet: Sheet) {
                         Card.Rename,
                         Card.RenameSpace -> R.drawable.ic_pencil
                         Card.NewSpace -> R.drawable.ic_layers
+                        Card.NewIsolated -> R.drawable.ic_box
                         Card.NewFolder -> R.drawable.ic_folder_plus
                         else -> R.drawable.ic_search
                     },
@@ -284,6 +307,13 @@ internal fun MobileFinder(state: BrowserState, sheet: Sheet) {
             Tool(R.drawable.ic_x, "Dismiss", size = 19.dp) { state.dismiss() }
         }
         if (find) return@Column
+        if (kind == Card.NewIsolated)
+            Text(
+                "Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password.",
+                fontSize = 13.sp,
+                color = p.sub,
+                modifier = Modifier.padding(12.dp),
+            )
         if (choices.isNotEmpty() || kind == Card.History)
             HorizontalDivider(Modifier.padding(horizontal = 7.dp), color = p.line)
         if (kind == Card.History) {

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,13 +27,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewFeature
+import app.mellownext.core.LabException
 import kotlinx.coroutines.*
 
 class BrowserActivity : ComponentActivity() {
     private val app
         get() = application as LabApplication
 
-    private var model: BrowserState? by mutableStateOf(null)
+    private var partitions: BrowserPartitions? by mutableStateOf(null)
+    private val model: BrowserState?
+        get() = partitions?.current
+
     private var awake by mutableStateOf(false)
     private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
@@ -61,7 +67,7 @@ class BrowserActivity : ComponentActivity() {
                         }
                     result
                         .onSuccess { (next, join) ->
-                            model = next
+                            partitions = BrowserPartitions(next)
                             welcome = join
                         }
                         .onFailure {
@@ -96,17 +102,18 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) { connect() }
-            if (state != null)
-                key(state) {
-                    SideEffect { state.foreground = awake }
-                    LaunchedEffect(state) { state.serve() }
-                    DisposableEffect(state) {
-                        onDispose {
-                            state.close()
-                            profiles.release(state.core)
-                        }
+            partitions?.let { windowState ->
+                for (space in windowState.states) key(space) {
+                    SideEffect { space.foreground = awake && state === space }
+                    LaunchedEffect(space) { space.serve() }
+                }
+                DisposableEffect(windowState) {
+                    onDispose {
+                        windowState.close()
+                        profiles.release(windowState.root.core)
                     }
                 }
+            }
             MellowTheme(state?.prefs?.appearance ?: "System") {
                 val p = LocalShades.current
                 val hidden = state?.side?.locked == true
@@ -162,8 +169,38 @@ class BrowserActivity : ComponentActivity() {
                                                 intent.putExtra(ProtectedActivity.SPACE, id)
                                             startActivity(intent)
                                         },
+                                        isolate = { id, title ->
+                                            if (!busy && !state.separate) {
+                                                state.dismiss()
+                                                addon?.dismiss()
+                                                busy = true
+                                                scope.launch {
+                                                    try {
+                                                        val available = runCatching {
+                                                            WebViewFeature.isFeatureSupported(
+                                                                WebViewFeature.MULTI_PROFILE
+                                                            )
+                                                        }
+                                                            .getOrDefault(false)
+                                                        partitions?.open(id, title, available)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: LabException) {
+                                                        failure =
+                                                            e.message ?: "Couldn’t open this Space."
+                                                    } catch (_: Exception) {
+                                                        failure = "Couldn’t open this Space."
+                                                    } finally {
+                                                        busy = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        leave = { if (!busy) partitions?.main() },
+                                        otherEdits = { partitions?.hasParkedEdits() == true },
                                         lock = {
                                             addon?.dismiss()
+                                            partitions?.clearIsolated()
                                             state.mutate { lock() }
                                         },
                                         lab = {
@@ -177,6 +214,9 @@ class BrowserActivity : ComponentActivity() {
                                         },
                                     )
                                 }
+                            BackHandler(enabled = state.partition != null && !busy) {
+                                actions.leave()
+                            }
                             MobileWindow(
                                 state,
                                 actions,
@@ -185,7 +225,7 @@ class BrowserActivity : ComponentActivity() {
                                     .imePadding()
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
-                            addon?.let { BlockerPopup(it) }
+                            if (!state.separate) addon?.let { BlockerPopup(it) }
                             if (awake && !busy && !state.imports.showing)
                                 app.offered.link?.let { offer ->
                                     KeepDialog(state, offer, app.offered::clear)
@@ -225,13 +265,27 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (!awake) model?.trim(2)
+        if (!awake) partitions?.trim(2)
     }
 
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
         shortcut(event) || super.onKeyShortcut(keyCode, event)
 
-    private fun shortcut(event: KeyEvent): Boolean = showingUi && model?.shortcut(event) == true
+    private fun shortcut(event: KeyEvent): Boolean {
+        if (!showingUi) return false
+        if (
+            event.action == KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0 &&
+                event.isCtrlPressed &&
+                event.isShiftPressed &&
+                event.keyCode == KeyEvent.KEYCODE_L &&
+                model?.partition != null
+        ) {
+            partitions?.main()
+            return true
+        }
+        return model?.shortcut(event) == true
+    }
 }
 
 @Composable

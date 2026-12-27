@@ -48,6 +48,71 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun isolatedFoldersStayInTheirSpaceAcrossHideAndResume() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val app = screen.get().application as LabApplication
+            val core = app.profiles.open()
+            fun waitFor(label: String) {
+                compose.waitUntil(10000) {
+                    compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            fun reveal() {
+                compose.waitUntil(7500) {
+                    compose
+                        .onAllNodesWithContentDescription("Show sidebar")
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                compose.onNodeWithContentDescription("Show sidebar").performClick()
+            }
+            fun create(title: String) {
+                compose.onNode(hasSetTextAction()).performTextInput(title)
+                compose.onNode(hasSetTextAction()).performImeAction()
+            }
+            if (core.hasTrial()) {
+                waitFor("Join test")
+                compose.onNodeWithText("Use only on this device").performClick()
+            }
+            reveal()
+            val name = core.sidebar().spaceName
+            compose.onNodeWithText(name).performClick()
+            compose.onNodeWithText("New isolated Space").performScrollTo().performClick()
+            create("Private office")
+            compose.waitUntil(5000) {
+                core.isolatedSpaces().singleOrNull()?.label == "Private office"
+            }
+            reveal()
+            compose.onNodeWithContentDescription("New folder").performClick()
+            create("Receipts")
+            waitFor("Receipts")
+            compose.onNodeWithText("Private office").performClick()
+            compose.onRoot().saveScreen("isolated")
+            compose.onNodeWithText("Back to Spaces").performClick()
+            reveal()
+            compose.onNodeWithText("Receipts").assertDoesNotExist()
+            assertTrue(core.sidebar().rows.isEmpty())
+            compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+            compose.onNodeWithText("Hide session").performScrollTo().performClick()
+            compose.onNodeWithText("Hide session").performClick()
+            compose.waitUntil(5000) { core.sidebar().locked }
+            assertTrue(core.isolatedSpaces().isEmpty())
+            compose.onNodeWithText("Show session").performClick()
+            compose.waitUntil(5000) { !core.sidebar().locked }
+            if (compose.onAllNodesWithText(name).fetchSemanticsNodes().isEmpty()) reveal()
+            compose.onNodeWithText(name).performClick()
+            val label = core.isolatedSpaces().single().label
+            compose.onNodeWithText(label).performClick()
+            reveal()
+            waitFor("Receipts")
+            assertTrue(core.sidebar().rows.isEmpty())
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun aDocumentProviderReturnsOnlyASnapshotToReview() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {

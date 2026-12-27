@@ -211,7 +211,7 @@ internal fun MobileWindow(
                 ) {
                     when {
                         state.imports.showing -> MobileImport(state)
-                        entry -> MobileFinder(state, sheet)
+                        entry -> MobileFinder(state, sheet, actions)
                         else -> MobileMenu(state, sheet, actions)
                     }
                 }
