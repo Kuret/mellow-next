@@ -64,6 +64,10 @@ impl Session {
         Self::saved(dir, Storage::Device(vault))
     }
 
+    pub fn system_browser(dir: &Path) -> Result<Self> {
+        Self::managed(dir, storage::system()?)
+    }
+
     fn saved(dir: &Path, storage: Storage) -> Result<Self> {
         let saved = dir.join(PAIRED);
         let source = saved.try_exists()?.then_some(saved);
@@ -225,11 +229,15 @@ impl Session {
     #[uniffi::constructor]
     pub fn open_browser(
         directory: String,
-        storage: Box<dyn DeviceStorage>,
+        storage: Option<Box<dyn DeviceStorage>>,
     ) -> Result<Arc<Self>, LabError> {
-        Self::managed(Path::new(&directory), Arc::from(storage))
-            .map(Arc::new)
-            .map_err(|_| LabError::Profile)
+        let dir = Path::new(&directory);
+        match storage {
+            Some(vault) => Self::managed(dir, Arc::from(vault)),
+            None => Self::system_browser(dir),
+        }
+        .map(Arc::new)
+        .map_err(|_| LabError::Profile)
     }
 
     /// The standalone lab retains its original plain test-file format.

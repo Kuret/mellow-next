@@ -15,15 +15,31 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 mod tests;
 
+#[cfg(target_vendor = "apple")]
+mod apple;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::LinuxStorage;
+use linux::LinuxStorage;
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::WindowsStorage;
+use windows::WindowsStorage;
+
+pub(super) fn system() -> Result<Arc<dyn DeviceStorage>> {
+    #[cfg(target_vendor = "apple")]
+    let system = apple::AppleStorage;
+    #[cfg(windows)]
+    let system = WindowsStorage;
+    #[cfg(target_os = "linux")]
+    let system = LinuxStorage;
+    #[cfg(any(windows, target_vendor = "apple", target_os = "linux"))]
+    return Ok(Arc::new(system));
+    #[cfg(not(any(windows, target_vendor = "apple", target_os = "linux")))]
+    anyhow::bail!("The application must supply a device key store.")
+}
 
 const LIMIT: usize = 16 * 1024;
 const MAX_RECORD: usize = 48 * 1024;
