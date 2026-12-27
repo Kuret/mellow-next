@@ -110,6 +110,7 @@ impl View {
         self.state.expire_dialog();
         self.state.expire_download();
         self.state.expire_files();
+        self.state.expire_capture();
         self.tools.tick(&self.host, &self.state);
     }
 
@@ -120,6 +121,7 @@ impl View {
         self.closing = true;
         self.state.hide_dialogs(true);
         self.state.hide_files(true);
+        self.state.hide_capture(true);
         self.state.abort_download(None);
         self.tools.close(&self.host, &self.state);
         if !self.closed() {
@@ -166,6 +168,7 @@ impl View {
             )
         ) {
             state.file_input();
+            state.capture_input();
         }
         match &command {
             Control::Input(Input::Button(_, true) | Input::Key(_, true))
@@ -182,6 +185,7 @@ impl View {
             ) => {
                 state.reset_dialog();
                 state.reset_files();
+                state.cancel_capture();
                 state.dialog_input();
             }
             _ => {}
@@ -208,6 +212,7 @@ impl View {
                     state.emit(WebEvent::Pulse(id));
                 }
             }
+            Control::Capture(command) => state.capture_command(browser, command),
             Control::Dialog(reply) => state.answer_dialog(browser, reply),
             Control::Upload(reply) => state.answer_files(browser, reply),
             Control::Download(command) => state.answer_download(command),
@@ -215,6 +220,7 @@ impl View {
             Control::Freeze(frozen) => {
                 state.hide_dialogs(frozen);
                 state.hide_files(frozen);
+                state.hide_capture(frozen);
                 state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);

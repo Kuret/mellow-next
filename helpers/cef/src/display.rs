@@ -71,6 +71,11 @@ wrap_display_handler! {
         state: Arc<State>,
     }
     impl DisplayHandler {
+        fn on_media_access_change(
+            &self, _browser: Option<&mut Browser>, video: i32, audio: i32,
+        ) {
+            self.state.capture_status(video != 0, audio != 0);
+        }
         fn on_address_change(
             &self,
             browser: Option<&mut Browser>,
@@ -81,6 +86,7 @@ wrap_display_handler! {
                 && let Some(url) = url
             {
                 let url = url.to_string();
+                self.state.cancel_capture();
                 let no_post = browser.and_then(|b| b.host())
                     .and_then(|host| host.visible_navigation_entry())
                     .filter(|entry| entry.is_valid() != 0 && CefString::from(&entry.url()).to_string() == url)

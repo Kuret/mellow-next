@@ -18,6 +18,8 @@ use std::{
 };
 use url::Url;
 
+#[path = "capture.rs"]
+mod capture;
 #[path = "dialog.rs"]
 mod dialog;
 #[path = "display.rs"]
@@ -51,6 +53,7 @@ struct State {
     popup: Mutex<popup::Popup>,
     dialogs: Mutex<dialog::Inbox>,
     files: Mutex<files::Inbox>,
+    capture: Mutex<capture::Inbox>,
     downloads: Mutex<download::Inbox>,
     output: Arc<output::Output>,
     closed: AtomicBool,
@@ -77,6 +80,7 @@ impl State {
             popup: Mutex::default(),
             dialogs: Mutex::default(),
             files: Mutex::default(),
+            capture: Mutex::default(),
             downloads: Mutex::default(),
             output,
             web,
@@ -426,6 +430,7 @@ wrap_request_handler! {
             if main && self.state.web {
                 self.state.reset_dialog();
                 self.state.reset_files();
+                self.state.cancel_capture();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
                 self.state.navigation.lock().unwrap().request(get, redirect != 0);
@@ -494,6 +499,7 @@ wrap_load_handler! {
             // different document commits. A cancelled request cannot change
             // the method inherited by a fragment or pushState on the old page.
             if frame.is_some_and(|f| f.is_main() == 1) {
+                self.state.cancel_capture();
                 self.state.navigation.lock().unwrap().load_start();
             }
         }
@@ -648,7 +654,7 @@ wrap_client! {
             Some(download::Downloads::new(self.state.clone()))
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(files::Permissions::new(self.state.clone()))
+            Some(capture::Permissions::new(self.state.clone()))
         }
         fn dialog_handler(&self) -> Option<DialogHandler> {
             Some(files::Files::new(self.state.clone()))

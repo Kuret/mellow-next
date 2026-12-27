@@ -1,5 +1,5 @@
-//! System permissions stay denied. A file input can ask the browser
-//! for local copies. It never opens a native picker on the helper thread.
+//! A file input can ask the browser for local copies.
+//! It never opens a native picker on the helper thread.
 use super::{State, WebEvent};
 use cef::*;
 use mellow_surface::{
@@ -11,41 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-wrap_permission_handler! {
-    pub(super) struct Permissions {
-        state: Arc<State>,
-    }
-    impl PermissionHandler {
-        fn on_request_media_access_permission(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _origin: Option<&CefString>,
-            _permissions: u32,
-            callback: Option<&mut MediaAccessCallback>,
-        ) -> i32 {
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
-            self.state.emit(WebEvent::Refused);
-            1
-        }
-        fn on_show_permission_prompt(
-            &self,
-            _browser: Option<&mut Browser>,
-            _id: u64,
-            _origin: Option<&CefString>,
-            _permissions: u32,
-            callback: Option<&mut PermissionPromptCallback>,
-        ) -> i32 {
-            if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
-            }
-            self.state.emit(WebEvent::Refused);
-            1
-        }
-    }
-}
 #[derive(Default)]
 pub(super) struct Inbox {
     next: u32,

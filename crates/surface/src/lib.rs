@@ -1,5 +1,6 @@
 //! Private per-pane IPC for desktop rendering. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod capture;
 mod dialog;
 mod download;
 #[cfg(target_os = "linux")]
@@ -9,6 +10,7 @@ mod profile;
 mod upload;
 mod web;
 use anyhow::{Result, ensure};
+pub use capture::*;
 pub use dialog::*;
 pub use download::*;
 pub use inspector::*;
@@ -152,6 +154,7 @@ pub fn validate(url: &str) -> Result<()> {
 pub enum Control {
     Input(Input),
     Web(WebAction),
+    Capture(CaptureCommand),
     Dialog(DialogReply),
     Upload(UploadReply),
     Download(DownloadCommand),
@@ -206,6 +209,9 @@ impl Control {
         }
         if let Self::Upload(reply) = self {
             ensure!(reply.valid(), "Invalid file selection.");
+        }
+        if let Self::Capture(command) = self {
+            ensure!(command.valid(), "Invalid capture command.");
         }
         if let Self::Dialog(reply) = self {
             ensure!(reply.valid(), "Invalid page dialog reply.");
