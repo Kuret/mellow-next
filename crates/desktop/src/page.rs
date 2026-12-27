@@ -65,7 +65,10 @@ fn cursor(pointer: Pointer) -> CursorStyle {
     }
 }
 
-fn describe_failure(code: i32) -> String {
+fn describe_failure(engine: &str, code: i32) -> String {
+    if engine == "Gecko" {
+        return "Gecko couldn’t load this page. Check the address and your connection.".into();
+    }
     match code {
         -299..=-200 => "The site’s certificate is invalid.",
         -106 => "Check your internet connection.",
@@ -78,6 +81,38 @@ fn describe_failure(code: i32) -> String {
     .into()
 }
 
+/// Only the preference crosses the wire. An unavailable adapter cannot
+/// change another device's choice or replace a tab on a live remote peer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Adapters {
+    chromium: bool,
+    gecko: bool,
+}
+impl Adapters {
+    pub fn installed() -> Self {
+        Self {
+            chromium: mellow_host::cef_helper().is_some_and(|p| p.is_file()),
+            gecko: mellow_host::gecko_helper().is_some_and(|p| p.is_file()),
+        }
+    }
+
+    pub fn supports(self, name: &str) -> bool {
+        match name {
+            "Chromium" => self.chromium,
+            "Gecko" => self.gecko,
+            _ => false,
+        }
+    }
+
+    pub fn resolve(self, requested: &str) -> &'static str {
+        if self.gecko && (requested == "Gecko" || !self.chromium) {
+            "Gecko"
+        } else {
+            "Chromium"
+        }
+    }
+}
+
 impl Page {
     pub fn open(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
         let size = viewport(bounds).scaled(scale);
@@ -86,9 +121,21 @@ impl Page {
             url: row.url.clone(),
             navigation_id: row.navigation_id.clone(),
         };
-        let result=mellow_host::cef_helper()
-            .ok_or_else(||"The Chromium helper is missing. Open Mellow Next from the extracted browser folder.".to_string())
-            .and_then(|path|mellow_host::browse(path,row.url.clone(),size,true).map_err(|e|e.to_string()));
+        let engine = Adapters::installed().resolve(&row.requested);
+        let path = if engine == "Gecko" {
+            mellow_host::gecko_helper()
+        } else {
+            mellow_host::cef_helper()
+        };
+        let result=path.filter(|p|p.is_file())
+            .ok_or_else(||format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
+            .and_then(|path| {
+                if engine=="Gecko" {
+                   mellow_host::browse_gecko(path,row.url.clone(),size)
+                } else {
+                   mellow_host::browse(path,row.url.clone(),size,true)
+                }.map_err(|e|e.to_string())
+            });
         let (host, failure) = match result {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),
@@ -114,7 +161,7 @@ impl Page {
             focused: true,
             size,
             started: Instant::now(),
-            engine: "Chromium",
+            engine,
         }
     }
 
@@ -202,7 +249,7 @@ impl Page {
             (self.image.is_none()
                 && self.visible
                 && self.started.elapsed() > Duration::from_secs(30))
-            .then(|| "Chromium didn’t start. Try opening the page again.".into())
+            .then(|| format!("{} didn’t start. Try opening the page again.", self.engine))
         }) {
             self.retire(cx);
             self.loading = false;
@@ -237,7 +284,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
-                    self.failure = Some(describe_failure(code));
+                    self.failure = Some(describe_failure(self.engine, code));
                     self.loading = false;
                 }
                 WebEvent::Open { url, background } if self.visible && !self.document.detached() => {
@@ -289,4 +336,37 @@ fn viewport(b: Bounds<Pixels>) -> Size {
         f32::from(b.size.width.max(px(1.))).round() as u32,
         f32::from(b.size.height.max(px(1.))).round() as u32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prefer_the_requested_engine_before_falling_back_locally() {
+        let both = Adapters {
+            chromium: true,
+            gecko: true,
+        };
+        assert_eq!(both.resolve("Gecko"), "Gecko");
+        assert_eq!(both.resolve("Chromium"), "Chromium");
+        assert_eq!(both.resolve("Inherit"), "Chromium");
+        assert_eq!(both.resolve("WebKit"), "Chromium");
+        assert!(!both.supports("WebKit"));
+        assert_eq!(
+            Adapters {
+                chromium: false,
+                ..both
+            }
+            .resolve("WebKit"),
+            "Gecko"
+        );
+        assert_eq!(
+            Adapters {
+                gecko: false,
+                ..both
+            }
+            .resolve("Gecko"),
+            "Chromium"
+        );
+    }
 }
