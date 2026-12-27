@@ -16,6 +16,7 @@ import time
 import zlib
 from collections import Counter
 from contextlib import contextmanager
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -94,6 +95,11 @@ RIDGE = (
 )
 
 
+LINKS = f"""<!doctype html><title>Walks near the lake</title>
+<style>body{{margin:0;background:#{BLUE};font:20px system-ui}}
+a{{display:block;width:220px;padding:32px;background:#fff;margin:60px;color:#234}}
+</style>
+<a href="/lake">Lake journal</a>"""
 ENTRY = f"""<!doctype html><title>An outside link</title><body bgcolor='#{BLUE}'>
 <a href="/article" autofocus target="_blank">Follow</a>
 <script>
@@ -240,6 +246,23 @@ def site(*, leave_page=None):
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
                 "/files": f"""<!doctype html><title>Trail map</title>
                     <body bgcolor='#{BLUE}'><a href="/report" autofocus>Download</a>""",
+                "/links": LINKS,
+                "/moving-links": LINKS
+                + """
+                    <script>fetch("/wait-for-review").then(r => {
+                        if (r.ok) {
+                            history.replaceState(null, "", "/later");
+                            document.title = "Evening walks";
+                        }
+                    });
+                    // A right click can focus the anchor. Distinguish the page
+                    // receiving Enter from the vanished menu handling it.
+                    addEventListener("keydown", event => {
+                        if (event.key === "Enter") {
+                            event.preventDefault();
+                            document.title = "Page has focus";
+                        }
+                    })</script>""",
                 "/entry": ENTRY,
                 "/changing": f"""<!doctype html><title>Field notes</title><body bgcolor='#{BLUE}'>
                     <script>fetch("/wait-for-review").then(r => {{
@@ -1050,13 +1073,107 @@ def exercise_link(root, mixed):
         )
 
 
-def exercise_organize(root, mixed):
+def exercise_links(left, right, send, base, visits, change, mixed):
+    def point():
+        left.focus()
+        rect = left.get()["rect"]
+        send(f"move {rect['x'] + 395} 110 {2 * WIDTH} {rect['height']}")
+
+    def menu():
+        point()
+        send("right")
+        time.sleep(0.27)
+
+    def pick(n):
+        checked("wtype", *(["-k", "Down", "-s", "60"] * n), "-k", "Return", "-s", "215")
+
+    color = GECKO if mixed else BLUE
+    key("t", value=base + "/links")
+    left.title("Walks near the lake · Mellow Next")
+    left.pixel(color, x=800)
+    menu()
+    pick(1)
+    left.title("Walks near the lake · Mellow Next")
+    right.title(EMPTY)
+    assert visits == {"/links": 1}, visits
+    right.focus()
+    key("2")
+    right.title("Lake journal · Mellow Next")
+    right.pixel(color)
+    assert visits["/lake"] == 1, visits
+    key("w")
+    time.sleep(0.25)
+    print("A background link stayed unloaded until selected on the peer.")
+
+    # Use the other engine for this one link. Its override must be present
+    # in the initial open, not delivered after the first page request.
+    has_both = bool(os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file())
+    if has_both:
+        menu()
+        pick(2 if mixed else 3)
+        left.title("Lake journal · Mellow Next")
+        other = BLUE if mixed else GECKO
+        left.pixel(other)
+        assert visits["/lake"] == 2, visits
+        right.focus()
+        key("2")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(other)
+        assert visits["/lake"] == 3, visits
+        key("w")
+        time.sleep(0.24)
+        left.focus()
+        key("1")
+        left.title("Walks near the lake · Mellow Next")
+        left.pixel(color, x=800)
+        print(
+            "The explicit engine choice followed the new tab. The source kept its original engine."
+        )
+    before = visits["/lake"]
+    menu()
+    pick(4 if has_both else 2)
+    assert checked("wl-paste", "--no-newline") == (base + "/lake").encode()
+    checked("wl-copy", "--clear")
+    point()
+    send("middle")
+    time.sleep(0.4)
+    left.title("Walks near the lake · Mellow Next")
+    assert visits["/lake"] == before, visits
+    key("2")
+    left.title("Lake journal · Mellow Next")
+    left.pixel(color)
+    assert visits["/lake"] == before + 1, visits
+    key("w")
+    left.title("Walks near the lake · Mellow Next")
+    print("Copy link wrote just the destination. Middle-click created an unloaded tab.")
+    key("l", value=base + "/moving-links")
+    left.pixel(color, x=800)
+    wait("moving links", lambda: visits["/moving-links"] == 1)
+    time.sleep(0.48)
+    menu()
+    change.set()
+    left.title("Evening walks · Mellow Next")
+    time.sleep(0.22)
+    pick(0)
+    left.title("Page has focus · Mellow Next")
+    key("2")
+    time.sleep(0.26)
+    left.title("Page has focus · Mellow Next")
+    assert visits["/lake"] == before + 1, visits
+    print("Changing the document address closed its old link menu.")
+
+
+def exercise_pointer(root, mixed, links=False):
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
             "Build the pointer with cargo build -p mellow-wayland --example smoke-pointer."
         )
-    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+    change = Event()
+    with (
+        site(leave_page=change) as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
         wait(
             "pointer seat",
@@ -1105,6 +1222,8 @@ def exercise_organize(root, mixed):
         left.focus()
         if mixed:
             default_engine(True)
+        if links:
+            return exercise_links(left, right, send, base, visits, change, mixed)
         key("n", value="Trails")
         time.sleep(0.3)
         key("t", value=base + "/lake")
@@ -3475,6 +3594,9 @@ if __name__ == "__main__":
         "--link", action="store_true", help="link personal devices on a private relay"
     )
     mode.add_argument(
+        "--links", action="store_true", help="open page links in two live windows"
+    )
+    mode.add_argument(
         "--organize", action="store_true", help="drag tabs in two live windows"
     )
     mode.add_argument(
@@ -3545,8 +3667,8 @@ if __name__ == "__main__":
         run = (
             exercise_link
             if args.link
-            else exercise_organize
-            if args.organize
+            else partial(exercise_pointer, links=args.links)
+            if args.organize or args.links
             else exercise_offline
             if args.offline
             else exercise_history
