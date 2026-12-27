@@ -2,6 +2,7 @@
 """Exercise the browser and the relay with two real windows on a private display."""
 
 import argparse
+import json
 import os
 import shlex
 import signal
@@ -173,9 +174,9 @@ class Window:
     def title(self, expected):
         wait(expected, lambda: self.get()["name"] == expected)
 
-    def has_site_icon(self):
+    def has_site_icon(self, top=79, height=422):
         origin = self.get()["rect"]["x"]
-        ppm = checked("grim", "-g", f"{origin + 8},79 44x422", "-t", "ppm", "-")
+        ppm = checked("grim", "-g", f"{origin + 8},{top} 44x{height}", "-t", "ppm", "-")
         return ppm.count(ICON) >= 70
 
     def pixel(self, shade, x=550):
@@ -664,6 +665,64 @@ def exercise_zen(root, mixed):
             wait("clean window close", lambda client=window: not client.get())
 
 
+def exercise_large(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH // 2) as (start, _),
+    ):
+        snapshot = root / "large.json"
+        tabs = [
+            {
+                "zenSyncId": str(i),
+                "zenWorkspace": "w",
+                "entries": [{"url": base + "/ridge", "title": f"Trip {i}"}],
+            }
+            for i in range(10_000)
+        ]
+        tabs[-1]["entries"][0]["url"] = base + "/lake"
+        data = {"spaces": [{"uuid": "w", "name": "Reading"}], "tabs": tabs}
+        snapshot.write_text(json.dumps(data))
+        client = start(
+            "peer-1",
+            BIN / "mellow-desktop",
+            "--data",
+            root / "db",
+            "--import-zen",
+            snapshot,
+        )
+        w = Window(client)
+        w.title(EMPTY)
+        w.focus()
+        time.sleep(1.0)
+        assert not requests, requests
+        key("Return")
+        time.sleep(1.0)
+        assert not requests, requests
+        key("9")
+        w.title("Lake journal · Mellow Next")
+        w.pixel(BLUE)
+        wait("last tab visible", lambda: w.has_site_icon(510, 210))
+        assert visits == {"/lake": 1}, visits
+        key("1")
+        w.title("Marble Ridge · Mellow Next")
+        w.pixel(PLUM)
+        wait("first tab visible", lambda: not w.has_site_icon(79, 641))
+        key("9")
+        w.pixel(BLUE)
+        wait("last tab visible again", lambda: w.has_site_icon(510, 210))
+        assert visits == {"/lake": 1, "/ridge": 1}, visits
+        if mixed:
+            choose_engine(True)
+            w.pixel(GECKO)
+            wait("last tab icon in Gecko", lambda: w.has_site_icon(510, 210))
+            assert visits == {"/lake": 2, "/ridge": 1}, visits
+        key("q")
+        client.wait(timeout=12)
+        print(
+            "All 10,000 tabs stay idle until selected. Ctrl+9 reveals the last tab and Ctrl+1 returns to the first."
+        )
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -674,6 +733,9 @@ if __name__ == "__main__":
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--large", action="store_true", help="navigate 10,000 imported tabs"
+    )
     mode.add_argument("--zen", action="store_true", help="exercise one-way Zen import")
     mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"
@@ -688,7 +750,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_zen
+            exercise_large
+            if args.large
+            else exercise_zen
             if args.zen
             else exercise_incoming
             if args.incoming
