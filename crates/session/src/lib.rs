@@ -1,5 +1,7 @@
 //! Native shells share the model and its durable edits. Only the local UI can open
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
+mod local;
+pub use local::{Preferences, Recent};
 mod layout;
 pub use layout::{Layout, Region};
 mod organize;
@@ -59,6 +61,8 @@ pub enum LabError {
     LongSpace,
     #[error("Choose another location for this item.")]
     Destination,
+    #[error("There are no recently closed tabs in this Space.")]
+    NoClosed,
 }
 
 #[derive(uniffi::Record)]

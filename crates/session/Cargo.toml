@@ -14,6 +14,7 @@ mellow-model.workspace = true
 mellow-probe.workspace = true
 mellow-sync.workspace = true
 mellow-wire.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

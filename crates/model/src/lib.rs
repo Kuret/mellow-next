@@ -141,6 +141,14 @@ pub enum Command {
         url: String,
         at: Placement,
     },
+    Reopen {
+        id: Id,
+        at: Placement,
+        title: String,
+        url: String,
+        renamed: bool,
+        engine: Option<Engine>,
+    },
     Folder {
         id: Id,
         title: String,
@@ -468,7 +476,20 @@ impl Model {
                 ref title,
                 ref url,
                 at,
+            }
+            | Command::Reopen {
+                id,
+                ref title,
+                ref url,
+                at,
+                ..
             } => {
+                let (engine, renamed) = match *command {
+                    Command::Reopen {
+                        engine, renamed, ..
+                    } => (engine, renamed),
+                    _ => (None, false),
+                };
                 if !valid_url(url) {
                     return Err(Conflict::Invalid);
                 }
@@ -478,9 +499,9 @@ impl Model {
                     title,
                     Item::Tab(Tab {
                         page_title: None,
-                        renamed: false,
+                        renamed,
                         url: Field::new(url.clone(), rev),
-                        engine: Field::new(None, rev),
+                        engine: Field::new(engine, rev),
                     }),
                     rev,
                 )?;
