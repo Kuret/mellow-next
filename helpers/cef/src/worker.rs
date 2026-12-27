@@ -32,6 +32,8 @@ mod inspector;
 mod output;
 #[path = "popup.rs"]
 mod popup;
+#[path = "profile.rs"]
+mod profile;
 #[path = "view.rs"]
 mod view;
 
@@ -593,7 +595,7 @@ fn chromium_version() -> String {
 
 fn run(probe: Option<String>) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
-    let output = output::Output::writer();
+    let output = output::Writer::start().open(None);
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = Control::read(&mut reader) {
@@ -618,7 +620,7 @@ fn run(probe: Option<String>) -> Result<()> {
         url
     };
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
-    let mut view = view::View::new(size, page, output, web, filtering)?;
+    let mut view = view::View::new(size, page, output, web, filtering, None)?;
     while !view.closed() {
         do_message_loop_work();
         view.tick();
@@ -670,7 +672,11 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
-    let result = run(probe);
+    let result = if probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1") {
+        profile::run()
+    } else {
+        run(probe)
+    };
     shutdown();
     result.map(|_| 0)
 }

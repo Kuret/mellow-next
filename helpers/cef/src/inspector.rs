@@ -81,11 +81,11 @@ pub(super) struct Instance {
 }
 
 impl Instance {
-    pub fn attach(&self, output: &output::Output) {
+    pub fn attach(&self, output: &Arc<output::Output>) {
         self.ready.store(true, Ordering::Release);
         output.event(WebEvent::Inspector(self.id, Event::Ready));
     }
-    pub fn detach(&self, output: &output::Output) {
+    pub fn detach(&self, output: &Arc<output::Output>) {
         output.event(WebEvent::Inspector(self.id, Event::Closed));
     }
 }

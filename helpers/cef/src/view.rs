@@ -19,6 +19,7 @@ impl View {
         output: Arc<output::Output>,
         web: bool,
         filtering: bool,
+        profile: Option<&mut RequestContext>,
     ) -> Result<Self> {
         let state = Arc::new(State::new(
             size,
@@ -41,11 +42,23 @@ impl View {
             ..Default::default()
         };
         let mut handler = ContextRequests::new(state.clone());
-        let mut context = request_context_create_context(
-            Some(&RequestContextSettings::default()),
-            Some(&mut handler),
-        )
-        .context("CEF did not create an isolated request context.")?;
+        // A context wrapper per view keeps its filtering and DevTools
+        // callbacks local. Only Chromium itself can read the shared storage.
+        let mut context = if let Some(root) = profile {
+            let context = request_context_cef_create_context_shared(Some(root), Some(&mut handler))
+                .context("CEF did not create a shared request context.")?;
+            ensure!(
+                context.is_sharing_with(Some(root)) != 0,
+                "CEF could not join this profile."
+            );
+            context
+        } else {
+            request_context_create_context(
+                Some(&RequestContextSettings::default()),
+                Some(&mut handler),
+            )
+            .context("CEF did not create an isolated request context.")?
+        };
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),

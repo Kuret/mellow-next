@@ -1,10 +1,10 @@
-//! CEF callbacks must never wait for the UI to read a frame. Keep the latest
-//! complete image, give navigation events priority and bound the queue.
-use mellow_surface::{Frame, Packet, WebEvent};
+//! Never block a CEF callback on a full pipe. Queue one wakeup per active
+//! view so video in one split cannot starve navigation in another.
+use mellow_surface::{Frame, Packet, ProfileReply, ViewId, WebEvent};
 use std::{
     collections::VecDeque,
     io::{self, BufWriter},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
 };
 
@@ -12,49 +12,111 @@ use std::{
 struct Pending {
     image: Option<Frame>,
     events: VecDeque<WebEvent>,
+    closed: bool,
+}
+impl Pending {
+    fn empty(&self) -> bool {
+        self.events.is_empty() && self.image.is_none()
+    }
 }
 
-#[derive(Default)]
-pub(super) struct Output {
-    pending: Mutex<Pending>,
-    ready: Condvar,
+enum Ready {
+    Data(Arc<Output>),
+    Closed(ViewId),
 }
-impl Output {
-    pub fn writer() -> Arc<Self> {
-        let output = Arc::new(Self::default());
-        let sender = output.clone();
+
+pub(super) struct Writer(mpsc::Sender<Ready>);
+impl Writer {
+    pub fn start() -> Self {
+        let (send, receive) = mpsc::channel();
         thread::spawn(move || {
             let mut writer = BufWriter::new(io::stdout().lock());
-            loop {
-                let packet = sender.next();
-                if packet.write(&mut writer).is_err() {
+            for ready in receive {
+                let reply = match ready {
+                    Ready::Closed(id) => ProfileReply { id, packet: None },
+                    Ready::Data(output) => {
+                        let Some(packet) = output.next() else {
+                            continue;
+                        };
+                        let Some(id) = output.id else {
+                            if packet.write(&mut writer).is_err() {
+                                break;
+                            }
+                            continue;
+                        };
+                        ProfileReply {
+                            id,
+                            packet: Some(packet),
+                        }
+                    }
+                };
+                if reply.write(&mut writer).is_err() {
                     break;
                 }
             }
         });
-        output
+        Self(send)
     }
-    fn next(&self) -> Packet {
+
+    pub fn open(&self, id: Option<ViewId>) -> Arc<Output> {
+        Arc::new(Output {
+            pending: Mutex::default(),
+            id,
+            ready: self.0.clone(),
+        })
+    }
+
+    pub fn closed(&self, id: ViewId) {
+        let _ = self.0.send(Ready::Closed(id));
+    }
+}
+
+pub(super) struct Output {
+    id: Option<ViewId>,
+    pending: Mutex<Pending>,
+    ready: mpsc::Sender<Ready>,
+}
+impl Output {
+    fn next(self: &Arc<Self>) -> Option<Packet> {
         let mut pending = self.pending.lock().unwrap();
-        loop {
-            if let Some(event) = pending.events.pop_front() {
-                return Packet::Event(event);
-            }
-            if let Some(frame) = pending.image.take() {
-                return Packet::Pixels(frame);
-            }
-            pending = self.ready.wait(pending).unwrap();
+        let packet = pending
+            .events
+            .pop_front()
+            .map(Packet::Event)
+            .or_else(|| pending.image.take().map(Packet::Pixels));
+        if !pending.empty() {
+            let _ = self.ready.send(Ready::Data(self.clone()));
+        }
+        packet
+    }
+
+    pub fn close(&self) {
+        *self.pending.lock().unwrap() = Pending {
+            closed: true,
+            ..Default::default()
+        };
+    }
+
+    pub fn frame(self: &Arc<Self>, image: Frame) {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.closed {
+            return;
+        }
+        let idle = pending.empty();
+        pending.image = Some(image);
+        if idle {
+            let _ = self.ready.send(Ready::Data(self.clone()));
         }
     }
-    pub fn frame(&self, image: Frame) {
-        self.pending.lock().unwrap().image = Some(image);
-        self.ready.notify_one();
-    }
-    pub fn event(&self, event: WebEvent) -> bool {
+    pub fn event(self: &Arc<Self>, event: WebEvent) -> bool {
         if !event.valid() {
             return true;
         }
         let mut pending = self.pending.lock().unwrap();
+        if pending.closed {
+            return false;
+        }
+        let idle = pending.empty();
         if let Some(last) = pending.events.back_mut()
             && matches!(
                 (&*last, &event),
@@ -71,7 +133,49 @@ impl Output {
             return false;
         }
         pending.events.push_back(event);
-        self.ready.notify_one();
-        true
+        !idle || self.ready.send(Ready::Data(self.clone())).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface::Size;
+
+    #[test]
+    fn one_turn_per_view_with_a_single_latest_frame() {
+        let (send, receive) = mpsc::channel();
+        let output = Writer(send);
+        let a = output.open(Some(ViewId::MIN));
+        let b = output.open(Some(ViewId::MAX));
+        for n in 0..=50 {
+            a.frame(Frame {
+                size: Size::new(160, 120),
+                pixels: vec![n; 160 * 120 * 4],
+            });
+        }
+        assert!(a.event(WebEvent::Edited));
+        assert!(b.event(WebEvent::Refused));
+        let next = || {
+            let Ready::Data(view) = receive.try_recv().unwrap() else {
+                panic!()
+            };
+            (view.id.unwrap(), view.next())
+        };
+        assert!(matches!(
+            next(),
+            (ViewId::MIN, Some(Packet::Event(WebEvent::Edited)))
+        ));
+        assert!(matches!(
+            next(),
+            (ViewId::MAX, Some(Packet::Event(WebEvent::Refused)))
+        ));
+        assert!(matches!(next(), (ViewId::MIN, Some(Packet::Pixels(f))) if f.pixels[0]==50));
+        assert!(receive.try_recv().is_err());
+        assert!(a.event(WebEvent::Edited));
+        a.close();
+        assert!(!a.event(WebEvent::Edited));
+        assert!(matches!(next(), (ViewId::MIN, None)));
+        assert!(receive.try_recv().is_err());
     }
 }
