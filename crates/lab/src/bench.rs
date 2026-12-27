@@ -32,7 +32,10 @@ fn id(n: u128) -> Id {
     Id::from_u128(n)
 }
 fn sample(step: u64, view: &Model) -> (&'static str, Command) {
-    let root = Placement::end(HOME);
+    sample_in(step, view, HOME)
+}
+fn sample_in(step: u64, view: &Model, space: Id) -> (&'static str, Command) {
+    let root = Placement::end(space);
     let nested = Placement {
         parent: Parent::Folder(id(1)),
         ..root
@@ -118,7 +121,7 @@ fn sample(step: u64, view: &Model) -> (&'static str, Command) {
                 "grid",
                 Command::Grid {
                     id: grid,
-                    space: HOME,
+                    space,
                     prior: view.grids.get(&grid).map(|g| g.revision),
                     tree,
                 },
@@ -362,7 +365,9 @@ pub async fn run(count: usize, actions: u64, path: &Path, rtt_ms: Option<u64>) -
 }
 
 mod burst;
+mod sidebar;
 pub use burst::burst;
+pub use sidebar::sidebar;
 
 #[cfg(test)]
 mod tests {

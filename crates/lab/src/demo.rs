@@ -51,6 +51,21 @@ pub async fn local(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<()
     Ok(())
 }
 
+/// Use a fresh loopback-only relay. The author sees exactly the profiles
+/// created here, never a path to a user's existing account or site data.
+pub async fn with_author(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<()> {
+    ensure!(matches!(count, 2 | 5), "Choose two or five test windows.");
+    let server = prepare(profiles, count + 1, rtt).await?;
+    let profile = serde_json::from_reader(std::fs::File::open(
+        profiles.join(format!("peer-{}.mellow.json", count + 1)),
+    )?)?;
+    let relay = tokio::spawn(serve(server));
+    let client = mellow_sync::Client::start(&profiles.join("author.sqlite"), profile)?;
+    let result = super::bench::sidebar(client).await;
+    relay.abort();
+    result
+}
+
 pub async fn run(count: usize) -> Result<()> {
     ensure!(matches!(count, 2 | 5), "Choose two or five test windows.");
     let desktop =
