@@ -955,7 +955,7 @@ impl Browser {
             }
             DevicesError(reason) => ("Linked devices", reason.as_str()),
             SwitchProfile if self.has_local_edits() => (
-                "Before switching profiles",
+                "Before switching",
                 "Finish downloads, save your edits and close recovery copies in every Space first.",
             ),
             SwitchProfile if s.paired => (

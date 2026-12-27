@@ -30,9 +30,9 @@ impl SyncDevice {
         let detail = if peer.here {
             "This device".into()
         } else if peer.revoked {
-            "Access disabled · Remove to change keys".into()
+            "Access revoked · Remove to change keys".into()
         } else if peer.platform.is_none() {
-            "Waiting for this device to connect".into()
+            "Waiting to connect".into()
         } else if let Some(issuer) = peer.issuer {
             format!("Linked by {}", short(issuer))
         } else {
@@ -46,7 +46,7 @@ impl SyncDevice {
             confirmation: if peer.here {
                 String::new()
             } else {
-                "This device will lose access to future changes. Anything already saved on it stays there. Pending link codes will expire.".into()
+                "The removed device will lose access to future changes. Anything already saved on it stays there. Pending link codes will expire.".into()
             },
             revision: serde_json::to_string(&revision).map_err(|_| LabError::DeviceInvalid)?,
         })

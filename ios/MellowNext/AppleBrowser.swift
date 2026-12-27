@@ -65,7 +65,7 @@ private final class AppleProfile {
 
   func install(_ session: Session) {
     guard browser?.hasLocalEdits != true else {
-      error = "Save your changes and restart to finish switching profiles."
+      error = "Save your edits and restart to finish switching profiles."
       return
     }
     browser?.dispose()

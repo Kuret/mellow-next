@@ -29,7 +29,7 @@ impl Browser {
                     Err(error)=>Panel::DevicesError(error.to_string()),
                 };
                 this.popup(panel,at);
-                if removed {this.tell("Device removed. The other devices will use new sync keys.");}
+                if removed {this.tell("Device removed. Remaining devices will use new sync keys.");}
                 cx.notify();
             });
         }).detach();

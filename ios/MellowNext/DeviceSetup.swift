@@ -119,7 +119,7 @@ final class LinkedDevices {
         try await Task.detached(priority: .userInitiated) {
           try session.removeLinkedDevice(device: removing)
         }.value
-        notice = "Device removed. The other devices will use new sync keys."
+        notice = "Device removed. Remaining devices will use new sync keys."
       }
       peers = try await Task.detached(priority: .userInitiated) { try session.linkedDevices() }
         .value

@@ -123,7 +123,9 @@ pub enum LabError {
     DeviceAccess,
     #[error("The device list changed. Refresh it before trying again.")]
     DeviceChanged,
-    #[error("Open Mellow Next on each device you want to keep, then try again.")]
+    #[error(
+        "Open Mellow Next on each remaining device so it can receive new keys, then try again."
+    )]
     DeviceMissing,
     #[error("Couldn’t verify the device keys. Check the relay before trying again.")]
     DeviceInvalid,

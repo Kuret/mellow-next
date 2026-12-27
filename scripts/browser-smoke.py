@@ -911,7 +911,7 @@ def exercise_link(root, mixed):
             key("q")
             assert client.wait(timeout=8) == 0
         print(
-            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close, local profile restart, removal and key change."
+            "PASS Personal sync: first device, QR, incorrect digits, approval, open on select, remote close, local tabs after restart, removal and key change."
         )
 
 

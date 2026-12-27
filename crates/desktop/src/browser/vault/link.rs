@@ -209,7 +209,7 @@ impl Browser {
                 }
                 if let Ok(Some(installed)) = result {
                     if this.has_local_edits() {
-                        this.tell("Device connected. Save your changes and restart to open sync.");
+                        this.tell("Device connected. Save your edits and restart to open sync.");
                     } else {
                         this.install_profile(installed, cx);
                     }

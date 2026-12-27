@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
                 let issuer = entry
                     .issuer
                     .map(|id| id.to_string())
-                    .unwrap_or_else(|| "First device".into());
+                    .unwrap_or_else(|| "Setup".into());
                 let access = if entry.revoked { "Revoked" } else { "Active" };
                 println!("{}  {access:<7}  {issuer}", entry.device);
             }

@@ -89,7 +89,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
                 profiles.release(next.core)
                 link = null
                 welcome = false
-                failure = "Save your changes and restart to finish switching profiles."
+                failure = "Save your edits and restart to finish switching profiles."
                 return
             }
             profiles.replace(old.root.core, next.core)
@@ -168,7 +168,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
             try {
                 if (remove != null) {
                     withContext(Dispatchers.IO) { core.removeLinkedDevice(remove) }
-                    deviceNotice = "Device removed. The other devices will use new sync keys."
+                    deviceNotice = "Device removed. Remaining devices will use new sync keys."
                 }
                 val rows = withContext(Dispatchers.IO) { core.linkedDevices() }
                 if (window === partitions && !window.root.side.locked) devices = rows

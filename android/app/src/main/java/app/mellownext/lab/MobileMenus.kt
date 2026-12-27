@@ -146,7 +146,10 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
     val id = sheet.id
     val side = state.side
     val item = side.item(id)
-    val title = state.title(sheet)
+    val title =
+        if (sheet.card == Card.SwitchProfile && (actions.otherEdits() || state.hasLocalEdits))
+            "Before switching"
+        else state.title(sheet)
     Column(Modifier.fillMaxWidth().padding(9.dp).semantics { paneTitle = title }) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 12.dp),

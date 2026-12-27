@@ -195,7 +195,7 @@ impl Browser {
             let _ = this.update(cx,|this,cx| {
                 this.importing = false;
                 match result {
-                    Ok(_) if this.has_local_edits() => this.tell("Save your changes and restart to finish switching profiles."),
+                    Ok(_) if this.has_local_edits() => this.tell("Save your edits and restart to finish switching profiles."),
                     Ok(next) => {
                         this.install_profile(next,cx);
                         this.tell(if this.sidebar.paired { "Using synced tabs." } else { "Using local tabs. Sync is paused." });
@@ -253,7 +253,7 @@ impl Browser {
                 this.importing = false;
                 match result {
                     Ok(Some(_)) if this.has_local_edits() => {
-                        this.tell("Device connected. Save your changes and restart to open sync.")
+                        this.tell("Device connected. Save your edits and restart to open sync.")
                     }
                     Ok(Some(core)) => {
                         this.install_profile(core, cx);
