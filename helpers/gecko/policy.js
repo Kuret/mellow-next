@@ -111,6 +111,13 @@ function enforcePolicy(owners) {
           channel.responseStatus !== 204 &&
           channel.responseStatus !== 205)
       ) {
+        if (info.externalContentPolicyType === policy.TYPE_DOCUMENT) {
+          try {
+            if (owner(info)?.files?.offer(channel)) return;
+          } catch (error) {
+            logFailure(error);
+          }
+        }
         reject(channel);
       }
     },

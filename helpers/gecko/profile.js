@@ -1,7 +1,7 @@
 // A single signed extension and browser profile back a set of independent
 // privileged windows. Only browser chrome can bind a window to a local
 // route. A page URL, tab title or window name never selects a route.
-function profileController(blocker, owners) {
+function profileController(blocker, owners, transfers) {
   const { bindView } = ChromeUtils.importESModule(
     "chrome://browser/content/MellowParent.sys.mjs",
   );
@@ -91,6 +91,7 @@ function profileController(blocker, owners) {
         inspectable,
         blocker,
         owners,
+        transfers,
         ready(browser, receive) {
           slot.browser = browser;
           slot.receive = receive;

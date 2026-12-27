@@ -171,7 +171,6 @@ export class MellowChild extends JSWindowActorChild {
         const background = event.button === 1 || event.ctrlKey || event.metaKey;
         if (
           element?.closest?.('input[type="file"]') ||
-          anchor?.hasAttribute("download") ||
           (anchor && !/^https?:\/\//i.test(url))
         ) {
           event.preventDefault();

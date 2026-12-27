@@ -164,9 +164,12 @@ async function runBrowser() {
     safeForUntrustedWebProcess: true,
   });
   const owners = new Map();
+  const transfers = await installDownloads(owners);
   enforcePolicy(owners);
   listenForCommands(
-    manager ? profileController(blocker, owners) : startView(blocker, owners),
+    manager
+      ? profileController(blocker, owners, transfers)
+      : startView(blocker, owners),
   );
 }
 
@@ -176,7 +179,8 @@ function startView({ extension, action }, owners) {
   const icon = siteIcon();
   const find = findInPage(view);
   const protection = controls(extension, action, view);
-  owners.set(browser, { protection, emit });
+  const files = attached ? downloadController(attached.transfers) : null;
+  owners.set(browser, { protection, emit, files });
   guardTabs(protection);
   browser.focus();
   view.wake();
@@ -282,6 +286,7 @@ function startView({ extension, action }, owners) {
   setInterval(() => {
     if (closed || Services.startup.shuttingDown) return;
     reportTitle();
+    files?.check();
     protection.check();
   }, 250);
 
@@ -319,12 +324,15 @@ function startView({ extension, action }, owners) {
       quit();
     } else if (data.Pulse) {
       pulse(data.Pulse);
+    } else if (data.Download) {
+      files?.answer(data.Download);
     } else if (data.Inspector) {
       tools.command(data.Inspector);
     } else if (data.Input) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
+      files?.freeze(data.Freeze);
       tools.suspend(data.Freeze);
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;

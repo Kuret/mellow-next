@@ -106,3 +106,9 @@ fn browser_downloads() -> Result<()> {
     let binary = env::var("MELLOW_CEF_OSR")?;
     exercise(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
 }
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_downloads() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    exercise(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
+}

@@ -40,6 +40,7 @@ FILES = {
 
 ACTORS = ("MellowParent.sys.mjs", "MellowChild.sys.mjs")
 SCRIPTS = (
+    "download.js",
     "dropdown.js",
     "surface.js",
     "input.js",
