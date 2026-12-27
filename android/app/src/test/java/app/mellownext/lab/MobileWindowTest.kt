@@ -85,6 +85,94 @@ class MobileWindowTest {
     }
 
     @Test
+    fun pagesCanRequestOnlyTheReadOnlyAndroidDocumentPicker() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://water.example/upload?token=redacted")
+            val state = BrowserState(core)
+            val activity = screen.get()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            try {
+                state.select(start.id)
+                runBlocking { state.drain() }
+                val actions = MobileActions(factory = { Surface() })
+                activity.setContent {
+                    MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
+                }
+                val responses = mutableListOf<List<java.io.File>?>()
+                val files = compose.runOnIdle {
+                    val tab = state.current!!
+                    tab.committed(start.url, true)
+                    tab.finished(true)
+                    tab.uploads.userGesture()
+                    assertNotNull(tab.uploads.offer(true) { responses += it })
+                    tab.uploads
+                }
+                compose.onNodeWithText("https://water.example").assertIsDisplayed()
+                compose.onNodeWithText("token=redacted", substring = true).assertDoesNotExist()
+                assertNull(shadow.nextStartedActivityForResult)
+                compose.mainClock.advanceTimeBy(300)
+                compose.onNodeWithText("Choose files…").performClick()
+                val intent = shadow.nextStartedActivityForResult.intent
+                assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, intent.action)
+                assertTrue(intent.hasCategory(android.content.Intent.CATEGORY_OPENABLE))
+                assertTrue(
+                    intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false)
+                )
+                assertEquals(
+                    0,
+                    intent.flags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                assertEquals(
+                    0,
+                    intent.flags and android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+                assertNull(intent.data)
+                assertNull(intent.clipData)
+                compose.runOnIdle {
+                    shadow.receiveResult(
+                        intent,
+                        android.app.Activity.RESULT_CANCELED,
+                        android.content.Intent(),
+                    )
+                }
+                compose.waitForIdle()
+                assertNull(files.current)
+                assertNull(responses.single())
+                val request = compose.runOnIdle {
+                    files.userGesture()
+                    val r = requireNotNull(files.offer(true) { responses += it })
+                    assertTrue(files.choose(r))
+                    runBlocking {
+                        assertTrue(
+                            files.read(r, 2, { folder.newFolder() }) { i ->
+                                val name = listOf("Ridge notes.txt", "Glacier trail.csv")[i]
+                                OpenedFile(name, 6, "sample".byteInputStream())
+                            }
+                        )
+                    }
+                    r
+                }
+                compose.onNodeWithText("Ridge notes.txt").assertIsDisplayed()
+                compose.onNodeWithText("Glacier trail.csv").assertIsDisplayed()
+                compose.onNodeWithText("https://water.example").assertIsDisplayed()
+                assertEquals(1, responses.size)
+                compose.mainClock.advanceTimeBy(300)
+                compose.onNode(isDialog()).saveScreen("upload")
+                compose.onNodeWithText("Share files").performClick()
+                compose.waitForIdle()
+                assertFalse(files.share(request))
+                assertEquals(2, responses.size)
+                assertEquals(listOf("sample", "sample"), responses.last()?.map { it.readText() })
+                assertEquals(start, core.currentVisit(start.id))
+            } finally {
+                screen.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
     fun filePickerReceivesOnlyAReviewedName() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->

@@ -9,8 +9,6 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.system.Os
-import android.system.OsConstants
 import app.mellownext.core.uploadPolicy
 import app.mellownext.core.validUploadName
 import java.io.File
@@ -95,9 +93,11 @@ internal fun openDocument(context: Context, uri: Uri): OpenedFile {
     check(name.length <= 200 && validUploadName(name))
     val handle = requireNotNull(resolver.openFileDescriptor(uri, "r"))
     try {
-        val stat = Os.fstat(handle.fileDescriptor)
-        check(OsConstants.S_ISREG(stat.st_mode))
-        return OpenedFile(name, stat.st_size, ParcelFileDescriptor.AutoCloseInputStream(handle))
+        // A pipe or directory has no stable byte count. Ask the descriptor
+        // itself, never a provider-supplied size column.
+        val size = handle.statSize
+        check(size >= 0)
+        return OpenedFile(name, size, ParcelFileDescriptor.AutoCloseInputStream(handle))
     } catch (e: Throwable) {
         handle.close()
         throw e

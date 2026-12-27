@@ -160,8 +160,11 @@ internal fun MobileWindow(
         LaunchedEffect(docked) { if (docked) state.revealing = false }
         val prompts = state.current?.questions
         val question = prompts?.current
+        val uploads = state.current?.uploads
+        val request = uploads?.current
         val hidden =
             question != null ||
+                request != null ||
                 sheet != null ||
                 (!docked && state.revealing) ||
                 state.downloads.active?.phase == SavePhase.Review
@@ -224,6 +227,9 @@ internal fun MobileWindow(
             }
         if (prompts != null && question != null) {
             key(question) { SiteQuestionDialog(prompts, question) }
+        }
+        if (uploads != null && request != null) {
+            key(request) { UploadPanel(state, uploads, request) }
         }
         state.downloads.active?.let { file -> key(file) { DownloadPanel(state, file) } }
         if (message != null && state.downloads.active == null) {

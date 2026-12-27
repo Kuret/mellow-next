@@ -235,6 +235,7 @@ class BrowserActivity : ComponentActivity() {
                                 awake &&
                                     !busy &&
                                     !state.imports.showing &&
+                                    state.current?.uploads?.current == null &&
                                     state.downloads.active == null
                             )
                                 app.offered.link?.let { offer ->
@@ -282,7 +283,7 @@ class BrowserActivity : ComponentActivity() {
         shortcut(event) || super.onKeyShortcut(keyCode, event)
 
     private fun shortcut(event: KeyEvent): Boolean {
-        if (!showingUi) return false
+        if (!showingUi || model?.current?.uploads?.current != null) return false
         if (
             event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&
