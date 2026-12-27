@@ -635,7 +635,9 @@ fn gecko_logger() -> Result<()> {
                 f.pixels
                     .as_chunks::<4>()
                     .0
-                    .chunks_exact(720)
+                    .as_chunks::<720>()
+                    .0
+                    .iter()
                     .skip(48)
                     .take(40)
                     .flat_map(|row| &row[150..192])
@@ -651,7 +653,9 @@ fn gecko_logger() -> Result<()> {
                 f.pixels
                     .as_chunks::<4>()
                     .0
-                    .chunks_exact(720)
+                    .as_chunks::<720>()
+                    .0
+                    .iter()
                     .skip(90)
                     .any(|row| {
                         row.iter()
