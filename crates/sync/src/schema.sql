@@ -24,3 +24,8 @@ CREATE TABLE IF NOT EXISTS checkpoint (
     seq INTEGER NOT NULL,
     sealed TEXT NOT NULL
 ) STRICT;
+-- Local UI settings, recent pages and closed tabs stay off the relay.
+CREATE TABLE IF NOT EXISTS local_state (
+    slot INTEGER PRIMARY KEY,
+    sealed TEXT NOT NULL
+) STRICT;
