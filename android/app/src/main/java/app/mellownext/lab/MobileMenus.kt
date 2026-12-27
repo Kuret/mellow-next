@@ -325,7 +325,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             if (request.destination != null)
                                 "The new address will open in ${request.engine}. The original page will stay in Recovered on this device."
                             else
-                                "Mellow will open the last shared address in ${request.engine} without resubmitting forms. The original page will stay in Recovered on this device."
+                                "Mellow Next will open the last shared address in ${request.engine} without resubmitting forms. The original page will stay in Recovered on this device."
                         )
                         Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                         Option(R.drawable.ic_code_xml, "Switch engine") {

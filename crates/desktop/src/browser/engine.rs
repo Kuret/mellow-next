@@ -13,7 +13,7 @@ pub(super) enum EngineChange {
 pub(super) struct SwitchRequest {
     id: String,
     revision: String,
-    engine: &'static str,
+    pub(super) engine: &'static str,
     pub(super) change: EngineChange,
 }
 

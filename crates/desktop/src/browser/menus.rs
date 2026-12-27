@@ -585,14 +585,19 @@ impl Browser {
             }
             Spaces => ("Spaces", ""),
             Space(_) => (&*s.space_name, ""),
-            ConfirmEngine(request) if matches!(request.change, EngineChange::Go(_)) => (
-                "Switch engines?",
-                "The new address will open in a fresh session. The original page will stay in Recovered on this device.",
-            ),
-            ConfirmEngine(..) => (
-                "Switch engines?",
-                "Mellow will open the last shared address without resubmitting forms. The original page will stay in Recovered on this device.",
-            ),
+            ConfirmEngine(request) => {
+                let engine = request.engine;
+                let message = if matches!(request.change, EngineChange::Go(_)) {
+                    format!(
+                        "The new address will open in {engine}. The original page will stay in Recovered on this device."
+                    )
+                } else {
+                    format!(
+                        "Mellow Next will open the last shared address in {engine} without resubmitting forms. The original page will stay in Recovered on this device."
+                    )
+                };
+                return ("Switch engines?".into(), message);
+            }
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
                     let current = page.engine_label();

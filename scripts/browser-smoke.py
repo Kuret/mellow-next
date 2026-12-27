@@ -254,7 +254,7 @@ def exercise(root, mixed):
             right.pixel(PLUM, x=775)
             assert visits == {"/lake": 8, "/ridge": 2}, visits
             print(
-                "Switching one pane keeps its neighbor live. The original draft stays editable in Recovered."
+                "Switching one pane keeps its neighbor live. The original draft stays editable in Recovered on this device."
             )
             left.focus()
             key("2")

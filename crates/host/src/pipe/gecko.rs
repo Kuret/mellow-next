@@ -67,7 +67,10 @@ pub(super) fn connect(
         .env("MELLOW_SURFACE", format!("v1:{port}:{token}"))
         .arg("--no-remote");
     if native {
-        ensure!(cfg!(target_os = "linux"), "Gecko Wayland requires Linux.");
+        ensure!(
+            cfg!(target_os = "linux"),
+            "Gecko on Wayland is available only on Linux."
+        );
         command
             .env("MOZ_ENABLE_WAYLAND", "1")
             .env("XDG_SESSION_TYPE", "wayland")
