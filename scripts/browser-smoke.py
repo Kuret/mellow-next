@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import select
 import shlex
 import signal
@@ -18,7 +19,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from wayland_test import BIN, ROOT, checked, private_display, sway, wait_for, windows
+from wayland_test import (
+    BIN,
+    ROOT,
+    checked,
+    headless_display,
+    private_display,
+    sway,
+    wait_for,
+    windows,
+)
 
 WIDTH = 940
 APP_ID = "app.mellownext"
@@ -651,6 +661,172 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_link(root, mixed):
+    """Use only the visible actions, including QR and digit confirmation."""
+    with (
+        site() as (base, visits, _),
+        headless_display(root, 2 * WIDTH, keyring=True) as start,
+    ):
+        db = root / "personal.sqlite3"
+        relay = BIN / "mellow-relay"
+        checked(relay, "init", db, "ws://127.0.0.1:1/v1/live", root / "unused")
+        (root / "unused").unlink()
+        start("personal", relay, "serve", db, "127.0.0.1:0")
+        endpoint = wait_for(lambda: (root / "personal").read_text().strip()).split()[-1]
+        setup = root / "setup"
+        checked(relay, "reissue", db, f"ws://{endpoint}/v1/live", setup)
+        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+
+        def launch(i):
+            return start(
+                f"link-{i}", BIN / "mellow-desktop", "--data", root / f"db-{i}"
+            )
+
+        def capture(peer):
+            r = peer.get()["rect"]
+            return checked(
+                "grim", "-s", "2", "-g", f"{r['x'] + WIDTH // 2 - 235},42 470x670", "-"
+            )
+
+        def read(peer):
+            raw = sp.run(
+                ["tesseract", "stdin", "stdout", "--psm", "6"],
+                input=capture(peer),
+                capture_output=True,
+                timeout=4,
+                check=True,
+            )
+            return " ".join(raw.stdout.decode().lower().split())
+
+        def expect(peer, what):
+            wait(what, lambda: what in read(peer))
+
+        def enter():
+            checked("wtype", "-s", "75", "-k", "Return", "-s", "140")
+
+        def clipboard():
+            return sp.run(
+                ["wl-paste", "--no-newline"],
+                capture_output=True,
+                timeout=4,
+                check=False,
+            ).stdout
+
+        def paste(code):
+            # Neither process arguments nor test logs should contain a code.
+            with sp.Popen(
+                ["wl-copy", "--foreground", "--type", "text/plain;charset=utf-8"],
+                stdin=sp.PIPE,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+            ) as copier:
+                try:
+                    copier.stdin.write(code)
+                    copier.stdin.close()
+                    wait(
+                        "clipboard",
+                        lambda: clipboard() == code,
+                    )
+                    key("v")
+                    time.sleep(0.18)
+                    enter()
+                finally:
+                    copier.terminate()
+
+        clients = []
+        for i in [1, 2]:
+            clients.append(launch(i))
+            wait("window launch", lambda count=i: len(windows(APP_ID)) == count)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        key("l", value=">link this device")
+        expect(left, "link this device")
+        paste(setup.read_bytes())
+        setup.unlink()
+        expect(left, "start personal sync")
+        assert not (root / "db-1" / "paired.mellow.json").exists()
+        enter()
+        wait("install first", lambda: (root / "db-1" / "paired.mellow.json").exists())
+        time.sleep(0.25)
+        key("l", value=">add a device")
+        expect(left, "add a device")
+        enter()
+        expect(left, "link another device")
+        raw = sp.run(
+            ["zbarimg", "-q", "--raw", "-"],
+            input=capture(left),
+            capture_output=True,
+            timeout=4,
+            check=True,
+        )
+        code = raw.stdout.rstrip()
+        assert code.startswith(b"mellow-link-v1:")
+        key("c")
+        wait(
+            "clipboard matches invitation",
+            lambda: clipboard() == code,
+        )
+        right.focus()
+        key("l", value=">link this device")
+        expect(right, "link this device")
+        key("v")
+        time.sleep(0.16)
+        enter()
+        checked("wl-copy", "--clear")
+        expect(right, "check your relay")
+        assert not (root / "db-2" / "paired.mellow.json").exists()
+        enter()
+        expect(right, "verify this device")
+        digits = wait_for(
+            lambda: re.search(r"\b([0-9]{4})\s*([0-9]{4})\b", read(right))
+        )
+        verification = "".join(digits.groups()).encode()
+        left.focus()
+        key("l", value=">add a device")
+        expect(left, "link another device")
+        enter()
+        expect(left, "approve linux device")
+        paste(b"11111111" if verification != b"11111111" else b"00000000")
+        expect(left, "try again")
+        paste(verification)
+        expect(left, "access approved")
+        right.focus()
+        key("l", value=">link this device")
+        expect(right, "verify this device")
+        enter()
+        wait("install second", lambda: (root / "db-2" / "paired.mellow.json").exists())
+        time.sleep(0.25)
+        left.focus()
+        key("l", value=">add a device")
+        expect(left, "access approved")
+        enter()
+        time.sleep(0.3)
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GECKO if mixed else BLUE)
+        time.sleep(0.35)
+        right.title(EMPTY)
+        assert visits == {"/lake": 1}, visits
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(GECKO if mixed else BLUE)
+        assert visits == {"/lake": 2}, visits
+        key("w")
+        left.title(EMPTY)
+        for peer, client in zip([right, left], reversed(clients), strict=True):
+            peer.focus()
+            key("q")
+            assert client.wait(timeout=8) == 0
+        print(
+            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close."
+        )
 
 
 def exercise_organize(root, mixed):
@@ -2676,6 +2852,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--link", action="store_true", help="link personal devices on a private relay"
+    )
+    mode.add_argument(
         "--organize", action="store_true", help="drag tabs in two live windows"
     )
     mode.add_argument(
@@ -2734,7 +2913,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_organize
+            exercise_link
+            if args.link
+            else exercise_organize
             if args.organize
             else exercise_offline
             if args.offline
