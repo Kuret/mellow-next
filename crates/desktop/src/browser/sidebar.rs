@@ -321,11 +321,13 @@ impl Browser {
     }
 
     pub(super) fn site_icon(&self, id: &str, side: f32) -> AnyElement {
+        self.icon_for(id, self.row(id), side)
+    }
+
+    fn icon_for(&self, id: &str, row: Option<&Row>, side: f32) -> AnyElement {
         let p = self.theme;
         if let Some((revision, imgref)) = self.icons.get(id)
-            && self
-                .row(id)
-                .is_some_and(|row| row.navigation_id == *revision)
+            && row.is_some_and(|row| row.navigation_id == *revision)
         {
             return img(imgref.clone())
                 .size(px(side))
@@ -338,7 +340,7 @@ impl Browser {
                 .text_color(p.accent)
                 .into_any_element();
         }
-        if let Some(row) = self.row(id)
+        if let Some(row) = row
             && !row.host.is_empty()
         {
             let name = row.host.trim_start_matches("www.");
@@ -390,7 +392,7 @@ impl Browser {
             .when(self.menu.is_none() && self.editing.is_none(), |el| {
                 el.tooltip(hint(row.title.clone()))
             })
-            .child(self.site_icon(&id, 19.))
+            .child(self.icon_for(&id, Some(row), 19.))
             .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Select(id.clone()), w, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -487,7 +489,7 @@ impl Browser {
                 .when(self.menu.is_none() && self.editing.is_none(), |el| {
                     el.tooltip(hint(format!("{}\n{}", label, row.host)))
                 })
-                .child(self.site_icon(&row.id, 16.))
+                .child(self.icon_for(&row.id, Some(row), 16.))
                 .child(ellipsis(label));
             if row.split
                 && let Some(page) = self.pages.get(&row.id)
