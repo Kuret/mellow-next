@@ -1,0 +1,197 @@
+//! Local-only site storage policy. Neither the location nor a reset command
+//! belongs to the shared tab log. A protected Space is always temporary.
+use crate::{Id, LabError, Session};
+use mellow_sites::Store;
+use serde::{Deserialize, Serialize};
+
+const SITES: u32 = 38;
+const MAX_PENDING: usize = 16;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Record {
+    active: Option<Id>,
+    retired: Vec<Id>,
+}
+
+#[derive(Default)]
+pub struct SiteStorage {
+    pub saved: Option<Store>,
+    pub needs_cleanup: bool,
+}
+
+impl Session {
+    fn site_record(&self) -> Result<Record, LabError> {
+        if self.is_protected() {
+            return Ok(Record::default());
+        }
+        self.client.read_local(SITES).map_err(|_| LabError::Save)
+    }
+
+    fn sites(&self, id: Id) -> Result<Store, LabError> {
+        Store::recorded(&self.files.directory, self.files.binding.device, id)
+            .map_err(|_| LabError::Save)
+    }
+
+    pub fn site_storage(&self) -> Result<SiteStorage, LabError> {
+        let state = self.site_record()?;
+        Ok(SiteStorage {
+            saved: state.active.map(|id| self.sites(id)).transpose()?,
+            needs_cleanup: !state.retired.is_empty(),
+        })
+    }
+
+    /// Enabling starts clean. Reset and opt-out retire the old generation
+    /// in the same encrypted write, before any file is removed. Do not copy
+    /// any cookies out of a running temporary session.
+    pub fn change_site_storage(
+        &self,
+        expected: Option<Id>,
+        remember: bool,
+    ) -> Result<(), LabError> {
+        if self.is_protected() || self.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        if self.site_record()?.active != expected {
+            return Err(LabError::Changed);
+        }
+        let next = if remember {
+            Some(
+                Store::reserve(&self.files.directory, self.files.binding.device)
+                    .map_err(|_| LabError::Save)?,
+            )
+        } else {
+            None
+        };
+        let mut applied = Err(LabError::Changed);
+        let write = self.client.update_local(SITES, |record: &mut Record| {
+            if record.active != expected {
+                return;
+            }
+            if let Some(id) = record.active {
+                if record.retired.len() >= MAX_PENDING {
+                    applied = Err(LabError::Save);
+                    return;
+                }
+                record.retired.push(id);
+            }
+            record.active = next.as_ref().map(Store::id);
+            applied = Ok(());
+        });
+        if (applied.is_err() || write.is_err())
+            && let Some(unused) = next
+            && self
+                .site_record()
+                .is_ok_and(|r| r.active != Some(unused.id()))
+        {
+            let _ = unused.erase();
+        }
+        write.map_err(|_| LabError::Save)?;
+        applied
+    }
+
+    /// Run off the UI thread after stopping the old helpers or on reopening
+    /// a profile. Failed removals stay in the local journal for another try.
+    pub fn clear_retired_sites(&self) -> Result<(), LabError> {
+        let state = self.site_record()?;
+        let mut failed = false;
+        for id in state.retired {
+            if state.active == Some(id) || self.sites(id)?.erase().is_err() {
+                failed = true;
+                continue;
+            }
+            self.client
+                .update_local(SITES, |current: &mut Record| {
+                    current.retired.retain(|old| *old != id);
+                })
+                .map_err(|_| LabError::Save)?;
+        }
+        if failed { Err(LabError::Save) } else { Ok(()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+    use mellow_sites::Engine;
+    use std::fs;
+
+    #[test]
+    fn opting_in_is_local_to_this_device_and_partition() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let before = core.sidebar();
+        assert!(core.site_storage().unwrap().saved.is_none());
+        core.change_site_storage(None, true).unwrap();
+        let saved = core.site_storage().unwrap().saved.unwrap();
+        let browser = saved.claim(Engine::Gecko).unwrap();
+        fs::write(browser.path().join("record"), b"first").unwrap();
+        assert!(core.change_site_storage(None, false).is_err());
+        assert_eq!(core.sidebar().sequence, before.sequence);
+        assert_eq!(core.sidebar().pending, before.pending);
+        core.clear_history().unwrap();
+        let isolated = core.create_isolated("Studio".into()).unwrap();
+        assert!(isolated.site_storage().unwrap().saved.is_none());
+        isolated.change_site_storage(None, true).unwrap();
+        let separate = isolated.site_storage().unwrap().saved.unwrap();
+        let engine = separate.claim(Engine::Gecko).unwrap();
+        assert_ne!(browser.path(), engine.path());
+        assert!(!engine.path().join("record").exists());
+        drop((engine, browser, isolated, core));
+        let next = Session::desktop(dir.path(), None).unwrap();
+        let again = next.site_storage().unwrap().saved.unwrap();
+        assert_eq!(again.id(), saved.id());
+        let browser = again.claim(Engine::Gecko).unwrap();
+        assert_eq!(fs::read(browser.path().join("record")).unwrap(), b"first");
+    }
+
+    #[test]
+    fn an_interrupted_reset_never_reopens_a_retired_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        core.change_site_storage(None, true).unwrap();
+        let original = core.site_storage().unwrap().saved.unwrap();
+        let busy = original.claim(Engine::Chromium).unwrap();
+        fs::write(busy.path().join("record"), b"first").unwrap();
+        core.change_site_storage(Some(original.id()), true).unwrap();
+        let next = core.site_storage().unwrap().saved.unwrap();
+        assert_ne!(original.id(), next.id());
+        assert!(core.clear_retired_sites().is_err());
+        assert!(core.site_storage().unwrap().needs_cleanup);
+        assert!(
+            core.change_site_storage(Some(original.id()), false)
+                .is_err()
+        );
+        drop((busy, core));
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let state = core.site_storage().unwrap();
+        assert_eq!(state.saved.unwrap().id(), next.id());
+        assert!(state.needs_cleanup);
+        let page = next.claim(Engine::Chromium).unwrap();
+        assert!(!page.path().join("record").exists());
+        core.clear_retired_sites().unwrap();
+        assert!(original.claim(Engine::Chromium).is_err());
+        assert!(!core.site_storage().unwrap().needs_cleanup);
+        drop(page);
+        core.change_site_storage(Some(next.id()), false).unwrap();
+        core.clear_retired_sites().unwrap();
+        assert!(core.site_storage().unwrap().saved.is_none());
+        assert!(next.claim(Engine::Chromium).is_err());
+    }
+
+    #[test]
+    fn protected_and_locked_partitions_cannot_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let child = core
+            .create_protected(
+                core.begin_protected().unwrap(),
+                "Synthetic private test password".into(),
+            )
+            .unwrap();
+        assert!(child.change_site_storage(None, true).is_err());
+        assert!(child.site_storage().unwrap().saved.is_none());
+        core.lock().unwrap();
+        assert!(core.change_site_storage(None, true).is_err());
+        assert!(!dir.path().join("sites").exists());
+    }
+}

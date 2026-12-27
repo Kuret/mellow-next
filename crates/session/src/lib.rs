@@ -7,6 +7,8 @@ mod profile;
 mod protected;
 pub use icons::SiteIcon;
 pub use import::{ZenPin, ZenReport, zen_file_limit};
+mod sites;
+pub use sites::SiteStorage;
 mod storage;
 use profile::private_directory;
 #[cfg(test)]
