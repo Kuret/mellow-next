@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/release"
+BIN = Path(os.environ.get("MELLOW_BIN", ROOT / "target/release")).resolve()
 
 
 def checked(*args):
@@ -46,7 +46,9 @@ def private_display(directory, count, width, height=760):
 
     def start(name, *args, env=None):
         with (directory / name).open("wb") as stream:
-            child = sp.Popen(args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT, env=env)
+            child = sp.Popen(
+                args, stdin=sp.DEVNULL, stdout=stream, stderr=sp.STDOUT, env=env
+            )
         children.append(child)
         return child
 
@@ -82,7 +84,9 @@ def private_display(directory, count, width, height=760):
         start("compositor", "sway", "-c", config)
         ipc = wait_for(lambda: next(directory.glob("sway-ipc*.sock"), None))
         wayland = wait_for(
-            lambda: next((p for p in directory.glob("wayland-*") if p.is_socket()), None)
+            lambda: next(
+                (p for p in directory.glob("wayland-*") if p.is_socket()), None
+            )
         )
         os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
         if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
@@ -99,7 +103,11 @@ def private_display(directory, count, width, height=760):
         time.sleep(0.2)
         yield start, db
     except BaseException:
-        for path in (directory / "compositor", directory / "peer-1", directory / "relay"):
+        for path in (
+            directory / "compositor",
+            directory / "peer-1",
+            directory / "relay",
+        ):
             if path.is_file():
                 print(path.name, path.read_text(errors="replace")[-800:])
         raise

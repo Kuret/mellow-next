@@ -243,7 +243,9 @@ if __name__ == "__main__":
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
     args = cli.parse_args()
-    if args.mixed and not os.getenv("MELLOW_GECKO"):
+    if args.mixed and not (
+        os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
+    ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
     signal.signal(signal.SIGTERM, interrupt)
     if not os.environ.get("MELLOW_CEF_OSR"):
