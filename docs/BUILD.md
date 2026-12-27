@@ -54,7 +54,7 @@ cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
 .\scripts\desktop-lab.ps1 .\target\release\mellow-lab.exe demo 2
 ```
 
-The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, libraries and locales together. The [ZIP packager](../scripts/windows-zip.py) checks the sandbox ABI and browser protocol. To include Gecko, copy the complete `target/gecko-build/windows/dist/firefox` staging directory from the matching Linux build. Pass its path as `--gecko PATH` to the packager.
+The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, libraries and locales together. Use the pinned minimal CEF distribution throughout. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks the signatures of the launcher, host DLL and `chrome_elf.dll`. Mixing binaries from different distributions can stop Chromium from starting. The [ZIP packager](../scripts/windows-zip.py) checks the vendor binary hashes, sandbox ABI and browser protocol. To include Gecko, copy the complete `target/gecko-build/windows/dist/firefox` staging directory from the matching Linux build. Pass its path as `--gecko PATH` to the packager.
 
 **Cross-build Windows x64 on Linux** · Put LLVM-MinGW on PATH and install `jq`. Set `GPUI_SHADERS_DIR` to the directory containing the 16 release `.cso` files produced by `gpui_renderer_d3d11` on Windows with the pinned GPUI sources. The [cross-build script](../scripts/windows-cross.sh) verifies each compiled shader in the linked executable. It downloads the pinned Windows CEF distribution, checks its SHA-256, links the browser helper and packages both engines. To use a cached archive, set `MELLOW_WINDOWS_CEF_ARCHIVE` to the Windows x64 minimal archive. Use `MELLOW_DIST` to choose the output directory.
 
@@ -64,6 +64,12 @@ scripts/windows-cross.sh
 ```
 
 Without `MELLOW_TRIAL` this produces a desktop ZIP with the relay tools and `Demo.cmd`. See the [Windows and Android test](TWO-DEVICE.md) for a Windows build with **Join sync test**.
+
+To run the Windows engine tests on Linux, install Wine with Wayland support, Sway and swaymsg. The [smoke test](../scripts/windows-smoke.py) builds the Windows host tests, starts a private Sway display and a fresh Wine prefix, extracts the ZIP and runs both Windows helpers against local pages. It skips the external HTTPS check. It does not launch the GPUI window.
+
+```sh
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
+```
 
 **macOS** · Use Xcode and its command line tools, CMake and Rustup. Start with macOS 14 or newer. Run `scripts/desktop-lab.sh scripts/macos-app.sh` to include CEF or `scripts/macos-app.sh` to test just the sidebar. The script prints the app path and verifies the local ad hoc signatures. For a two-window trial, run `scripts/desktop-lab.sh target/release/mellow-lab demo 2`. Native signing, sandbox and window behavior still need verification.
 

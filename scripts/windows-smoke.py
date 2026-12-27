@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both renderers from a local Windows ZIP on an isolated Wine desktop."""
+"""Exercise both engines from a local Windows ZIP on a private Sway display under Wine."""
 
 import argparse
 import json
@@ -56,7 +56,7 @@ def extract(archive, folder):
                 continue
             path = PureWindowsPath(entry)
             if path.drive or ".." in path.parts or "\\" in entry or ":" in entry:
-                raise ValueError(f"Unexpected Windows path {entry!r}")
+                raise ValueError(f"Unexpected Windows path {entry!r}.")
             source.extract(entry, folder)
     for helper in ("cef/mellowcef.exe", "gecko/firefox.exe"):
         if not (folder / helper).is_file():
@@ -90,7 +90,7 @@ def run(archive, executable, directory, pattern):
     try:
         sp.run(["wineboot", "--init"], env=env, check=True, timeout=100)
         # Let the first-run installer finish registry and service setup before
-        # timing any cold starts in this new prefix.
+        # the tests start in this new prefix.
         sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
         extract(archive, folder)
