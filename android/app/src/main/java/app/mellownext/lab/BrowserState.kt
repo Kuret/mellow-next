@@ -680,6 +680,17 @@ internal class BrowserState(
         }
     }
 
+    fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
+        if (space != side.spaceId || side.locked) return
+        dismiss()
+        queue {
+            if (space != side.spaceId || side.locked) return@queue
+            withContext(io) { core.placeRow(item.id, item.positionId, space, placement, anchor) }
+            if (placement == DropTarget.INSIDE) folded -= anchor
+            update()
+        }
+    }
+
     fun mutate(block: Session.() -> Unit) {
         dismiss()
         queue { withContext(io) { core.block() } }
