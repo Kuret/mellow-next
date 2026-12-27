@@ -628,12 +628,14 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
         Option(R.drawable.ic_box, "Isolated and protected Spaces") {
             state.show(Card.Space, state.side.spaceId)
         }
+    }
+    if (!state.protectedSpace) {
         Option(R.drawable.ic_file_up, "Import from Zen…") {
             state.dismiss()
             actions.zen()
         }
-        Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     }
+    Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     Divider()
     Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
 }

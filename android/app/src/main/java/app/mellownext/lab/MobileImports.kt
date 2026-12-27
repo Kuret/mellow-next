@@ -42,6 +42,9 @@ internal class MobileImports(
     var saving by mutableStateOf(false)
         private set
 
+    var selecting by mutableStateOf(false)
+        private set
+
     @Volatile private var generation = 0L
     private val reader = Any()
     val showing
@@ -49,6 +52,7 @@ internal class MobileImports(
 
     fun clear() {
         generation++
+        selecting = false
         report?.let { state.core.cancelZen(it.ticket) }
         report = null
         copy = null
@@ -90,6 +94,41 @@ internal class MobileImports(
             }
         } finally {
             draft?.let { state.core.cancelZen(it.ticket) }
+        }
+    }
+
+    fun select(index: Int) {
+        val choices = report ?: return
+        if (
+            !showing ||
+                saving ||
+                selecting ||
+                index !in choices.sources.indices ||
+                state.side.locked
+        )
+            return
+        val token = generation
+        selecting = true
+        queue {
+            var next: ZenReport? = null
+            try {
+                withContext(io) {
+                    synchronized(reader) {
+                        if (generation == token)
+                            next = state.core.selectZenSource(choices.ticket, index.toUInt())
+                    }
+                }
+                if (token == generation && !state.side.locked) {
+                    report = next
+                    next = null
+                }
+            } finally {
+                if (token == generation) {
+                    selecting = false
+                    if (report === choices) state.dismiss()
+                }
+                next?.let { state.core.cancelZen(it.ticket) }
+            }
         }
     }
 

@@ -372,11 +372,7 @@ internal class BrowserState(
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
-        if (
-            separate &&
-                kind in listOf(Card.NewSpace, Card.NewIsolated, Card.BeforeImport, Card.ImportZen)
-        )
-            return
+        if (separate && kind in listOf(Card.NewSpace, Card.NewIsolated)) return
         if (!imports.showing) sheet = Sheet(kind, id, hint)
     }
 

@@ -32,7 +32,8 @@ internal fun MobileImport(state: BrowserState) {
     val title =
         when {
             state.sheet?.card == Card.BeforeImport -> "Sidebar before import"
-            report?.canImport == false -> "Nothing new to import"
+            !report?.sources.isNullOrEmpty() -> "Choose what to import"
+            report?.canImport == false && report.protectedNote == null -> "Nothing new to import"
             else -> "Import from Zen"
         }
     Column(Modifier.fillMaxWidth().padding(11.dp).semantics { paneTitle = title }) {
@@ -57,12 +58,44 @@ internal fun MobileImport(state: BrowserState) {
         }
         when {
             backup != null -> PreviousSidebar(state, backup)
-            report != null && !flow.saving -> Review(state, report)
+            report != null && !flow.selecting && report.sources.isNotEmpty() -> {
+                InfoLine(R.drawable.ic_layers, "Destination · ${report.destination}")
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    itemsIndexed(report.sources) { index, source ->
+                        ImportChoice(R.drawable.ic_layers, source.label, source.detail) {
+                            flow.select(index)
+                        }
+                    }
+                }
+            }
+            report != null && !flow.selecting && !flow.saving -> Review(state, report)
             else ->
                 Box(Modifier.fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(27.dp), color = p.accent)
                 }
         }
+    }
+}
+
+@Composable
+private fun ImportChoice(icon: Int, label: String, detail: String, choose: () -> Unit) {
+    val p = LocalShades.current
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(4.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(p.field)
+            .clickable(role = Role.Button, onClick = choose)
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(icon, color = p.sub)
+        Column(Modifier.weight(1f)) {
+            Text(label, color = p.ink, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text(detail, color = p.sub, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Glyph(R.drawable.ic_arrow_right, size = 17.dp, color = p.quiet)
     }
 }
 
@@ -146,6 +179,13 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
                 color = p.quiet,
                 fontSize = 13.sp,
             )
+        r.destination?.let { target ->
+            InfoLine(
+                R.drawable.ic_layers,
+                r.source?.let { "$it → $target" }
+                    ?: "This snapshot has no containers or locked Spaces you can import into $target.",
+            )
+        }
         Column(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(15.dp))
@@ -153,7 +193,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
                 .padding(vertical = 5.dp)
         ) {
             Row {
-                Stat(r.spaces, "Spaces", Modifier.weight(1f))
+                if (r.destination == null) Stat(r.spaces, "Spaces", Modifier.weight(1f))
                 Stat(r.tabs, "Tabs", Modifier.weight(1f))
                 Stat(r.essentials, "Essentials", Modifier.weight(1f))
             }

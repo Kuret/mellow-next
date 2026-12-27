@@ -29,6 +29,63 @@ class MobileImportsTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun isolatedImportNeedsAFreshReviewAndNeverOpensThePage() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            core.createIsolated("Workshop").use { workshop ->
+                val state = BrowserState(workshop)
+                val flow = state.imports
+                val snapshot =
+                    zenSource.replace(
+                        "\"zenWorkspace\":\"trip\"",
+                        "\"zenWorkspace\":\"trip\",\"userContextId\":4",
+                    )
+                try {
+                    flow.review { snapshot.byteInputStream() }
+                    val choices = requireNotNull(flow.report)
+                    assertEquals("Workshop", choices.destination)
+                    assertEquals("Container 4", choices.sources.single().label)
+                    assertFalse(choices.canImport)
+                    flow.select(0)
+                    assertTrue(state.back())
+                    state.drain()
+                    assertNull(flow.report)
+                    assertThrows(LabException.ZenChanged::class.java) {
+                        workshop.selectZenSource(choices.ticket, 0u)
+                    }
+                    flow.review { snapshot.byteInputStream() }
+                    val original = requireNotNull(flow.report).ticket
+                    flow.select(0)
+                    flow.select(0)
+                    state.drain()
+                    val chosen = requireNotNull(flow.report)
+                    assertNotEquals(original, chosen.ticket)
+                    assertEquals("Container 4", chosen.source)
+                    assertTrue(chosen.canImport)
+                    assertTrue(workshop.sidebar().rows.isEmpty())
+                    flow.confirm(emptySet())
+                    state.drain()
+                    assertEquals("https://ridge.test/", state.side.rows.single { !it.folder }.url)
+                    assertTrue(state.tabs.isEmpty())
+                    assertTrue(state.side.essentials.isEmpty())
+                    assertTrue(core.sidebar().rows.isEmpty())
+                    assertNull(core.beforeImport(""))
+                    flow.previous()
+                    state.drain()
+                    assertTrue(requireNotNull(flow.copy).rows.isEmpty())
+                    assertTrue(state.back())
+                    flow.review { snapshot.byteInputStream() }
+                    flow.select(0)
+                    state.drain()
+                    assertFalse(requireNotNull(flow.report).canImport)
+                } finally {
+                    state.close()
+                }
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun streamsWithUnknownSizeCannotOverrunTheBudget() {
         val sample = ByteArray(17001) { (it * 3).toByte() }
         val stream =
