@@ -93,6 +93,7 @@ impl Browser {
             for (_, mut page) in this.pages.drain() {
                 page.retire(cx);
             }
+            isolated::clear_storage(&mut this.storage, cx);
             for (_, (_, icon)) in this.icons.drain() {
                 cx.drop_image(icon, None);
             }

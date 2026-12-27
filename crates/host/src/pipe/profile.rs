@@ -404,9 +404,11 @@ impl Pool {
         });
         let target = hub.clone();
         let done = wake.clone();
+        let registered = lifetime::register();
         let worker = thread::Builder::new()
             .name(format!("{}-profile", backend.label()))
             .spawn(move || {
+                let _guard = registered;
                 let result = supervise(&target, reader, done.clone(), backend, &binary, store);
                 target.finish(
                     result

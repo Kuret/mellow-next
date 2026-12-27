@@ -1497,9 +1497,11 @@ def exercise_cleanup(root, mixed):
         window.pixel(color)
         assert len(leases()) == 1
         window.focus()
-        key("q")
-        assert solo.wait(timeout=12) == 0
-        assert not leases(), "The standalone Preview left a temporary profile"
+        (preview,) = renderer_children(solo, binary)
+        with suspended(solo, binary, preview):
+            key("q")
+            assert solo.wait(timeout=12) == 0
+            assert not leases(), "The standalone Preview left a temporary profile"
         print("Clean exits removed all temporary homes without another launch.")
 
 

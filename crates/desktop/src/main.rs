@@ -204,7 +204,22 @@ fn run() -> Result<()> {
                 .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
-                    cx.quit();
+                    // GPUI allows only 200 ms for quit observers. Reap
+                    // renderers off the UI thread before asking it to quit.
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        background
+                            .spawn(async {
+                                mellow_host::wait_for_renderers(Duration::from_secs(8))
+                            })
+                            .await;
+                        cx.update(|cx| {
+                            if cx.windows().is_empty() {
+                                cx.quit();
+                            }
+                        });
+                    })
+                    .detach();
                 }
             })
             .detach();
@@ -237,6 +252,9 @@ fn run() -> Result<()> {
             })
             .detach();
         });
+    // Native termination and --exit-after can end the event loop without
+    // delivering the last window callback.
+    mellow_host::wait_for_renderers(Duration::from_secs(2));
     if let Some(error) = startup_error.take() {
         return Err(error);
     }

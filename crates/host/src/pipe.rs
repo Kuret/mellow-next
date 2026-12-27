@@ -2,6 +2,8 @@ mod capture;
 mod dialog;
 mod download;
 mod gecko;
+mod lifetime;
+pub use lifetime::wait_for_renderers;
 mod process;
 mod profile;
 mod temporary;
@@ -230,9 +232,11 @@ impl PipeHost {
         let target = state.clone();
         let pending = control.clone();
         wake.try_send(())?;
+        let registered = lifetime::register();
         let worker = thread::Builder::new()
             .name(format!("mellow-{label}"))
             .spawn(move || {
+                let _guard = registered;
                 if let Err(e) = serve(&target, pending, reader, &binary, probe.as_deref(), backend)
                     && !target.stop.load(Ordering::Acquire)
                 {
