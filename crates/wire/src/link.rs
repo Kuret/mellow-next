@@ -21,3 +21,66 @@ pub fn valid_endpoint(endpoint: &str) -> bool {
         && url.path() == "/v1/live"
         && (url.scheme() == "wss" || (local && url.scheme() == "ws"))
 }
+mod code;
+pub use code::{LinkCode, MAX_CODE};
+
+use crate::{Id, Stream};
+use serde::{Deserialize, Serialize};
+
+pub const VERSION: u16 = 1;
+pub const MAX_FRAME: usize = 8192;
+pub const MAX_SEALED: usize = 2048;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ticket {
+    pub stream: Stream,
+    pub permit: Credential,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    pub device: Id,
+    pub credential: Credential,
+    /// Empty only for first setup. The check digits are encrypted on the
+    /// requesting device and entered locally on the approving device.
+    pub proof: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: u16,
+    pub ticket: Ticket,
+    pub action: Action,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Action {
+    // Existing paired device
+    Invite,
+    Inspect,
+    Approve { candidate: Candidate, grant: String },
+    Cancel,
+    // Out-of-band, one-time invitation
+    Apply(Candidate),
+    // Candidate's private device credential
+    Collect(Id),
+    Activate(Id),
+    Withdraw(Id),
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Reply {
+    Pending,
+    Review(Candidate),
+    Approved,
+    Grant(String),
+    Active(Id),
+    Cancelled,
+    Denied,
+    Busy,
+}
