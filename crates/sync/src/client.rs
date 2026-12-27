@@ -154,7 +154,14 @@ impl Client {
         profile.key.zeroize();
         transport::validate_endpoint(&profile.endpoint)?;
         let db = Replica::open(path, profile.binding, key)?;
-        let initial = Arc::new(Snapshot::new(&db, Connection::Connecting)?);
+        let initial = Arc::new(Snapshot::new(
+            &db,
+            if enabled {
+                Connection::Connecting
+            } else {
+                Connection::Offline
+            },
+        )?);
         let shared = Arc::new(Shared {
             parent,
             db: Mutex::new(db),
