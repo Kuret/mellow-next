@@ -21,9 +21,9 @@ mod sidebar;
 mod site_data;
 mod switcher;
 mod theme;
+mod transfer;
 mod upload;
 mod vault;
-mod zen;
 
 use command::{Entry, Op, Panel, Sheet};
 use engine::{EngineChange, SwitchRequest};
@@ -93,7 +93,7 @@ pub struct Browser {
     mouse_page: Option<(String, WebButton)>,
     importing: bool,
     interrupted: Vec<mellow_session::AddressMove>,
-    transfer: Option<zen::Transfer>,
+    transfer: Option<transfer::Transfer>,
     recovery: u64,
     time: String,
     date: String,
