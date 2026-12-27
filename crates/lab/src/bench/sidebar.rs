@@ -51,6 +51,10 @@ pub async fn sidebar(client: Client) -> Result<()> {
             "Expected a batch request."
         );
         let start = round as u64 * MISSED;
+        ensure!(
+            client.snapshot().applied == start,
+            "The display trial received an unexpected edit."
+        );
         for i in start..start + MISSED {
             client.edit(edit(i, client.snapshot().model.as_deref().unwrap()))?;
         }

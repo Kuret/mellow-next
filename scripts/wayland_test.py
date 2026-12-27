@@ -140,9 +140,10 @@ def headless_display(directory, width, height=760, *, keyring=False):
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(directory / "bus"),
         )
         if node := os.environ.get("MELLOW_TEST_RENDER_NODE"):
-            if not re.fullmatch(r"/dev/dri/renderD[0-9]+", node) or not Path(
-                node
-            ).is_char_device():
+            if (
+                not re.fullmatch(r"/dev/dri/renderD[0-9]+", node)
+                or not Path(node).is_char_device()
+            ):
                 raise RuntimeError("Choose a DRM render node for the GPU test.")
             os.environ.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=node)
         if keyring:
@@ -188,10 +189,28 @@ def headless_display(directory, width, height=760, *, keyring=False):
 
 @contextmanager
 def private_display(directory, count, width, height=760, *, keyring=False, rtt_ms=None):
+    with browser_display(
+        directory, count, width, height, keyring=keyring, rtt_ms=rtt_ms
+    ) as (start, db, _):
+        yield start, db
+
+
+@contextmanager
+def browser_display(
+    directory, count, width, height, *, keyring=False, rtt_ms=None, author=False
+):
     with headless_display(directory, count * width, height, keyring=keyring) as start:
         db = directory / "profiles"
         link = [] if rtt_ms is None else [str(rtt_ms)]
-        start("relay", BIN / "mellow-lab", "local", db, str(count), *link)
+        relay = start(
+            "relay",
+            BIN / "mellow-lab",
+            "resume-local" if author else "local",
+            db,
+            str(count),
+            *link,
+            stdin=sp.PIPE if author else sp.DEVNULL,
+        )
         wait_for(
             lambda: (
                 (db / f"peer-{count}.mellow.json").is_file()
@@ -200,4 +219,4 @@ def private_display(directory, count, width, height=760, *, keyring=False, rtt_m
         )
         start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.2)
-        yield start, db
+        yield start, db, relay

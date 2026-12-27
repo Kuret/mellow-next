@@ -57,6 +57,40 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertEqual(row["samples"], 4)
         self.assertEqual(json.loads(trace.getvalue()), row)
 
+    def test_only_the_offline_receiver_can_lag_before_resume(self):
+        prepared = timing["prepared"]
+        templates = [self.label] * 2
+        before = [self.inserted, self.empty]
+        self.assertTrue(prepared(templates, before, 1, True))
+        self.assertTrue(prepared(templates, before, 0, False))
+        self.assertFalse(prepared(templates, before, 1, False))
+        self.assertFalse(prepared(templates, [self.inserted] * 2, 1, True))
+        self.assertFalse(prepared(templates, [self.empty] * 2, 1, True))
+        self.assertFalse(prepared(templates, [self.inserted, (set(), set())], 1, True))
+
+    def test_resume_clock_follows_the_returning_window(self):
+        measure = timing["measure_action"]
+        frames = [
+            (10000, 3, [self.empty, self.inserted]),
+            (52000, 5, [self.empty, self.empty]),
+        ]
+        with (
+            patch.dict(measure.__globals__, capture=lambda _: frames.pop(0)),
+            patch("time.monotonic_ns", return_value=0),
+        ):
+            row = measure(
+                io.StringIO(),
+                2,
+                1,
+                "close",
+                [self.label] * 2,
+                lambda: None,
+                {"missed": 200},
+            )
+        self.assertEqual(row["receiver"], 2)
+        self.assertEqual(row["resume_us"], 52)
+        self.assertNotIn("remote_us", row)
+
     def test_incomplete_edits_survive_in_the_trace(self):
         measure = timing["measure_action"]
         trace = io.StringIO()

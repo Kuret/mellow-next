@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from wayland_test import BIN, ROOT, checked, private_display, sway, wait_for, windows
+from wayland_test import BIN, ROOT, browser_display, checked, sway, wait_for, windows
 
 APP = "app.mellownext"
 WIDTH = 940
@@ -136,19 +136,24 @@ def measure_action(trace, number, source, kind, templates, send, metadata):
     record = {
         **metadata,
         "action": number,
-        "sender": source + 1,
         "kind": kind,
         "clients": count,
         "presented_us": observations,
         "elapsed_us": elapsed,
-        "sender_us": observations[source],
-        "remote_us": max(v for i, v in enumerate(observations) if i != source)
-        if None not in observations
-        else None,
         "samples": samples,
         "slowest_capture_us": captured_us,
         "timeout": None in observations,
     }
+    if "missed" in metadata:
+        record.update(receiver=source + 1, resume_us=observations[source])
+    else:
+        record.update(
+            sender=source + 1,
+            sender_us=observations[source],
+            remote_us=max(v for i, v in enumerate(observations) if i != source)
+            if None not in observations
+            else None,
+        )
     trace.write(json.dumps(record) + "\n")
     trace.flush()
     if record["timeout"]:
@@ -163,12 +168,84 @@ def control(pointer, cmd):
     pointer.stdin.flush()
 
 
-def trial(root, count, pairs, trace, engine, rtt_ms):
+def prepared(templates, samples, receiver, opening):
+    # A stale observer or a browser that never actually went offline
+    # invalidates the run. There is no pre-existing success to time.
+    return all(
+        visible(template, sample, opening if i != receiver else not opening)
+        for i, (template, sample) in enumerate(zip(templates, samples, strict=True))
+    )
+
+
+def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
+    def finder(value):
+        checked(
+            "wtype",
+            "-s",
+            "55",
+            "-M",
+            "ctrl",
+            "-k",
+            "t",
+            "-m",
+            "ctrl",
+            "-s",
+            "90",
+            "-d",
+            "6",
+            value,
+            "-s",
+            "70",
+        )
+
+    def author_progress(expected):
+        if author.poll() is not None:
+            raise RuntimeError("The test relay stopped during the resume trial.")
+        return expected in (root / "relay").read_bytes().splitlines()
+
+    count = len(templates)
+    wait_for(lambda: author_progress(b"Ready"))
+    results = []
+    for i in range(rounds):
+        receiver = i % count
+        opening = i % 2 == 0
+        focus(receiver)
+        finder("> work offline")
+        checked("wtype", "-k", "Return")
+        time.sleep(0.2)
+        author.stdin.write(b"batch\n")
+        author.stdin.flush()
+        target = (i + 1) * 200
+        wait_for(
+            lambda seq=target: author_progress(f"Applied {seq}".encode()), seconds=25
+        )
+
+        def precondition(receiver=receiver, opening=opening):
+            return prepared(templates, capture(count)[2], receiver, opening)
+
+        wait_for(precondition, seconds=5)
+        finder("> resume sync")
+        record = measure_action(
+            trace,
+            i + 1,
+            receiver,
+            "open" if opening else "close",
+            templates,
+            lambda: checked("wtype", "-k", "Return"),
+            {"rtt_ms": rtt_ms, "missed": 200, "through": target},
+        )
+        results.append(record)
+    return results
+
+
+def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
     metadata = {"engine": engine, "rtt_ms": rtt_ms}
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
         site() as (base, loads),
-        private_display(root, count, WIDTH, HEIGHT, rtt_ms=rtt_ms) as (start, profiles),
+        browser_display(
+            root, count, WIDTH, HEIGHT, rtt_ms=rtt_ms, author=bool(resumes)
+        ) as (start, profiles, relay),
     ):
         pointer = start("pointer", pointer_binary, root, stdin=sp.PIPE)
         wait_for(lambda: any(s["capabilities"] & 1 for s in sway("-t", "get_seats")))
@@ -244,6 +321,8 @@ def trial(root, count, pairs, trace, engine, rtt_ms):
             visible(templates[0], row, False) for row in initial
         ):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
+        if resumes:
+            return resume_trials(root, relay, focus, templates, resumes, trace, rtt_ms)
         results = []
         for i in range(pairs):
             source = i % count
@@ -328,13 +407,26 @@ def describe(rows, field="elapsed_us"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", choices=[2, 5], type=int, required=True)
-    parser.add_argument("--pairs", type=int, default=10)
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--pairs", type=int, default=10)
+    workload.add_argument(
+        "--resume",
+        type=int,
+        metavar="ROUNDS",
+        help="Time resume after 200 missed edits",
+    )
     parser.add_argument(
         "--rtt-ms", type=int, help="Upper bound on simulated round trip to the relay"
     )
-    parser.add_argument("--engine", choices=["Chromium", "Gecko"], default="Chromium")
+    parser.add_argument("--engine", choices=["Chromium", "Gecko"])
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
+    if args.resume is not None and args.engine is not None:
+        parser.error("Resume trials do not load pages. Use --engine with --pairs.")
+    if args.resume is None and args.engine is None:
+        args.engine = "Chromium"
+    if args.resume is not None and not 1 <= args.resume <= 1000:
+        parser.error("Choose between 1 and 1,000 resume trials.")
     if not 1 <= args.pairs <= 10000:
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
@@ -347,27 +439,32 @@ def main():
         tempfile.TemporaryDirectory(prefix="mellow-pixels-") as directory,
     ):
         rows = trial(
-            Path(directory), args.clients, args.pairs, trace, args.engine, args.rtt_ms
+            Path(directory),
+            args.clients,
+            args.pairs,
+            trace,
+            args.engine,
+            args.rtt_ms,
+            args.resume,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
-    print(
-        json.dumps(
-            {
-                "clients": args.clients,
-                "engine": args.engine,
-                "rtt_ms": args.rtt_ms,
-                "total_s": round(time.monotonic() - start, 2),
-                "child_cpu_s": round(process.ru_utime + process.ru_stime, 2),
-                "slowest_peer": describe(rows, "remote_us"),
-                "all": describe(rows),
-                **{
-                    kind: describe([r for r in rows if r["kind"] == kind])
-                    for kind in ("open", "close")
-                },
-            },
-            indent=2,
+    summary = {
+        "clients": args.clients,
+        "rtt_ms": args.rtt_ms,
+        "total_s": round(time.monotonic() - start, 2),
+        "child_cpu_s": round(process.ru_utime + process.ru_stime, 2),
+    }
+    if args.resume:
+        summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
+    else:
+        summary.update(
+            engine=args.engine,
+            slowest_peer=describe(rows, "remote_us"),
+            all=describe(rows),
         )
-    )
+        for kind in ("open", "close"):
+            summary[kind] = describe([r for r in rows if r["kind"] == kind])
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":
