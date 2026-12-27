@@ -1,0 +1,302 @@
+import CryptoKit
+import SwiftUI
+import WebKit
+
+@MainActor
+private enum WebFilters {
+  static var cached: Task<WKContentRuleList, Error>?
+
+  static func list() async throws -> WKContentRuleList {
+    if let cached { return try await cached.value }
+    let task = Task { @MainActor in
+      let (json, identifier) = try await Task.detached(priority: .userInitiated) {
+        let json = try WebRules.encoded(filterDomains())
+        let digest = SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined()
+        return (json, "Mellow-\(digest)")
+      }.value
+      guard let store = WKContentRuleListStore.default() else {
+        throw URLError(.cannotLoadFromNetwork)
+      }
+      if let saved = try? await store.contentRuleList(forIdentifier: identifier) {
+        return saved
+      }
+      return try await withCheckedThrowingContinuation { continuation in
+        store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) {
+          rules, error in
+          if let rules {
+            continuation.resume(returning: rules)
+          } else {
+            continuation.resume(throwing: error ?? URLError(.cannotDecodeContentData))
+          }
+        }
+      }
+    }
+    cached = task
+    do { return try await task.value } catch {
+      cached = nil
+      throw error
+    }
+  }
+}
+
+@MainActor
+private final class EditListener: NSObject, WKScriptMessageHandler {
+  weak var page: BrowserPage?
+  init(_ page: BrowserPage) { self.page = page }
+
+  static let observer = """
+    (() => {
+      let signalled = false;
+      const mark = event => {
+        if (!event.isTrusted || signalled) return;
+        signalled = true;
+        window.webkit.messageHandlers.edited.postMessage(true);
+      };
+      document.addEventListener("input", mark, true);
+      document.addEventListener("change", mark, true);
+    })();
+    """
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    if message.name == "edited", message.body as? Bool == true { page?.input() }
+  }
+}
+
+@MainActor
+private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUIDelegate {
+  let view: WKWebView
+  private weak var browser: Browsing?
+  private weak var page: BrowserPage?
+  private var navigation = WebNavigation()
+  private var first: Task<Void, Never>?
+  private var progress: NSKeyValueObservation?
+  private var ready = false
+  private var queued: URL?
+  private var showing = true
+
+  init(_ page: BrowserPage, in browser: Browsing) {
+    self.browser = browser
+    self.page = page
+    let config = WKWebViewConfiguration()
+    if page.preview {
+      config.websiteDataStore = .nonPersistent()
+    } else {
+      let profile =
+        browser.side.paired
+        ? "E9346DF7-0869-4C04-AA1F-2B111E027363" : "A4B454A5-6521-480F-B450-5DDD0EFDBF3D"
+      config.websiteDataStore = WKWebsiteDataStore(forIdentifier: UUID(uuidString: profile)!)
+      let user = config.userContentController
+      user.add(EditListener(page), contentWorld: .defaultClient, name: "edited")
+      user.addUserScript(
+        WKUserScript(
+          source: EditListener.observer, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+          in: .defaultClient))
+    }
+    config.allowsInlineMediaPlayback = true
+    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    config.preferences.isFraudulentWebsiteWarningEnabled = true
+    view = WKWebView(frame: .zero, configuration: config)
+    super.init()
+    view.navigationDelegate = self
+    view.uiDelegate = self
+    view.allowsBackForwardNavigationGestures = true
+    view.allowsLinkPreview = false
+    view.isInspectable = false
+    progress = view.observe(\.estimatedProgress, options: [.new]) { [weak page] web, _ in
+      let amount = web.estimatedProgress
+      Task { @MainActor in page?.progress = amount }
+    }
+    load(page.url)
+    first = Task { @MainActor [weak self] in
+      do {
+        let list = try await WebFilters.list()
+        guard let self, self.page?.closed == false, !Task.isCancelled else { return }
+        view.configuration.userContentController.add(list)
+        ready = true
+        if let queued { view.load(URLRequest(url: queued)) }
+        queued = nil
+      } catch {
+        if !Task.isCancelled { self?.failed("Couldn’t start tracker protection.") }
+      }
+    }
+  }
+
+  func load(_ address: String) {
+    guard let valid = webAddress(url: address), let url = URL(string: valid.url) else { return }
+    page?.failure = nil
+    if ready { view.load(URLRequest(url: url)) } else { queued = url }
+  }
+
+  func back() { view.goBack() }
+  func forward() { view.goForward() }
+  func reload() { view.reload() }
+  func stop() {
+    queued = nil
+    view.stopLoading()
+    page?.loading = false
+  }
+
+  func find(_ text: String, reverse: Bool) {
+    let config = WKFindConfiguration()
+    config.backwards = reverse
+    config.wraps = true
+    view.find(text, configuration: config) { _ in }
+  }
+
+  func active(_ visible: Bool) {
+    if visible != showing {
+      showing = visible
+      view.setAllMediaPlaybackSuspended(!visible, completionHandler: nil)
+    }
+  }
+
+  func destroy() {
+    first?.cancel()
+    first = nil
+    progress = nil
+    page = nil
+    browser = nil
+    view.navigationDelegate = nil
+    view.uiDelegate = nil
+    view.isHidden = true
+    view.stopLoading()
+    view.pauseAllMediaPlayback()
+    let user = view.configuration.userContentController
+    user.removeScriptMessageHandler(forName: "edited", contentWorld: .defaultClient)
+    user.removeAllUserScripts()
+    user.removeAllContentRuleLists()
+    view.removeFromSuperview()
+  }
+
+  private func failed(_ message: String) {
+    page?.failure = message
+    page?.loading = false
+    page?.committed = false
+  }
+
+  private func history() {
+    page?.back = view.canGoBack
+    page?.forward = view.canGoForward
+    page?.progress = view.estimatedProgress
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let page, !page.closed, let raw = action.request.url?.absoluteString,
+      !action.shouldPerformDownload
+    else {
+      decisionHandler(.cancel)
+      return
+    }
+    let method = action.request.httpMethod
+    let hasBody = action.request.httpBody != nil || action.request.httpBodyStream != nil
+    guard let frame = action.targetFrame else {
+      decisionHandler(.cancel)
+      if action.navigationType == .linkActivated, method == "GET", !hasBody, !page.preview,
+        !page.local,
+        let browser, browser.active === page, let link = webAddress(url: raw)
+      {
+        browser.submit(link.url)
+      }
+      return
+    }
+    if !frame.isMainFrame {
+      let permitted = webAddress(url: raw) != nil || raw == "about:blank" || raw == "about:srcdoc"
+      decisionHandler(permitted ? .allow : .cancel)
+      return
+    }
+    decisionHandler(
+      navigation.request(url: raw, method: method, hasBody: hasBody) ? .allow : .cancel)
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+  ) {
+    let disposition = (response.response as? HTTPURLResponse)?.value(
+      forHTTPHeaderField: "Content-Disposition")?.lowercased()
+    guard page != nil, response.canShowMIMEType, disposition?.hasPrefix("attachment") != true else {
+      decisionHandler(.cancel)
+      return
+    }
+    if response.isForMainFrame {
+      guard let url = response.response.url?.absoluteString, navigation.response(url: url) else {
+        decisionHandler(.cancel)
+        return
+      }
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
+    page?.loading = true
+    page?.committed = false
+    page?.failure = nil
+  }
+
+  func webView(_ webView: WKWebView, didCommit slot: WKNavigation!) {
+    guard let page, let url = webView.url?.absoluteString else { return }
+    browser?.commit(page, url: url, share: navigation.commit(url: url))
+    history()
+  }
+
+  func webView(_ webView: WKWebView, didFinish slot: WKNavigation!) {
+    guard let page else { return }
+    history()
+    browser?.finished(page, title: webView.title, success: true)
+  }
+
+  func webView(_ webView: WKWebView, didFail slot: WKNavigation!, withError error: Error) {
+    if (error as NSError).code != NSURLErrorCancelled { failed("This page couldn’t load.") }
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation slot: WKNavigation!, withError error: Error
+  ) {
+    if (error as NSError).code != NSURLErrorCancelled { failed("Couldn’t reach this site.") }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    failed("WebKit stopped. Reload this page to try again.")
+  }
+
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+}
+
+/// One shell mount per pane. The WKWebView can outlive a mount or change
+/// panes without a new navigation or a reset of its back stack.
+struct WebSurface: UIViewRepresentable {
+  let page: BrowserPage
+  let browser: Browsing
+
+  func makeUIView(context: Context) -> UIView {
+    let mount = UIView()
+    guard !page.closed else { return mount }
+    let driver = (page.driver as? WebDriver) ?? WebDriver(page, in: browser)
+    page.driver = driver
+    let web = driver.view
+    web.removeFromSuperview()
+    web.frame = mount.bounds
+    web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    mount.addSubview(web)
+    driver.active(true)
+    return mount
+  }
+
+  func updateUIView(_ uiView: UIView, context: Context) {}
+  static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+    guard let view = uiView.subviews.first as? WKWebView else { return }
+    (view.navigationDelegate as? WebDriver)?.active(false)
+    view.removeFromSuperview()
+  }
+}
