@@ -208,3 +208,20 @@ fn large_offline_import_is_durable_as_a_single_local_change() {
     assert_eq!(review.existing, 1001);
     assert!(!review.can_import);
 }
+#[test]
+fn a_file_read_cannot_recreate_a_review_after_lock_or_replace_a_newer_choice() {
+    let (_dir, s) = setup();
+    let stale = s.review_snapshot(|| {
+        s.lock().unwrap();
+        s.unlock().unwrap();
+        Ok(data())
+    });
+    assert!(matches!(stale, Err(LabError::ZenChanged)));
+    let mut current = None;
+    let stale = s.review_snapshot(|| {
+        current = Some(s.review_zen(data()).unwrap());
+        Ok(data())
+    });
+    assert!(matches!(stale, Err(LabError::ZenChanged)));
+    assert!(s.confirm_zen(current.unwrap().ticket, vec![]).is_ok());
+}

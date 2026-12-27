@@ -324,8 +324,9 @@ impl Session {
     pub(super) fn revoke_access(&self, all: bool) -> Result<(), LabError> {
         match &self.access {
             Access::Protected(grant) => {
-                *grant.lock().map_err(|_| LabError::Save)? = None;
-                self.client.lock().map_err(|_| LabError::Save)
+                let mut guard = grant.lock().map_err(|_| LabError::Save)?;
+                *guard = None;
+                self.lock_client()
             }
             Access::Ordinary(_) => self.directory()?.close(all),
             Access::Isolated => Ok(()),

@@ -88,7 +88,7 @@ impl Session {
             return self.client.snapshot().model.is_some();
         }
         *guard = None;
-        let _ = self.client.lock();
+        let _ = self.lock_client();
         false
     }
 }

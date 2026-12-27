@@ -11,7 +11,12 @@ const BEFORE_IMPORT: u32 = 36;
 pub(super) struct Draft {
     ticket: String,
     base: Arc<Model>,
-    plan: Plan,
+    stage: Stage,
+}
+
+enum Stage {
+    Reading,
+    Review(Plan),
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -56,11 +61,11 @@ fn counts(reason: &str, values: &[(u32, &str)]) -> Option<String> {
 }
 
 impl Draft {
-    fn report(&self, paired: bool) -> ZenReport {
-        let s = self.plan.summary();
+    fn report(&self, plan: &Plan, paired: bool) -> ZenReport {
+        let s = plan.summary();
         ZenReport {
             ticket: self.ticket.clone(),
-            can_import: !self.plan.is_empty(),
+            can_import: !plan.is_empty(),
             paired,
             collected_ms: s.collected_ms,
             only_pins: s.only_pins,
@@ -90,8 +95,7 @@ impl Draft {
                     (s.skipped_splits, "split"),
                 ],
             ),
-            pins: self
-                .plan
+            pins: plan
                 .differences()
                 .iter()
                 .map(|p| ZenPin {
@@ -110,26 +114,89 @@ pub fn zen_file_limit() -> u32 {
 }
 
 impl Session {
-    /// File selection is explicit. Never search a profile directory or open
-    /// adjacent session databases. Bound both the metadata and the read.
-    pub fn review_zen_file(&self, path: &Path) -> Result<ZenReport, LabError> {
+    // When there is also a password grant the lock order is grant, review,
+    // client. A slow file picker or decoder must never hold up a lock.
+    pub(super) fn lock_client(&self) -> Result<(), LabError> {
+        let mut active = self.zen.lock().unwrap_or_else(|e| e.into_inner());
+        *active = None;
+        self.client.lock().map_err(|_| LabError::Save)
+    }
+
+    fn import_access(&self) -> Result<(), LabError> {
         if self.is_isolated() || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
-        let info = path.metadata().map_err(|_| LabError::ZenFormat)?;
-        if !info.is_file() {
-            return Err(LabError::ZenFormat);
+        Ok(())
+    }
+
+    fn review_snapshot(
+        &self,
+        read: impl FnOnce() -> Result<Vec<u8>, LabError>,
+    ) -> Result<ZenReport, LabError> {
+        self.import_access()?;
+        let ticket = Id::new_v4().to_string();
+        let base = {
+            let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
+            let base = self
+                .client
+                .snapshot()
+                .model
+                .clone()
+                .ok_or(LabError::Locked)?;
+            *active = Some(Draft {
+                ticket: ticket.clone(),
+                base: base.clone(),
+                stage: Stage::Reading,
+            });
+            base
+        };
+        let namespace = self.files.binding.stream.scope;
+        let result = read()
+            .and_then(|bytes| mellow_zen::prepare(bytes, namespace, &base).map_err(import_error));
+
+        self.import_access()?;
+        let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
+        if !active.as_ref().is_some_and(|d| d.ticket == ticket) {
+            return Err(LabError::ZenChanged);
         }
-        if info.len() > MAX_FILE_BYTES as u64 {
-            return Err(LabError::ZenSize);
+        let mut draft = active.take().ok_or(LabError::ZenChanged)?;
+        let plan = result?;
+        let report = draft.report(&plan, self.paired);
+        if report.can_import {
+            draft.stage = Stage::Review(plan);
+            *active = Some(draft);
         }
-        let mut bytes = Zeroizing::new(Vec::new());
-        File::open(path)
-            .map_err(|_| LabError::ZenFormat)?
-            .take(MAX_FILE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| LabError::ZenFormat)?;
-        self.review_zen(std::mem::take(&mut *bytes))
+        Ok(report)
+    }
+
+    /// File selection is explicit. Never search a profile directory or open
+    /// adjacent session databases. Bound both the metadata and the read.
+    pub fn review_zen_file(&self, path: &Path) -> Result<ZenReport, LabError> {
+        self.review_snapshot(|| {
+            let info = path.metadata().map_err(|_| LabError::ZenFormat)?;
+            if !info.is_file() {
+                return Err(LabError::ZenFormat);
+            }
+            if info.len() > MAX_FILE_BYTES as u64 {
+                return Err(LabError::ZenSize);
+            }
+            let mut bytes = Zeroizing::new(Vec::new());
+            File::open(path)
+                .map_err(|_| LabError::ZenFormat)?
+                .take(MAX_FILE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| LabError::ZenFormat)?;
+
+            Ok(std::mem::take(&mut *bytes))
+        })
+    }
+}
+
+fn import_error(error: Error) -> LabError {
+    match error {
+        Error::Size => LabError::ZenSize,
+        Error::Format | Error::Compression => LabError::ZenFormat,
+        Error::Limit => LabError::ZenLimit,
     }
 }
 
@@ -137,33 +204,7 @@ impl Session {
 impl Session {
     pub fn review_zen(&self, bytes: Vec<u8>) -> Result<ZenReport, LabError> {
         let mut bytes = Zeroizing::new(bytes);
-        if self.is_isolated() {
-            return Err(LabError::Locked);
-        }
-        let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
-        *active = None;
-        let snap = self.client.snapshot();
-        let base = snap.model.as_ref().ok_or(LabError::Locked)?;
-        let plan = mellow_zen::prepare(
-            std::mem::take(&mut *bytes),
-            self.files.binding.stream.scope,
-            base,
-        )
-        .map_err(|e| match e {
-            Error::Size => LabError::ZenSize,
-            Error::Format | Error::Compression => LabError::ZenFormat,
-            Error::Limit => LabError::ZenLimit,
-        })?;
-        let draft = Draft {
-            ticket: Id::new_v4().to_string(),
-            base: base.clone(),
-            plan,
-        };
-        let report = draft.report(self.paired);
-        if report.can_import {
-            *active = Some(draft);
-        }
-        Ok(report)
+        self.review_snapshot(|| Ok(std::mem::take(&mut *bytes)))
     }
 
     pub fn cancel_zen(&self, ticket: String) {
@@ -186,7 +227,10 @@ impl Session {
             return Err(LabError::ZenChanged);
         }
         let draft = active.take().ok_or(LabError::ZenChanged)?;
-        let choices: BTreeSet<_> = draft.plan.differences().iter().map(|p| p.tab).collect();
+        let Stage::Review(plan) = draft.stage else {
+            return Err(LabError::ZenChanged);
+        };
+        let choices: BTreeSet<_> = plan.differences().iter().map(|p| p.tab).collect();
         let requested: BTreeSet<Id> = use_current
             .iter()
             .map(|s| s.parse())
@@ -195,7 +239,7 @@ impl Session {
         if requested.len() != use_current.len() || !requested.is_subset(&choices) {
             return Err(LabError::ZenChanged);
         }
-        let space = draft.plan.first_space().unwrap_or(HOME);
+        let space = plan.first_space().unwrap_or(HOME);
         let mut error = LabError::ZenSave;
         self.client
             .edit_group_with(BEFORE_IMPORT, |model| {
@@ -205,7 +249,7 @@ impl Session {
                     error = LabError::ZenChanged;
                     anyhow::bail!("Stale Zen review.");
                 }
-                Ok((draft.plan.into_commands(&requested), Some(model.clone())))
+                Ok((plan.into_commands(&requested), Some(model.clone())))
             })
             .map_err(|_| error)?;
         Ok(space.to_string())

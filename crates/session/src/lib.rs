@@ -298,10 +298,8 @@ impl Session {
     }
 
     pub fn lock(&self) -> Result<(), LabError> {
-        let mut review = self.zen.lock().map_err(|_| LabError::Save)?;
-        *review = None;
         if !self.is_protected() {
-            self.client.lock().map_err(|_| LabError::Save)?;
+            self.lock_client()?;
         }
         self.revoke_access(true)?;
         if let Some(Some(server)) = self.probe.get() {
