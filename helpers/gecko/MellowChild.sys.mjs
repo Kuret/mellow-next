@@ -102,6 +102,10 @@ export class MellowChild extends JSWindowActorChild {
 
   handleEvent(event) {
     if (!this.document || !event.isTrusted) return;
+    if (event.type === "MozAfterPaint") {
+      this.sendAsyncMessage("Paint");
+      return;
+    }
     const element = event.composedTarget;
     const anchor = element?.closest?.("a[href],area[href]");
     const url = typeof anchor?.href === "string" ? anchor.href : "";

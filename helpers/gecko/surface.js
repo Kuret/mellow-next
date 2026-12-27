@@ -37,6 +37,9 @@ function makeSurface() {
   let frozen = false;
   let busy = false;
   let timer = 0;
+  let due = 0;
+  let invalid = false;
+  let previous;
   let activeUntil = 0;
   let last = 0;
   let failures = 0;
@@ -57,7 +60,8 @@ function makeSurface() {
     // Gecko works in whole app units (60 per CSS pixel). A requested 110%
     // zoom at 1x is actually 60/55. Use the committed scale for both axes.
     const units = Math.round(60 / window.devicePixelRatio);
-    const target = 60 / Math.max(1, Math.round(Math.fround(units / active.fullZoom)));
+    const target =
+      60 / Math.max(1, Math.round(Math.fround(units / active.fullZoom)));
     zoom = target / window.devicePixelRatio;
     if (active !== browser) return true;
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
@@ -68,14 +72,20 @@ function makeSurface() {
     );
   }
   function schedule(ms) {
-    if (busy || frozen || timer || !width || closed) return;
+    if (busy || frozen || !width || closed) return;
+    const deadline = Date.now() + ms;
+    if (timer && due <= deadline) return;
+    if (timer) clearTimeout(timer);
+    due = deadline;
     timer = setTimeout(draw, ms);
   }
-  function wake() {
-    activeUntil = Date.now() + 430;
-    if (timer) clearTimeout(timer);
-    timer = 0;
+  function invalidate() {
+    invalid = true;
     schedule(Math.max(0, last + 18 - Date.now()));
+  }
+  function wake() {
+    activeUntil = Date.now() + 110;
+    invalidate();
   }
   async function draw() {
     timer = 0;
@@ -97,6 +107,7 @@ function makeSurface() {
       return;
     }
     busy = true;
+    invalid = false;
     last = Date.now();
     let snapshot;
     try {
@@ -113,6 +124,7 @@ function makeSurface() {
           return;
         }
         attempts = 0;
+        previous = null;
         observed = source;
       }
       snapshot = await source.drawSnapshot(
@@ -138,30 +150,45 @@ function makeSurface() {
       menu.paint(ctx, density);
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       // RGBA to little-endian ARGB, matching the offscreen Chromium adapter.
+      // A mouse move or an invalidated subframe need not change a pixel.
+      // Compare whole pixels to avoid another IPC transfer and GPU upload.
       const pixels = new Uint32Array(data.buffer);
+      let changed = !previous || previous.length !== pixels.length;
       for (let i = 0; i < pixels.length; ++i) {
         const color = pixels[i];
         pixels[i] =
           (color & 0xff00ff00) | ((color >> 16) & 255) | ((color & 255) << 16);
+        if (!changed && previous[i] !== pixels[i]) changed = true;
       }
+      failures = 0;
+      if (!changed) return;
+      previous = pixels;
       const header = new DataView(new ArrayBuffer(12));
       header.setUint32(0, 0x4d4c5731); // MLW1
       header.setUint32(4, canvas.width, true);
       header.setUint32(8, canvas.height, true);
       socket.send(header.buffer);
       socket.send(data.buffer);
-      failures = 0;
     } catch (error) {
       if (++failures > 25) quit(error);
     } finally {
       snapshot?.close();
       busy = false;
-      const interval = activeUntil > Date.now() ? 28 : 250;
+      // Offscreen Gecko reports content paints via the window actor. A
+      // slower fallback catches changes with no event, including add-on UI.
+      const interval = invalid
+        ? 18
+        : activeUntil > Date.now()
+          ? 28
+          : active === browser
+            ? 1400
+            : 240;
       schedule(Math.max(5, last + interval - Date.now()));
     }
   }
   return {
     wake,
+    invalidate,
     menu,
     get origin() {
       return extensionOrigin;
@@ -220,6 +247,7 @@ function makeSurface() {
     suspend(value) {
       menu.hide();
       ++generation;
+      previous = null;
       frozen = value;
       if (!value) wake();
     },

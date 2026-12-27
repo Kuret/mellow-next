@@ -78,6 +78,14 @@ impl Site {
                             setInterval(observe,20);
                           </script>"#.to_vec(),
                         "/ads/cbr.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
+                        "/idle" => br#"<!doctype html>
+                          <title>Waiting</title><body style="background:#1470d0">
+                          <script>
+                            setTimeout(() => {
+                              document.body.style.background = '#b3ca81';
+                              document.title = 'Updated';
+                            }, 2000);
+                          </script>"#.to_vec(),
                         "/zoom" => br#"<!doctype html>
                           <style>body{margin:0}button{position:absolute;top:70px;left:25px;height:28px;width:40px}</style>
                           <button onclick="document.title='click '+Math.round(devicePixelRatio*100)">test</button>
@@ -550,6 +558,42 @@ fn gecko_dropdown() -> Result<()> {
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_idle() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/idle", a.origin))?;
+    tab.title("Waiting")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    thread::sleep(Duration::from_millis(650));
+    let _ = tab.host.take_frame();
+    let start = Instant::now();
+    let mut duplicate_frames = 0;
+    while start.elapsed() < Duration::from_millis(900) {
+        if tab.host.take_frame().is_some() {
+            duplicate_frames += 1;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    tab.title("Updated")?;
+    let update = Instant::now();
+    tab.painted([0x81, 0xca, 0xb3, 0xff])?;
+    ensure!(
+        update.elapsed() < Duration::from_millis(550),
+        "Late paint after a content mutation"
+    );
+    ensure!(
+        duplicate_frames == 0,
+        "Sent {duplicate_frames} identical frames while idle"
+    );
+    tab.host.freeze(true);
+    thread::sleep(Duration::from_millis(175));
+    ensure!(tab.host.take_frame().is_none());
+    tab.host.freeze(false);
+    tab.painted([0x81, 0xca, 0xb3, 0xff])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_zoom() -> Result<()> {
     let a = Site::new(String::new())?;
     let mut tab = Tab::gecko(&format!("{}/zoom", a.origin))?;
@@ -585,7 +629,6 @@ fn gecko_zoom() -> Result<()> {
 fn gecko_scale() -> Result<()> {
     let a = Site::new(String::new())?;
     let mut tab = Tab::gecko(&format!("{}/screen", a.origin))?;
-    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     for (width, height, scale) in [
         (720, 460, 1.),
         (810, 500, 1.5),

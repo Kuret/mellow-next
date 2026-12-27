@@ -12,7 +12,9 @@ function makeInput(view) {
   );
   listenToPage(browser, (host, name, data) => {
     if (closed || host !== browser || host !== gBrowser.selectedBrowser) return;
-    if (name === "Open" && performance.now() < permittedUntil) {
+    if (name === "Paint") {
+      view.invalidate();
+    } else if (name === "Open" && performance.now() < permittedUntil) {
       permittedUntil = 0;
       if (web(data?.url))
         emit({ Open: { url: data.url, background: data.background === true } });

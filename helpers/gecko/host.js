@@ -89,6 +89,7 @@ async function runBrowser() {
         auxclick: {},
         contextmenu: { capture: true },
         mouseover: { capture: true },
+        MozAfterPaint: { capture: true },
         select: { capture: true },
         focusin: { capture: true },
         input: { capture: true },
