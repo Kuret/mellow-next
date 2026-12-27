@@ -120,12 +120,15 @@ python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --test-threads 6
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in downloads tools incoming zen large isolated protected stall storage persistent; do
+for mode in dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
+
+The `--dialogs` runs answer a website’s alert, confirmation and text prompt in each engine. They open Finder, switch tabs and close the tab on a second device while a dialog is on screen. The [engine tests](../crates/host/tests/web/dialogs.rs) check which page can receive a reply, including a late reply after navigation.
 
 The `--downloads` runs create private home directories and exercise confirmation, cancellation, collision handling and direct attachments. The [engine tests](../crates/host/tests/web/downloads.rs) check redirects with cookies, stream interruption and consent that stays with the offering tab. The desktop app publishes the file only after [Windows Attachment Services](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iattachmentexecute-save) or macOS quarantine processing succeeds. Linux records the web origin on filesystems that support extended attributes.
 

@@ -36,6 +36,12 @@ The relay orders edits. Each device saves local changes while offline and replay
 
 Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
 
+## Answer a website message
+
+Check the origin above a website’s message before answering. It includes the protocol and any non-default port. Mellow sends your reply to the page. It doesn’t save a copy in Finder, history or sync. The site can still store what you send or include it in a later address.
+
+On desktop, **Tab** moves through the prompt controls and **Escape** cancels. A confirmation starts with **Cancel** selected. Switching tabs or leaving the prompt open for 90 seconds cancels it. Preview and protected Spaces block website dialogs.
+
 ## Choose an engine
 
 Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. The requested engine syncs even when the device uses a fallback. Changing a default or receiving a peer’s preference leaves live pages running. On desktop and Android the next deliberate reload or address entry uses the new preference. An unsuccessful engine switch leaves the original page available.
