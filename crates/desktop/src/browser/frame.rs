@@ -307,7 +307,9 @@ impl Render for Browser {
                     ),
             );
         }
-        if let Some(indicator) = self.media_indicator(cx) {
+        if !self.docked()
+            && let Some(indicator) = self.media_indicator(cx)
+        {
             root = root.child(indicator);
         }
         self.sync_question();

@@ -215,6 +215,7 @@ impl Browser {
         if self.core.revision() != self.revision {
             self.update_side(cx);
         }
+        self.message = None;
         match action {
             Action::Listen { tab, origin } => {
                 if tab != self.active
@@ -274,46 +275,49 @@ impl Browser {
         }
         let p = self.theme;
         let release = self.pending_release();
-        let (glyph, label, color) = if release {
-            ("square", "Stopping access…".into(), p.danger)
+        let (glyph, name, action, color) = if release {
+            ("square", "Stopping access…", "", p.danger)
         } else {
+            let short_name = |kind| match kind {
+                Devices::Both => "Camera + mic",
+                _ => device_name(kind),
+            };
             match self.media()?.stage {
-                Starting | Listening => ("video", "Waiting for device request".into(), p.ink),
-                Asked(kind) => (
-                    glyph(kind),
-                    format!("{} · Review", device_name(kind)),
-                    p.accent,
-                ),
-                Granted(kind) | Live(kind) => (
-                    glyph(kind),
-                    format!("{} · Stop…", device_name(kind)),
-                    p.danger,
-                ),
+                Starting | Listening => ("video", "Waiting for request", "", p.sub),
+                Asked(kind) => (glyph(kind), short_name(kind), "Review", p.accent),
+                Granted(kind) | Live(kind) => (glyph(kind), short_name(kind), "Stop…", p.danger),
             }
         };
         let right = self.prefs.right_side;
+        let floating = !self.docked();
         Some(
             hbox()
                 .id("live-media")
-                .absolute()
-                .top(px(17.))
-                .when(!right, |r| r.right(px(18.)))
-                .when(right, |r| r.left(px(18.)))
+                .flex_none()
+                .when(floating, |r| {
+                    r.absolute()
+                        .top(px(17.))
+                        .when(!right, |r| r.right(px(18.)))
+                        .when(right, |r| r.left(px(18.)))
+                        .shadow_md()
+                        .w(px(208.))
+                })
+                .when(!floating, |r| r.w_full().my(px(3.)))
                 .occlude()
                 .bg(p.panel)
                 .border_1()
                 .border_color(p.border)
-                .shadow_md()
-                .h(px(33.))
-                .rounded(px(12.))
-                .px(px(11.))
+                .h(px(32.))
+                .rounded(px(9.))
+                .px(px(9.))
                 .gap(px(7.))
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .role(Role::Button)
-                .aria_label(label.clone())
+                .aria_label(format!("{name} {action}"))
                 .child(icon(glyph, 15.).text_color(color))
-                .child(label)
+                .child(ellipsis(name))
+                .when(!action.is_empty(), |r| r.child(caption(action, color)))
                 .when(!release, |r| r.cursor_pointer().hover(|r| r.bg(p.field)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, w, cx| {
