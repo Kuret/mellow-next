@@ -882,6 +882,7 @@ def exercise_link(root, mixed):
 
         right.focus()
         switch("local")
+        key("n", value="Trails")
         key("t", value=base + "/ridge")
         right.title("Marble Ridge · Mellow Next")
         right.pixel(PLUM)
@@ -908,6 +909,54 @@ def exercise_link(root, mixed):
         time.sleep(0.24)
         left.title(EMPTY)
         assert visits == {"/lake": 2, "/ridge": 2}, visits
+
+        right.focus()
+
+        def local_review():
+            key("l", value=">copy local")
+            expect(right, "copy local tabs")
+            enter()
+            expect(right, "review local tabs")
+            expect(right, "marble ridge")
+            expect(right, "trails")
+
+        local_review()
+        # Enter without a modifier must not approve a transfer.
+        enter()
+        expect(right, "review local tabs")
+        checked("wtype", "-k", "BackSpace", "-s", "180")
+        expect(right, "copy local tabs")
+        checked("wtype", "-k", "Escape")
+        local_review()
+        key("Return")
+        time.sleep(0.35)
+        key("l", value=">copy local")
+        expect(right, "no new local tabs")
+        checked("wtype", "-k", "Escape")
+        left.focus()
+        key("l")
+        checked("wtype", "-s", "180", "marble ridge")
+        expect(left, "(local)")
+        checked("wtype", "-k", "Escape")
+        assert visits == {"/lake": 2, "/ridge": 2}, visits
+        right.focus()
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        key("w")
+        right.title(EMPTY)
+        # A closed copy must not affect its source or reappear on repeat.
+        switch("local")
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        switch("synced")
+        right.title(EMPTY)
+        key("l", value=">copy local")
+        expect(right, "no new local tabs")
+        checked("wtype", "-k", "Escape")
+        assert visits == {"/lake": 2, "/ridge": 4}, visits
+        left.focus()
 
         def next_row():
             checked(
@@ -946,7 +995,7 @@ def exercise_link(root, mixed):
         key("1")
         time.sleep(0.45)
         right.title(EMPTY)
-        assert visits == {"/lake": 3, "/ridge": 2}, visits
+        assert visits == {"/lake": 3, "/ridge": 4}, visits
         left.focus()
         key("l", value=">recovery code")
         expect(left, "create a recovery code")
@@ -990,14 +1039,14 @@ def exercise_link(root, mixed):
         )
         time.sleep(0.55)
         assert b"Recovery" not in checked(relay, "devices", db)
-        assert visits == {"/lake": 3, "/ridge": 2}, visits
+        assert visits == {"/lake": 3, "/ridge": 4}, visits
         key("1")
         new.title("Lake journal · Mellow Next")
         new.pixel(GECKO if mixed else BLUE)
         key("q")
         assert replacement.wait(timeout=8) == 0
         print(
-            "PASS Personal sync. QR approval, open on selection, remote close, local tabs after restart, removal, key change and recovery from a fresh install."
+            "PASS Personal sync. QR approval, open on selection, remote close, reviewed local copy after restart, removal, key change and recovery from a fresh install."
         )
 
 
