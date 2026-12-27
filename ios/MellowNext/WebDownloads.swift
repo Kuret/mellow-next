@@ -40,7 +40,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
           if progress.totalUnitCount > Int64(file.info.maxBytes)
             || !file.progress(progress.completedUnitCount)
           {
-            fail("This download exceeded the expected size.")
+            fail("This download exceeded the allowed size.")
             return
           }
         } else if now.duration(to: .now) > .seconds(90) {
@@ -95,6 +95,12 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
     let encoded =
       (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() != "identity"
     let bytes = http.expectedContentLength
+    if bytes > 512 * 1024 * 1024 {
+      reply(nil)
+      clear()
+      browser.message = "This file exceeds the 512 MiB download limit."
+      return
+    }
     let expected: Int64? = (encoded || bytes < 0) ? nil : bytes
     guard
       let file = FileDownload(
@@ -110,7 +116,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
     else {
       reply(nil)
       clear()
-      browser.message = "Mellow Next can only save web downloads up to 512 MiB."
+      browser.message = "This response can’t be saved."
       return
     }
     offered = file
