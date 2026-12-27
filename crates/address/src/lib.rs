@@ -1,5 +1,7 @@
 //! Address interpretation is a local user action. A URL from a renderer or a
 //! synchronized tab is always parsed strictly, never retried as a search.
+mod shield;
+pub use shield::{blocked, blocked_host, filter_domains};
 use url::{Host, Position, Url};
 
 pub const MAX_ADDRESS: usize = 8192;
