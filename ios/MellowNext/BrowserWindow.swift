@@ -43,6 +43,7 @@ private struct PageView: View {
     .simultaneousGesture(
       TapGesture().onEnded {
         if browser.selected != id && page != nil { browser.select(id) }
+        if browser.question == nil { page?.dialogsLeft = 3 }
       })
   }
 }
@@ -272,9 +273,15 @@ struct BrowserWindow: View {
             browser.wide = width >= 700
             if browser.docked { browser.reveal = false }
           }
-      }.accessibilityHidden(
-        browser.preview != nil || (browser.download != nil && browser.download?.phase != .receiving)
+      }
+      .allowsHitTesting(browser.question == nil)
+      .accessibilityHidden(
+        browser.question != nil || browser.preview != nil
+          || (browser.download != nil && browser.download?.phase != .receiving)
       )
+      if let question = browser.question {
+        SiteQuestionView(browser: browser, question: question).id(question.id)
+      }
       if let file = browser.download {
         DownloadView(browser: browser, file: file).id(file.id)
       }

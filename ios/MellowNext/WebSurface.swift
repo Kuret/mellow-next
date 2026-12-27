@@ -73,6 +73,60 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private let downloads = WebDownloads()
   private var changingToFile = false
 
+  private func siteQuestion(
+    _ kind: SiteQuestion.Kind, _ sender: WKWebView, _ frame: WKFrameInfo, _ message: String,
+    initial: String? = nil, completion: @escaping @MainActor (String?) -> Void
+  ) {
+    let principal = frame.securityOrigin
+    guard sender === view, frame.webView === sender, frame.isMainFrame, showing, let page,
+      let browser, UIApplication.shared.applicationState == .active,
+      let source = SiteQuestion.source(
+        scheme: principal.`protocol`, host: principal.host, port: principal.port),
+      let current = sender.url,
+      pageDialog(page: current.absoluteString, source: source, message: "", initial: "") != nil
+    else {
+      completion(nil)
+      return
+    }
+    browser.ask(kind, from: page, source: source, message: message, initial: initial ?? "") {
+      [weak self] value in
+      guard self?.showing == true, UIApplication.shared.applicationState == .active,
+        self?.view.url == current
+      else {
+        completion(nil)
+        return
+      }
+      completion(value)
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void
+  ) {
+    siteQuestion(.alert, webView, frame, message) { _ in completionHandler() }
+  }
+
+  func webView(
+    _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void
+  ) {
+    siteQuestion(.confirm, webView, frame, message) { completionHandler($0 != nil) }
+  }
+
+  func webView(
+    _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+    defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void
+  ) {
+    siteQuestion(
+      .prompt, webView, frame, prompt, initial: defaultText, completion: completionHandler)
+  }
+
+  private func cancelQuestion() {
+    if let page { browser?.cancelQuestion(from: page) }
+  }
+
   private var canDownload: Bool {
     guard let page, let browser, showing, !downloads.busy,
       UIApplication.shared.applicationState == .active
@@ -174,11 +228,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func active(_ visible: Bool) {
     if visible != showing {
       showing = visible
+      if !visible { cancelQuestion() }
       view.setAllMediaPlaybackSuspended(!visible, completionHandler: nil)
     }
   }
 
   func destroy() {
+    cancelQuestion()
     downloads.cancel()
     first?.cancel()
     first = nil
@@ -198,6 +254,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func failed(_ message: String) {
+    cancelQuestion()
     page?.failure = message
     page?.loading = false
     page?.committed = false
@@ -276,6 +333,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
+    cancelQuestion()
+    page?.dialogsLeft = 3
     page?.loading = true
     page?.committed = false
     page?.failure = nil

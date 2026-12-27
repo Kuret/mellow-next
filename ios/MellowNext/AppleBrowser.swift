@@ -110,7 +110,9 @@ struct AppleBrowser: View {
       }.keyboardShortcut("b")
       Button("Reload") { browser.active?.driver?.reload() }.keyboardShortcut("r")
     }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
-      .disabled(browser.preview != nil || browser.sheet != nil || browser.download != nil)
+      .disabled(
+        browser.preview != nil || browser.sheet != nil || browser.download != nil
+          || browser.question != nil)
   }
 
   var body: some View {
@@ -176,6 +178,7 @@ struct AppleBrowser: View {
       guard let root = profile.browser else { return }
       let browser = root.access?.isolated ?? root
       if state != .active {
+        browser.cancelQuestion()
         root.access?.close()
         browser.sheet = nil
         browser.reveal = false
