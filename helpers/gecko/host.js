@@ -18,6 +18,8 @@ const nativeWayland =
     env.get("GDK_BACKEND") === "wayland" &&
     env.get("WAYLAND_DISPLAY") === "wayland-0");
 env.set("MELLOW_WAYLAND", "");
+const windowKey = manager && nativeWayland ? env.get("MELLOW_WINDOW_KEY") : "";
+env.set("MELLOW_WINDOW_KEY", "");
 if (
   (!attached && !session) ||
   (!nativeWayland &&

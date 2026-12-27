@@ -41,13 +41,24 @@ fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
     Ok(bool::from(bytes.ct_eq(token.as_bytes())))
 }
 
+pub(super) enum Mode<'a> {
+    Dedicated { native: bool },
+    Profile { namespace: Option<&'a str> },
+}
+pub(super) fn token() -> String {
+    OsRng
+        .sample_iter(Alphanumeric)
+        .take(TOKEN_LEN)
+        .map(char::from)
+        .collect()
+}
+
 pub(super) fn connect(
     binary: &Path,
     home: &Path,
     stop: &AtomicBool,
-    native: bool,
     inspector: bool,
-    profile_mode: bool,
+    mode: Mode<'_>,
 ) -> Result<Connection> {
     let profile = home.join("profile");
     fs::create_dir(&profile)?;
@@ -55,16 +66,20 @@ pub(super) fn connect(
         profile.join("user.js"),
         include_bytes!("../../../../helpers/gecko/prefs.js"),
     )?;
-    let token: String = OsRng
-        .sample_iter(Alphanumeric)
-        .take(TOKEN_LEN)
-        .map(char::from)
-        .collect();
+    let token = token();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let version = if profile_mode { "v2" } else { "v1" };
     let mut command = isolated(binary, home);
+    let (version, native) = match mode {
+        Mode::Dedicated { native } => ("v1", native),
+        Mode::Profile { namespace } => {
+            if let Some(key) = namespace {
+                command.env("MELLOW_WINDOW_KEY", key);
+            }
+            ("v2", namespace.is_some())
+        }
+    };
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

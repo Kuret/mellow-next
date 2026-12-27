@@ -37,10 +37,19 @@ struct State {
 struct NativeOutput {
     viewport: Mutex<Size>,
     present: AtomicBool,
+    focus: Mutex<Option<Instant>>,
 }
 
 #[cfg(target_os = "linux")]
 impl NativeOutput {
+    fn new(size: Size) -> Self {
+        Self {
+            viewport: Mutex::new(Self::extent(size)),
+            present: AtomicBool::new(false),
+            focus: Mutex::new(Some(Instant::now())),
+        }
+    }
+
     fn extent(size: Size) -> Size {
         // A compositor configures physical pixels. Always rounding up could
         // change a 721 CSS px viewport into 722 CSS px at 125% scaling.
@@ -95,6 +104,11 @@ pub enum Backend {
 }
 
 impl Backend {
+    fn native(self) -> bool {
+        cfg!(target_os = "linux")
+            && matches!(self, Self::Gecko { .. })
+            && std::env::var("MELLOW_GECKO_WAYLAND").as_deref() != Ok("0")
+    }
     fn inspectable(self) -> bool {
         matches!(
             self,
@@ -121,9 +135,13 @@ impl Backend {
         native: bool,
     ) -> Result<Connection> {
         match self {
-            Self::Gecko { inspector } => {
-                gecko::connect(binary, home, stop, native, inspector, false)
-            }
+            Self::Gecko { inspector } => gecko::connect(
+                binary,
+                home,
+                stop,
+                inspector,
+                gecko::Mode::Dedicated { native },
+            ),
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => Connection::piped(
                 &mut command(binary, home, probe, filtering, self.inspectable()),
             ),
@@ -193,12 +211,7 @@ impl PipeHost {
         };
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
-            output: (matches!(backend, Backend::Gecko { .. })
-                && std::env::var("MELLOW_GECKO_WAYLAND").as_deref() != Ok("0"))
-            .then(|| NativeOutput {
-                viewport: Mutex::new(NativeOutput::extent(size)),
-                present: AtomicBool::new(false),
-            }),
+            output: backend.native().then(|| NativeOutput::new(size)),
             ..State::default()
         });
         let target = state.clone();
@@ -228,6 +241,10 @@ impl PipeHost {
         if let Some(worker) = &self.worker {
             worker.thread().unpark();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(hub) = self.profile.as_ref().and_then(std::sync::Weak::upgrade) {
+            hub.notify();
+        }
     }
 
     fn post(&self, message: Control) {
@@ -249,6 +266,17 @@ impl PipeHost {
 impl Host for PipeHost {
     fn web(&self, action: WebAction) {
         if self.web && action.valid() {
+            #[cfg(target_os = "linux")]
+            if let Some(output) = &self.state.output
+                && matches!(
+                    action,
+                    WebAction::Focus(_) | WebAction::Click { down: true, .. }
+                )
+            {
+                *output.focus.lock().unwrap() =
+                    (!matches!(action, WebAction::Focus(false))).then(Instant::now);
+                self.notify();
+            }
             self.post(Control::Web(action));
         }
     }
@@ -292,6 +320,12 @@ impl Host for PipeHost {
     }
     fn take_frame(&self) -> Option<Frame> {
         if self.state.stop.load(Ordering::Acquire) || self.frozen() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(output) = &self.state.output
+            && !output.present.load(Ordering::Acquire)
+        {
             return None;
         }
         self.state

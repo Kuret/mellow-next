@@ -71,6 +71,18 @@ function profileController(blocker, owners) {
         return;
       }
       slot.child = child;
+      if (nativeWayland) {
+        // Set the native GTK title while the window still holds about:blank.
+        // Never use a document title or the order in which GTK maps windows.
+        if (!/^[a-zA-Z0-9]{48}$/.test(windowKey))
+          throw new Error("Missing window identifier.");
+        const appWindow = child.docShell.treeOwner
+          .QueryInterface(Ci.nsIInterfaceRequestor)
+          .getInterface(Ci.nsIAppWindow);
+        const title = appWindow.title;
+        appWindow.title = windowKey + "-" + id;
+        appWindow.title = title;
+      }
       child.addEventListener("unload", () => finish(slot), { once: true });
       bindView(child, {
         socket,

@@ -73,6 +73,9 @@ struct Route {
 
 #[derive(Default)]
 pub(super) struct Hub {
+    native: bool,
+    #[cfg(target_os = "linux")]
+    supervisor: std::sync::OnceLock<thread::Thread>,
     stop: AtomicBool,
     retired: AtomicBool,
     last_heartbeat: Mutex<Option<Instant>>,
@@ -80,6 +83,52 @@ pub(super) struct Hub {
 }
 
 impl Hub {
+    #[cfg(target_os = "linux")]
+    pub(super) fn notify(&self) {
+        if let Some(thread) = self.supervisor.get() {
+            thread.unpark();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn paint(&self, display: &mut mellow_wayland::Profile) -> Result<()> {
+        let routes = self.routes.lock().unwrap();
+        let mut focus = None;
+        let mut layout = BTreeMap::new();
+        for (&id, route) in routes.iter() {
+            if route.state.stop.load(Ordering::Acquire) {
+                continue;
+            }
+            let Some(output) = &route.state.output else {
+                continue;
+            };
+            let frozen = route.state.frozen.load(Ordering::Acquire);
+            if !frozen && let Some(since) = *output.focus.lock().unwrap() {
+                focus = focus.max(Some((since, id)));
+            }
+            layout.insert(
+                id,
+                mellow_wayland::Viewport {
+                    size: *output.viewport.lock().unwrap(),
+                    frozen,
+                    focused: false,
+                },
+            );
+        }
+        if let Some((_, id)) = focus {
+            layout.get_mut(&id).unwrap().focused = true;
+        }
+        // The compositor thread owns GTK buffers and does the expensive
+        // composition asynchronously. Exchange only the latest frames.
+        let frames = display.update(layout)?;
+        for (id, frame) in frames {
+            if let Some(route) = routes.get(&id) {
+                *route.state.frame.lock().unwrap() = Some(frame);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn restart_stalled(&self) -> bool {
         if self.retired.load(Ordering::Acquire) {
             return true;
@@ -176,10 +225,18 @@ impl Hub {
                 continue;
             }
             match packet {
-                Some(Packet::Pixels(frame)) if !target.frozen.load(Ordering::Acquire) => {
+                Some(Packet::Pixels(frame))
+                    if !self.native && !target.frozen.load(Ordering::Acquire) =>
+                {
                     *target.frame.lock().unwrap() = Some(frame)
                 }
                 Some(Packet::Event(event)) => {
+                    #[cfg(target_os = "linux")]
+                    if let Some(output) = &target.output
+                        && matches!(event, WebEvent::Address { .. })
+                    {
+                        output.present.store(true, Ordering::Release);
+                    }
                     let mut events = target.events.lock().unwrap();
                     if events.len() < 512 {
                         events.push(event);
@@ -226,7 +283,10 @@ impl Pool {
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a browser host executable.");
         let (wake, reader) = mpsc::sync_channel(1);
-        let hub = Arc::new(Hub::default());
+        let hub = Arc::new(Hub {
+            native: backend.native(),
+            ..Hub::default()
+        });
         let target = hub.clone();
         let done = wake.clone();
         let worker = thread::Builder::new()
@@ -260,7 +320,11 @@ impl Pool {
     }
 
     fn open(&mut self, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
-        let state = Arc::new(State::default());
+        let state = Arc::new(State {
+            #[cfg(target_os = "linux")]
+            output: self.hub.native.then(|| NativeOutput::new(size)),
+            ..State::default()
+        });
         let control = Arc::new(Pending::default());
         let mut routes = self.hub.routes.lock().unwrap();
         ensure!(!self.stopped(), "The browser session ended.");
@@ -287,6 +351,8 @@ impl Pool {
             },
         );
         let _ = self.wake.try_send(());
+        #[cfg(target_os = "linux")]
+        self.hub.notify();
         Ok(Box::new(PipeHost {
             state,
             control,
@@ -320,14 +386,28 @@ fn supervise(
 ) -> Result<()> {
     let label = backend.label();
     let dir = TemporaryHome::new(label)?;
+    let namespace = hub.native.then(gecko::token);
+    #[cfg(target_os = "linux")]
+    let mut display = if let Some(key) = &namespace {
+        let _ = hub.supervisor.set(thread::current());
+        Some(mellow_wayland::Profile::attach(dir.0.path(), key.clone())?)
+    } else {
+        None
+    };
     let Connection {
         mut child,
         input,
         output,
     } = match backend {
-        Backend::Gecko { inspector } => {
-            gecko::connect(binary, dir.0.path(), &hub.stop, false, inspector, true)?
-        }
+        Backend::Gecko { inspector } => gecko::connect(
+            binary,
+            dir.0.path(),
+            &hub.stop,
+            inspector,
+            gecko::Mode::Profile {
+                namespace: namespace.as_deref(),
+            },
+        )?,
         Backend::Chromium { .. } => Connection::piped(
             command(binary, dir.0.path(), None, true, backend.inspectable())
                 .env("MELLOW_PROFILE", "1"),
@@ -356,6 +436,10 @@ fn supervise(
             !frames.is_finished() && !commands.is_finished(),
             "The {label} host connection closed."
         );
+        #[cfg(target_os = "linux")]
+        if let Some(display) = display.as_mut() {
+            hub.paint(display)?;
+        }
         thread::park_timeout(Duration::from_millis(100));
     }
     let deadline = Instant::now() + Duration::from_millis(600);
