@@ -1,35 +1,30 @@
 # Mellow Next
 
-Open a tab in one window and watch it appear in another. Disconnect one window, edit both sides, then reconnect. The first milestone tests how quickly the slowest screen updates and whether every device keeps the same tabs, folders and splits.
+Open a page on one device. The tab appears in the other sidebars without taking focus or making a request to the site. Select it to load it locally. On a device with two engines, try the same address in Chromium and Gecko side by side.
 
-**Use synthetic data only.** This is a private test build. It opens controlled pages on the device. It has its own profiles, encrypted edit log and relay. It never needs a Mellow, Firefox or Zen profile. Test keys are stored in plain text in the profile files. The lock button tests what disappears from the screen. Anyone who can read the profile can unlock it.
+**Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep passwords, personal browsing and existing profiles out of this build. The relay stores encrypted edits, but the test profiles contain the keys in plain text. **Hide session** is a screen test. It offers no password protection.
 
-[Results](docs/RESULTS.md) · [Test Windows and Android over Tailscale](docs/TWO-DEVICE.md) · [Test on five devices](docs/HARDWARE.md) · [Build and reproduce the tests](docs/BUILD.md)
+[Try Windows and Android](docs/TWO-DEVICE.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
 
-## Two windows on one computer
+## Start a disposable two-window test
 
-- **Linux x64** · Extract the archive into a writable directory on a filesystem that supports hard links. From the extracted `Mellow-Next` directory, run `./Mellow-Next demo 2`. Use a Wayland session with Vulkan, Python 3 and the usual Firefox and Chromium runtime libraries.
-- **Windows x64** · Extract the entire ZIP into a new folder. Open `Demo.cmd`. Keep the `cef` folder beside the executables. This package still needs a native Windows test.
-- **From source** · With Rustup and the [desktop dependencies](docs/BUILD.md) installed, run the following from the project root. This gives you the sidebar without downloading browser engines.
+- **Linux x64** · Extract the browser archive on a writable filesystem that supports hard links. In the extracted `Mellow-Next` folder, run `./Mellow-Next demo 2` under Wayland with a Vulkan driver, Python 3 and the usual Firefox and Chromium runtime libraries.
+- **Windows x64** · Extract the full desktop ZIP into a new folder. Open `Demo.cmd`. The private two-device package has a different launcher. Follow its [join instructions](docs/TWO-DEVICE.md).
+- **Linux source tree** · With the [build tools](docs/BUILD.md) installed, run the commands below. The first run downloads the engine components and Mozilla source. Skip the Python command for a Chromium-only test.
 
 ```sh
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
-target/release/mellow-lab demo 2
+python3 helpers/gecko/build.py linux
+scripts/desktop-lab.sh target/release/mellow-lab demo 2
 ```
 
-Use `demo 5` for five windows. The demo starts a private relay and creates a different profile for each window. Closing all windows deletes the demo profiles. To keep test data, start the desktop app without the `demo` command, or follow the [device setup](docs/HARDWARE.md).
+Use `demo 5` for five windows. The demo starts a local relay with separate profiles and deletes them when the windows close. Launch the desktop app without `demo` to keep a local test profile. Run `mellow-desktop --lab` for the older synthetic sync and engine controls.
 
-1. Choose **New tab** in the first window. Find the same short edit ID in both windows. Rename the tab in the second window. The first window keeps its selection.
-2. Add a folder above a tab. Select the tab and choose **Into folder above**. Add another tab, choose **Split with another tab**, then **Swap panes**.
-3. Choose **Go offline** in the second window. Rename a tab there and move it in the first. Choose **Reconnect**. Both changes should survive. If one device closes a tab, a stale move must never bring it back.
-4. Lock the second window and close a tab in the first. Unlock the second. Its sidebar should catch up without showing the previous page.
+## Try the browser
 
-On desktop, Ctrl+T opens a tab, Ctrl+W closes it, F2 renames it and Alt+↑ or Alt+↓ moves it. Use Command instead of Ctrl on macOS.
+1. Press **Ctrl+T**, enter a test address and press **Enter**. In the second window, select the new tab. Rename it with **F2**. The first window should keep its selection.
+2. In the first window, press **Ctrl+E** and choose **Compare with Gecko** or **Compare with Chromium**. The original page stays open. Drag the divider and release it to save the proportions.
+3. Type some disposable text in a form. Close the same tab from the other window. The shared tab should disappear while the edited page stays available locally. Copy any text you need before hiding the session or quitting.
+4. Choose **Work offline** in the sidebar’s sync menu. Make a change on each side, then choose **Resume sync**. Confirm both changes arrived. Check the [measurement guide](docs/HARDWARE.md) before timing a run.
 
-## Try two engines
-
-In the Linux package, **Compare engines** opens Chromium and Gecko side by side. These pages are local experiments. To try the shared layout, set one tab to Gecko and another to Chromium, split them and choose **Load split**. Each tab inherits the Space preference, then the global preference, unless you give it an override. If a device falls back to another engine, it keeps the requested engine in sync.
-
-Click the counters and type different words in the two panes. Freeze one, type in the other and make a change in another window. Both the live pane and the sidebar should respond. Test a remote close with text in a loaded tab. On desktop, **Reopen as new tab** opens the local copy with a new tab ID. Copy any text you need before locking or ending the test.
-
-The [results](docs/RESULTS.md) distinguish the real Firefox add-on, the built-in test filters and the platforms that still need a device run. The lab has one shared test Space. Engine isolation experiments use separate local storage. Production password protection, ordinary browsing, Essentials and import from Zen are outside this milestone.
+The browser uses its own data directory and relay. Existing Mellow and Zen profiles remain separate. Use matching builds on a new stream when testing new commands.
