@@ -85,12 +85,17 @@ fn browser_animation() -> Result<()> {
         let mut distinct = Vec::new();
         let mut last = None;
         let mut count = 0;
+        let mut textures = 0;
         while start.elapsed() < Duration::from_secs(3) {
             if let Some(reason) = host.error() {
                 bail!("{reason}")
             }
-            if let Some(f) = host.take_frame() {
+            if let Some(surface) = host.take_surface() {
                 count += 1;
+                if matches!(surface, mellow_host::Surface::Texture(_)) {
+                    textures += 1;
+                }
+                let f = surface.into_frame()?;
                 let sample = &f.pixels[..4];
                 if !size.accepts(f.size) {
                     continue;
@@ -115,16 +120,64 @@ fn browser_animation() -> Result<()> {
             "Too few distinct frames at {scale}x, {} of {count}",
             distinct.len()
         );
+        if env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
+            ensure!(textures >= 10, "No hardware buffers at {scale}x");
+        }
         let mut gaps = distinct.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
         gaps.sort_unstable();
         let (w, h) = size.pixels().pair();
         let elapsed = (*distinct.last().unwrap() - distinct[0]).as_secs_f64();
         eprintln!(
-            "{w}x{h} @ {scale}x | {} distinct frames | {:.1} fps | p95 gap {:.1?}",
+            "{w}x{h} @ {scale}x | {textures} textures | {} distinct frames | {:.1} fps | p95 gap {:.1?}",
             distinct.len(),
             gaps.len() as f64 / elapsed,
             gaps[95 * gaps.len() / 100]
         );
     }
+    Ok(())
+}
+#[test]
+#[ignore = "requires a separate Wayland display and the Chromium helper"]
+fn browser_animation_sibling() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let mut open = |path: &str, size: Size| -> Result<Tab> {
+        Ok(Tab {
+            host: profile.chromium(
+                env::var("MELLOW_CEF_OSR")?.into(),
+                format!("{}/{}", site.origin, path),
+                size,
+                true,
+            )?,
+            seen: Vec::new(),
+        })
+    };
+    let mut animated = open("animation", Size::new(519, 335))?;
+    animated.paint(|f| f.pixels[0] == 191)?;
+    let mut still = open("select", Size::new(721, 461).scaled(1.25))?;
+    still.title("Pick")?;
+    let blue = [208, 112, 20, 255];
+    for scale in [1.25, 1.0, 1.5, 2.0] {
+        let size = Size::new(721, 461).scaled(scale);
+        still.host.send(Input::Resize(size));
+        let menu = |frame: &mellow_host::Frame| {
+            let at =
+                ((frame.size.width() * (106. * scale) as u32 + (40. * scale) as u32) * 4) as usize;
+            frame.pixels[at..at + 4] != blue
+        };
+        still.paint(|f| size.accepts(f.size) && f.pixels.ends_with(&blue) && !menu(f))?;
+        still.click(18.);
+        still.paint(menu)?;
+        animated.paint(|f| f.pixels[0] == 191)?;
+        still.click(106.);
+        still.paint(|f| f.pixels.ends_with(&blue) && !menu(f))?;
+    }
+    // A close racing an in-flight image must release that exact image.
+    drop(animated);
+    still.host.send(Input::Resize(Size::new(733, 459)));
+    still.painted(blue)?;
+    let mut later = open("picker", Size::new(624, 328))?;
+    later.title("Target visible")?;
+    later.painted(blue)?;
     Ok(())
 }

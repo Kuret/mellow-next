@@ -107,6 +107,8 @@ pub(super) struct Hub {
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
+    graphics: std::sync::OnceLock<std::os::unix::net::UnixStream>,
+    #[cfg(target_os = "linux")]
     supervisor: std::sync::OnceLock<thread::Thread>,
     stop: AtomicBool,
     retired: AtomicBool,
@@ -115,6 +117,41 @@ pub(super) struct Hub {
 }
 
 impl Hub {
+    #[cfg(target_os = "linux")]
+    fn chromium(&self, process: &mut Command) -> Result<Connection> {
+        use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
+        if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("shared")
+            || !process
+                .get_args()
+                .any(|arg| arg == "--ozone-platform=wayland")
+            || process.get_args().any(|arg| arg == "--disable-gpu")
+        {
+            return Connection::piped(process);
+        }
+        // Reuse the reverse direction of the private command socket. A
+        // small kernel queue bounds the number of GPU allocations in flight.
+        // No filesystem address, inherited side channel or listener is needed.
+        let (controller, helper) = UnixStream::pair()?;
+        rustix::net::sockopt::set_socket_send_buffer_size(&helper, 2048)?;
+        process
+            .stdin(Stdio::from(OwnedFd::from(helper)))
+            .env("MELLOW_DMABUF", "2");
+        self.graphics
+            .set(controller.try_clone()?)
+            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        let mut child = Process::spawn(process)?;
+        let output = child
+            .child
+            .stdout
+            .take()
+            .context("Missing CEF output pipe.")?;
+        Ok(Connection {
+            child,
+            output: Box::new(output),
+            input: Box::new(controller),
+        })
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) fn notify(&self) {
         if let Some(thread) = self.supervisor.get() {
@@ -155,7 +192,7 @@ impl Hub {
         let frames = display.update(layout)?;
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
-                *route.state.frame.lock().unwrap() = Some(frame);
+                *route.state.frame.lock().unwrap() = Some(Surface::Pixels(frame));
             }
         }
         Ok(())
@@ -238,6 +275,15 @@ impl Hub {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
+            // Drain the matching descriptor before looking up the route.
+            // A late frame for a retired tab must not be handed to its sibling.
+            #[cfg(target_os = "linux")]
+            let texture = if matches!(packet, Some(Packet::Texture)) {
+                let socket = self.graphics.get().context("Unexpected graphics reply.")?;
+                Some(mellow_surface::graphics::DmaBuffer::receive(socket, id)?)
+            } else {
+                None
+            };
             let target = {
                 let mut routes = self.routes.lock().unwrap();
                 if packet.is_none() {
@@ -260,7 +306,11 @@ impl Hub {
                 Some(Packet::Pixels(frame))
                     if !self.native && !target.frozen.load(Ordering::Acquire) =>
                 {
-                    *target.frame.lock().unwrap() = Some(frame)
+                    *target.frame.lock().unwrap() = Some(Surface::Pixels(frame))
+                }
+                #[cfg(target_os = "linux")]
+                Some(Packet::Texture) if !target.frozen.load(Ordering::Acquire) => {
+                    *target.frame.lock().unwrap() = texture.map(Surface::Texture);
                 }
                 Some(Packet::Event(event)) => {
                     #[cfg(target_os = "linux")]
@@ -473,7 +523,11 @@ fn supervise(
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());
             }
-            Connection::piped(&mut process)?
+            #[cfg(target_os = "linux")]
+            let connection = hub.chromium(&mut process)?;
+            #[cfg(not(target_os = "linux"))]
+            let connection = Connection::piped(&mut process)?;
+            connection
         }
         Backend::Probe { .. } => unreachable!(),
     };

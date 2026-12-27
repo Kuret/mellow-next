@@ -2,7 +2,7 @@ mod download;
 mod gecko;
 mod process;
 mod profile;
-use crate::{Frame, Host, Input, InspectorCommand, Size};
+use crate::{Frame, Host, Input, InspectorCommand, Size, Surface};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use process::Process;
@@ -23,7 +23,7 @@ use std::{
 
 #[derive(Default)]
 struct State {
-    frame: Mutex<Option<Frame>>,
+    frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
     transfer: Mutex<download::Transfer>,
     error: Mutex<Option<String>>,
@@ -350,6 +350,14 @@ impl Host for PipeHost {
         self.post(Control::Input(input));
     }
     fn take_frame(&self) -> Option<Frame> {
+        self.take_surface()?
+            .into_frame()
+            .map_err(|error| {
+                *self.state.error.lock().unwrap() = Some(error.to_string());
+            })
+            .ok()
+    }
+    fn take_surface(&self) -> Option<Surface> {
         if self.state.stop.load(Ordering::Acquire) || self.frozen() {
             return None;
         }
@@ -364,7 +372,7 @@ impl Host for PipeHost {
             .lock()
             .unwrap()
             .take()
-            .filter(|frame| self.size.accepts(frame.size))
+            .filter(|frame| self.size.accepts(frame.size()))
     }
     fn error(&self) -> Option<String> {
         self.state.error.lock().unwrap().clone().or_else(|| {
@@ -463,14 +471,11 @@ fn command(
         {
             // Let Chromium check the driver and create its own sandboxed
             // GPU process. Never force a blocked driver or a software GL API.
-            match std::env::var("MELLOW_ACCELERATED").as_deref() {
-                Ok("1") => {}
-                Ok("shared") => {
-                    child.env("MELLOW_DMABUF", "1");
-                }
-                _ => {
-                    child.arg("--disable-gpu");
-                }
+            if !matches!(
+                std::env::var("MELLOW_ACCELERATED").as_deref(),
+                Ok("1" | "shared")
+            ) {
+                child.arg("--disable-gpu");
             }
             child
                 .arg("--ozone-platform=wayland")
@@ -608,7 +613,7 @@ fn serve(
                     Packet::Pixels(frame)
                         if !native && !frame_target.frozen.load(Ordering::Acquire) =>
                     {
-                        *frame_target.frame.lock().unwrap() = Some(frame);
+                        *frame_target.frame.lock().unwrap() = Some(Surface::Pixels(frame));
                     }
                     Packet::Event(event) if web => {
                         #[cfg(target_os = "linux")]
@@ -663,7 +668,7 @@ fn serve(
                 && !frozen
                 && let Some(frame) = host.take_frame()
             {
-                *target.frame.lock().unwrap() = Some(frame);
+                *target.frame.lock().unwrap() = Some(Surface::Pixels(frame));
             }
         }
         // The socket readers and renderer run independently. Only the

@@ -3,10 +3,12 @@ mod pipe;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
+#[cfg(target_os = "linux")]
+pub use mellow_surface::graphics;
 pub use mellow_surface::{
     BlockerPanel, Button, DOWNLOAD_LIMIT, DownloadCommand, DownloadEvent, DownloadFailure,
     DownloadId, DownloadOffer, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT,
-    Pointer, Size, WebAction, WebEvent, download_name,
+    Pointer, Size, Surface, WebAction, WebEvent, download_name,
 };
 pub use pipe::SiteData;
 use pipe::{Backend, PipeHost};
@@ -32,6 +34,9 @@ pub trait Host: Send {
     }
     fn send(&mut self, input: Input);
     fn take_frame(&self) -> Option<Frame>;
+    fn take_surface(&self) -> Option<Surface> {
+        self.take_frame().map(Surface::Pixels)
+    }
     fn error(&self) -> Option<String>;
     fn frozen(&self) -> bool;
     fn freeze(&self, frozen: bool);
