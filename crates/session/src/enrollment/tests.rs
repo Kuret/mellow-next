@@ -87,6 +87,13 @@ fn encrypted_pairing_survives_restarts_and_transfers_only_shared_tabs() {
     choose(&owner, Invite, "").unwrap();
     let share = step(&owner, LinkStep::Share);
     let code = Zeroizing::new(owner.device_link_text(share.id.clone()).unwrap());
+    assert!(
+        owner
+            .device_link_qr(share.id.clone())
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+
     let phone = open_b();
     choose(&phone, Review, &code).unwrap();
     let preview = step(&phone, LinkStep::Review);
@@ -107,6 +114,7 @@ fn encrypted_pairing_survives_restarts_and_transfers_only_shared_tabs() {
     let owner = open_a();
     choose(&owner, Next, "").unwrap();
     step(&owner, LinkStep::Approve);
+    assert!(owner.device_link_qr(share.id.clone()).is_err());
     assert!(owner.device_link_text(share.id).is_err());
     let wrong = if digits.as_str() == "00000000" {
         "87654321"

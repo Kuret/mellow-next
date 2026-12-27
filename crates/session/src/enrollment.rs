@@ -2,6 +2,7 @@
 //! Keep transfer secrets out of the synced model, clipboard history API and
 //! plaintext profile files. Only an ordinary managed browser can enroll.
 mod page;
+mod qr;
 use crate::{LabError, Session, profile::PAIRED, storage::Storage};
 use mellow_sync::link::{self, InviteStage, Inviting, JoinStage, Joining};
 use mellow_wire::Id;
