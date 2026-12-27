@@ -138,6 +138,7 @@ impl WebAction {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
+    Download(super::DownloadEvent),
     Version(String),
     Pulse(std::num::NonZeroU32),
     Inspector(u32, InspectorEvent),
@@ -195,6 +196,7 @@ pub enum WebEvent {
 impl WebEvent {
     pub fn valid(&self) -> bool {
         match self {
+            Self::Download(event) => event.valid(),
             Self::Address { url, .. } | Self::Open { url, .. } | Self::Failure { url, .. } => {
                 web_url(url)
             }

@@ -143,7 +143,10 @@ impl View {
                     state.emit(WebEvent::Pulse(id));
                 }
             }
-            Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
+            Control::Download(_)
+            | Control::Web(_)
+            | Control::Inspector(..)
+            | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);

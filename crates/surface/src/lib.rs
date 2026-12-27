@@ -1,9 +1,11 @@
 //! Private per-pane IPC for the CPU rendering experiments. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod download;
 mod inspector;
 mod profile;
 mod web;
 use anyhow::{Result, ensure};
+pub use download::*;
 pub use inspector::*;
 pub use mellow_address::unsafe_text;
 pub use profile::*;
@@ -118,6 +120,7 @@ pub fn validate(url: &str) -> Result<()> {
 pub enum Control {
     Input(Input),
     Web(WebAction),
+    Download(DownloadCommand),
     Inspector(u32, InspectorCommand),
     /// Check the document thread too, unless the debugger can be pausing it.
     Pulse {
