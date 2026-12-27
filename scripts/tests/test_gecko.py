@@ -35,6 +35,7 @@ class GeckoPackage(unittest.TestCase):
         self.policy.write_text(json.dumps({"policies": build["POLICIES"]}))
         self.chrome = self.stage / "browser/omni.ja"
         with ZipFile(self.chrome, "w") as archive:
+            archive.writestr(build["CONTENT"] + "browser.xhtml", build["PANE_WINDOW"])
             for name, data in build["modules"]().items():
                 archive.writestr("chrome/browser/content/browser/" + name, data)
         fixture = ("fixture", build["digest"](self.addon))
@@ -63,6 +64,14 @@ class GeckoPackage(unittest.TestCase):
                 archive.writestr("chrome/browser/content/browser/" + name, data)
         with self.assertRaisesRegex(ValueError, "Rebuild"):
             build["package_files"]("windows", self.stage)
+
+    def test_require_a_window_that_can_shrink_into_a_split(self):
+        with ZipFile(self.chrome, "w") as archive:
+            archive.writestr(build["CONTENT"] + "browser.xhtml", build["WINDOW"])
+            for name, data in build["modules"]().items():
+                archive.writestr(build["CONTENT"] + name, data)
+        with self.assertRaisesRegex(ValueError, "narrow panes"):
+            build["package_files"]("linux", self.stage)
 
     def test_require_the_exact_signed_extension(self):
         self.addon.write_bytes(b"something else")

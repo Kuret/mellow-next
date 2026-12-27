@@ -188,7 +188,18 @@ def modules():
     }
 
 
+# GTK caches the window constraints before delayedStartupFinished. Waiting
+# for our script to remove the browser's 500px minimum leaves narrow split
+# panes with a buffer larger than their Wayland output.
+WINDOW = '<html id="main-window"'
+PANE_WINDOW = WINDOW + ' style="min-width:0!important;min-height:0!important"'
+CONTENT = "chrome/browser/content/browser/"
+
+
 def install_modules():
+    window = SOURCE / "browser/base/content/browser.xhtml"
+    if PANE_WINDOW not in window.read_text():
+        change(window, WINDOW, PANE_WINDOW)
     for name, data in modules().items():
         path = SOURCE / "browser/base/content" / name
         path.write_bytes(data)
@@ -263,8 +274,14 @@ def verify_stage(stage):
             raise ValueError(f"Unexpected Gecko application.ini, expected {entry}")
     with ZipFile(stage / "browser/omni.ja") as archive:
         for name, contents in modules().items():
-            if archive.read("chrome/browser/content/browser/" + name) != contents:
+            if archive.read(CONTENT + name) != contents:
                 raise ValueError(f"Rebuild Gecko to update {name}")
+        if (
+            CONTENT + "browser.xhtml"
+        ) not in archive.namelist() or PANE_WINDOW.encode() not in archive.read(
+            CONTENT + "browser.xhtml"
+        ):
+            raise ValueError("Rebuild Gecko to support narrow panes.")
     verify(stage / "mellow-ubo.xpi", FILES["ublock.xpi"][1])
     if json.loads((stage / "distribution/policies.json").read_text()) != {
         "policies": POLICIES
@@ -335,7 +352,13 @@ def build(platform, refresh):
         MOZBUILD_TELEMETRY="0",
         PYTHONDONTWRITEBYTECODE="1",
     )
-    if not refresh or not (installer / "Makefile").exists():
+    window = obj / "dist/bin/browser" / CONTENT / "browser.xhtml"
+    if (
+        not refresh
+        or not (installer / "Makefile").exists()
+        or not window.is_file()
+        or PANE_WINDOW not in window.read_text()
+    ):
         run("./mach", "--no-interactive", "configure", cwd=SOURCE, env=env)
         run("./mach", "--no-interactive", "build", "-j", "10", cwd=SOURCE, env=env)
     run("make", "-C", installer, "-s", "stage-package", cwd=SOURCE, env=env)
