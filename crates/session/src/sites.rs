@@ -5,6 +5,7 @@ use mellow_sites::Store;
 use serde::{Deserialize, Serialize};
 
 const SITES: u32 = 38;
+const MOBILE: u32 = 39;
 const MAX_PENDING: usize = 16;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -17,6 +18,31 @@ struct Record {
 pub struct SiteStorage {
     pub saved: Option<Store>,
     pub needs_cleanup: bool,
+}
+
+#[uniffi::export]
+impl Session {
+    /// An opaque key for named platform stores. Never derive it from a
+    /// synced ID or reuse it between the local profile and a paired one.
+    pub fn mobile_site_id(&self) -> Result<String, LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
+        let mut current = self
+            .client
+            .read_local::<Record>(MOBILE)
+            .map_err(|_| LabError::Save)?
+            .active;
+        if current.is_none() {
+            let new = Id::new_v4();
+            self.client
+                .update_local(MOBILE, |record: &mut Record| {
+                    current = Some(*record.active.get_or_insert(new));
+                })
+                .map_err(|_| LabError::Save)?;
+        }
+        Ok(current.ok_or(LabError::Save)?.to_string())
+    }
 }
 
 impl Session {
@@ -179,6 +205,28 @@ mod tests {
     }
 
     #[test]
+    fn native_stores_are_stable_across_launches_without_sharing_remote_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let ours = core.mobile_site_id().unwrap();
+        assert_ne!(ours, core.files.binding.device.to_string());
+        assert_ne!(ours, core.files.binding.stream.scope.to_string());
+        let child = core.create_isolated("Work".into()).unwrap();
+        let scope = child.isolated_id().unwrap();
+        let specific = child.mobile_site_id().unwrap();
+        assert_ne!(ours, specific);
+        assert_ne!(scope, specific);
+        drop((core, child));
+        let next = Session::desktop(dir.path(), None).unwrap();
+        assert_eq!(next.mobile_site_id().unwrap(), ours);
+        assert_eq!(
+            next.open_isolated(scope).unwrap().mobile_site_id().unwrap(),
+            specific
+        );
+        assert!(!dir.path().join("sites").exists());
+    }
+
+    #[test]
     fn protected_and_locked_partitions_cannot_opt_in() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
@@ -188,9 +236,12 @@ mod tests {
                 "Synthetic private test password".into(),
             )
             .unwrap();
+        assert!(child.mobile_site_id().is_err());
         assert!(child.change_site_storage(None, true).is_err());
         assert!(child.site_storage().unwrap().saved.is_none());
+        let _ = core.mobile_site_id().unwrap();
         core.lock().unwrap();
+        assert!(core.mobile_site_id().is_err());
         assert!(core.change_site_storage(None, true).is_err());
         assert!(!dir.path().join("sites").exists());
     }

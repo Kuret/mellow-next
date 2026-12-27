@@ -364,6 +364,8 @@ fn isolated_replicas_sync_without_a_password_or_an_ordinary_copy() {
     assert!(!dir.path().join("phone/spaces").exists());
     let y = b.open_isolated(id.clone()).unwrap();
     wait_for("isolated tab", || y.sidebar().rows.len() == 1);
+    assert_ne!(a.mobile_site_id().unwrap(), b.mobile_site_id().unwrap());
+    assert_ne!(x.mobile_site_id().unwrap(), y.mobile_site_id().unwrap());
     assert_eq!(b.isolated_spaces()[0].label, NAME);
     assert_eq!(y.sidebar().rows[0].url, LINK);
     let tab = y.sidebar().rows[0].id.clone();
