@@ -23,6 +23,8 @@ function enforcePolicy(protection) {
     // Keep internal startup, extension and network error pages out of
     // the embedded web view. Firefox still needs them in its own chrome.
     if (ctx?.top !== owner()) return true;
+    if (kind === policy.TYPE_SUBDOCUMENT && protection.frame(uri.spec))
+      return true;
     if (kind !== policy.TYPE_DOCUMENT && ["data", "blob"].includes(uri.scheme))
       return true;
     return (

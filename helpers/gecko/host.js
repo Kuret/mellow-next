@@ -110,10 +110,10 @@ async function runBrowser() {
   });
   emit({ Version: Services.appinfo.version });
   const view = makeSurface();
-  const input = makeInput(view);
   const icon = siteIcon();
   const find = findInPage(view);
   const protection = await prepareBrowser(view);
+  const input = makeInput(view, protection);
   ChromeUtils.registerWindowActor("MellowAddon", {
     child: { esModuleURI: "chrome://browser/content/MellowChild.sys.mjs" },
     matches: [protection.origin + "*"],

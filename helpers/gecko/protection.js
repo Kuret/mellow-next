@@ -64,6 +64,18 @@ function controls(extension, action, view) {
   let creating = false;
   let panel = "Closed";
   let last = "";
+  // Only these bundled resources need an embedded frame on a web page.
+  // Gecko and uBO still check their own access rules and request tokens.
+  function frame(spec) {
+    if (!spec?.startsWith(origin)) return false;
+    const path = spec.slice(origin.length).split(/[?#]/, 1)[0];
+    return (
+      path === "web_accessible_resources/epicker-ui.html" ||
+      path === "web_accessible_resources/dom-inspector.html" ||
+      path === "web_accessible_resources/click2load.html" ||
+      path === "web_accessible_resources/noop.html"
+    );
+  }
   function report() {
     const icon = action.getIcon({ tabId })?.[16];
     const text = action.getPropertyFromDetails({ tabId }, "badgeText");
@@ -116,6 +128,7 @@ function controls(extension, action, view) {
   return {
     show,
     origin,
+    frame,
     get creating() {
       return creating;
     },

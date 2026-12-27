@@ -69,6 +69,19 @@ impl Site {
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
                           </select>"#.to_vec(),
+                        "/picker" => br#"<!doctype html><meta charset=utf-8>
+                          <title>Target visible</title>
+                          <style>body{margin:0;background:#1470d0}
+                          #target{position:absolute;background:#d06a10;left:30px;top:50px;width:312px;height:135px}</style>
+                          <div id=target></div>
+                          <script>
+                            setInterval(() => {
+                              const element = document.getElementById("target");
+                              if (element && getComputedStyle(element).display === "none") {
+                                document.title = "Target hidden";
+                              }
+                            }, 50);
+                          </script>"#.to_vec(),
                         "/protection" => br#"<!doctype html><meta charset=utf-8>
                           <title>Checking</title>
                           <div id=slot class=ad-slot>Test slot</div>
@@ -485,7 +498,9 @@ fn gecko_blocking() -> Result<()> {
     let mut tab = Tab::gecko(&url)?;
     tab.title("blocked hidden")?;
     use mellow_host::BlockerPanel::*;
-    tab.wait(|e| matches!(e,E::Protection{panel:Closed,enabled:true,badge} if badge=="1"))?;
+    // The browser may start extra subrequests. The fixture itself checks
+    // both the blocked script and the cosmetic rule independently.
+    tab.wait(|e| matches!(e,E::Protection{panel:Closed,enabled:true,badge} if badge.parse::<u32>().is_ok_and(|n| n >= 1)))?;
     for state in [Controls, Dashboard, Closed] {
         tab.host.web(A::Blocker(state));
         tab.wait(|e| matches!(e,E::Protection{panel,..} if *panel==state))?;
@@ -533,6 +548,60 @@ fn gecko_blocking() -> Result<()> {
             .iter()
             .any(|e| matches!(e, E::Refused | E::Open { .. } | E::Failure { .. }))
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_picker() -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let url = format!("{origin}/picker");
+    let mut tab = Tab::gecko_at(&url, Size::new(720, 900))?;
+    tab.title("Target visible")?;
+    let pixel = |frame: &mellow_host::Frame, x: usize, y: usize| {
+        let start = (720 * y + x) * 4;
+        <[u8; 4]>::try_from(&frame.pixels[start..start + 4]).unwrap()
+    };
+    let orange = [16, 106, 208, 255];
+    let blue = [208, 112, 20, 255];
+    tab.paint(|f| pixel(f, 85, 110) == orange)?;
+    tab.host.web(A::Blocker(Controls));
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Protection {
+                panel: Controls,
+                ..
+            }
+        )
+    })?;
+    tab.paint(|f| pixel(f, 590, 340)[2] > 195 && pixel(f, 590, 55)[2] > 210)?;
+    tab.click_at(543., 338., Button::Left);
+    tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
+    // The pinned extension overlays its picker in an isolated frame. Neither
+    // its frame address nor its typed filter can reach the tab's journal.
+    tab.paint(|f| {
+        let corner = pixel(f, 15, 20);
+        corner[0] > 50 && corner[0] < 170 && corner[2] < 30
+    })?;
+    tab.host.send(Input::Motion(112., 100.));
+    tab.paint(|f| pixel(f, 85, 110)[2] > 125)?;
+    tab.click_at(116., 110., Button::Left);
+    // Wait for the active blue Create button before applying the filter.
+    tab.paint(|f| pixel(f, 340, 740)[2] > 230 && pixel(f, 654, 824)[2] < 80)?;
+    tab.click_at(682., 832., Button::Left);
+    tab.title("Target hidden")?;
+    tab.paint(|f| pixel(f, 85, 110) == blue)?;
+    tab.host.web(A::Reload { fresh: true });
+    tab.title("Target hidden")?;
+    tab.seen.extend(tab.host.events());
+    ensure!(tab.seen.iter().all(|e| match e {
+        E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
+        E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
+        _ => true,
+    }));
     Ok(())
 }
 

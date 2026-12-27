@@ -1,4 +1,4 @@
-function makeInput(view) {
+function makeInput(view, protection) {
   let x = 0;
   let y = 0;
   let local = [0, 0];
@@ -130,10 +130,12 @@ function makeInput(view) {
           Services.focus.focusedContentBrowsingContext ??
           view.active.browsingContext;
         const url = target.currentWindowGlobal?.documentURI?.spec;
-        const addon = view.active !== browser;
-        const allowed = addon
+        const popup = view.active !== browser;
+        const picker = !popup && target !== target.top && protection.frame(url);
+        const addon = popup || picker;
+        const allowed = popup
           ? view.origin && url?.startsWith(view.origin)
-          : web(url);
+          : picker || web(url);
         if (target.top === view.active.browsingContext && allowed) {
           // A focused web link activated with Enter has the same one-shot
           // ability to open a tab as a click. Text and add-on keys never do.
