@@ -105,6 +105,7 @@ impl View {
         }
         self.state.expire_dialog();
         self.state.expire_download();
+        self.state.expire_files();
         self.tools.tick(&self.host, &self.state);
     }
 
@@ -114,6 +115,7 @@ impl View {
         }
         self.closing = true;
         self.state.hide_dialogs(true);
+        self.state.hide_files(true);
         self.state.abort_download(None);
         self.tools.close(&self.host, &self.state);
         if !self.closed() {
@@ -135,6 +137,22 @@ impl View {
             ..
         } = *self;
         let web = state.web;
+        if matches!(
+            &command,
+            Control::Web(
+                WebAction::Click {
+                    button: mellow_surface::Button::Left,
+                    down: true,
+                    ..
+                } | WebAction::Key {
+                    code: 13 | 32,
+                    down: true,
+                    ..
+                }
+            )
+        ) {
+            state.file_input();
+        }
         match &command {
             Control::Input(Input::Button(_, true) | Input::Key(_, true))
             | Control::Web(
@@ -149,6 +167,7 @@ impl View {
                 | WebAction::Forward,
             ) => {
                 state.reset_dialog();
+                state.reset_files();
                 state.dialog_input();
             }
             _ => {}
@@ -172,13 +191,12 @@ impl View {
                 }
             }
             Control::Dialog(reply) => state.answer_dialog(browser, reply),
+            Control::Upload(reply) => state.answer_files(browser, reply),
             Control::Download(command) => state.answer_download(command),
-            Control::Web(_)
-            | Control::Inspector(..)
-            | Control::Upload(_)
-            | Control::Pulse { .. } => {}
+            Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
                 state.hide_dialogs(frozen);
+                state.hide_files(frozen);
                 state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);

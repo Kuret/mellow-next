@@ -1,0 +1,196 @@
+//! Exercise the real chooser callback and a multipart form on loopback.
+use super::*;
+use mellow_host::{SiteData, UploadEvent as Event, UploadId, UploadRequest};
+use std::io::Read;
+
+pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Pick</title>
+<style>body{margin:0;background:#1470d0}input,button{box-sizing:border-box;display:block;width:240px;height:50px}</style>
+<input type=file accept=".txt" id=single>
+<input type=file multiple id=many>
+<button id=use>Choose from a button</button>
+<input type=file webkitdirectory>
+<button onclick="document.title='Responsive'">Back</button>
+<iframe sandbox="allow-scripts" style="border:0;width:230px;height:60px" srcdoc="<body style='margin:0'><input type=file style='height:50px;width:210px'>"></iframe>
+<script>
+  document.getElementById("use").onclick=()=>single.click();
+  addEventListener("change", async e=>{
+    try {
+      const chosen=e.target.files;
+      if(e.target.value.includes('hidden-directory')) throw Error('path');
+      if(chosen.length === 1) {
+        const first=chosen[0];
+        document.title=first.name==='Düne.txt' && (await first.text())==='ridge' ? 'Single copy':'Wrong file';
+      } else {
+        const data=new FormData();
+        for(const file of chosen) data.append('sample', file);
+        const response=await fetch('/verify-upload',{method:'POST',body:data});
+        document.title=await response.text();
+      }
+    } catch {document.title='File error';}
+  });
+</script>"#;
+
+pub(super) fn verify(mut input: impl Read, length: usize) -> std::io::Result<Vec<u8>> {
+    if length == 0 || length > 8192 {
+        return Ok(b"Wrong length".to_vec());
+    }
+    let mut bytes = vec![0; length];
+    input.read_exact(&mut bytes)?;
+    let form = String::from_utf8_lossy(&bytes);
+    if form.matches("filename=\"Düne.txt\"").count() == 2
+        && form.contains("\r\n\r\nridge\r\n")
+        && form.contains("\r\n\r\nclouds\r\n")
+        && !form.contains("hidden-directory")
+    {
+        Ok(b"Received both".to_vec())
+    } else {
+        Ok(b"Unexpected form".to_vec())
+    }
+}
+
+fn ask(tab: &mut Tab, at: f64, origin: &str, multiple: bool) -> Result<UploadRequest> {
+    tab.click(at);
+    let next = std::cell::RefCell::new(None);
+    tab.wait(|e| {
+        if let E::Upload(Event::Show(request)) = e {
+            *next.borrow_mut() = Some(request.clone());
+            true
+        } else {
+            false
+        }
+    })?;
+    let request = next.into_inner().unwrap();
+    assert_eq!(request.multiple, multiple);
+    assert_eq!(request.origin, origin);
+    Ok(request)
+}
+
+fn closed(tab: &mut Tab, ticket: UploadId, accepted: bool) -> Result<()> {
+    tab.wait(
+        |e| matches!(e,E::Upload(Event::Closed{id,selected}) if *id==ticket && *selected==accepted),
+    )?;
+    assert!(!tab.host.answer_upload(ticket, None));
+    Ok(())
+}
+
+fn exercise(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+    single: fn(&str) -> Result<Tab>,
+) -> Result<()> {
+    let other = Site::new(String::new())?;
+    let site = Site::new(other.origin.clone())?;
+    let origin = &site.origin;
+    let url = format!("{origin}/uploads");
+    let scratch = tempfile::tempdir()?;
+    let data = scratch.path().join("hidden-directory");
+    std::fs::create_dir(&data)?;
+    let one = data.join("Düne.txt");
+    let two = scratch.path().join("Düne.txt");
+    std::fs::write(&one, "ridge")?;
+    std::fs::write(&two, "clouds")?;
+    let store = mellow_sites::Store::reserve(scratch.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store);
+    let mut open = || -> Result<Tab> {
+        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Pick")?;
+        tab.address(&url, true)?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        Ok(tab)
+    };
+    let mut tab = open()?;
+    let mut sibling = open()?;
+    let first = ask(&mut tab, 22., origin, false)?;
+    assert!(sibling.host.upload_target(first.id).is_none());
+    assert!(!sibling.host.answer_upload(first.id, None));
+    assert!(
+        tab.host
+            .upload_target(first.id)
+            .unwrap()
+            .choose(vec![one.clone(), two.clone()])
+            .is_err()
+    );
+    assert!(tab.host.answer_upload(first.id, None));
+    closed(&mut tab, first.id, false)?;
+    let button = ask(&mut tab, 122., origin, false)?;
+    assert!(button.id > first.id);
+    let selection = tab
+        .host
+        .upload_target(button.id)
+        .unwrap()
+        .choose(vec![one.clone()])?;
+    assert_eq!(selection.entries().collect::<Vec<_>>(), [("Düne.txt", 5)]);
+    let prepared = selection.prepare()?;
+    std::fs::write(&one, "changed while sharing")?;
+    sibling.click(225.);
+    sibling.title("Responsive")?;
+    for y in [174., 272.] {
+        sibling.click(y);
+        sibling.wait(|e| matches!(e, E::Refused))?;
+        assert!(!sibling.seen.iter().any(|e| matches!(e, E::Upload(_))));
+    }
+    assert!(tab.host.answer_upload(button.id, Some(prepared)));
+    closed(&mut tab, button.id, true)?;
+    tab.title("Single copy")?;
+    tab.wait(|e| matches!(e, E::Edited))?;
+    std::fs::write(&one, "ridge")?;
+
+    let multiple = ask(&mut tab, 72., origin, true)?;
+    let choices = tab
+        .host
+        .upload_target(multiple.id)
+        .unwrap()
+        .choose(vec![one.clone(), two.clone()])?;
+    assert!(
+        tab.host
+            .answer_upload(multiple.id, Some(choices.prepare()?))
+    );
+    closed(&mut tab, multiple.id, true)?;
+    tab.title("Received both")?;
+    assert!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e, E::Address { .. } | E::Open { .. } | E::Dialog(_)))
+    );
+    let interrupted = ask(&mut tab, 22., origin, false)?;
+    let choice = tab
+        .host
+        .upload_target(interrupted.id)
+        .unwrap()
+        .choose(vec![one.clone()])?;
+    tab.host.freeze(true);
+    closed(&mut tab, interrupted.id, false)?;
+    tab.host.freeze(false);
+    assert!(choice.prepare().is_err());
+    let last = ask(&mut tab, 72., origin, true)?;
+    let choice = tab
+        .host
+        .upload_target(last.id)
+        .unwrap()
+        .choose(vec![two])?
+        .prepare()?;
+    tab.host.web(A::Load(format!("{}/second", other.origin)));
+    closed(&mut tab, last.id, false)?;
+    tab.title("Cliffs")?;
+    assert!(!tab.host.answer_upload(last.id, Some(choice)));
+
+    let mut preview = single(&url)?;
+    preview.title("Pick")?;
+    preview.painted([0xd0, 0x70, 0x14, 0xff])?;
+    preview.click(22.);
+    preview.wait(|e| matches!(e, E::Refused))?;
+    preview.click(225.);
+    preview.title("Responsive")?;
+    assert!(!preview.seen.iter().any(|e| matches!(e, E::Upload(_))));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium with the local file chooser"]
+fn browser_uploads() -> Result<()> {
+    let path = env::var("MELLOW_CEF_OSR")?;
+    exercise(
+        |profile, url, size| profile.chromium(path.clone().into(), url, size, true),
+        Tab::open,
+    )
+}

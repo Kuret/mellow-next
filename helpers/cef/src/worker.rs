@@ -48,6 +48,7 @@ struct State {
     size: Mutex<Viewport>,
     popup: Mutex<popup::Popup>,
     dialogs: Mutex<dialog::Inbox>,
+    files: Mutex<files::Inbox>,
     downloads: Mutex<download::Inbox>,
     output: Arc<output::Output>,
     closed: AtomicBool,
@@ -73,6 +74,7 @@ impl State {
             size: Mutex::new(size),
             popup: Mutex::default(),
             dialogs: Mutex::default(),
+            files: Mutex::default(),
             downloads: Mutex::default(),
             output,
             web,
@@ -421,6 +423,7 @@ wrap_request_handler! {
             }
             if main && self.state.web {
                 self.state.reset_dialog();
+                self.state.reset_files();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
                 if redirect == 0 || !get {

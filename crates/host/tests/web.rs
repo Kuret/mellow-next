@@ -24,6 +24,8 @@ mod graphics;
 mod partitions;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[path = "web/uploads.rs"]
+mod uploads;
 
 struct Site {
     origin: String,
@@ -54,10 +56,16 @@ impl Site {
                     reader.read_line(&mut request)?;
                     let mut header = String::new();
                     let mut signed_in = false;
+                    let mut length = 0usize;
                     loop {
                         header.clear();
                         if reader.read_line(&mut header)? == 0 || header == "\r\n" {
                             break;
+                        }
+                        if let Some(raw) =
+                            header.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = raw.trim().parse().unwrap_or_default();
                         }
                         if header.to_ascii_lowercase().starts_with("cookie:")
                             && header.contains("signed_in=1")
@@ -196,6 +204,8 @@ impl Site {
                         }
                         "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
+                        "/uploads" => uploads::PAGE.as_bytes().to_vec(),
+                        "/verify-upload" if request.starts_with("POST ") => uploads::verify(reader,length)?,
                         "/dialogs" => dialogs::PAGE.as_bytes().to_vec(),
                         "/permissions" => permissions::PAGE.as_bytes().to_vec(),
                         #[cfg(target_os = "linux")]
