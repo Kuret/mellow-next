@@ -221,6 +221,14 @@ impl Client {
         db.write_local(slot, &value)
     }
 
+    pub fn forget_local(&self, slots: std::ops::RangeInclusive<u32>) -> Result<()> {
+        self.shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .forget_local(slots)
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         self.shared
             .db

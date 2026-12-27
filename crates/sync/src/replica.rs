@@ -259,6 +259,17 @@ impl Replica {
         Ok(())
     }
 
+    /// Remove related device-only records together. No shared command or
+    /// checkpoint is affected, even if an old local value no longer decodes.
+    pub fn forget_local(&self, slots: std::ops::RangeInclusive<u32>) -> Result<()> {
+        self.state.as_ref().context("Locked.")?;
+        self.db.execute(
+            "DELETE FROM local_state WHERE slot BETWEEN ? AND ?",
+            params![slots.start(), slots.end()],
+        )?;
+        Ok(())
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         let state = self.state.as_ref().context("Locked.")?;
         let context = ("base", VERSION, self.binding, self.applied);

@@ -350,3 +350,29 @@ fn the_recovery_record_and_pending_edit_commit_together() {
     assert_eq!(r.pending_count().unwrap(), 2);
     assert!(r.view().unwrap().tab(id).is_none());
 }
+#[test]
+fn clearing_local_records_keeps_settings_and_pending_edits() {
+    let dir = tempdir().unwrap();
+    let mut r = Replica::open(
+        &dir.path().join("history.db"),
+        peer(stream()),
+        Key::generate(),
+    )
+    .unwrap();
+    for i in [1, 2, 3, 33, 34] {
+        r.write_local(i, &i).unwrap();
+    }
+    let id = Id::new_v4();
+    r.local(page(id)).unwrap();
+    r.forget_local(2..=33).unwrap();
+    for i in [1, 34] {
+        assert_eq!(r.read_local::<u32>(i).unwrap(), i);
+    }
+    for i in [2, 3, 33] {
+        assert_eq!(r.read_local::<u32>(i).unwrap(), 0);
+    }
+    assert_eq!(r.pending().unwrap().len(), 1);
+    assert!(r.view().unwrap().tab(id).is_some());
+    r.lock();
+    assert!(r.forget_local(1..=34).is_err());
+}
