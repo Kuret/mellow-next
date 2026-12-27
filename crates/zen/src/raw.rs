@@ -33,20 +33,34 @@ impl<'de: 'a, 'a, const LIMIT: usize> Deserialize<'de> for List<'a, LIMIT> {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub enum Flag {
-    Bool(bool),
-    Number(u64),
-    Text(String),
+pub struct Flag(bool);
+
+// Deserialize scalars directly. The untagged enum visitor would buffer an
+// entire untrusted JSON object before rejecting an invalid flag.
+impl<'de> Deserialize<'de> for Flag {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Scalar;
+        impl Visitor<'_> for Scalar {
+            type Value = Flag;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a flag or container identifier")
+            }
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Flag, E> {
+                Ok(Flag(value))
+            }
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Flag, E> {
+                Ok(Flag(value != 0))
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Flag, E> {
+                Ok(Flag(!matches!(value, "" | "0" | "false")))
+            }
+        }
+        d.deserialize_any(Scalar)
+    }
 }
 
 pub fn set(value: &Option<Flag>) -> bool {
-    match value {
-        None | Some(Flag::Bool(false) | Flag::Number(0)) => false,
-        Some(Flag::Text(s)) if matches!(s.as_str(), "" | "0" | "false") => false,
-        _ => true,
-    }
+    value.as_ref().is_some_and(|flag| flag.0)
 }
 
 #[derive(Deserialize)]

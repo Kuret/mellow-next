@@ -305,3 +305,19 @@ fn reject_non_snapshots_private_windows_and_unbounded_sequences() {
         ));
     }
 }
+#[test]
+fn malformed_privacy_flags_do_not_default_to_public() {
+    for unsafe_flag in [json!({"yes":true}), json!([]), json!("unknown"), json!(1)] {
+        let mut data = source();
+        data["spaces"][0]["locked"] = unsafe_flag;
+        let p = plan(&data);
+        assert_eq!(p.summary().tabs, 0);
+        assert_eq!(p.summary().folders, 0);
+        assert!(p.summary().skipped_spaces + p.summary().protected_spaces > 0);
+    }
+    let mut tab = ordinary("key", "");
+    tab["userContextId"] = json!({"bad":"value"});
+    let p = plan(&json!({"tabs":[tab],"spaces":[{"uuid":"w","name":"Travel"}]}));
+    assert_eq!(p.summary().tabs, 0);
+    assert_eq!(p.summary().skipped_tabs, 1);
+}
