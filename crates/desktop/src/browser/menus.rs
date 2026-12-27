@@ -1164,6 +1164,11 @@ impl Browser {
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
             + if !title.is_empty() { 38. } else { 0. }
+            + if matches!(panel, Destination(_)) {
+                129.
+            } else {
+                0.
+            }
             + if let Media(state) = panel {
                 state.origin_height()
             } else {
@@ -1251,6 +1256,9 @@ impl Browser {
                     .text_color(p.sub)
                     .child(detail),
             );
+        }
+        if let Destination(offer) = panel {
+            menu = menu.child(offer.address_row(p));
         }
         for (i, item) in entries.into_iter().enumerate() {
             let color = if item.danger { p.danger } else { p.ink };
