@@ -21,6 +21,16 @@ pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
       if (write) {
         localStorage.setItem('sign','local');
         sessionStorage.setItem('state','page');
+        const reg=await navigator.serviceWorker.register('/scope/sw.js');
+        const worker=reg.active||reg.waiting||reg.installing;
+        if(worker.state!=='activated'){
+          await new Promise((ok,fail) => {
+            worker.onstatechange = () => {
+              if(worker.state==='activated') ok();
+              if(worker.state==='redundant') fail(new Error());
+            };
+          });
+        }
         await cache.put('/entry',new Response('cache'));
         await new Promise((ok,fail) => {
           const t = db.transaction('log','readwrite');
@@ -36,8 +46,9 @@ pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
       });
       db.close();
       const item = await cache.match('/entry');
+      const registration = await navigator.serviceWorker.getRegistration('/scope/current');
       document.title=['Ready',authenticated?'cookie':'guest',localStorage.getItem('sign')||'-',
-        sessionStorage.getItem('state')||'-',entry||'-',item ? await item.text() : '-'].join(' ');
+        sessionStorage.getItem('state')||'-',entry||'-',item ? await item.text() : '-',registration?.active?'worker':'-'].join(' ');
     }
     check().catch(e=>{document.title='Failed '+e.name});
     </script>"#;
@@ -67,7 +78,7 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     let mut main = SiteData::default();
     let mut other = SiteData::default();
     let mut first = open(&mut main, "write-state")?;
-    first.title("Ready guest local page index cache")?;
+    first.title("Ready guest local page index cache worker")?;
     first.painted([0xd0, 0x70, 0x14, 0xff])?;
     let pulse = std::num::NonZeroU32::new(89).unwrap();
     first.host.pulse(pulse, true);
@@ -75,10 +86,10 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     assert!(!first.host.restart_stalled());
     first.host.freeze(true);
     let mut sibling = open(&mut main, "read-state")?;
-    sibling.title("Ready cookie local - index cache")?;
+    sibling.title("Ready cookie local - index cache worker")?;
     sibling.painted([0xd0, 0x70, 0x14, 0xff])?;
     let mut isolated = open(&mut other, "read-state")?;
-    isolated.title("Ready guest - - - -")?;
+    isolated.title("Ready guest - - - - -")?;
     isolated.painted([0xd0, 0x70, 0x14, 0xff])?;
     // Input, frames and focus must reach just the requested view.
     sibling.host.web(A::Focus(true));
@@ -104,11 +115,11 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     // Closing every tab keeps this temporary session alive until the
     // partition itself closes. A new owner always gets a new profile.
     let mut next = open(&mut main, "read-state")?;
-    next.title("Ready cookie local - index cache")?;
+    next.title("Ready cookie local - index cache worker")?;
     drop(main);
     assert!(next.host.error().is_some());
     let mut reset = SiteData::default();
     let mut fresh = open(&mut reset, "read-state")?;
-    fresh.title("Ready guest - - - -")?;
+    fresh.title("Ready guest - - - - -")?;
     Ok(())
 }

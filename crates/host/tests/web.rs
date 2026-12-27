@@ -69,6 +69,10 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/scope/sw.js" => {
+                            mime="application/javascript";
+                            b"self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));".to_vec()
+                        }
                         "/write-state" | "/read-state" => {
                             let create = request.starts_with("GET /write-state ");
                             status.push_str("\r\nCache-Control: no-store");
