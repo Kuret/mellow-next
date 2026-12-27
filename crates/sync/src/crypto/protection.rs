@@ -1,5 +1,5 @@
-//! Password protection wraps an independent random stream key. The ordinary
-//! profile can enumerate its opaque references but cannot unwrap a child key.
+//! Every isolated Space owns a random stream key. The ordinary vault can
+//! open only its own format, never a password-protected stream.
 use super::Key;
 use anyhow::{Result, anyhow, ensure};
 use argon2::{Algorithm, Argon2, Block, Params, Version};
@@ -8,8 +8,6 @@ use mellow_wire::{Id, Stream};
 use rand::{RngCore, rngs::OsRng};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
-
-const FORMAT: u8 = 1;
 
 fn normalized(password: &str) -> Option<Zeroizing<String>> {
     if password.len() > 4096 || password.chars().any(char::is_control) {
@@ -43,7 +41,7 @@ fn wrapping_key(password: &str, salt: &[u8; 16]) -> Result<Key> {
 fn context(parent: Stream, entry: &ProtectedSpace) -> impl serde::Serialize + use<> {
     (
         "mellow-space-key",
-        FORMAT,
+        entry.format,
         parent,
         entry.id,
         entry.epoch,
@@ -51,36 +49,62 @@ fn context(parent: Stream, entry: &ProtectedSpace) -> impl serde::Serialize + us
     )
 }
 
+fn new_entry(format: u8) -> Result<ProtectedSpace> {
+    let mut entry = ProtectedSpace {
+        id: Id::new_v4(),
+        epoch: Id::new_v4(),
+        salt: [0; 16],
+        format,
+        wrapped: String::new(),
+    };
+    OsRng.try_fill_bytes(&mut entry.salt)?;
+    Ok(entry)
+}
+
 impl Key {
+    fn wrap_space_key(
+        &self,
+        parent: Stream,
+        mut entry: ProtectedSpace,
+    ) -> Result<(ProtectedSpace, Key)> {
+        let key = Key::generate();
+        let value = Zeroizing::new(key.encode());
+        entry.wrapped = self.seal(context(parent, &entry), &*value)?;
+        Ok((entry, key))
+    }
+
+    fn unwrap_space_key(&self, parent: Stream, entry: &ProtectedSpace) -> Result<Key> {
+        let value = Zeroizing::new(self.open::<String>(context(parent, entry), &entry.wrapped)?);
+        Key::decode(&value)
+    }
+
+    pub(crate) fn isolate_space(&self, parent: Stream) -> Result<(ProtectedSpace, Key)> {
+        self.wrap_space_key(parent, new_entry(ProtectedSpace::VAULT)?)
+    }
+
+    pub(crate) fn open_isolated(&self, parent: Stream, entry: &ProtectedSpace) -> Result<Key> {
+        ensure!(
+            entry.format == ProtectedSpace::VAULT && entry.valid(),
+            "Invalid isolated Space."
+        );
+        self.unwrap_space_key(parent, entry)
+    }
+
     pub fn valid_space_password(password: &str) -> bool {
         normalized(password).is_some()
     }
 
     pub fn protect_space(parent: Stream, password: &str) -> Result<(ProtectedSpace, Key)> {
-        let mut entry = ProtectedSpace {
-            id: Id::new_v4(),
-            epoch: Id::new_v4(),
-            salt: [0; 16],
-            format: FORMAT,
-            wrapped: String::new(),
-        };
-        OsRng.try_fill_bytes(&mut entry.salt)?;
-        let wrapping = wrapping_key(password, &entry.salt)?;
-        let key = Key::generate();
-        let value = Zeroizing::new(key.encode());
-        entry.wrapped = wrapping.seal(context(parent, &entry), &*value)?;
-        Ok((entry, key))
+        let entry = new_entry(ProtectedSpace::PASSWORD)?;
+        wrapping_key(password, &entry.salt)?.wrap_space_key(parent, entry)
     }
 
     pub fn open_space(parent: Stream, entry: &ProtectedSpace, password: &str) -> Result<Key> {
         ensure!(
-            entry.format == FORMAT && entry.valid(),
+            entry.format == ProtectedSpace::PASSWORD && entry.valid(),
             "Invalid protected Space."
         );
-        let wrapping = wrapping_key(password, &entry.salt)?;
-        let value =
-            Zeroizing::new(wrapping.open::<String>(context(parent, entry), &entry.wrapped)?);
-        Key::decode(&value)
+        wrapping_key(password, &entry.salt)?.unwrap_space_key(parent, entry)
     }
 }
 
@@ -108,6 +132,42 @@ mod tests {
     }
 
     #[test]
+    fn only_the_owning_vault_can_open_an_isolated_stream() {
+        let parent = Stream {
+            server: Id::new_v4(),
+            scope: Id::new_v4(),
+            epoch: Id::new_v4(),
+        };
+        let vault = Key::generate();
+        let (entry, key) = vault.isolate_space(parent).unwrap();
+        let parsed = serde_json::from_slice(&serde_json::to_vec(&entry).unwrap()).unwrap();
+        assert!(vault.open_isolated(parent, &parsed).unwrap().0 == key.0);
+        assert!(key.0 != vault.0);
+        assert!(Key::generate().open_isolated(parent, &entry).is_err());
+        assert!(Key::open_space(parent, &entry, PASS).is_err());
+        let elsewhere = Stream {
+            scope: Id::new_v4(),
+            ..parent
+        };
+        assert!(vault.open_isolated(elsewhere, &entry).is_err());
+        let moved = ProtectedSpace {
+            epoch: Id::new_v4(),
+            ..entry.clone()
+        };
+        assert!(vault.open_isolated(parent, &moved).is_err());
+        let relabeled = ProtectedSpace {
+            format: ProtectedSpace::PASSWORD,
+            ..entry
+        };
+        assert!(vault.open_isolated(parent, &relabeled).is_err());
+        assert!(
+            vault
+                .open::<String>(context(parent, &relabeled), &relabeled.wrapped)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn protected_reference_authenticates_the_directory_and_both_stream_identities() {
         let parent = Stream {
             server: Id::new_v4(),
@@ -115,6 +175,7 @@ mod tests {
             epoch: Id::new_v4(),
         };
         let (entry, key) = Key::protect_space(parent, PASS).unwrap();
+        assert!(Key::generate().open_isolated(parent, &entry).is_err());
         let value = serde_json::to_string(&entry).unwrap();
         assert!(!value.contains(PASS) && !value.contains(&key.encode()));
         let parsed = serde_json::from_str(&value).unwrap();

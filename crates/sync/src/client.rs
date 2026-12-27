@@ -291,6 +291,19 @@ impl Client {
         Ok(())
     }
 
+    /// Keep the vault key inside the unlocked replica. Only the key for a
+    /// separate browsing partition is handed to the child replica.
+    pub fn isolated_space_key(
+        &self,
+        id: Option<Id>,
+    ) -> Result<(mellow_model::ProtectedSpace, Key)> {
+        self.shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .isolated_space_key(id)
+    }
+
     pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {
         self.shared
             .db

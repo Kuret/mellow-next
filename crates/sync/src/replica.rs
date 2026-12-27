@@ -1,6 +1,6 @@
 use crate::Key;
 use anyhow::{Context, Result, ensure};
-use mellow_model::{Command, Conflict, Model};
+use mellow_model::{Command, Conflict, Model, ProtectedSpace};
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -244,6 +244,21 @@ impl Replica {
         self.state = Some(state);
         self.outbox_verified = true;
         Ok(())
+    }
+
+    pub(crate) fn isolated_space_key(&self, id: Option<Id>) -> Result<(ProtectedSpace, Key)> {
+        let state = self.state.as_ref().context("Locked.")?;
+        let Some(id) = id else {
+            return state.key.isolate_space(self.binding.stream);
+        };
+        let model = self.snapshot().context("Locked.")?;
+        let entry = model
+            .protected
+            .iter()
+            .find(|e| e.id == id)
+            .context("Unknown Space.")?;
+        let key = state.key.open_isolated(self.binding.stream, entry)?;
+        Ok((entry.clone(), key))
     }
 
     // The slot and device binding are authenticated separately from commands
