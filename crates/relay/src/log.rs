@@ -1,5 +1,6 @@
 mod devices;
 mod invitation;
+mod recovery;
 mod setup;
 
 use anyhow::{Result, ensure};
@@ -21,6 +22,7 @@ pub struct Admission {
     pub device: Id,
     pub issuer: Option<Id>,
     pub revoked: bool,
+    pub recovery: bool,
 }
 
 pub enum Commit {
@@ -139,7 +141,7 @@ impl Log {
     pub fn devices(&self) -> Result<Vec<Admission>> {
         ensure!(self.is_personal(), "Choose a personal sync database.");
         let mut query = self.db.prepare(
-            "SELECT a.device, a.issuer, d.revoked
+            "SELECT a.device, a.issuer, d.revoked, EXISTS(SELECT 1 FROM recovery WHERE slot=a.device)
              FROM admissions a JOIN devices d USING(device) ORDER BY a.rowid",
         )?;
         let mut rows = query.query([])?;
@@ -152,6 +154,7 @@ impl Log {
                     .map(|s| s.parse())
                     .transpose()?,
                 revoked: row.get(2)?,
+                recovery: row.get(3)?,
             });
         }
         Ok(devices)
@@ -172,7 +175,8 @@ impl Log {
         let device: Option<String> = self
             .db
             .query_row(
-                "SELECT device FROM devices WHERE credential=? AND revoked=0",
+                "SELECT device FROM devices WHERE credential=? AND revoked=0
+                    AND EXISTS(SELECT 1 FROM members WHERE members.device=devices.device)",
                 [digest],
                 |row| row.get(0),
             )

@@ -1,6 +1,6 @@
 //! Transactional device enrollment. A permit can reserve one slot but
 //! cannot read a log or collect the encrypted answer for that slot.
-mod candidate;
+pub(super) mod candidate;
 
 use super::{Log, setup::personal};
 use anyhow::Result;
@@ -71,6 +71,7 @@ fn already_linked(
     let (device, issued_by): (String, Option<String>) = match db
         .query_row(
             "SELECT device,issuer FROM admissions JOIN devices USING(device)
+             JOIN members USING(device,scope)
              WHERE permit=? AND scope=? AND epoch=? AND revoked=0",
             params![
                 ticket.permit,
@@ -225,6 +226,7 @@ impl Log {
     pub fn recognizes_link(&self, auth: &Credential) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM admissions JOIN devices USING(device)
+                           JOIN members USING(device,scope)
                            WHERE credential=?1 AND revoked=0)
                  OR EXISTS(SELECT 1 FROM invitations WHERE (permit=?1 OR credential=?1)
                            AND created<=unixepoch() AND expires>unixepoch())",

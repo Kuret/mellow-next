@@ -550,3 +550,132 @@ fn capacity_is_reserved_before_a_private_invitation_is_shared() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn recovery_permits_can_neither_follow_nor_activate_without_the_private_record() -> Result<()> {
+    use mellow_wire::{devices as d, recovery as r};
+    let (dir, mut log, issuer, ticket) = owner()?;
+    let slot = Id::new_v4();
+    let reserve = |proof, slot| d::Request {
+        version: d::VERSION,
+        account: ticket.stream,
+        action: d::Action::Reserve(r::Create {
+            revision: Default::default(),
+            slot,
+            permit: ticket.permit,
+            proof,
+            card: "a".repeat(80),
+            body: "b".repeat(4096),
+        }),
+    };
+    let proof = [5; 32];
+    assert!(matches!(
+        log.manage(OWNER, reserve(OWNER, slot))?,
+        d::Reply::Denied
+    ));
+    assert!(matches!(
+        log.manage(OWNER, reserve(proof, issuer))?,
+        d::Reply::Denied
+    ));
+    assert!(matches!(
+        log.manage(OWNER, reserve(proof, slot))?,
+        d::Reply::Reserved
+    ));
+    assert!(matches!(
+        log.manage(OWNER, reserve(proof, slot))?,
+        d::Reply::Reserved
+    ));
+    assert!(matches!(
+        log.manage(OWNER, reserve(proof, Id::new_v4()))?,
+        d::Reply::Busy
+    ));
+    assert!(log.devices()?[1].recovery);
+    assert_eq!(log.follow(slot, ticket.stream, 0)?, Err(Stop::Access));
+    for auth in [ticket.permit, proof] {
+        assert!(log.recognizes_recovery(&auth)?);
+        assert!(log.authenticate(&auth)?.is_none() && !log.recognizes_link(&auth)?);
+        assert!(matches!(
+            log.manage(auth, reserve(proof, slot))?,
+            d::Reply::Denied
+        ));
+        assert!(
+            run(
+                &mut log,
+                OWNER,
+                Ticket {
+                    permit: auth,
+                    ..ticket
+                },
+                Action::Invite
+            ) == Reply::Denied
+        );
+    }
+    let read = || r::Request {
+        version: r::VERSION,
+        ticket,
+        action: r::Action::Read,
+    };
+    assert!(matches!(log.recover(proof, read())?, r::Reply::Denied));
+    assert!(
+        matches!(log.recover(ticket.permit,read())?,r::Reply::Sealed(s) if s=="b".repeat(4096))
+    );
+    let candidate = Id::new_v4();
+    let claim = |device, credential| r::Request {
+        version: r::VERSION,
+        ticket,
+        action: r::Action::Claim {
+            device,
+            credential,
+            known: Default::default(),
+        },
+    };
+    assert!(matches!(
+        log.recover(ticket.permit, claim(candidate, PEER))?,
+        r::Reply::Denied
+    ));
+    for wrong in [proof, OWNER, ticket.permit] {
+        assert!(matches!(
+            log.recover(proof, claim(candidate, wrong))?,
+            r::Reply::Denied
+        ));
+    }
+    let raw = Connection::open(dir.path().join("relay.sqlite"))?;
+    raw.execute_batch(
+        "CREATE TRIGGER stop_claim BEFORE UPDATE OF activated ON recovery
+        BEGIN SELECT RAISE(ABORT,'pause'); END;",
+    )?;
+    assert!(log.recover(proof, claim(candidate, PEER)).is_err());
+    assert_eq!(log.authenticate(&PEER)?, None);
+    assert!(matches!(
+        log.recover(ticket.permit, read())?,
+        r::Reply::Sealed(_)
+    ));
+    raw.execute_batch("DROP TRIGGER stop_claim")?;
+    for _ in 0..2 {
+        assert!(
+            matches!(log.recover(proof,claim(candidate,PEER))?,r::Reply::Active(id) if id==candidate)
+        );
+        assert_eq!(log.authenticate(&PEER)?, Some(candidate));
+    }
+    assert!(matches!(
+        log.recover(proof, claim(Id::new_v4(), OTHER))?,
+        r::Reply::Denied
+    ));
+    assert!(matches!(
+        log.recover(proof, claim(candidate, OTHER))?,
+        r::Reply::Denied
+    ));
+    assert!(matches!(
+        log.recover(ticket.permit, read())?,
+        r::Reply::Denied
+    ));
+    assert!(!log.recognizes_recovery(&ticket.permit)?);
+    assert!(log.recognizes_recovery(&proof)?);
+    assert_eq!(log.follow(candidate, ticket.stream, 0)?, Ok(0));
+    log.revoke(candidate)?;
+    assert!(matches!(
+        log.recover(proof, claim(candidate, PEER))?,
+        r::Reply::Denied
+    ));
+    assert!(log.authenticate(&PEER)?.is_none());
+    Ok(())
+}

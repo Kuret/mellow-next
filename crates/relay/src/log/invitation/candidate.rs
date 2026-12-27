@@ -3,19 +3,20 @@ use super::{
     params, valid_sealed,
 };
 
-pub(super) fn available(db: &Connection, secret: &Credential) -> Result<bool> {
+pub(in crate::log) fn available(db: &Connection, secret: &Credential) -> Result<bool> {
     Ok(*secret != [0; 32]
         && db.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM invitations WHERE permit=?1 OR credential=?1)
              AND NOT EXISTS(SELECT 1 FROM devices WHERE credential=?1)
              AND NOT EXISTS(SELECT 1 FROM retired_invites WHERE permit=?1)
+             AND NOT EXISTS(SELECT 1 FROM recovery WHERE proof=?1)
              AND NOT EXISTS(SELECT 1 FROM admissions WHERE permit=?1)",
             [secret],
             |r| r.get::<_, bool>(0),
         )?)
 }
 
-fn unused(db: &Connection, id: Id) -> Result<bool> {
+pub(in crate::log) fn unused(db: &Connection, id: Id) -> Result<bool> {
     Ok(!id.is_nil()
         && db.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM devices WHERE device=?1)

@@ -29,7 +29,7 @@ pub(super) fn latest(db: &Connection) -> Result<Revision> {
     }
 }
 
-fn current(db: &Connection) -> Result<Option<Package>> {
+pub(super) fn current(db: &Connection) -> Result<Option<Package>> {
     let revision = latest(db)?;
     if revision.number == 0 {
         return Ok(None);
@@ -65,7 +65,7 @@ fn members(db: &Connection) -> Result<Roster> {
     Ok(Roster { revision, members })
 }
 
-fn bounded(value: &str, limit: usize) -> bool {
+pub(super) fn bounded(value: &str, limit: usize) -> bool {
     (56..=limit).contains(&value.len()) && B64.decode(value).is_ok()
 }
 
@@ -219,6 +219,9 @@ impl Log {
             Action::List => Reply::Devices(members(&tx)?),
             Action::Fetch => Reply::Current(current(&tx)?),
             Action::Remove(change) => remove(&tx, actor, change)?,
+            Action::Reserve(create) => {
+                super::recovery::reserve(&tx, actor, request.account, create)?
+            }
         };
         tx.commit()?;
         Ok(reply)

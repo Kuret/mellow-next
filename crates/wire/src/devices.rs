@@ -102,6 +102,7 @@ pub enum Action {
     List,
     Fetch,
     Remove(Removal),
+    Reserve(crate::recovery::Create),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,6 +111,8 @@ pub enum Reply {
     Devices(Roster),
     Current(Option<Package>),
     Removed(Revision),
+    Reserved,
+    Busy,
     Changed,
     Denied,
 }
