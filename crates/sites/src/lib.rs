@@ -65,7 +65,7 @@ impl Store {
     pub fn recorded(data: &Path, owner: Uuid, id: Uuid) -> Result<Self> {
         ensure!(
             !id.is_nil() && !owner.is_nil(),
-            "Invalid site storage record."
+            "Invalid site data record."
         );
         let sites = std::path::absolute(data)?.join("sites");
         Ok(Self { sites, owner, id })
@@ -110,7 +110,7 @@ impl Store {
     pub fn claim(&self, engine: Engine) -> Result<Lease> {
         let generation = self.lock(false)?;
         let base = self.root();
-        ensure!(directory(&base)?, "The saved browser profile is missing.");
+        ensure!(directory(&base)?, "The saved site data is missing.");
         let name = engine.directory();
         let writer = open_control(&base.join(format!("{name}.lock")), true)?;
         writer
@@ -209,7 +209,7 @@ fn open_control(path: &Path, create: bool) -> Result<File> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && plain(&meta),
-        "Invalid site storage marker."
+        "Invalid site data marker."
     );
     Ok(File::options().read(true).write(true).open(path)?)
 }

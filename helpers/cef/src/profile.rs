@@ -54,7 +54,7 @@ pub(super) fn run(saved: bool) -> Result<()> {
     } else {
         request_context_create_context(Some(&RequestContextSettings::default()), None)
     }
-    .context("CEF could not open this partition.")?;
+    .context("CEF could not open this profile.")?;
     ensure!(
         CefString::from(&profile.cache_path())
             .to_string()
