@@ -25,6 +25,10 @@ if [[ $# -eq 0 ]]; then
 fi
 if [[ $system == Linux ]]; then
     export MELLOW_CEF_OSR="$root/debug/mellowcef"
+    gecko="$PWD/target/gecko-build/linux/dist/firefox/firefox"
+    if [[ -z ${MELLOW_GECKO:-} && -x $gecko ]]; then
+        export MELLOW_GECKO="$gecko"
+    fi
     exec scripts/linux-engines.sh "$@"
 fi
 export MELLOW_CEF_OSR="$root/bundle/mellowcef.app/Contents/MacOS/mellowcef"

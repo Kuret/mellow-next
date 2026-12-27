@@ -6,7 +6,7 @@ if [[ ${1:-} != --stage ]]; then
     cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
     CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" \
         cargo build --manifest-path helpers/cef/Cargo.toml --locked --release --bin mellowcef
-    if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then
+    if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         python3 helpers/gecko/build.py linux
     fi
     exec scripts/linux-engines.sh scripts/linux-package.sh --stage
@@ -19,7 +19,7 @@ stage=$(mktemp -d "$dist/stage.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Mellow-Next"
 mkdir -p "$app/cef" "$app/credits"
-if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then
+if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
     python3 helpers/gecko/build.py linux --copy-linux "$app"
 fi
 cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
