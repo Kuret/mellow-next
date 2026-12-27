@@ -149,6 +149,12 @@ impl Browser {
                 );
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
+                v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
+                v.push(Item::new(
+                    "history",
+                    "Sidebar before import",
+                    Op::BeforeImport,
+                ));
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
             Appearance => {

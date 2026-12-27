@@ -293,7 +293,11 @@ impl EntityInputHandler for Browser {
         if self.editing.is_some() {
             self.field.line.insert(r, s, None);
             self.changed(w, cx);
-        } else if self.menu.is_none() && !self.sidebar.locked && !self.importing {
+        } else if self.menu.is_none()
+            && !self.sidebar.locked
+            && !self.importing
+            && self.transfer.is_none()
+        {
             self.web(Web::Text(s.to_owned()));
         }
     }

@@ -139,6 +139,11 @@ impl Browser {
             self.run(Op::Fullscreen, w, cx);
             return;
         }
+        if self.transfer.is_some() {
+            self.transfer_key(keyname, cmd, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.importing {
             return;
         }
@@ -368,6 +373,9 @@ impl Browser {
         if !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.editing.is_none()
             && self.menu.is_none()
+            && self.transfer.is_none()
+            && !self.sidebar.locked
+            && !self.importing
             && let Some(evt) = key(&e.keystroke, false)
         {
             self.web(evt);

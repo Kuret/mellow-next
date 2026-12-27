@@ -65,6 +65,8 @@ pub(super) enum Op {
     DeleteSpace(String),
     ToggleFolder(String),
     Pair,
+    ImportZen,
+    BeforeImport,
     Online(bool),
     Lock,
     Fullscreen,
@@ -190,6 +192,14 @@ impl Browser {
         self.focus.focus(w, cx);
         self.menu = None;
         cx.stop_propagation();
+        if self.transfer.is_some()
+            && !matches!(
+                op,
+                Op::Exit | Op::Minimize | Op::ZoomWindow | Op::Fullscreen
+            )
+        {
+            return;
+        }
         if (self.sidebar.locked || self.importing)
             && !matches!(
                 op,
@@ -339,6 +349,8 @@ impl Browser {
                 }
             }
             Op::Pair => self.pair(cx),
+            Op::ImportZen => self.review_zen(None, cx),
+            Op::BeforeImport => self.recovery_copy(String::new(), cx),
             Op::Online(online) => self.core.set_online(online),
             Op::Lock => {
                 if self.importing {

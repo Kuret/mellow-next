@@ -20,6 +20,9 @@ impl Browser {
         self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
+        if self.transfer.is_some() {
+            return;
+        }
         let distance = if self.prefs.right_side {
             w.viewport_size().width - e.position.x
         } else {
@@ -268,6 +271,9 @@ impl Render for Browser {
         }
         if self.menu.is_some() {
             root = root.child(self.render_menu(w, cx));
+        }
+        if let Some(transfer) = &self.transfer {
+            root = root.child(transfer.view(self, w, cx));
         }
         if self.importing {
             root = root.child(

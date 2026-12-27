@@ -262,7 +262,12 @@ impl Browser {
                     .child(note),
             );
         }
-        if selected && self.editing.is_none() && self.menu.is_none() {
+        if selected
+            && self.editing.is_none()
+            && self.menu.is_none()
+            && self.transfer.is_none()
+            && !self.importing
+        {
             let entity = cx.entity();
             let focus = self.focus.clone();
             card = card.child(
@@ -352,6 +357,8 @@ impl Browser {
                 && id == &self.active
                 && self.editing.is_none()
                 && self.menu.is_none()
+                && self.transfer.is_none()
+                && !self.importing
                 && w.is_window_active();
             page.display(
                 shown.is_some(),

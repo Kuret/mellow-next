@@ -12,6 +12,7 @@ mod panes;
 mod preview;
 mod sidebar;
 mod theme;
+mod zen;
 
 use command::{Entry, Op, Panel, Sheet};
 use engine::{EngineChange, SwitchRequest};
@@ -67,6 +68,7 @@ pub struct Browser {
     pointer: usize,
     mouse_page: Option<(String, WebButton)>,
     importing: bool,
+    transfer: Option<zen::Transfer>,
     recovery: u64,
     time: String,
     date: String,
@@ -143,6 +145,7 @@ impl Browser {
             pointer: 0,
             mouse_page: None,
             importing: false,
+            transfer: None,
             recovery: 0,
             time: time.strftime("%H:%M").to_string(),
             date: time.strftime("%A, %-d %B").to_string(),
@@ -320,6 +323,7 @@ impl Browser {
             page.retire(cx);
         }
         self.forget_icons(cx);
+        self.transfer = None;
         self.history.clear();
         self.closed.clear();
         self.active.clear();
@@ -389,6 +393,8 @@ impl Browser {
                         cx.drop_image(old, None);
                     }
                 }
+                Signal::Open(..) | Signal::Context { .. }
+                    if self.transfer.is_some() || self.importing => {}
                 Signal::Open(url, background) => {
                     if self.preview.is_none() && self.pages.get(&id).is_some_and(|p| p.visible) {
                         self.open(url, background, cx);
