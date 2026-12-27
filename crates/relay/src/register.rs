@@ -10,7 +10,7 @@ use axum::{
     response::Response,
 };
 use futures_util::StreamExt;
-use mellow_wire::link::{MAX_FRAME, Request};
+use mellow_wire::{devices, link};
 use tokio::time::timeout;
 
 pub(super) async fn upgrade(
@@ -37,30 +37,50 @@ pub(super) async fn upgrade(
         return Err(StatusCode::UNAUTHORIZED);
     }
     let digest = credential_digest(secret);
+    let manage = uri.path() == "/v1/devices";
+    let bound = if manage {
+        mellow_wire::MAX_FRAME
+    } else {
+        link::MAX_FRAME
+    };
     if !relay
-        .with_log(move |db| db.recognizes_link(&digest))
+        .with_log(move |db| {
+            if manage {
+                Ok(db.authenticate(&digest)?.is_some())
+            } else {
+                db.recognizes_link(&digest)
+            }
+        })
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(ws
-        .max_message_size(MAX_FRAME)
-        .max_frame_size(MAX_FRAME)
+        .max_message_size(bound)
+        .max_frame_size(bound)
         .write_buffer_size(0)
         .on_upgrade(move |mut ws| async move {
             let Ok(Some(Ok(Message::Text(data)))) = timeout(IO, ws.next()).await else {
                 return;
             };
-            let Ok(input) = serde_json::from_slice::<Request>(data.as_bytes()) else {
+            let Ok(text) = relay
+                .with_log(move |db| {
+                    Ok(if manage {
+                        let request = serde_json::from_slice::<devices::Request>(data.as_bytes())?;
+                        serde_json::to_string(&db.manage(digest, request)?)?
+                    } else {
+                        let input = serde_json::from_slice::<link::Request>(data.as_bytes())?;
+                        serde_json::to_string(&db.register(digest, input)?)?
+                    })
+                })
+                .await
+            else {
                 return;
             };
-            let Ok(reply) = relay.with_log(move |db| db.register(digest, input)).await else {
+            if text.len() > bound {
                 return;
-            };
-            let Ok(text) = serde_json::to_string(&reply) else {
-                return;
-            };
+            }
             let _ = timeout(IO, ws.send(Message::Text(text.into()))).await;
             let _ = timeout(IO, ws.send(Message::Close(None))).await;
         }))

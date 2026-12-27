@@ -53,6 +53,17 @@ pub enum Request {
         cursor: Seq,
         create: bool,
     },
+    /// Register the local recipient on the account before following any
+    /// linked stream. The original form stays available on test relays.
+    FollowLinked {
+        version: u16,
+        parent: Option<Stream>,
+        stream: Stream,
+        cursor: Seq,
+        create: bool,
+        card: String,
+        revision: devices::Revision,
+    },
     Push(Envelope),
     Ping,
 }

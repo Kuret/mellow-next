@@ -45,7 +45,9 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
     let (events, _) = broadcast::channel(128);
     let mut routes = Router::new().route("/v1/live", get(upgrade));
     if db.is_personal() {
-        routes = routes.route("/v1/link", get(register::upgrade));
+        routes = routes
+            .route("/v1/link", get(register::upgrade))
+            .route("/v1/devices", get(register::upgrade));
     }
     routes.with_state(Relay {
         db: Arc::new(Mutex::new(db)),
@@ -200,23 +202,45 @@ async fn session(
     let Some(Ok(Message::Text(first))) = timeout(IO, ws.recv()).await? else {
         return Ok(());
     };
-    let (version, stream, mut cursor, child) = match serde_json::from_str(&first)? {
+    let (version, stream, mut cursor, child, linked) = match serde_json::from_str(&first)? {
         Request::Follow {
             version,
             stream,
             cursor,
-        } => (version, stream, cursor, None),
+        } => (version, stream, cursor, None, None),
         Request::FollowSpace {
             version,
             parent,
             stream,
             cursor,
             create,
-        } => (version, stream, cursor, Some((parent, create))),
+        } => (version, stream, cursor, Some((parent, create)), None),
+        Request::FollowLinked {
+            version,
+            parent,
+            stream,
+            cursor,
+            create,
+            card,
+            revision,
+        } if parent.is_some() || !create => (
+            version,
+            stream,
+            cursor,
+            parent.map(|id| (id, create)),
+            Some((revision, card)),
+        ),
         _ => return Ok(()),
     };
     if version != VERSION {
         return send(ws, &Reply::Stop(Stop::Unsupported)).await;
+    }
+    if let Some((revision, card)) = linked {
+        let account = child.map(|(parent, _)| parent).unwrap_or(stream);
+        let registration = relay
+            .with_log(move |log| log.register_card(device, account, revision, &card))
+            .await?;
+        checked(ws, registration).await?;
     }
     if let Some((parent, create)) = child {
         let registration = relay

@@ -36,6 +36,13 @@ async fn each_role_gets_one_bounded_request() {
     let mut log = Log::create(&dir.path().join("relay")).unwrap();
     let code = log.first_device("wss://my.example/v1/live", false).unwrap();
     let address = server(log).await;
+    denied(auth(&address, "/v1/devices", code.permit()), 401).await;
+    denied(auth(&address, "/v1/devices?query=1", code.permit()), 403).await;
+    let mut cross = auth(&address, "/v1/devices", code.permit());
+    cross
+        .headers_mut()
+        .insert("origin", "https://my.example".parse().unwrap());
+    denied(cross, 403).await;
     let request = || auth(&address, "/v1/link", code.permit());
     denied(auth(&address, "/v1/live", code.permit()), 401).await;
     denied(auth(&address, "/v1/link?query=1", code.permit()), 403).await;
@@ -73,6 +80,7 @@ async fn each_role_gets_one_bounded_request() {
     assert!(serde_json::from_slice::<Reply>(data.as_bytes()).unwrap() == Reply::Approved);
     assert!(matches!(socket.next().await, Some(Ok(Message::Close(_)))));
     denied(auth(&address, "/v1/live", &token), 401).await;
+    denied(auth(&address, "/v1/devices", &token), 401).await;
     let (mut bad, _) = connect_async(auth(&address, "/v1/link", &token))
         .await
         .unwrap();
@@ -83,4 +91,5 @@ async fn each_role_gets_one_bounded_request() {
     denied(auth(&address, "/v1/live", &token), 401).await;
     let lab = server(Log::create(&dir.path().join("lab")).unwrap()).await;
     denied(auth(&lab, "/v1/link", &token), 404).await;
+    denied(auth(&lab, "/v1/devices", &token), 404).await;
 }
