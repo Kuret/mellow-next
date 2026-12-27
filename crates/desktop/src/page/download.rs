@@ -1,10 +1,10 @@
 //! Local consent belongs to the offering view. The ticket also identifies
 //! that particular offer if a dialog outlives a tab or a change of profile.
 use super::{App, Page, Signal};
-use mellow_address::{download_name, parse_web};
 use mellow_host::{
     DownloadCommand as Command, DownloadEvent as Event, DownloadFailure, DownloadId, DownloadOffer,
 };
+use mellow_session::download_details;
 use std::{
     path::PathBuf,
     sync::{
@@ -36,11 +36,11 @@ enum Destination {
 impl Download {
     fn new(offer: DownloadOffer) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let origin = parse_web(&offer.url)?.origin().ascii_serialization();
+        let details = download_details(offer.url, offer.name)?;
         Some(Self {
             ticket: NEXT.fetch_add(1, Ordering::Relaxed),
-            name: download_name(&offer.name),
-            origin,
+            name: details.name,
+            origin: details.origin,
             bytes: offer.bytes,
             id: offer.id,
             received: 0,

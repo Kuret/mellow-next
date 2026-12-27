@@ -20,6 +20,25 @@ impl From<Destination> for Address {
     }
 }
 
+/// Only these display fields cross from an offered attachment into the
+/// platform file picker. Never retain a signed URL as download metadata.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DownloadDetails {
+    pub origin: String,
+    pub name: String,
+    pub max_bytes: u64,
+}
+
+#[uniffi::export]
+pub fn download_details(url: String, suggestion: String) -> Option<DownloadDetails> {
+    let source = mellow_address::parse_web(&url)?;
+    Some(DownloadDetails {
+        origin: source.origin().ascii_serialization(),
+        name: mellow_address::download_name(&suggestion),
+        max_bytes: mellow_address::DOWNLOAD_LIMIT,
+    })
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Visit {
     pub id: String,
