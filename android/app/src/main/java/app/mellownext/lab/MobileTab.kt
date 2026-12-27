@@ -47,6 +47,7 @@ internal class MobileTab(
     val engine: Engine,
     private val dispatch: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit,
     private val newTab: (MobileTab, String) -> Unit,
+    val sites: MobileSites?,
     val privateContext: String? = null,
     val partition: MobilePartition? = null,
     val downloads: MobileDownloads? = null,

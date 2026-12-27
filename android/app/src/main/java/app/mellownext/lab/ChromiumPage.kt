@@ -69,10 +69,28 @@ private object WorkerFilter : ServiceWorkerClient() {
     override fun shouldInterceptRequest(request: WebResourceRequest) = request.filtered()
 }
 
+private fun attachProfile(view: WebView, name: String): ServiceWorkerController {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        WebViewCompat.setProfile(view, name)
+        val profile = WebViewCompat.getProfile(view)
+        check(profile.name == name)
+        return profile.serviceWorkerController
+    }
+    throw UnsupportedOperationException()
+}
+
 @SuppressLint("SetJavaScriptEnabled")
-internal class ChromiumPage(private val page: MobileTab) : NativePage {
+internal class ChromiumPage(
+    private val page: MobileTab,
+    private val attach: (WebView, String) -> ServiceWorkerController = ::attachProfile,
+) : NativePage {
+    private val profile = requireNotNull(page.sites).webView
+
     init {
-        require(page.privateContext == null && page.partition?.chromium != false)
+        require(
+            page.privateContext == null &&
+                (page.partition == null || page.partition.profile == profile)
+        )
     }
 
     @Volatile private var document = page.url
@@ -95,16 +113,7 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
             }
         val workers =
             try {
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    val name = page.partition?.profile ?: "Browser"
-                    WebViewCompat.setProfile(view, name)
-                    val profile = WebViewCompat.getProfile(view)
-                    check(profile.name == name)
-                    profile.serviceWorkerController
-                } else {
-                    check(page.partition == null)
-                    ServiceWorkerController.getInstance()
-                }
+                attach(view, profile)
             } catch (e: Exception) {
                 view.destroy()
                 throw e

@@ -5,12 +5,15 @@ import app.mellownext.core.Session
 import java.util.UUID
 import kotlinx.coroutines.*
 
-/**
- * A WebView profile belongs to one encrypted stream. Gecko's private storage is shorter lived and
- * shared only by tabs in this window.
- */
-internal class MobilePartition(val id: String, val chromium: Boolean) {
-    val profile = "MellowSpace" + UUID.fromString(id).toString().replace("-", "")
+/** Never choose an engine store using a Space name or an ID supplied by another device. */
+internal class MobileSites(key: String) {
+    private val token = UUID.fromString(key).toString().replace("-", "")
+    val webView = "MellowSites$token"
+    val gecko = "mellow-$token"
+}
+
+/** Private GeckoView storage is shared only by isolated tabs in this window. */
+internal class MobilePartition(val id: String, val profile: String) {
     val context = "isolated-" + UUID.randomUUID()
     var erase: (() -> Unit)? = null
 

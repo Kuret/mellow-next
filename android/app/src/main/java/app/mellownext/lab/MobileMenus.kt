@@ -667,7 +667,9 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
         )
     else if (!state.canUseChromium)
         Note(
-            "WebView can’t separate site data on this device. This Space uses private GeckoView tabs."
+            if (state.partition != null)
+                "WebView can’t separate site data on this device. This Space uses private GeckoView tabs."
+            else "WebView can’t separate browser profiles on this device. Tabs open in GeckoView."
         )
     for (engine in listOf("Inherit", "Gecko", "Chromium", "WebKit")) {
         Option(

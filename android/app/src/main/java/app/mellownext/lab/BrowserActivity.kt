@@ -43,6 +43,10 @@ class BrowserActivity : ComponentActivity() {
     private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
 
+    private fun namedWebViews() = runCatching {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    }.getOrDefault(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -58,11 +62,13 @@ class BrowserActivity : ComponentActivity() {
                 if (busy) return
                 busy = true
                 scope.launch {
+                    val chromium = namedWebViews()
                     val result =
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 val core = if (pair) profiles.pair(uri) else profiles.open()
-                                BrowserState(core) to (core.hasTrial() && !profiles.localOnly)
+                                BrowserState(core, profiles = chromium) to
+                                    (core.hasTrial() && !profiles.localOnly)
                             }
                         }
                     result
@@ -176,13 +182,7 @@ class BrowserActivity : ComponentActivity() {
                                                 busy = true
                                                 scope.launch {
                                                     try {
-                                                        val available = runCatching {
-                                                            WebViewFeature.isFeatureSupported(
-                                                                WebViewFeature.MULTI_PROFILE
-                                                            )
-                                                        }
-                                                            .getOrDefault(false)
-                                                        partitions?.open(id, title, available)
+                                                        partitions?.open(id, title, namedWebViews())
                                                     } catch (e: CancellationException) {
                                                         throw e
                                                     } catch (e: LabException) {

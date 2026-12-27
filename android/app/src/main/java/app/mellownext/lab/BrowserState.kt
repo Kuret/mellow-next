@@ -88,12 +88,13 @@ internal class BrowserState(
     val core: Session,
     initial: Preferences = core.preferences(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    profiles: Boolean = false,
+    profiles: Boolean = !core.isIsolated(),
 ) {
     val protectedSpace = core.isProtected()
-    val partition = core.isolatedId()?.let { MobilePartition(it, profiles) }
+    val sites = if (protectedSpace) null else MobileSites(core.mobileSiteId())
+    val partition = core.isolatedId()?.let { MobilePartition(it, requireNotNull(sites).webView) }
     val separate = protectedSpace || partition != null
-    val canUseChromium = !protectedSpace && partition?.chromium != false
+    val canUseChromium = !protectedSpace && profiles
 
     // A renderer without disposable storage cannot host protected tabs.
     // Keep the requested engine intact for devices that support it.
@@ -366,6 +367,7 @@ internal class BrowserState(
                         }
                 },
                 { source, url -> if (foreground && source === current) open(url) },
+                sites = sites,
                 partition = partition,
                 downloads = if (protectedSpace) null else downloads,
                 privateContext =

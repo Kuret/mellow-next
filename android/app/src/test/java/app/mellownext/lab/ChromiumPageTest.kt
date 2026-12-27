@@ -30,8 +30,15 @@ class ChromiumPageTest {
                     Engine.Chromium,
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
+                    sites = MobileSites(core.mobileSiteId()),
                 )
-            val adapter = ChromiumPage(tab)
+            // The test WebView has no named profiles. Exercise the same
+            // binding boundary without loading a real Chromium provider.
+            val adapter =
+                ChromiumPage(tab) { _, name ->
+                    assertEquals(MobileSites(core.mobileSiteId()).webView, name)
+                    ServiceWorkerController.getInstance()
+                }
             tab.driver = adapter
             val view = adapter.attach(screen.get()) as WebView
             assertFalse(view.settings.allowContentAccess)

@@ -13,7 +13,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private val session =
         GeckoSession(
             GeckoSessionSettings.Builder()
-                .contextId(privateContext ?: "browser")
+                .contextId(privateContext ?: requireNotNull(page.sites).gecko)
                 .usePrivateMode(privateContext != null)
                 .suspendMediaWhenInactive(true)
                 .useTrackingProtection(

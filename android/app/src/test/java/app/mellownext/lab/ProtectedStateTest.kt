@@ -29,6 +29,7 @@ class ProtectedStateTest {
                     assertEquals(Engine.Gecko, page.engine)
                     assertEquals("Chromium", model.row?.requested)
                     assertNotNull(page.privateContext)
+                    assertNull(page.sites)
                     assertNull(model.comparison(one.id))
                     assertTrue(runCatching { ChromiumPage(page) }.isFailure)
                     model.select(two.id)

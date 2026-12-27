@@ -20,6 +20,7 @@ class MobileTabTest {
                     engineFor(row.requested),
                     { tab, action -> tab.document.action(core) },
                     { _, _ -> error("Unexpected popup") },
+                    sites = MobileSites(core.mobileSiteId()),
                 )
             val page = renderer()
             val old = renderer()
