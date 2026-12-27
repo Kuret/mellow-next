@@ -1,0 +1,61 @@
+//! Read-only projection of an explicitly selected Zen session snapshot.
+//! No filesystem discovery, browser integration, session keys or network.
+use zeroize::Zeroizing;
+
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_DECODED: usize = 64 * 1024 * 1024;
+const MOZ_LZ4: &[u8] = b"mozLz40\0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("Choose a Zen session snapshot up to 32 MB.")]
+    Size,
+    #[error("The compressed Zen snapshot is damaged or too large.")]
+    Compression,
+    #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
+    Format,
+    #[error("There are too many items in this snapshot.")]
+    Limit,
+}
+
+pub fn decode(bytes: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let input = Zeroizing::new(bytes);
+    if input.is_empty() || input.len() > MAX_FILE_BYTES {
+        return Err(Error::Size);
+    }
+    let Some(compressed) = input.strip_prefix(MOZ_LZ4) else {
+        return Ok(input);
+    };
+    let (size, block) = compressed.split_at_checked(4).ok_or(Error::Compression)?;
+    let len = u32::from_le_bytes(size.try_into().unwrap()) as usize;
+    if !(1..=MAX_DECODED).contains(&len) || block.is_empty() {
+        return Err(Error::Compression);
+    }
+    let mut buffer = Zeroizing::new(vec![0; len]);
+    let written =
+        lz4_flex::block::decompress_into(block, &mut buffer).map_err(|_| Error::Compression)?;
+    if written != len {
+        return Err(Error::Compression);
+    }
+    Ok(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_mozilla_header_and_length_are_required() {
+        let data = br#"{"tabs":[],"spaces":[]}"#;
+        let mut file = MOZ_LZ4.to_vec();
+        file.extend(lz4_flex::block::compress_prepend_size(data));
+        assert_eq!(decode(file.clone()).unwrap().as_slice(), data);
+        assert_eq!(decode(data.to_vec()).unwrap().as_slice(), data);
+        for size in [0, data.len() as u32 + 1, data.len() as u32 - 1, u32::MAX] {
+            file[8..12].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(decode(file.clone()), Err(Error::Compression));
+        }
+        for truncated in 8..=12 {
+            assert_eq!(decode(file[..truncated].to_vec()), Err(Error::Compression));
+        }
+    }
+}

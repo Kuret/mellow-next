@@ -1,0 +1,10 @@
+[package]
+name = "mellow-zen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+lz4_flex = { version = "1", default-features = false, features = ["std"] }
+thiserror.workspace = true
+zeroize.workspace = true
