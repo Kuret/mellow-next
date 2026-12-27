@@ -164,6 +164,12 @@ Choose the name of the current Space in the sidebar, then **New protected Space*
 - Desktop helpers always use temporary profiles for protected Spaces. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
 - The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
 
+## Connect your own devices
+
+Use the [personal sync guide](PERSONAL-SYNC.md) to start your own relay. In an ordinary Space, open **Sync → Link this device** and review the setup code. Once connected, open Sync to add another device, create a recovery code or remove a missing device. Use **Switch to local tabs** to return to the tabs you had before linking. Choose **Switch to synced tabs** to go back.
+
+The [Windows and Android test](TWO-DEVICE.md) uses a separate relay. To try personal sync alongside that test, use the regular browser builds.
+
 ## Saved device credentials
 
 The browser encrypts each saved profile with a separate key protected by Windows DPAPI, Android Keystore, Apple Keychain or Secret Service on Linux. On Linux, unlock the Secret Service keyring before launch. The browser checks that the saved key works before replacing a previous unencrypted profile. If you lose that key, the browser can’t reopen the profile. **Hide session** only covers the screen.
@@ -172,7 +178,7 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers deny camera, microphone, location and notification requests. They also block links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers deny camera, microphone, location and notification requests. They also block links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). Signed updates are still pending.
 
 ## Interface references
 

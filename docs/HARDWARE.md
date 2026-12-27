@@ -2,6 +2,8 @@
 
 Use an always-on machine near the devices and a fresh test directory. Keep the relay private. No account, public listener or wake service is required. The commands below run in the foreground. Stop the test with Ctrl+C in each terminal.
 
+For a personal relay, [link five regular browser builds](PERSONAL-SYNC.md) and skip to [Run the handoff](#run-the-handoff). The synthetic lab below keeps the test keys on the host. Use it when you need reproducible profiles or the measurement controls.
+
 ## Set up the relay
 
 Use the [release binaries](BUILD.md) on the host. Sign the devices into the same tailnet and check that its access policy allows the test devices to reach the host on TCP 9443. Check `tailscale serve status` before choosing a port. Use another free port in both commands if 9443 is taken. Leave existing mappings alone.
