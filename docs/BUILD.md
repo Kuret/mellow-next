@@ -123,6 +123,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
+cargo build --locked -p mellow-wayland --example smoke-pointer
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs

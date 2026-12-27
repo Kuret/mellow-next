@@ -8,6 +8,7 @@ import select
 import shlex
 import signal
 import struct
+import subprocess as sp
 import tempfile
 import time
 import zlib
@@ -650,6 +651,100 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_organize(root, mixed):
+    binary = ROOT / "target/debug/examples/smoke-pointer"
+    if not binary.is_file():
+        raise SystemExit(
+            "Build the pointer with cargo build -p mellow-wayland --example smoke-pointer."
+        )
+    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+        pointer = start("pointer", binary, root, stdin=sp.PIPE)
+        wait(
+            "pointer seat",
+            lambda: (
+                pointer.poll() is not None
+                or any(seat["capabilities"] & 1 for seat in sway("-t", "get_seats"))
+            ),
+        )
+        assert pointer.poll() is None
+
+        def send(action):
+            pointer.stdin.write((action + "\n").encode())
+            pointer.stdin.flush()
+            time.sleep(0.045)
+
+        def drag(window, source, target=None):
+            window.focus()
+            bounds = window.get()["rect"]
+
+            def point(y):
+                send(f"move {bounds['x'] + 77} {y} {2 * WIDTH} {bounds['height']}")
+
+            point(source)
+            send("press")
+            if target is not None:
+                for step in range(1, 9):
+                    point(source + (target - source) * step // 8)
+                time.sleep(0.12)
+            send("release")
+            time.sleep(0.18)
+
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda count=i: len(windows(APP_ID)) == count)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        key("n", value="Trails")
+        time.sleep(0.3)
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GECKO if mixed else BLUE)
+        wait("journal in the second row", lambda: left.has_site_icon(162, 26))
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        drag(left, 175)
+        left.title("Lake journal · Mellow Next")
+        checked("wtype", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        # From top to bottom, the folder, the journal and the ridge. Drop
+        # on the folder body, then collapse it only in the first window.
+        drag(left, 211, 139)
+        wait("ridge nested before journal", lambda: left.has_site_icon(198, 26))
+        drag(left, 139)
+        wait("local folder collapsed", lambda: left.has_site_icon(162, 26))
+        right.title(EMPTY)
+        assert visits == {"/lake": 1, "/ridge": 1}, visits
+        right.focus()
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        # On the second device, keep the folder open. Move the still
+        # unloaded journal from below the child to above the folder.
+        drag(right, 211, 126)
+        wait("journal moved over folder", lambda: left.has_site_icon(126, 26))
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GREEN)
+        right.title("Marble Ridge · Mellow Next")
+        assert visits == {"/lake": 1, "/ridge": 2}, visits
+        print(
+            "Dragging into a folder, folding locally and moving above it from the peer kept the draft."
+        )
+        print("Only selecting the child made a request on the other device.")
 
 
 def exercise_offline(root, mixed):
@@ -2581,6 +2676,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--organize", action="store_true", help="drag tabs in two live windows"
+    )
+    mode.add_argument(
         "--offline",
         action="store_true",
         help="recover a navigation after an offline conflict",
@@ -2636,7 +2734,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_offline
+            exercise_organize
+            if args.organize
+            else exercise_offline
             if args.offline
             else exercise_history
             if args.history
