@@ -225,6 +225,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if keyname == "escape" && self.question.is_some() {
+            self.question_key(e, w, cx);
+            return;
+        }
         if keyname == "escape" {
             if self.editing.is_some() || self.menu.is_some() {
                 if matches!(self.editing, Some(Sheet::Find)) {
@@ -349,6 +353,10 @@ impl Browser {
                 return;
             }
         }
+        if self.question.is_some() {
+            self.question_key(e, w, cx);
+            return;
+        }
         if let Some(sheet) = &self.editing {
             if self.field.line.mark().is_some() {
                 return;
@@ -446,6 +454,7 @@ impl Browser {
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
         if !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()
+            && self.question.is_none()
             && self.editing.is_none()
             && self.menu.is_none()
             && self.transfer.is_none()

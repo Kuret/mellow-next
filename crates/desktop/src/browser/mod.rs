@@ -2,6 +2,7 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod address_move;
 mod command;
+mod dialog;
 mod downloads;
 mod drag;
 mod engine;
@@ -73,6 +74,7 @@ pub struct Browser {
     outlet: Option<Instant>,
     resize: Option<Resize>,
     message: Option<(String, Instant)>,
+    question: Option<dialog::Question>,
     editing: Option<Sheet>,
     field: input::Field,
     menu: Option<(Panel, Pos)>,
@@ -164,6 +166,7 @@ impl Browser {
             outlet: None,
             resize: None,
             message: None,
+            question: None,
             editing: None,
             field: input::Field::default(),
             menu: None,
@@ -447,7 +450,7 @@ impl Browser {
             self.outlet = None;
             change = true;
         }
-        if self.editing.is_some() && self.field.pulse() {
+        if (self.editing.is_some() || self.question_input()) && self.field.pulse() {
             change = true;
         }
         let mut signals = Vec::new();
@@ -536,6 +539,7 @@ impl Browser {
             self.tell(message);
             change = true;
         }
+        change |= self.sync_question();
         if change {
             cx.notify();
         }
@@ -684,6 +688,7 @@ impl Browser {
         }
     }
     fn dismiss(&mut self) {
+        self.cancel_question();
         self.editing = None;
         self.menu = None;
         self.pointer = 0;

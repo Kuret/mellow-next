@@ -287,6 +287,7 @@ impl Browser {
             );
         }
         if selected
+            && self.question.is_none()
             && self.editing.is_none()
             && self.menu.is_none()
             && self.gate.is_none()

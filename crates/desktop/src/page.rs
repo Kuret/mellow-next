@@ -1,3 +1,4 @@
+mod dialog;
 mod download;
 mod health;
 pub use download::{Download, Publication};
@@ -15,6 +16,7 @@ use std::{
 
 pub struct Page {
     pub document: Document,
+    question: Option<dialog::Question>,
     pub download: Option<Download>,
     pub attachment: Option<u64>,
     pub image: Option<Arc<RenderImage>>,
@@ -208,6 +210,7 @@ impl Page {
         };
         Self {
             preview: document.detached(),
+            question: None,
             download: None,
             attachment: None,
             document,
@@ -275,6 +278,9 @@ impl Page {
         if let Some(replacement) = self.replacement.as_mut() {
             replacement.resize(visible, bounds, scale);
         }
+        if !visible || !focused || self.document.detached() {
+            self.cancel_dialog();
+        }
         if !visible || self.document.detached() {
             self.close_inspector();
             if self.download.as_ref().is_some_and(Download::offered) {
@@ -308,7 +314,7 @@ impl Page {
         }
     }
     pub fn action(&mut self, action: WebAction) {
-        if self.stalled().is_some() {
+        if self.question.is_some() || self.stalled().is_some() {
             return;
         }
         if !matches!(
@@ -364,7 +370,7 @@ impl Page {
         ));
     }
     pub fn input(&mut self, input: Input) {
-        if self.stalled().is_some() {
+        if self.question.is_some() || self.stalled().is_some() {
             return;
         }
         if let Some(host) = &mut self.host {
@@ -380,6 +386,7 @@ impl Page {
     }
     pub fn retire(&mut self, cx: &mut App) {
         self.cancel_switch(cx);
+        self.cancel_dialog();
         self.drop_download();
         self.close_inspector();
         self.clear(cx);
@@ -395,6 +402,7 @@ impl Page {
         let Some(host) = &self.host else { return false };
         if let Some(error) = host.error().or_else(|| {
             (self.image.is_none()
+                && self.question.is_none()
                 && self.attachment.is_none()
                 && self.visible
                 && self.started.elapsed() > Duration::from_secs(30))
@@ -428,8 +436,10 @@ impl Page {
         {
             // A breakpoint can pause the page intentionally. Its inspector
             // still needs to accept input while the document is stopped.
-            let document =
-                !self.inspector.active() && self.failure.is_none() && self.attachment.is_none();
+            let document = self.question.is_none()
+                && !self.inspector.active()
+                && self.failure.is_none()
+                && self.attachment.is_none();
             if let Some(id) = self.health.check(now, document) {
                 host.pulse(id, document);
             }
@@ -453,13 +463,7 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
-                WebEvent::Dialog(event) => {
-                    if let mellow_host::DialogEvent::Show(prompt) = event
-                        && let Some(host) = &self.host
-                    {
-                        host.answer_dialog(mellow_host::DialogReply::dismiss(prompt.id));
-                    }
-                }
+                WebEvent::Dialog(event) => self.receive_dialog(event, core.is_protected()),
                 WebEvent::Download(event) => {
                     self.receive_download(event, core.is_protected(), out, cx)
                 }
@@ -474,6 +478,7 @@ impl Page {
                     if self.document.url != url || !share {
                         self.keep_current();
                     }
+                    self.cancel_dialog();
                     self.document.committed(core, url, share);
                     self.attachment = None;
                     self.hover.clear();
@@ -497,6 +502,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
+                    self.cancel_dialog();
                     self.failure = Some(describe_failure(self.engine, code));
                     self.loading = false;
                 }

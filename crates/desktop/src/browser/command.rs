@@ -209,6 +209,7 @@ impl Browser {
             .map(|(_, point)| *point)
             .unwrap_or_else(|| w.mouse_position());
         self.focus.focus(w, cx);
+        self.cancel_question();
         self.menu = None;
         cx.stop_propagation();
         if self.gate.is_some() {

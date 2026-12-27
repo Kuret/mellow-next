@@ -96,6 +96,7 @@ impl Browser {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
+                    this.focus_answer();
                     let i = this.field.hit(e.position);
                     match e.click_count {
                         1 => this.field.line.place(i, e.modifiers.shift),
@@ -249,7 +250,7 @@ impl EntityInputHandler for Browser {
         _: &mut Window,
         _: &mut Cx,
     ) -> Option<String> {
-        self.editing.as_ref()?;
+        (self.editing.is_some() || self.question_input()).then_some(())?;
         let line = &self.field.line;
         let bytes = line.bytes(range);
         *adjust = Some(line.utf16(bytes.clone()));
@@ -268,7 +269,7 @@ impl EntityInputHandler for Browser {
         })
     }
     fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Cx) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || self.question_input() {
             self.field.line.select(r);
             w.notify_text_selection_changed(&self.focus);
             cx.notify();
@@ -293,10 +294,11 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || self.question_input() {
             self.field.line.insert(r, s, None);
             self.changed(w, cx);
-        } else if self.gate.is_none()
+        } else if self.question.is_none()
+            && self.gate.is_none()
             && self.menu.is_none()
             && !self.sidebar.locked
             && !self.importing
@@ -315,7 +317,7 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.editing.is_none() {
+        if self.editing.is_none() && !self.question_input() {
             return;
         }
         let n = s.encode_utf16().count();
