@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "web/partitions.rs"]
+mod partitions;
+
 struct Site {
     origin: String,
     done: Arc<AtomicBool>,
@@ -41,10 +44,16 @@ impl Site {
                     let mut request = String::new();
                     reader.read_line(&mut request)?;
                     let mut header = String::new();
+                    let mut signed_in = false;
                     loop {
                         header.clear();
                         if reader.read_line(&mut header)? == 0 || header == "\r\n" {
                             break;
+                        }
+                        if header.to_ascii_lowercase().starts_with("cookie:")
+                            && header.contains("signed_in=1")
+                        {
+                            signed_in = true;
                         }
                     }
                     let mut status = "200 OK".to_string();
@@ -60,6 +69,12 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/write-state" | "/read-state" => {
+                            let create = request.starts_with("GET /write-state ");
+                            status.push_str("\r\nCache-Control: no-store");
+                            if create {status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Strict; Path=/");}
+                            partitions::page(create,signed_in)
+                        }
                         "/edit" => br#"<!doctype html>
                           <title>Unchanged</title><style>body{margin:0;background:#1470d0}
                           input{display:block;width:100px;height:40px;margin:0}</style>

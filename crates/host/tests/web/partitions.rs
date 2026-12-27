@@ -1,0 +1,110 @@
+//! Local synthetic sign-in. Test web platform behavior from a real origin.
+//! No external site, credentials or profile files are involved.
+use super::*;
+use mellow_host::SiteData;
+
+pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
+    let template = r#"<!doctype html><meta charset="utf-8">
+    <style>body{background:#1470d0}input{width:128px}</style>
+    <input autofocus oninput="document.title='Typed '+this.value">
+    <script>
+    async function check() {
+      const write = WRITE;
+      const authenticated = AUTH;
+      const db = await new Promise((ok,fail) => {
+        const open = indexedDB.open('notes',1);
+        open.onupgradeneeded = () => open.result.createObjectStore('log');
+        open.onsuccess = () => ok(open.result);
+        open.onerror = () => fail(open.error);
+      });
+      const cache = await caches.open('log');
+      if (write) {
+        localStorage.setItem('sign','local');
+        sessionStorage.setItem('state','page');
+        await cache.put('/entry',new Response('cache'));
+        await new Promise((ok,fail) => {
+          const t = db.transaction('log','readwrite');
+          t.objectStore('log').put('index','entry');
+          t.oncomplete=ok;
+          t.onabort=fail;
+        });
+      }
+      const entry = await new Promise((ok,fail)=>{
+        const request=db.transaction('log').objectStore('log').get('entry');
+        request.onsuccess = () => ok(request.result);
+        request.onerror = () => fail(request.error);
+      });
+      db.close();
+      const item = await cache.match('/entry');
+      document.title=['Ready',authenticated?'cookie':'guest',localStorage.getItem('sign')||'-',
+        sessionStorage.getItem('state')||'-',entry||'-',item ? await item.text() : '-'].join(' ');
+    }
+    check().catch(e=>{document.title='Failed '+e.name});
+    </script>"#;
+    template
+        .replace("WRITE", &write.to_string())
+        .replace("AUTH", &signed_in.to_string())
+        .into_bytes()
+}
+
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_partition() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    exercise(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+}
+
+fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let open = |owner: &mut SiteData, path: &str| -> Result<Tab> {
+        let host = launch(
+            owner,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    let mut main = SiteData::default();
+    let mut other = SiteData::default();
+    let mut first = open(&mut main, "write-state")?;
+    first.title("Ready guest local page index cache")?;
+    first.painted([0xd0, 0x70, 0x14, 0xff])?;
+    first.host.freeze(true);
+    let mut sibling = open(&mut main, "read-state")?;
+    sibling.title("Ready cookie local - index cache")?;
+    sibling.painted([0xd0, 0x70, 0x14, 0xff])?;
+    let mut isolated = open(&mut other, "read-state")?;
+    isolated.title("Ready guest - - - -")?;
+    isolated.painted([0xd0, 0x70, 0x14, 0xff])?;
+    // Input, frames and focus must reach just the requested view.
+    sibling.host.web(A::Focus(true));
+    sibling.host.web(A::Text("one".into()));
+    sibling.title("Typed one")?;
+    first.host.freeze(false);
+    first.host.web(A::Focus(true));
+    first.host.web(A::Text("two".into()));
+    first.title("Typed two")?;
+    first.host.send(Input::Resize(Size::new(604, 304)));
+    first.paint(|frame| frame.size == Size::new(604, 304))?;
+    assert!(
+        !sibling
+            .seen
+            .iter()
+            .any(|e| matches!(e, E::Title{title,..} if title=="Typed two"))
+    );
+    drop(first);
+    sibling.host.web(A::Focus(true));
+    sibling.host.web(A::Text("more".into()));
+    sibling.title("Typed onemore")?;
+    drop(sibling);
+    // Closing every tab keeps this temporary session alive until the
+    // partition itself closes. A new owner always gets a new profile.
+    let mut next = open(&mut main, "read-state")?;
+    next.title("Ready cookie local - index cache")?;
+    drop(main);
+    assert!(next.host.error().is_some());
+    let mut reset = SiteData::default();
+    let mut fresh = open(&mut reset, "read-state")?;
+    fresh.title("Ready guest - - - -")?;
+    Ok(())
+}
