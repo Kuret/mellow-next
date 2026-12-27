@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+mellow-address = { path = "crates/address" }
 mellow-session = { path = "crates/session" }
 mellow-probe = { path = "crates/probe" }
 mellow-model = { path = "crates/model" }

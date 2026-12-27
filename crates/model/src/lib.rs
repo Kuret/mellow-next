@@ -221,14 +221,7 @@ fn valid_title(title: &str) -> bool {
 }
 
 fn valid_url(value: &str) -> bool {
-    value.len() <= 8192
-        && !value.chars().any(char::is_control)
-        && url::Url::parse(value).is_ok_and(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.has_host()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+    mellow_address::parse_web(value).is_some()
 }
 
 impl Model {

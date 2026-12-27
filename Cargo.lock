@@ -3390,6 +3390,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-address"
+version = "0.1.0"
+dependencies = [
+ "url",
+]
+
+[[package]]
 name = "mellow-bindgen"
 version = "0.1.0"
 dependencies = [
@@ -3448,10 +3455,10 @@ dependencies = [
 name = "mellow-model"
 version = "0.1.0"
 dependencies = [
+ "mellow-address",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
- "url",
  "uuid",
 ]
 
