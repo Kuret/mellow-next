@@ -113,17 +113,7 @@ final class Browsing {
   let isolatedID: String?
   var separate: Bool { access == nil }
 
-  var dataStore: UUID? {
-    guard !protectedSpace else { return nil }
-    let paired = UUID(uuidString: "E9346DF7-0869-4C04-AA1F-2B111E027363")
-    let local = UUID(uuidString: "A4B454A5-6521-480F-B450-5DDD0EFDBF3D")
-    if separate {
-      guard let isolatedID, let id = UUID(uuidString: isolatedID), id != paired, id != local
-      else { return nil }
-      return id
-    }
-    return side.paired ? paired : local
-  }
+  let dataStore: UUID?
   @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
   private(set) var selected: String
@@ -163,6 +153,9 @@ final class Browsing {
   init(session: Session) {
     self.session = session
     protectedSpace = session.isProtected()
+    // Never use the default WebKit store. A protected or unavailable
+    // profile falls back to a nonpersistent WKWebsiteDataStore.
+    dataStore = (try? session.mobileSiteId()).flatMap(UUID.init(uuidString:))
     isolatedID = session.isolatedId()
     access = session.isIsolated() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()

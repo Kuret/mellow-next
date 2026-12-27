@@ -317,8 +317,10 @@ private func exerciseIsolatedWindow() async throws {
   access.open(nil, title: "Office", from: ordinary)
   await ordinary.drain()
   guard let entry = root.isolatedSpaces().first else { fatalError("No isolated Space") }
-  let key = UUID(uuidString: entry.id)
-  precondition(key != nil && home != nil && key != home)
+  let key = access.isolated?.dataStore
+  precondition(key != nil && home != nil && key != home && key != UUID(uuidString: entry.id))
+  let local = try root.mobileSiteId()
+  precondition(home == UUID(uuidString: local))
   func switchAway() async throws {
     guard let work = access.isolated else { fatalError("Missing separate window") }
     precondition(work.access == nil && !work.protectedSpace && work.dataStore == key)
