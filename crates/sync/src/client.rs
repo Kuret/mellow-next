@@ -160,6 +160,15 @@ impl Client {
         self.commit(|db| db.local_with(slot, prepare))
     }
 
+    /// Publish once, after all commands and the local record are durable.
+    pub fn edit_group_with<T: Serialize>(
+        &self,
+        slot: u32,
+        prepare: impl FnOnce(&Model) -> Result<(Vec<Command>, T)>,
+    ) -> Result<Id> {
+        self.commit(|db| db.local_group_with(slot, prepare))
+    }
+
     fn commit(
         &self,
         edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,

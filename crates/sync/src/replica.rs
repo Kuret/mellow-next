@@ -333,7 +333,7 @@ impl Replica {
     }
 
     pub fn local(&mut self, command: Command) -> Result<Envelope> {
-        self.local_transaction(command, None)
+        self.local_transaction([command], None)
     }
 
     pub fn local_with<T: Serialize + serde::de::DeserializeOwned + Default>(
@@ -343,43 +343,73 @@ impl Replica {
     ) -> Result<Envelope> {
         let mut record: T = self.read_local(slot)?;
         let command = prepare(self.view().context("Locked.")?, &mut record)?;
-        self.local_transaction(command, Some((slot, self.seal_local(slot, &record)?)))
+        self.local_transaction([command], Some((slot, self.seal_local(slot, &record)?)))
+    }
+
+    /// Save a set of ordinary operations with one device-only record. A
+    /// failure anywhere rolls back the full group, including its counters.
+    /// Each operation still receives its own place in the shared stream.
+    pub fn local_group_with<T: Serialize>(
+        &mut self,
+        slot: u32,
+        prepare: impl FnOnce(&Model) -> Result<(Vec<Command>, T)>,
+    ) -> Result<Envelope> {
+        let (commands, record) = prepare(self.view().context("Locked.")?)?;
+        self.local_transaction(commands, Some((slot, self.seal_local(slot, &record)?)))
     }
 
     fn local_transaction(
         &mut self,
-        command: Command,
+        commands: impl IntoIterator<Item = Command>,
         record: Option<(u32, String)>,
     ) -> Result<Envelope> {
         let state = self.state.as_mut().context("Locked.")?;
-        let op = Id::new_v4();
         let mut view = state.view().as_ref().clone();
-        view.apply(op, &command)?;
-        let counter = self
-            .counter
-            .checked_add(1)
-            .context("Device counter exhausted.")?;
-        let header = Header {
-            version: VERSION,
-            stream: self.binding.stream,
-            author: self.binding.device,
-            counter,
-            op,
-        };
-        let sealed = state.key.seal(("command", header), &command)?;
-        ensure!(sealed.len() <= MAX_PAYLOAD, "Edit too large.");
-        let envelope = Envelope { header, sealed };
+        let mut counter = self.counter;
+        let mut pending = Vec::new();
+        let mut last = None;
         let tx = self.db.transaction()?;
         if let Some((slot, sealed)) = record {
-            tx.execute(
-                "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
-                params![slot, sealed],
-            )?;
+            ensure!(
+                tx.execute(
+                    "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
+                    params![slot, sealed],
+                )? == 1,
+                "Local record was not saved."
+            );
         }
-        tx.execute(
-            "INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)",
-            params![op.to_string(), counter, serde_json::to_vec(&envelope)?],
-        )?;
+        {
+            let mut insert =
+                tx.prepare_cached("INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)")?;
+            for command in commands {
+                let op = Id::new_v4();
+                view.apply(op, &command)?;
+                counter = counter
+                    .checked_add(1)
+                    .context("Device counter exhausted.")?;
+                let header = Header {
+                    version: VERSION,
+                    stream: self.binding.stream,
+                    author: self.binding.device,
+                    counter,
+                    op,
+                };
+                let sealed = state.key.seal(("command", header), &command)?;
+                ensure!(sealed.len() <= MAX_PAYLOAD, "Edit too large.");
+                let envelope = Envelope { header, sealed };
+                ensure!(
+                    insert.execute(params![
+                        op.to_string(),
+                        counter,
+                        serde_json::to_vec(&envelope)?
+                    ])? == 1,
+                    "Edit was not saved."
+                );
+                pending.push((op, command));
+                last = Some(envelope);
+            }
+        }
+        let envelope = last.context("Empty edit group.")?;
         ensure!(
             tx.execute(
                 "UPDATE identity SET counter=? WHERE counter=?",
@@ -389,7 +419,7 @@ impl Replica {
         );
         tx.commit()?;
         self.counter = counter;
-        state.pending.push_back((op, command));
+        state.pending.extend(pending);
         state.overlay = Some(Arc::new(view));
         Ok(envelope)
     }
@@ -713,6 +743,95 @@ mod tests {
         assert_eq!(a.pending_count().unwrap(), 0);
         assert_eq!(visible.as_ref(), a.view().unwrap());
         assert_eq!(snapshot.space_order, [1, 2, 3].map(Id::from_u128));
+    }
+
+    #[test]
+    fn grouped_edits_and_recovery_record_commit_or_roll_back_together() {
+        let binding = binding();
+        let key = Key::generate().encode();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("group.sqlite");
+        let open = || Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+        let tab = |n: u128| Command::Open {
+            id: Id::from_u128(10_000 + n),
+            at: Placement::end(HOME),
+            title: n.to_string(),
+            url: format!("https://example.test/{n}"),
+        };
+        let mut a = open();
+        a.local(tab(0)).unwrap();
+        a.write_local(10, &"original").unwrap();
+        let previous = a.snapshot().unwrap();
+        let unchanged = |db: &Replica| {
+            assert_eq!(db.pending_count().unwrap(), 1);
+            assert_eq!(db.counter, 1);
+            assert!(Arc::ptr_eq(&previous, &db.snapshot().unwrap()));
+            assert_eq!(db.read_local::<String>(10).unwrap(), "original");
+        };
+        for commands in [vec![], vec![tab(1), tab(0)]] {
+            assert!(
+                a.local_group_with(10, |_| Ok((commands, "incomplete")))
+                    .is_err()
+            );
+            unchanged(&a);
+        }
+        let bundle = |model: &Model| {
+            assert_eq!(model.nodes.len(), 1);
+            Ok(((1..=97).map(tab).collect(), Some(model.clone())))
+        };
+        a.db.execute_batch(
+            "CREATE TRIGGER reject_late BEFORE INSERT ON journal WHEN NEW.local_counter=91
+          BEGIN SELECT RAISE(FAIL,'interrupted'); END",
+        )
+        .unwrap();
+        assert!(a.local_group_with(10, bundle).is_err());
+        unchanged(&a);
+        a.db.execute_batch("DROP TRIGGER reject_late").unwrap();
+        a.lock();
+        assert!(a.local_group_with(10, bundle).is_err());
+        a.unlock(Key::decode(&key).unwrap()).unwrap();
+        let last = a.local_group_with(10, bundle).unwrap();
+        assert_eq!(last.header.counter, 98);
+        drop(a);
+        let mut a = open();
+        let mut b = Replica::open(
+            Path::new(":memory:"),
+            Binding {
+                device: Id::new_v4(),
+                ..binding
+            },
+            Key::decode(&key).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(a.last_edit(), Some(last.header.op));
+        assert_eq!(
+            a.read_local::<Option<Model>>(10).unwrap().as_ref(),
+            Some(previous.as_ref())
+        );
+        assert_eq!(a.view().unwrap().nodes.len(), 98);
+        let mut sent = 0;
+        while a.pending_count().unwrap() > 0 {
+            let entries: Vec<_> = a
+                .pending_after(sent, 32)
+                .unwrap()
+                .into_iter()
+                .map(|envelope| {
+                    sent += 1;
+                    assert_eq!(envelope.header.counter, sent);
+                    Entry {
+                        seq: sent,
+                        envelope,
+                    }
+                })
+                .collect();
+            assert!(!entries.is_empty());
+            b.receive_batch(&entries).unwrap();
+            a.receive_batch(&entries).unwrap();
+        }
+        assert_eq!(sent, 98);
+        assert_eq!(a.view(), b.view());
+        assert_eq!(b.read_local::<Option<Model>>(10).unwrap(), None);
+        a.view().unwrap().validate().unwrap();
     }
 
     #[test]
