@@ -63,7 +63,10 @@ internal class MobileTab(
     var title by mutableStateOf(row.title)
         private set
 
-    private var hasCommit = false
+    val questions = SiteQuestions(this)
+    var hasCommit = false
+        private set
+
     private var loaded by mutableStateOf(false)
     val canReplace: Boolean
         get() = alive && loaded && !loading && failure == null && !localResult
@@ -112,6 +115,8 @@ internal class MobileTab(
     fun started() {
         if (!alive) return
         hasCommit = false
+        questions.cancel()
+        questions.userGesture()
         loaded = false
         loading = true
         failure = null
@@ -122,6 +127,7 @@ internal class MobileTab(
         if (!alive) return
         val dest = webAddress(value) ?: return
         if (dest.url != url) {
+            questions.cancel()
             if (dest.url.substringBefore('#') != url.substringBefore('#')) edited = false
             if (url.substringBefore('#') != dest.url.substringBefore('#')) {
                 icon = null
@@ -163,6 +169,7 @@ internal class MobileTab(
 
     fun finished(success: Boolean) {
         if (!alive) return
+        if (!success) questions.cancel()
         loaded = hasCommit && success
         loading = false
         progress = 100
@@ -177,6 +184,7 @@ internal class MobileTab(
         if (!alive || recovered) Change.UNCHANGED else document.change(session)
 
     fun recover() {
+        questions.cancel()
         downloads?.release(this)
         document.detach()
         recovered = true
@@ -186,6 +194,7 @@ internal class MobileTab(
         if (!alive) return
         visible = show
         focused = show && select
+        if (!focused) questions.cancel()
         driver?.present(show, focused)
     }
 
@@ -203,6 +212,7 @@ internal class MobileTab(
     fun destroy() {
         if (!alive) return
         alive = false
+        questions.cancel()
         downloads?.release(this)
         driver?.close()
         driver = null
