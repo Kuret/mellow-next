@@ -155,3 +155,178 @@ exec "$base/browser" --use-fake-device-for-media-stream "$@"
         true,
     )
 }
+#[cfg(target_os = "linux")]
+pub(super) const CAPTURE: &str = r#"<!doctype html><meta charset=utf-8><title>Call</title>
+<style>body{margin:0;background:#1470d0}button{display:block;width:220px;height:50px}
+iframe{display:block;border:none;width:250px;height:50px}</style>
+<button onclick="start(true,false)">Audio</button>
+<button onclick="start(false,true)">Video</button>
+<button onclick="start(true,true)">Both</button>
+<button onclick="if (window.tracks) tracks.forEach(t=>t.stop());document.title='Ended'">Stop</button>
+<iframe allow="microphone; camera" srcdoc="<body style='margin:0'><button style='width:200px;height:50px' onclick='run()'>Frame</button><script>
+    async function run(){
+        try{
+            const s=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+            s.getTracks().forEach(t=>t.stop());
+            parent.document.title='Frame captured';
+        }catch(e){parent.document.title='Frame '+e.name;}
+    }
+</script>"></iframe>
+<button onclick="location.hash='next';document.title='Changed'">Change</button>
+<script>
+async function start(audio,video){
+    document.title='Asked';
+    try{
+        const stream=await navigator.mediaDevices.getUserMedia({video,audio});
+        window.tracks=stream.getTracks();
+        document.title='Started '+tracks.map(t=>t.kind).sort().join(' ');
+    }catch(error){document.title='Denied '+error.name}
+}
+</script>"#;
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "Requires Chromium plus bubblewrap with synthetic input devices"]
+fn browser_capture_consent() -> Result<()> {
+    use mellow_host::{
+        CaptureCommand as C, CaptureEvent as V, CaptureId, CaptureRequest, Devices::*,
+    };
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+    };
+    let binary = PathBuf::from(env::var("MELLOW_CEF_OSR")?).canonicalize()?;
+    let folder = tempfile::tempdir()?;
+    symlink(binary.parent().unwrap(), folder.path().join("runtime"))?;
+    symlink(binary, folder.path().join("browser"))?;
+    let launch = folder.path().join("isolated-devices");
+    // Never use a real input device in this test, even if a future runtime
+    // ignores Chromium's synthetic capture flag. No host audio session either.
+    fs::write(
+        &launch,
+        br#"#!/bin/sh
+set -eu
+base=${0%/*}
+exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \
+ --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" --setenv LD_LIBRARY_PATH "$base/runtime" \
+ "$base/browser" --use-fake-device-for-media-stream "$@"
+"#,
+    )?;
+    fs::set_permissions(&launch, fs::Permissions::from_mode(0o700))?;
+    let site = Site::new(String::new())?;
+    let url = format!("{}/capture", site.origin);
+    let mut profile = SiteData::default();
+    let mut open = || -> Result<Tab> {
+        let host = profile.chromium(launch.clone(), url.clone(), Size::new(720, 460), true)?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.address(&url, true)?;
+        tab.title("Call")?;
+        tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        ensure!(tab.host.can_request_capture());
+        tab.seen.clear();
+        Ok(tab)
+    };
+    let mut a = open()?;
+    let mut b = open()?;
+    let listen = |tab: &mut Tab, id| -> Result<()> {
+        ensure!(tab.host.capture(C::Listen {
+            id,
+            origin: site.origin.clone()
+        }));
+        tab.wait(|e| *e == E::Capture(V::Listening(id)))
+    };
+    let denied = |tab: &mut Tab| tab.title("Denied NotAllowedError");
+    let request = |n, devices| CaptureRequest {
+        id: CaptureId::new(n).unwrap(),
+        origin: site.origin.clone(),
+        devices,
+    };
+    let ask = |tab: &mut Tab, r: &CaptureRequest, y| -> Result<()> {
+        listen(tab, r.id)?;
+        tab.click(y);
+        tab.wait(|e| matches!(e,E::Capture(V::Asked(req)) if req==r))
+    };
+    let ended = |tab: &mut Tab, id| tab.wait(|e| *e == E::Capture(V::Ended(id)));
+
+    let r = request(1, Camera);
+    a.host.capture(C::Listen {
+        id: r.id,
+        origin: "https://other.invalid".into(),
+    });
+    ended(&mut a, r.id)?;
+    a.click(75.);
+    denied(&mut a)?;
+
+    let r = request(2, Camera);
+    ask(&mut a, &r, 75.)?;
+    // A reply naming the other device cannot approve this prompt.
+    a.host.capture(C::Allow(request(2, Microphone)));
+    denied(&mut a)?;
+    ended(&mut a, r.id)?;
+
+    let r = request(3, Microphone);
+    ask(&mut a, &r, 25.)?;
+    a.host.freeze(true);
+    assert!(!a.host.capture(C::Allow(r.clone())));
+    ended(&mut a, r.id)?;
+    a.host.freeze(false);
+    denied(&mut a)?;
+    let r = request(4, Camera);
+    ask(&mut a, &r, 75.)?;
+    a.host.capture(C::Cancel(r.id));
+    denied(&mut a)?;
+    ended(&mut a, r.id)?;
+    a.host.capture(C::Allow(r));
+    a.click(75.);
+    denied(&mut a)?;
+
+    for (n, devices, y, title) in [
+        (5, Camera, 75., "Started video"),
+        (6, Microphone, 25., "Started audio"),
+        (7, Both, 125., "Started audio video"),
+    ] {
+        let r = request(n, devices);
+        ask(&mut a, &r, y)?;
+        b.host.capture(C::Allow(r.clone()));
+        b.click(y);
+        denied(&mut b)?;
+        a.host.capture(C::Allow(r.clone()));
+        a.wait(|e| *e == E::Capture(V::Granted(r.clone())))?;
+        a.title(title)?;
+        a.wait(|e| *e == E::Capture(V::InUse { id: r.id, devices }))?;
+        // A second tab in the exact same profile still has no grant.
+        b.click(y);
+        denied(&mut b)?;
+        a.click(175.);
+        a.title("Ended")?;
+        ended(&mut a, r.id)?;
+        a.click(y);
+        denied(&mut a)?;
+    }
+
+    let r = request(8, Both);
+    listen(&mut a, r.id)?;
+    a.click(225.);
+    a.title("Frame NotAllowedError")?;
+    a.host.capture(C::Cancel(r.id));
+    ended(&mut a, r.id)?;
+    // A same-document change invalidates the displayed prompt too.
+    let r = request(9, Camera);
+    ask(&mut a, &r, 75.)?;
+    a.click(275.);
+    a.title("Changed")?;
+    ended(&mut a, r.id)?;
+    a.host.capture(C::Allow(r));
+    denied(&mut a)?;
+    let r = request(10, Microphone);
+    ask(&mut a, &r, 25.)?;
+    a.host.web(A::Reload { fresh: false });
+    ended(&mut a, r.id)?;
+    a.host.capture(C::Allow(r));
+    a.title("Call")?;
+    a.click(25.);
+    denied(&mut a)?;
+    Ok(())
+}

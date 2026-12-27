@@ -214,6 +214,8 @@ impl Site {
                         "/permissions" => permissions::PAGE.as_bytes().to_vec(),
                         #[cfg(target_os = "linux")]
                         "/test-devices" => permissions::synthetic_devices(),
+                        #[cfg(target_os = "linux")]
+                        "/capture" => permissions::CAPTURE.as_bytes().to_vec(),
                         "/files" => {
                             status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Lax; Path=/");
                             downloads::PAGE.as_bytes().to_vec()
