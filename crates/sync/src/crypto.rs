@@ -32,6 +32,26 @@ impl Key {
         URL_SAFE_NO_PAD.encode(self.0)
     }
 
+    /// A separate, randomly generated device key protects exactly one
+    /// profile. The platform stores or wraps that key for the current user.
+    pub fn seal_device(
+        &self,
+        slot: mellow_wire::Id,
+        paired: bool,
+        profile: &crate::Profile,
+    ) -> Result<String> {
+        self.seal(("device-profile", 1, slot, paired), profile)
+    }
+
+    pub fn open_device(
+        &self,
+        slot: mellow_wire::Id,
+        paired: bool,
+        sealed: &str,
+    ) -> Result<crate::Profile> {
+        self.open(("device-profile", 1, slot, paired), sealed)
+    }
+
     pub(crate) fn seal(&self, context: impl Serialize, value: &impl Serialize) -> Result<String> {
         let cipher = XChaCha20Poly1305::new((&self.0).into());
         let mut nonce = [0u8; 24];
@@ -69,5 +89,37 @@ impl Key {
                 .map_err(|_| anyhow!("Record authentication failed."))?,
         );
         Ok(serde_json::from_slice(&plaintext)?)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use crate::{Binding, Key, Profile};
+    use mellow_wire::{Id, Stream};
+
+    #[test]
+    fn device_credentials_are_bound_to_the_key_slot_and_pairing_role() {
+        let slot = Id::new_v4();
+        let credential = Profile {
+            endpoint: "wss://sync.example/v1/live".into(),
+            binding: Binding {
+                device: Id::new_v4(),
+                stream: Stream {
+                    server: Id::new_v4(),
+                    scope: Id::new_v4(),
+                    epoch: Id::new_v4(),
+                },
+            },
+            key: Key::generate().encode(),
+            token: Key::generate().encode(),
+        };
+        let key = Key::generate();
+        let sealed = key.seal_device(slot, true, &credential).unwrap();
+        let opened = key.open_device(slot, true, &sealed).unwrap();
+        assert_eq!(opened.binding, credential.binding);
+        assert!(opened.key == credential.key && opened.token == credential.token);
+        assert!(key.open_device(slot, false, &sealed).is_err());
+        assert!(key.open_device(Id::new_v4(), true, &sealed).is_err());
+        assert!(Key::generate().open_device(slot, true, &sealed).is_err());
+        assert!(key.open_device(slot, true, &sealed[1..]).is_err());
     }
 }
