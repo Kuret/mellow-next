@@ -1,6 +1,6 @@
 //! Layout percentages are shared. Pixel sizes, fold state and pane selection are local.
-use crate::{LabError, Session};
-use mellow_model::{Axis, Command, Id, Pane};
+use crate::{LabError, Session, Visit};
+use mellow_model::{Axis, Command, Comparison, Engine, Id, Pane};
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Layout {
@@ -115,6 +115,69 @@ impl Session {
         Some(layout)
     }
 
+    /// Compare a committed address with a second renderer. The caller only
+    /// supplies a tab ID and its revision. Form results, cookies and a live
+    /// renderer's private URL cannot be inputs to this operation.
+    pub fn compare_tab(
+        &self,
+        tab: String,
+        expected: String,
+        engine: String,
+        stacked: bool,
+    ) -> Result<Visit, LabError> {
+        let source = tab.parse().map_err(|_| LabError::Tab)?;
+        let navigation = expected.parse().map_err(|_| LabError::Changed)?;
+        let engine = match engine.as_str() {
+            "Gecko" => Engine::Gecko,
+            "Chromium" => Engine::Chromium,
+            "WebKit" => Engine::WebKit,
+            _ => return Err(LabError::Tab),
+        };
+        let snap = self.client.snapshot();
+        let m = snap.model.as_ref().ok_or(LabError::Locked)?;
+        let tab = m.tab(source).ok_or(LabError::Tab)?;
+        if tab.url.revision != navigation {
+            return Err(LabError::Changed);
+        }
+        if m.essentials.contains(&source) {
+            return Err(LabError::Pair);
+        }
+        let space = m.space_of(source).ok_or(LabError::Space)?;
+        let (grid, prior) = m
+            .grids
+            .iter()
+            .find(|(_, g)| g.tree.contains(source))
+            .map(|(id, g)| (*id, Some(g.revision)))
+            .unwrap_or_else(|| (Id::new_v4(), None));
+        let copy = Id::new_v4();
+        let edit = Comparison {
+            source,
+            navigation,
+            space,
+            copy,
+            engine,
+            grid,
+            prior,
+            divider: Id::new_v4(),
+            original_pane: Id::new_v4(),
+            new_pane: Id::new_v4(),
+            axis: if stacked {
+                Axis::Vertical
+            } else {
+                Axis::Horizontal
+            },
+        };
+        let operation = self
+            .client
+            .edit(Command::Compare(edit))
+            .map_err(|_| LabError::Save)?;
+        Ok(Visit {
+            id: copy.to_string(),
+            navigation_id: operation.to_string(),
+            url: tab.url.value.clone(),
+        })
+    }
+
     /// Split just the chosen leaf. Existing dividers and pane IDs remain stable.
     pub fn split_tabs(&self, first: String, second: String, stacked: bool) -> Result<(), LabError> {
         let target = first.parse().map_err(|_| LabError::Tab)?;
@@ -202,6 +265,43 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Action, DropTarget};
+    #[test]
+    fn comparing_a_live_tab_keeps_its_identity_and_never_uses_a_stale_url() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let first = s.open_url("".into(), "https://lake.test/".into()).unwrap();
+        let compare = |v: &Visit, e: &str| {
+            s.compare_tab(v.id.clone(), v.navigation_id.clone(), e.into(), false)
+        };
+        let b = compare(&first, "Gecko").unwrap();
+        assert_eq!(b.url, first.url);
+        assert_ne!(b.id, first.id);
+        let layout = s.layout(first.id.clone()).unwrap();
+        assert_eq!(layout.panes[0].tab, first.id);
+        assert_eq!(layout.panes[1].tab, b.id);
+        let r = s.sidebar().rows;
+        assert_eq!(r[1].requested, "Gecko");
+        assert_eq!(r[0].tab_engine, "Inherit");
+        let landed = s
+            .navigate(
+                first.id.clone(),
+                first.navigation_id.clone(),
+                "https://lake.test/ridge".into(),
+            )
+            .unwrap();
+        assert!(compare(&first, "Chromium").is_err());
+        assert!(compare(&landed, "Inherit").is_err());
+        assert_eq!(s.sidebar().rows.len(), 2);
+        let c = compare(&landed, "Chromium").unwrap();
+        let l = s.layout(c.id.clone()).unwrap();
+        assert_eq!(l.grid_id, layout.grid_id);
+        assert_eq!(l.panes[0].id, layout.panes[0].id);
+        assert_eq!(l.panes[1].tab, c.id);
+        assert_eq!(l.panes[2].id, layout.panes[1].id);
+        assert_eq!(s.current_visit(b.id).unwrap().url, first.url);
+        assert_eq!(s.current_visit(c.id).unwrap().url, landed.url);
+    }
+
     #[test]
     fn nested_panes_keep_identity_when_another_pane_moves_or_closes() {
         let d = tempfile::tempdir().unwrap();
