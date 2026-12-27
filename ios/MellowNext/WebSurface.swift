@@ -148,6 +148,35 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       .prompt, webView, frame, prompt, initial: defaultText, completion: completionHandler)
   }
 
+  @available(iOS 18.4, *)
+  func webView(
+    _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+  ) {
+    let principal = frame.securityOrigin
+    guard !parameters.allowsDirectories, webView === view, frame.webView === webView,
+      frame.isMainFrame, showing, let page, let browser,
+      UIApplication.shared.applicationState == .active,
+      let source = SiteQuestion.source(
+        scheme: principal.`protocol`, host: principal.host, port: principal.port),
+      let current = view.url, let url = webAddress(url: current.absoluteString), url.url == page.url
+    else {
+      completionHandler(nil)
+      return
+    }
+    browser.requestFiles(from: page, source: source, multiple: parameters.allowsMultipleSelection) {
+      [weak self] files in
+      guard self?.showing == true, UIApplication.shared.applicationState == .active,
+        self?.view.url == current
+      else {
+        completionHandler(nil)
+        return
+      }
+      completionHandler(files)
+    }
+  }
+
   private func cancelRequests() {
     if let page { browser?.cancelRequests(from: page) }
   }

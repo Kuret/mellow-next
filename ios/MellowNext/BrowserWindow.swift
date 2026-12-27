@@ -274,11 +274,14 @@ struct BrowserWindow: View {
             if browser.docked { browser.reveal = false }
           }
       }
-      .allowsHitTesting(browser.question == nil)
+      .allowsHitTesting(browser.question == nil && browser.upload == nil)
       .accessibilityHidden(
-        browser.question != nil || browser.preview != nil
+        browser.question != nil || browser.upload != nil || browser.preview != nil
           || (browser.download != nil && browser.download?.phase != .receiving)
       )
+      if let upload = browser.upload {
+        UploadView(browser: browser, request: upload).id(upload.id)
+      }
       if let question = browser.question {
         SiteQuestionView(browser: browser, question: question).id(question.id)
       }
