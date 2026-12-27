@@ -298,3 +298,67 @@ fn gecko_saved_filter() -> Result<()> {
     store.erase()?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires the Chromium helper"]
+fn browser_mute() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    mute(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+}
+
+#[test]
+#[ignore = "Requires the Gecko helper"]
+fn gecko_mute() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    mute(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
+}
+
+// No audio device or sound playback required. The helper reads the native
+// browser's mute state after each change. Exercise two views of one profile.
+fn mute(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+    fn check(tab: &mut Tab, requested: bool, hidden: bool) -> Result<()> {
+        tab.wait(|e| {
+            *e == E::Sound {
+                requested,
+                hidden,
+                muted: requested || hidden,
+            }
+        })
+    }
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut open = || -> Result<Tab> {
+        let host = launch(
+            &mut profile,
+            format!("{}/", site.origin),
+            Size::new(720, 460),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Seabirds")?;
+        Ok(tab)
+    };
+    let mut left = open()?;
+    let mut right = open()?;
+    left.host.web(A::Mute(true));
+    check(&mut left, true, false)?;
+    right.host.freeze(true);
+    check(&mut right, false, true)?;
+    right.host.freeze(false);
+    check(&mut right, false, false)?;
+    left.host.freeze(true);
+    check(&mut left, true, true)?;
+    left.host.freeze(false);
+    check(&mut left, true, false)?;
+    let next = format!("{}/permissions", site.origin);
+    left.host.web(A::Load(next.clone()));
+    left.address(&next, true)?;
+    left.title("Permissions")?;
+    left.host.web(A::Mute(true));
+    check(&mut left, true, false)?;
+    left.host.freeze(true);
+    check(&mut left, true, true)?;
+    left.host.web(A::Mute(false));
+    check(&mut left, false, true)?;
+    left.host.freeze(false);
+    check(&mut left, false, false)?;
+    Ok(())
+}

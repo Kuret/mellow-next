@@ -10,6 +10,8 @@ pub(super) struct View {
     tools: inspector::Dock,
     inspectable: bool,
     closing: bool,
+    muted: bool,
+    hidden: bool,
 }
 
 impl View {
@@ -88,6 +90,8 @@ impl View {
             tools: inspector::Dock::default(),
             inspectable,
             closing: false,
+            muted: false,
+            hidden: false,
         })
     }
 
@@ -121,6 +125,16 @@ impl View {
         if !self.closed() {
             self.host.close_browser(1);
         }
+    }
+
+    fn sound(&self) {
+        self.host
+            .set_audio_muted(i32::from(self.muted || self.hidden));
+        self.state.emit(WebEvent::Sound {
+            requested: self.muted,
+            hidden: self.hidden,
+            muted: self.host.is_audio_muted() != 0,
+        });
     }
 
     pub fn dispatch(&mut self, command: Control) {
@@ -175,6 +189,10 @@ impl View {
         match command {
             Control::Input(Input::Resize(size)) => state.resize(host, size),
             Control::Input(input) => seat.apply(input, host),
+            Control::Web(WebAction::Mute(value)) if web => {
+                self.muted = value;
+                self.sound();
+            }
             Control::Web(WebAction::Shield(active)) if web => {
                 state.filtering.store(active, Ordering::Release);
                 browser.reload_ignore_cache();
@@ -201,7 +219,8 @@ impl View {
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);
                 if web {
-                    host.set_audio_muted(frozen as i32);
+                    self.hidden = frozen;
+                    self.sound();
                     if !frozen {
                         host.invalidate(PaintElementType::VIEW);
                     }

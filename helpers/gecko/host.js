@@ -194,6 +194,15 @@ function startView({ extension, action }, owners) {
   const input = makeInput(view, protection, tools);
   let navigation = 0;
   let previousTitle = "";
+  let muted = false;
+  let hidden = false;
+  function applySound() {
+    // Mute the inspected page even if an extension or toolbox has focus.
+    const controller = browser.browsingContext?.mediaController;
+    if (muted || hidden) controller?.mute();
+    else controller?.unmute();
+    emit({ Sound: { requested: muted, hidden, muted: browser.audioMuted } });
+  }
   let current = "";
   let committedGlobal = null;
   let share = false;
@@ -229,7 +238,10 @@ function startView({ extension, action }, owners) {
     current = url;
     share = safe;
     previousTitle = "";
-    if (!sameDocument) input.reset();
+    if (!sameDocument) {
+      input.reset();
+      if (muted || hidden) applySound();
+    }
     emit({ Address: { url, share, same_document: sameDocument } });
     view.wake();
     loadStatus();
@@ -362,8 +374,15 @@ function startView({ extension, action }, owners) {
       tools.suspend(data.Freeze);
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;
+      hidden = data.Freeze;
+      applySound();
     } else if (data.Web) {
       let action = data.Web;
+      if (typeof action.Mute === "boolean") {
+        muted = action.Mute;
+        applySound();
+        return;
+      }
       view.wake();
       if (typeof action.Paste === "string") {
         // The text bridge cannot issue a native paste event with the
