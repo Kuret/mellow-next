@@ -2,8 +2,9 @@
 //! it was opened for. Detaching preserves unsaved input without restoring a
 //! deleted ID or sending any more changes to peers.
 use crate::{Session, Visit};
+use std::sync::Mutex;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Change {
     Unchanged,
     Retire,
@@ -98,6 +99,35 @@ impl Document {
         {
             let _ = core.remember_visit(v.id.clone(), v.navigation_id.clone());
         }
+    }
+}
+
+/// One of these accompanies each mobile renderer, even while parked. An old
+/// callback always carries its original generation. Native shells send changes
+/// on their serialized writer queue, away from the UI thread.
+#[derive(uniffi::Object)]
+pub struct LiveDocument(Mutex<Document>);
+
+#[uniffi::export]
+impl LiveDocument {
+    #[uniffi::constructor]
+    pub fn new(visit: Visit, title: String) -> Self {
+        Self(Mutex::new(Document::new(visit, title)))
+    }
+    pub fn user_input(&self) {
+        self.0.lock().unwrap().dirty = true;
+    }
+    pub fn change(&self, session: &Session) -> Change {
+        self.0.lock().unwrap().reconcile(session)
+    }
+    pub fn commit(&self, session: &Session, url: String, share: bool) {
+        self.0.lock().unwrap().committed(session, url, share);
+    }
+    pub fn title(&self, session: &Session, url: String, title: String) {
+        self.0.lock().unwrap().title_changed(session, &url, title);
+    }
+    pub fn finish(&self, session: &Session, success: bool) {
+        self.0.lock().unwrap().loaded(session, success);
     }
 }
 
