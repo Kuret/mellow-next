@@ -1,3 +1,4 @@
+mod switching;
 use crate::document::Document;
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};
@@ -33,6 +34,7 @@ pub struct Page {
     size: Size,
     host: Option<Box<dyn Host>>,
     started: Instant,
+    replacement: Option<switching::Switch>,
 }
 
 pub enum Signal {
@@ -46,6 +48,7 @@ pub enum Signal {
         selection: bool,
     },
     Refused,
+    SwitchFailed(&'static str),
 }
 
 fn image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -166,6 +169,7 @@ impl Page {
             focused: true,
             size,
             started: Instant::now(),
+            replacement: None,
             engine,
             version: String::new(),
         }
@@ -183,6 +187,9 @@ impl Page {
         self.host.is_none()
     }
     pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
+        if let Some(replacement) = self.replacement.as_mut() {
+            replacement.resize(visible, bounds, scale);
+        }
         let Some(host) = &mut self.host else { return };
         if visible {
             self.bounds = bounds;
@@ -208,6 +215,12 @@ impl Page {
         }
     }
     pub fn action(&mut self, action: WebAction) {
+        if !matches!(
+            action,
+            WebAction::Leave | WebAction::Focus(_) | WebAction::Key { down: false, .. }
+        ) {
+            self.keep_current();
+        }
         match &action {
             _ if self.panel != BlockerPanel::Closed => {}
             WebAction::Zoom(n) => self.zoom = *n,
@@ -249,6 +262,7 @@ impl Page {
         }
     }
     pub fn retire(&mut self, cx: &mut App) {
+        self.cancel_switch(cx);
         self.clear(cx);
         if let Some(host) = self.host.take() {
             host.stop();
@@ -258,7 +272,7 @@ impl Page {
         }
     }
 
-    pub fn poll(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
+    fn poll_current(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
         let Some(host) = &self.host else { return false };
         if let Some(error) = host.error().or_else(|| {
             (self.image.is_none()
@@ -273,11 +287,24 @@ impl Page {
         }
         let frame = host.take_frame();
         let events = host.events();
+        self.apply(core, events, frame, out, cx)
+    }
+    fn apply(
+        &mut self,
+        core: &Session,
+        events: Vec<WebEvent>,
+        frame: Option<mellow_host::Frame>,
+        out: &mut Vec<Signal>,
+        cx: &mut App,
+    ) -> bool {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
                 WebEvent::Version(v) => self.version = v,
                 WebEvent::Address { url, share } => {
+                    if self.document.url != url || !share {
+                        self.keep_current();
+                    }
                     self.document.committed(core, url, share);
                     self.hover.clear();
                     self.selection.clear();
@@ -333,7 +360,10 @@ impl Page {
                     selection,
                 }),
                 WebEvent::Selection(text) => self.selection = text,
-                WebEvent::Edited => self.document.dirty = true,
+                WebEvent::Edited => {
+                    self.keep_current();
+                    self.document.dirty = true;
+                }
                 WebEvent::Protection {
                     enabled,
                     panel,

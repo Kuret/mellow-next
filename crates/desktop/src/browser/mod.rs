@@ -188,6 +188,17 @@ impl Browser {
         let mut retire = vec![];
         let mut detach = vec![];
         for (id, page) in &mut self.pages {
+            if let Some(engine) = page.switching()
+                && self
+                    .sidebar
+                    .essentials
+                    .iter()
+                    .chain(&self.sidebar.rows)
+                    .find(|row| row.id == *id)
+                    .is_none_or(|row| Adapters::installed().resolve(&row.requested) != engine)
+            {
+                page.cancel_switch(cx);
+            }
             match page.document.reconcile(&self.core) {
                 Change::Retire => retire.push(id.clone()),
                 Change::Preserve => detach.push(id.clone()),
@@ -313,6 +324,9 @@ impl Browser {
                         self.open(url, background, cx);
                     }
                 }
+                Signal::SwitchFailed(engine) => self.tell(format!(
+                    "Couldn’t open this page in {engine}. The original is still open."
+                )),
                 Signal::Refused => self.tell(
                     "This preview blocks file transfers, permission requests and external apps.",
                 ),

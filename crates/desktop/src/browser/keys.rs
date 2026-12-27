@@ -158,6 +158,8 @@ impl Browser {
                     });
                 }
                 self.dismiss();
+            } else if let Some(page) = self.page_mut().filter(|p| p.switching().is_some()) {
+                page.cancel_switch(cx);
             } else if self.resize.is_some() {
                 self.resize = None;
                 self.layout = self.core.layout(self.active.clone());

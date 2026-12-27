@@ -1,0 +1,234 @@
+//! Preflight a replacement without handing it the current document. Until
+//! a GET has committed and painted, the old renderer still owns the tab.
+//! In particular the candidate cannot write a title, history or a redirect.
+use super::*;
+
+pub(super) struct Switch {
+    next: Box<Page>,
+    id: String,
+    revision: String,
+    cancelled: bool,
+    pending: FirstPaint,
+}
+
+#[derive(Default)]
+struct FirstPaint {
+    events: Vec<WebEvent>,
+    version: bool,
+    committed: bool,
+    paint: Option<mellow_host::Frame>,
+    blocked: u32,
+}
+
+impl FirstPaint {
+    fn push(
+        &mut self,
+        events: Vec<WebEvent>,
+        paint: Option<mellow_host::Frame>,
+    ) -> Result<bool, ()> {
+        for event in events {
+            match &event {
+                WebEvent::Failure { .. } | WebEvent::Address { share: false, .. } => return Err(()),
+                WebEvent::Version(_) => self.version = true,
+                WebEvent::Address { share: true, .. } => {
+                    self.committed = true;
+                }
+                WebEvent::Blocked => {
+                    self.blocked = self.blocked.saturating_add(1);
+                    continue;
+                }
+                WebEvent::Refused
+                | WebEvent::Context { .. }
+                | WebEvent::Open { .. }
+                | WebEvent::Selection(_)
+                | WebEvent::Edited => continue,
+                _ => {}
+            }
+            if self.events.len() >= 192 {
+                return Err(());
+            }
+            self.events.push(event);
+        }
+        if paint.is_some() {
+            self.paint = paint;
+        }
+        Ok(self.version && self.committed && self.paint.is_some())
+    }
+}
+
+impl Switch {
+    pub(super) fn resize(&mut self, visible: bool, bounds: Bounds<Pixels>, scale: f32) {
+        if !visible {
+            self.cancelled = true;
+            return;
+        }
+        self.next.display(true, false, bounds, scale);
+        if self
+            .pending
+            .paint
+            .as_ref()
+            .is_some_and(|p| !self.next.size.accepts(p.size))
+        {
+            self.pending.paint = None;
+        }
+    }
+    fn ready(&mut self) -> Result<bool, ()> {
+        let Some(host) = &self.next.host else {
+            return Err(());
+        };
+        if host.error().is_some() || self.next.started.elapsed() > Duration::from_secs(30) {
+            return Err(());
+        }
+        let paint = host.take_frame();
+        self.pending.push(host.events(), paint)
+    }
+}
+
+impl Page {
+    pub fn switching(&self) -> Option<&'static str> {
+        self.replacement
+            .as_ref()
+            .filter(|s| !s.cancelled)
+            .map(|s| s.next.engine)
+    }
+    pub fn cancel_switch(&mut self, cx: &mut App) {
+        if let Some(mut pending) = self.replacement.take() {
+            pending.next.retire(cx);
+        }
+    }
+    pub(super) fn keep_current(&mut self) {
+        if let Some(pending) = self.replacement.as_mut() {
+            pending.cancelled = true;
+        }
+    }
+    pub fn begin_switch(&mut self, row: &Row, scale: f32, cx: &mut App) {
+        self.cancel_switch(cx);
+        if self.document.detached()
+            || !self.visible
+            || self.engine == Adapters::installed().resolve(&row.requested)
+        {
+            return;
+        }
+        let next = Page::open(row, self.bounds, scale);
+        self.replacement = Some(Switch {
+            next: Box::new(next),
+            id: row.id.clone(),
+            revision: row.navigation_id.clone(),
+            cancelled: false,
+            pending: FirstPaint::default(),
+        });
+    }
+    pub fn poll(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
+        let changed = self.poll_current(core, out, cx);
+        let Some(mut pending) = self.replacement.take() else {
+            return changed;
+        };
+        if pending.cancelled || !self.visible || self.document.detached() {
+            pending.next.retire(cx);
+            return true;
+        }
+        match pending.ready() {
+            Ok(false) => {
+                self.replacement = Some(pending);
+                return changed;
+            }
+            Err(()) => {
+                out.push(Signal::SwitchFailed(pending.next.engine));
+                pending.next.retire(cx);
+            }
+            Ok(true) => {
+                if !core
+                    .current_visit(pending.id)
+                    .is_some_and(|v| v.navigation_id == pending.revision)
+                {
+                    pending.next.retire(cx);
+                    return true;
+                }
+                let target = *pending.next;
+                self.retire(cx);
+                *self = target;
+                self.apply(core, pending.pending.events, pending.pending.paint, out, cx);
+                self.blocked = self.blocked.saturating_add(pending.pending.blocked);
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn address(share: bool) -> WebEvent {
+        WebEvent::Address {
+            share,
+            url: "https://site.test/".into(),
+        }
+    }
+    fn paint() -> Option<mellow_host::Frame> {
+        let size = Size::new(240, 150);
+        Some(mellow_host::Frame {
+            size,
+            pixels: vec![0; 240 * 150 * 4],
+        })
+    }
+    #[test]
+    fn swapping_needs_a_runtime_version_a_committed_get_and_a_frame() {
+        let mut state = FirstPaint::default();
+        assert_eq!(state.push(vec![address(true)], None), Ok(false));
+        assert_eq!(state.push(vec![], paint()), Ok(false));
+        assert_eq!(
+            state.push(vec![WebEvent::Version("162.0".into())], None),
+            Ok(true)
+        );
+        let mut other = FirstPaint::default();
+        assert_eq!(
+            other.push(vec![WebEvent::Version("162.0".into())], paint()),
+            Ok(false)
+        );
+        assert_eq!(other.push(vec![address(true)], None), Ok(true));
+    }
+    #[test]
+    fn failed_loads_and_form_results_never_replace_a_page() {
+        for event in [
+            address(false),
+            WebEvent::Failure {
+                url: "https://site.test/".into(),
+                code: -2,
+            },
+        ] {
+            assert!(
+                FirstPaint::default()
+                    .push(
+                        vec![WebEvent::Version("162.0".into()), address(true), event],
+                        paint()
+                    )
+                    .is_err()
+            );
+        }
+    }
+    #[test]
+    fn candidate_input_never_opens_tabs_or_copies_text() {
+        let mut state = FirstPaint::default();
+        state
+            .push(
+                vec![
+                    WebEvent::Open {
+                        url: "https://site.test/".into(),
+                        background: false,
+                    },
+                    WebEvent::Selection("abc".into()),
+                    WebEvent::Refused,
+                ],
+                None,
+            )
+            .unwrap();
+        assert!(state.events.is_empty());
+        state.push(vec![WebEvent::Blocked; 1000], None).unwrap();
+        assert_eq!(state.blocked, 1000);
+        assert!(
+            state
+                .push(vec![WebEvent::Cursor(Pointer::Hand); 193], None)
+                .is_err()
+        );
+    }
+}

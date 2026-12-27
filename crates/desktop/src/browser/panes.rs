@@ -239,7 +239,11 @@ impl Browser {
                     .bg(p.accent),
             );
         }
-        if !page.hover.is_empty() {
+        let note = page
+            .switching()
+            .map(|name| format!("Starting {name}…   Esc to cancel"))
+            .unwrap_or_else(|| page.hover.clone());
+        if !note.is_empty() {
             card = card.child(
                 div()
                     .absolute()
@@ -255,7 +259,7 @@ impl Browser {
                     .border_1()
                     .border_color(p.line)
                     .truncate()
-                    .child(page.hover.clone()),
+                    .child(note),
             );
         }
         if selected && self.editing.is_none() && self.menu.is_none() {

@@ -148,16 +148,20 @@ impl Browser {
         self.update_side(cx);
         // Only this explicit local gesture may replace an existing renderer.
         // Changes to defaults and remote edits apply on a later cold load.
-        if self.pages.get(&id).is_some_and(|p| p.engine != effective) {
-            self.retire(&id, cx);
-            if was_live
-                && let Some((_, bounds)) = self.rectangles().into_iter().find(|(key, _)| key == &id)
-                && let Some(row) = self.row(&id)
-                && mellow_address::page(&row.url).is_some()
+        if was_live {
+            if let Some(row) = self.row(&id).cloned()
+                && let Some(page) = self.pages.get_mut(&id)
             {
-                let page = Page::open(row, bounds, self.scale);
-                self.pages.insert(id.clone(), page);
+                if page.crashed() {
+                    let new = Page::open(&row, page.bounds, self.scale);
+                    page.retire(cx);
+                    *page = new;
+                } else {
+                    page.begin_switch(&row, self.scale, cx);
+                }
             }
+        } else if self.pages.get(&id).is_some_and(|p| p.engine != effective) {
+            self.retire(&id, cx);
         }
         if let Some(row) = self.row(&id)
             && row.requested != "Inherit"

@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import shlex
 import signal
 import tempfile
 import time
@@ -123,6 +124,13 @@ def choose_engine(gecko):
 def exercise(root, mixed):
     with site() as (base, visits), private_display(root, 2, WIDTH) as (start, db):
         clients = []
+        attempted = root / "failed-start"
+        unavailable = root / "broken-helper"
+        if mixed:
+            unavailable.write_text(
+                "#!/bin/sh\n: > " + shlex.quote(str(attempted)) + "\nexit 9\n"
+            )
+            unavailable.chmod(0o700)
         for i in (1, 2):
             process = start(
                 f"peer-{i}",
@@ -131,6 +139,9 @@ def exercise(root, mixed):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                env=dict(os.environ, MELLOW_GECKO=str(unavailable))
+                if i == 1 and mixed
+                else None,
             )
             wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
             clients.append(process)
@@ -227,6 +238,22 @@ def exercise(root, mixed):
             print(
                 "A split can use both engines. Changing one keeps the other live and asks before discarding a draft."
             )
+            left.focus()
+            key("2")
+            left.pixel(BLUE, x=375)
+            checked("wtype", "-s", "100", "-d", "20", DRAFT)
+            left.pixel(GREEN, x=375)
+            choose_engine(True)
+            checked("wtype", "-s", "80", "-k", "Down", "-s", "80", "-k", "Return")
+            wait("failed renderer launch", attempted.exists)
+            time.sleep(0.45)
+            left.pixel(GREEN, x=375)
+            checked("wtype", "-s", "80", "x")
+            left.pixel("ffdddd", x=375)
+            left.pixel(PLUM, x=775)
+            right.pixel(BLUE, x=375)
+            assert visits == {"/lake": 8, "/ridge": 2}, visits
+            print("A failed engine switch leaves the original draft editable.")
         for window in (right, left):
             window.focus()
             key("q")
