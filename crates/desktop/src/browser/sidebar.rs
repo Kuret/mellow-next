@@ -14,7 +14,9 @@ impl Browser {
             .id(id)
             .role(Role::Button)
             .aria_label(label)
-            .tooltip(hint(label))
+            .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                el.tooltip(hint(label))
+            })
             .size(px(28.))
             .flex_none()
             .rounded(px(7.))
@@ -43,6 +45,7 @@ impl Browser {
         let close = area == WindowControlArea::Close;
         center()
             .id(label)
+            .group(label)
             .w(px(28.))
             .h(px(26.))
             .rounded(px(6.))
@@ -50,7 +53,9 @@ impl Browser {
             .role(Role::Button)
             .aria_label(label)
             .tab_index(0)
-            .tooltip(hint(label))
+            .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                el.tooltip(hint(label))
+            })
             .window_control_area(area)
             .hover(move |s| {
                 if close {
@@ -60,7 +65,13 @@ impl Browser {
                 }
             })
             .active(|s| s.bg(p.line))
-            .child(icon(glyph, if close { 15. } else { 13. }).text_color(p.sub))
+            .child(
+                icon(glyph, if close { 15. } else { 13. })
+                    .text_color(p.sub)
+                    .group_hover(label, move |s| {
+                        s.text_color(if close { rgb(0xffffff) } else { p.ink })
+                    }),
+            )
             .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
     }
     fn top(&self, window: &Window, cx: &mut Cx) -> Div {
@@ -207,11 +218,13 @@ impl Browser {
             .when(url.starts_with("http://"), |r| {
                 r.child(icon("triangle-alert", 14.).text_color(p.danger))
             })
-            .tooltip(hint(if url.is_empty() {
-                "Search or enter an address".into()
-            } else {
-                url.clone()
-            }))
+            .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                el.tooltip(hint(if url.is_empty() {
+                    "Search or enter an address".into()
+                } else {
+                    url.clone()
+                }))
+            })
             .child(ellipsis(label.to_owned()))
             .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::Go), w, cx)));
         row = row.child(link);
@@ -468,7 +481,9 @@ impl Browser {
                         .cursor_pointer()
                         .role(Role::Button)
                         .aria_label(sp.name.clone())
-                        .tooltip(hint(sp.name.clone()))
+                        .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                            el.tooltip(hint(sp.name.clone()))
+                        })
                         .text_color(if i == index { color } else { p.quiet })
                         .when(i == index, |el| el.bg(p.field))
                         .hover(|el| el.bg(p.hover))

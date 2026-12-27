@@ -58,7 +58,7 @@ impl Browser {
         let radius = if self.full { 0. } else { 11. };
         let mut start = place(self.content)
             .rounded(px(radius))
-            .bg(p.canvas)
+            .bg(if art { rgb(0x465784) } else { p.canvas })
             .overflow_hidden();
         if art {
             start = start.child(
