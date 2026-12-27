@@ -25,12 +25,26 @@ pub(super) fn wait_for(what: &str, check: impl Fn() -> bool) {
 }
 
 pub(super) fn scan(dir: &Path) {
-    for entry in fs::read_dir(dir).unwrap().flatten() {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
         let path = entry.path();
         if path.is_dir() {
             scan(&path);
         } else {
-            let bytes = fs::read(path).unwrap();
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                // The last SQLite connection may unlink its transient files
+                // between read_dir and read as the sync task shuts down.
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && ["-wal", "-shm", "-journal"]
+                            .iter()
+                            .any(|s| entry.file_name().to_string_lossy().ends_with(s)) =>
+                {
+                    continue;
+                }
+                Err(e) => panic!("Cannot inspect {}: {e}", path.display()),
+            };
             for text in [PASSWORD, NAME, LINK, "private-window.test"] {
                 assert!(!bytes.windows(text.len()).any(|p| p == text.as_bytes()));
             }
