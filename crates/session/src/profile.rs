@@ -1,4 +1,5 @@
 //! Session startup and the one-time transfer of a device credential.
+mod choice;
 use crate::{Binding, Client, Files, Id, Key, LabError, Profile, Session, Stream, protected};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -69,8 +70,7 @@ impl Session {
     }
 
     fn saved(dir: &Path, storage: Storage) -> Result<Self> {
-        let saved = dir.join(PAIRED);
-        let source = saved.try_exists()?.then_some(saved);
+        let source = choice::selected(dir, &storage)?.then(|| dir.join(PAIRED));
         Self::load(dir, source, storage)
     }
 
@@ -277,7 +277,15 @@ impl Session {
 
     /// Only builds explicitly made for a test offer network enrollment.
     pub fn has_trial(&self) -> bool {
-        !self.is_isolated() && !self.paired && option_env!("MELLOW_TRIAL").is_some()
+        !self.is_isolated()
+            && !self.paired
+            && option_env!("MELLOW_TRIAL").is_some()
+            && self
+                .files
+                .directory
+                .join(PAIRED)
+                .try_exists()
+                .is_ok_and(|exists| !exists)
     }
 
     /// The local profile's UUID survives a dropped enrollment response.

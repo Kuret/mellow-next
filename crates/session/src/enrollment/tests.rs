@@ -271,3 +271,62 @@ fn stale_actions_cannot_retarget_a_code_or_replace_a_paired_profile() {
         Err(LabError::LinkChanged)
     ));
 }
+#[test]
+fn returning_to_local_keeps_profiles_separate_across_restart() {
+    let root = tempdir().unwrap();
+    let (_service, setup) = server(root.path());
+    let dir = root.path().join("browser");
+    let keys = Arc::new(MemoryStore::default());
+    let open = || Session::managed(&dir, keys.clone());
+    let local = open().unwrap();
+    assert!(!local.can_switch_profile());
+    assert!(local.switch_profile().is_err());
+    let a = local
+        .open_url("".into(), "https://private.test/".into())
+        .unwrap();
+    let local_sites = local.mobile_site_id().unwrap();
+    let linked = start(&local, &setup);
+    let b = linked
+        .open_url("".into(), "https://shared.test/".into())
+        .unwrap();
+    let other_sites = linked.mobile_site_id().unwrap();
+    assert_ne!(other_sites, local_sites);
+    assert!(linked.can_switch_profile());
+    // An active window already owns the target writer. The choice cannot change.
+    assert!(linked.switch_profile().is_err());
+    assert!(!dir.join("active-profile").exists());
+    drop(local);
+    linked.lock().unwrap();
+    assert!(!linked.can_switch_profile());
+    assert!(linked.switch_profile().is_err());
+    linked.unlock().unwrap();
+    let before = linked.switch_profile().unwrap();
+    assert_eq!(before.mobile_site_id().unwrap(), local_sites);
+    assert!(!before.has_trial());
+    assert!(!before.sidebar().paired);
+    step(&before, LinkStep::Unavailable);
+    assert!(before.can_switch_profile());
+    assert_eq!(before.sidebar().rows[0].id, a.id);
+    drop(before);
+    drop(linked);
+    let current = open().unwrap();
+    assert_eq!(current.sidebar().rows.len(), 1);
+    assert_eq!(current.sidebar().rows[0].id, a.id);
+    let next = current.switch_profile().unwrap();
+    assert!(next.sidebar().paired);
+    assert_eq!(next.mobile_site_id().unwrap(), other_sites);
+    assert_eq!(next.sidebar().rows[0].id, b.id);
+    drop(next);
+    drop(current);
+    let last = open().unwrap();
+    assert!(last.sidebar().paired);
+    assert_eq!(last.sidebar().rows.len(), 1);
+    step(&last, LinkStep::Linked);
+    drop(last);
+    let selected = dir.join("active-profile");
+    fs::write(&selected, b"unknown").unwrap();
+    assert!(open().is_err());
+    fs::write(&selected, b"linked").unwrap();
+    fs::rename(dir.join(PAIRED), dir.join("backup")).unwrap();
+    assert!(open().is_err());
+}
