@@ -520,7 +520,7 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     if code >= 0 {
         return Ok(code);
     }
-    let probe = if env::var("MELLOW_MODE").as_deref() == Ok("web") {
+    let probe = if env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
         None
     } else {
         let page = env::var("MELLOW_PROBE")?;

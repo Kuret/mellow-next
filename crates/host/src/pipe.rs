@@ -151,7 +151,14 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .env_clear()
-        .env("MELLOW_MODE", if probe.is_none() { "web" } else { "probe" })
+        .env(
+            "MELLOW_MODE",
+            if probe.is_none() {
+                mellow_surface::WEB_PROTOCOL
+            } else {
+                "probe"
+            },
+        )
         .env("MELLOW_HOST_HOME", home)
         .env("MELLOW_FILTER", if filtering { "1" } else { "0" })
         .env("HOME", home)

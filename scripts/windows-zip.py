@@ -3,10 +3,16 @@
 
 import argparse
 import os
+import re
 import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+ROOT = Path(__file__).resolve().parents[1]
+WEB = re.search(
+    rb'pub const WEB_PROTOCOL: &str = "([a-zA-Z0-9._-]+)"',
+    (ROOT / "crates/surface/src/web.rs").read_bytes(),
+)[1]
 EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
 RUNTIME = (
     "mellowcef.exe",
@@ -43,8 +49,12 @@ def package(binaries, bundle, sdk, destination, *, trial=False):
             raise ValueError(f"Missing package file {name}")
     if b"289b33a8be8a12a3" not in files["cef/mellowcef.exe"].read_bytes():
         raise ValueError("Use the CEF 158.0.7 sandbox bootstrap.")
-    if b"RunWinMain" not in files["cef/mellowcef.dll"].read_bytes():
+    helper = files["cef/mellowcef.dll"].read_bytes()
+    if b"RunWinMain" not in helper:
         raise ValueError("The sandbox entry point is missing.")
+
+    if WEB not in helper or WEB not in (binaries / EXECUTABLES[0]).read_bytes():
+        raise ValueError("Rebuild both the desktop browser and its CEF helper from this checkout.")
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
