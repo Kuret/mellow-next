@@ -72,7 +72,7 @@ extension Browsing {
     completion: @escaping @MainActor ([URL]?) -> Void
   ) {
     guard upload == nil, question == nil, canAsk(page),
-      let origin = uploadOrigin(page: page.url), uploadOrigin(page: source) == origin
+      let origin = siteOrigin(page: page.url), siteOrigin(page: source) == origin
     else {
       completion(nil)
       return

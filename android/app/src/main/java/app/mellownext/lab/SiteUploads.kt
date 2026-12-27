@@ -1,7 +1,7 @@
 package app.mellownext.lab
 
 import androidx.compose.runtime.*
-import app.mellownext.core.uploadOrigin
+import app.mellownext.core.siteOrigin
 import java.io.File
 import kotlinx.coroutines.*
 
@@ -53,7 +53,7 @@ internal class SiteUploads(private val page: MobileTab) {
         gesture = null
         if (!eligible() || current != null || System.nanoTime() - at !in 0L..5_000_000_000L)
             return null
-        val origin = uploadOrigin(page.url) ?: return null
+        val origin = siteOrigin(page.url) ?: return null
         return FileRequest(origin, page.url, multiple, complete).also { current = it }
     }
 

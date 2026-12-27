@@ -20,7 +20,7 @@ use profile::private_directory;
 use profile::read_profile;
 pub use protected::{AddressMove, AddressTarget, IsolatedEntry, ProtectedEntry};
 pub use storage::DeviceStorage;
-pub use upload::{UploadPolicy, upload_origin, upload_policy, valid_upload_name};
+pub use upload::{UploadPolicy, upload_policy, valid_upload_name};
 mod local;
 #[cfg(test)]
 mod peers;
@@ -32,7 +32,7 @@ pub use organize::{DropTarget, TabMatch};
 mod navigation;
 pub use navigation::{
     Address, DownloadDetails, Visit, address, blocked_request, download_details, filter_domains,
-    same_web_origin, search_engines, web_address,
+    same_web_origin, search_engines, site_origin, web_address,
 };
 mod sidebar;
 pub use sidebar::{Action, Row, Sidebar, SpaceInfo};

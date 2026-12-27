@@ -1,6 +1,6 @@
 //! Local validation for the native document pickers. No session state,
 //! filenames, paths or access grants go over the sync connection.
-use mellow_address::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, dialog_origin, upload_name};
+use mellow_address::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, upload_name};
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct UploadPolicy {
@@ -21,11 +21,6 @@ pub fn valid_upload_name(name: String) -> bool {
     upload_name(&name)
 }
 
-#[uniffi::export]
-pub fn upload_origin(page: String) -> Option<String> {
-    dialog_origin(&page)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,9 +32,9 @@ mod tests {
         assert!(valid_upload_name("Mt. 雪.png".into()));
         assert!(!valid_upload_name("../cover.png".into()));
         assert_eq!(
-            upload_origin("https://lake.example:8080/submit?q=private".into()).as_deref(),
+            crate::site_origin("https://lake.example:8080/submit?q=private".into()).as_deref(),
             Some("https://lake.example:8080")
         );
-        assert_eq!(upload_origin("file:///notes".into()), None);
+        assert_eq!(crate::site_origin("file:///notes".into()), None);
     }
 }

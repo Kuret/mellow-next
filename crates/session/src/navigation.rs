@@ -20,6 +20,14 @@ impl From<Destination> for Address {
     }
 }
 
+/// Use the same ASCII scheme, host and optional port in every site panel
+/// and upload review. Paths, credentials, query strings and page titles
+/// cannot label a permission request.
+#[uniffi::export]
+pub fn site_origin(page: String) -> Option<String> {
+    mellow_address::dialog_origin(&page)
+}
+
 /// Only these display fields cross from an offered attachment into the
 /// platform file picker. Never retain a signed URL as download metadata.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
