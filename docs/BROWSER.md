@@ -35,6 +35,10 @@ Use Command on macOS, except for Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+M. To switch 
 
 ## Work with tabs
 
+Right-click a link on desktop, or press and hold it on Android, iPhone or iPad. Choose **Open link in new tab** to load it now. Choose **Open in background** to save the tab without loading the page on any device. On desktop, middle-clicking a link does the same. Select the tab when you’re ready to load it.
+
+New tabs from links appear next to the original tab in the same folder. Links from Essentials go to the current Space’s main list. On desktop and Android, if both engines are available, **Open link in Chromium** and **Open link in Gecko** set the engine for the new tab only. On iPhone and iPad, the link menu is available in ordinary Spaces only.
+
 Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press **Tab** repeatedly to see the list. Release **Ctrl** to switch to the highlighted tab or press **Escape** to stay on the current tab. The list includes Essentials, tabs inside folders and recovered pages in the current Space. Highlighting a tab makes no requests. Only your final choice can load a page or its split. Each device keeps its own order.
 
 Drag a tab or folder to change its position. Drop in the center of a folder to put it inside. Drop near the top or bottom of a row to place it above or below. On Android, hold a row until it lifts. Keep it near the top or bottom of a long list to scroll. Release without moving to open the menu.

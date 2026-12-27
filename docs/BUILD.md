@@ -165,13 +165,14 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 cargo build --locked -p mellow-wayland --example smoke-pointer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --links
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --capture
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in history offline switcher cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
+for mode in history offline switcher links cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
