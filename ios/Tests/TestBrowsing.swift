@@ -405,7 +405,9 @@ private func exerciseIsolatedWindow() async throws {
   ordinary.submit("https://lake.test")
   await ordinary.drain()
   guard let draft = ordinary.active else { fatalError("No ordinary tab") }
+  precondition(!ordinary.hasLocalEdits)
   draft.input()
+  precondition(ordinary.hasLocalEdits && !access.hasParkedEdits)
 
   access.open(nil, title: "Office", from: ordinary)
   await ordinary.drain()
@@ -424,6 +426,7 @@ private func exerciseIsolatedWindow() async throws {
     page.input()
     work.hide()
     precondition(access.isolated == nil && ordinary.active === draft && draft.edited)
+    precondition(access.hasParkedEdits)
     try work.session.closeTab(tab: page.tab)
     access.trim()
     access.open(entry.id, title: "", from: ordinary)

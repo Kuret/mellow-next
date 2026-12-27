@@ -128,6 +128,12 @@ final class Browsing {
   private(set) var prefs: Preferences
   private(set) var pages: [String: BrowserPage] = [:]
   private var copies: [String] = []
+  var hasLocalEdits: Bool {
+    !copies.isEmpty
+      || pages.values.contains { $0.edited || $0.local || ($0.committed && !$0.shareable) }
+      || (access?.hasParkedEdits ?? false)
+  }
+
   var recovered: [String] { recovered(in: side.spaceId) }
 
   func recovered(in space: String) -> [String] {

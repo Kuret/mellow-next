@@ -1,0 +1,150 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+@MainActor
+struct DeviceSetupView: View {
+  let browser: Browsing
+  let connected: (Session) -> Void
+  @State private var flow: DeviceSetup
+  @State private var value = ""
+  @State private var notice: String?
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.look) private var look
+
+  init(browser: Browsing, connected: @escaping (Session) -> Void) {
+    self.browser = browser
+    self.connected = connected
+    _flow = State(initialValue: DeviceSetup(session: browser.session))
+  }
+
+  private func advance(cancel: Bool = false) {
+    guard !flow.busy else { return }
+    guard browser.side.paired || !browser.hasLocalEdits else {
+      notice = "Save your edits and close recovered copies before linking this device."
+      return
+    }
+    let code = value
+    value.removeAll()
+    notice = nil
+    Task {
+      switch await flow.submit(code, cancel: cancel) {
+      case .update: break
+      case .dismissed:
+        if browser.sheet == .sync { browser.sheet = nil }
+      case .connected(let next):
+        browser.sheet = nil
+        if let next { connected(next) } else { browser.message = "Device connected." }
+      }
+    }
+  }
+
+  private func copyCode() {
+    guard let code = flow.invitation() else {
+      notice = "Couldn’t copy the code."
+      return
+    }
+    UIPasteboard.general.setItems(
+      [[UTType.utf8PlainText.identifier: code]],
+      options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 120)])
+    notice = "Code copied."
+  }
+
+  @ViewBuilder private func field(_ page: DeviceLink) -> some View {
+    if flow.acceptsCode {
+      let approving = page.step == .approve
+      Section {
+        SecureField(approving ? "Verification digits" : "Device code", text: $value)
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .keyboardType(approving ? .numberPad : .asciiCapable)
+          .submitLabel(.done).onSubmit { advance() }
+          .onChange(of: value) { _, text in
+            if text.utf8.count > 768 {
+              value = ""
+              notice = "Check that you copied the device code."
+            }
+          }
+        PasteButton(payloadType: String.self) { items in
+          if let text = items.first, text.utf8.count <= 768 {
+            value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            notice = nil
+          } else {
+            notice = "Copy the code first."
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func offer(_ page: DeviceLink) -> some View {
+    if page.step == .share {
+      Section {
+        if let data = flow.image(), let image = UIImage(data: data) {
+          Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+            .frame(maxWidth: 235, maxHeight: 235).frame(maxWidth: .infinity)
+            .accessibilityLabel("Private link code")
+        }
+        Button("Copy link code") { copyCode() }
+      }
+    }
+    if page.step == .verify, let digits = flow.verification() {
+      Text(verbatim: digits).font(.title.monospaced().weight(.medium))
+        .tracking(3).foregroundStyle(look.accent).frame(maxWidth: .infinity)
+        .padding(.vertical, 12).accessibilityLabel(digits.map(String.init).joined(separator: " "))
+    }
+  }
+
+  @ViewBuilder private func panel(_ page: DeviceLink) -> some View {
+    Form {
+      Section {
+        if !page.endpoint.isEmpty {
+          Label {
+            Text(verbatim: page.endpoint).font(.callout.monospaced())
+              .fixedSize(horizontal: false, vertical: true)
+          } icon: {
+            Image(systemName: "network")
+          }
+        }
+        Text(page.detail).foregroundStyle(look.sub)
+      }
+      field(page)
+      offer(page)
+      Section {
+        if let error = flow.failure { Text(error).foregroundStyle(.red) }
+        if let notice { Text(notice).foregroundStyle(look.sub) }
+        Button {
+          advance()
+        } label: {
+          HStack {
+            if flow.busy { ProgressView() }
+            Text(page.primary).fontWeight(.semibold)
+          }.frame(maxWidth: .infinity)
+        }.buttonStyle(.borderedProminent).controlSize(.large)
+          .disabled(flow.acceptsCode && value.isEmpty)
+        if flow.canCancel {
+          Button(
+            page.step == .first || page.step == .review ? "Use a different code" : "Cancel link"
+          ) {
+            advance(cancel: true)
+          }
+        }
+      }
+    }
+    .navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
+    .scrollContentBackground(.hidden).background(look.wash)
+    .interactiveDismissDisabled(flow.busy).navigationBarBackButtonHidden(flow.busy).disabled(
+      flow.busy)
+  }
+
+  var body: some View {
+    Group {
+      if phase != .active {
+        look.wash.ignoresSafeArea()
+      } else if let page = flow.page, page.step != .unavailable {
+        panel(page)
+      } else {
+        Text(flow.failure ?? "Couldn’t open device setup.")
+      }
+    }.privacySensitive().onDisappear { value.removeAll() }
+  }
+}

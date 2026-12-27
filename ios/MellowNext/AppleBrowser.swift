@@ -49,18 +49,26 @@ private final class AppleProfile {
         let session = try await Task.detached(priority: .userInitiated) {
           try AppleProfile.open(source, current: current)
         }.value
-        browser?.dispose()
-        let next = Browsing(session: session)
-        browser = next
-        if let incoming {
-          self.incoming = nil
-          next.incoming(incoming)
-        }
+        install(session)
       } catch {
         self.error =
           source == nil
           ? "Couldn’t open this browser profile." : "Couldn’t import the selected device profile."
       }
+    }
+  }
+
+  func install(_ session: Session) {
+    guard browser?.hasLocalEdits != true else {
+      error = "Device connected. Save your changes and restart to open sync."
+      return
+    }
+    browser?.dispose()
+    let next = Browsing(session: session)
+    browser = next
+    if let incoming {
+      self.incoming = nil
+      next.incoming(incoming)
     }
   }
 
@@ -127,7 +135,7 @@ struct AppleBrowser: View {
           PasswordView(access: access, request: prompt)
         } else if let child = browser.access?.child ?? browser.access?.isolated {
           if phase == .active, !child.side.locked {
-            BrowserWindow(browser: child, pair: { _ in }, lab: {})
+            BrowserWindow(browser: child, pair: { _ in }, connected: { _ in }, lab: {})
               .id(ObjectIdentifier(child))
               .background { keyboard(child) }
               .trackInput(in: child)
@@ -138,8 +146,14 @@ struct AppleBrowser: View {
             Button("Resume browsing") { browser.resume() }.buttonStyle(.borderedProminent)
           }
         } else {
-          BrowserWindow(browser: browser, pair: { profile.load($0) }, lab: { profile.tests = true })
-            .background { keyboard(browser) }
+          BrowserWindow(
+            browser: browser, pair: { profile.load($0) },
+            connected: {
+              if profile.browser === browser { profile.install($0) }
+            }, lab: { profile.tests = true }
+          )
+          .id(ObjectIdentifier(browser))
+          .background { keyboard(browser) }
         }
       } else if profile.error == nil && !profile.busy {
         Button("Try again") { profile.load() }

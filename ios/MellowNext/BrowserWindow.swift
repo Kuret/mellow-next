@@ -215,6 +215,7 @@ private struct IncomingPreview: View {
 struct BrowserWindow: View {
   @Bindable var browser: Browsing
   let pair: (URL) -> Void
+  let connected: (Session) -> Void
   let lab: () -> Void
   @Environment(\.look) private var look
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -299,7 +300,7 @@ struct BrowserWindow: View {
       if let preview = browser.preview { IncomingPreview(browser: browser, page: preview) }
     }
     .sheet(item: $browser.sheet, onDismiss: { browser.offered = nil }) { panel in
-      BrowserPanels(browser: browser, panel: panel, pair: pair, lab: lab)
+      BrowserPanels(browser: browser, panel: panel, pair: pair, connected: connected, lab: lab)
         .trackInput(in: browser)
     }
     .alert(

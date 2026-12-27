@@ -50,6 +50,7 @@ final class SpaceAccess {
   private(set) var child: Browsing?
   private(set) var isolated: Browsing?
   @ObservationIgnored private var parked = [String: Browsing]()
+  var hasParkedEdits: Bool { parked.values.contains { $0.hasLocalEdits } }
   @ObservationIgnored private var request: UUID?
 
   init(root: Session) {

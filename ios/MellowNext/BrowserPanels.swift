@@ -263,6 +263,7 @@ struct BrowserPanels: View {
   let browser: Browsing
   let panel: Panel
   let pair: (URL) -> Void
+  let connected: (Session) -> Void
   let lab: () -> Void
   @State private var find = ""
   @State private var stacked = false
@@ -292,6 +293,18 @@ struct BrowserPanels: View {
           }
         } else {
           Button("Import device profile") { importing = true }
+            .disabled(browser.hasLocalEdits)
+        }
+        if !browser.separate, let page = try? browser.session.deviceLink(),
+          page.step != .unavailable
+        {
+          if !browser.side.paired && browser.hasLocalEdits {
+            Text("Save your edits and close recovered copies before linking this device.")
+          } else {
+            NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
+              DeviceSetupView(browser: browser, connected: connected)
+            }
+          }
         }
       } footer: {
         Text("Tab addresses, names and layout sync. History and sign-ins stay on this device.")
