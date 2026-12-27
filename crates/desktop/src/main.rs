@@ -138,9 +138,17 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
+fn start_session(options: &Options) -> Result<Session> {
+    #[cfg(windows)]
+    if !options.lab && options.profile.is_none() {
+        return Session::managed(&options.directory, Arc::new(mellow_session::WindowsStorage));
+    }
+    Session::desktop(&options.directory, options.profile.clone())
+}
+
 fn run() -> Result<()> {
     let options = options()?;
-    let session = match Session::desktop(&options.directory, options.profile.clone()) {
+    let session = match start_session(&options) {
         Ok(session) => Arc::new(session),
         Err(error)
             if options.preview.is_some()

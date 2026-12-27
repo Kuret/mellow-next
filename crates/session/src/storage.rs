@@ -15,6 +15,11 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 mod tests;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::WindowsStorage;
+
 const LIMIT: usize = 16 * 1024;
 const MAX_RECORD: usize = 48 * 1024;
 
