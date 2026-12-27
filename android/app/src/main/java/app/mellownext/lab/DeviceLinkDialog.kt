@@ -185,8 +185,9 @@ internal fun DeviceLinkDialog(
                         }
                     }
                 }
-                if (step == LinkStep.SHARE) {
-                    InviteImage(core, page.id)
+                if (step == LinkStep.SHARE || step == LinkStep.BACKUP_CODE) {
+                    val recovery = step == LinkStep.BACKUP_CODE
+                    InviteImage(core, page.id, recovery)
                     TextButton(
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                         enabled = !busy,
@@ -199,7 +200,7 @@ internal fun DeviceLinkDialog(
                                     .getOrDefault("Couldn’t copy the code.")
                         },
                     ) {
-                        Text("Copy link code")
+                        Text(if (recovery) "Copy recovery code" else "Copy link code")
                     }
                 }
                 if (step == LinkStep.VERIFY) {
@@ -243,16 +244,22 @@ internal fun DeviceLinkDialog(
                             )
                         else Text(page.primary, fontSize = 15.sp)
                     }
-                if (page.id.isNotEmpty() && step != LinkStep.INSTALL) {
+                if (
+                    page.id.isNotEmpty() && step != LinkStep.INSTALL && step != LinkStep.BACKUP_CODE
+                ) {
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { send(LinkCommand.CANCEL, "") },
                         enabled = !busy,
                     ) {
                         Text(
-                            if (step == LinkStep.REVIEW || step == LinkStep.FIRST)
+                            if (
+                                step == LinkStep.REVIEW ||
+                                    step == LinkStep.FIRST ||
+                                    step == LinkStep.RESTORE
+                            )
                                 "Use a different code"
-                            else "Cancel link",
+                            else if (step == LinkStep.BEFORE_BACKUP) "Cancel" else "Cancel link",
                             color = p.sub,
                         )
                     }
@@ -263,7 +270,7 @@ internal fun DeviceLinkDialog(
 }
 
 @Composable
-private fun ColumnScope.InviteImage(core: Session, id: String) {
+private fun ColumnScope.InviteImage(core: Session, id: String, recovery: Boolean) {
     val bitmap =
         remember(id) {
             runCatching {
@@ -280,7 +287,7 @@ private fun ColumnScope.InviteImage(core: Session, id: String) {
         DisposableEffect(bitmap) { onDispose { bitmap.recycle() } }
         Image(
             bitmap.asImageBitmap(),
-            contentDescription = "Private link code",
+            contentDescription = if (recovery) "Private recovery code" else "Private link code",
             modifier = Modifier.align(Alignment.CenterHorizontally).size(212.dp),
             filterQuality = FilterQuality.None,
         )

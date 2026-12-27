@@ -62,7 +62,9 @@ internal fun readLinkQr(
         val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
         text.takeIf {
             it.length <= 768 &&
-                (it.startsWith("mellow-link-v1:") || it.startsWith("mellow-setup-v1:")) &&
+                (it.startsWith("mellow-link-v1:") ||
+                    it.startsWith("mellow-setup-v1:") ||
+                    it.startsWith("mellow-recovery-v1:")) &&
                 it.all { c -> c in '!'..'~' }
         }
     } catch (_: Exception) {

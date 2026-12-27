@@ -108,7 +108,7 @@ internal fun LinkedDevicesDialog(
                                         contentColor = p.panel,
                                     ),
                             ) {
-                                Text("Remove device")
+                                Text(if (peer.recovery) "Remove recovery code" else "Remove device")
                             }
                         }
                         else -> {

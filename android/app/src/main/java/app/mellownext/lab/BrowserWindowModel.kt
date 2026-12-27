@@ -168,7 +168,9 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
             try {
                 if (remove != null) {
                     withContext(Dispatchers.IO) { core.removeLinkedDevice(remove) }
-                    deviceNotice = "Device removed. Remaining devices will use new sync keys."
+                    deviceNotice =
+                        if (remove.recovery) "Recovery code removed."
+                        else "Device removed. Remaining devices will use new sync keys."
                 }
                 val rows = withContext(Dispatchers.IO) { core.linkedDevices() }
                 if (window === partitions && !window.root.side.locked) devices = rows
@@ -184,7 +186,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         }
     }
 
-    fun openLink() {
+    fun openLink(backup: Boolean = false) {
         val window = partitions ?: return
         if (!canLink(window)) return
         linkError = null
@@ -193,6 +195,10 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
             runCatching { window.root.core.deviceLink() }
                 .getOrNull()
                 ?.takeUnless { it.step == LinkStep.UNAVAILABLE }
+        if (backup)
+            link
+                ?.takeIf { it.step == LinkStep.LINKED }
+                ?.let { changeLink(it, LinkCommand.BACKUP, "") }
     }
 
     fun dismissLink() {
@@ -229,7 +235,8 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
                             link = null
                         updated.step == LinkStep.LINKED -> {
                             link = null
-                            window.root.message = "Device connected."
+                            if (page.step != LinkStep.BACKUP_CODE)
+                                window.root.message = "Device connected."
                         }
                         else -> link = updated
                     }

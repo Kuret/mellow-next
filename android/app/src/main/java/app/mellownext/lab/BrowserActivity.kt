@@ -127,6 +127,10 @@ class BrowserActivity : ComponentActivity() {
                                             addon?.dismiss()
                                             owner.openLink()
                                         },
+                                        recoveryCode = {
+                                            addon?.dismiss()
+                                            owner.openLink(backup = true)
+                                        },
                                         devices = {
                                             addon?.dismiss()
                                             owner.manageDevices()

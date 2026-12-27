@@ -231,6 +231,48 @@ class BrowserActivityTest {
                         waitForCore { peer.sidebar().status == "Access revoked" }
                         compose.onNodeWithContentDescription("Close").performClick()
                         assertNull(owner.devices)
+                        compose.runOnIdle { checkNotNull(owner.partitions).root.show(Card.Sync) }
+                        button("Recovery code")
+                        wait(LinkStep.BEFORE_BACKUP)
+                        assertTrue(
+                            checkNotNull(owner.partitions).root.core.linkedDevices().none {
+                                it.recovery
+                            }
+                        )
+                        compose.onNode(isDialog()).saveScreen("before-recovery")
+                        button("Create recovery code")
+                        wait(LinkStep.BACKUP_CODE)
+                        compose
+                            .onNodeWithContentDescription("Private recovery code")
+                            .assertIsDisplayed()
+                        button("Copy recovery code")
+                        val copied = checkNotNull(clipboard.primaryClip)
+                        val backup = copied.getItemAt(0).text.toString()
+                        assertTrue(backup.startsWith("mellow-recovery-v1:"))
+                        clipboard.clearPrimaryClip()
+                        verifyScannable(
+                            checkNotNull(owner.partitions)
+                                .root
+                                .core
+                                .deviceLinkQr(checkNotNull(owner.link).id),
+                            backup,
+                        )
+                        button("Done")
+                        wait(null)
+                        val spare = java.io.File(temp, "spare")
+                        app.mellownext.core.Session.openBrowser(spare.path, testStore()).use {
+                            unpaired ->
+                            unpaired.changeLink("", LinkCommand.REVIEW, backup)
+                            val stage = unpaired.deviceLink()
+                            assertEquals(LinkStep.RESTORE, stage.step)
+                            checkNotNull(unpaired.changeLink(stage.id, LinkCommand.NEXT, "")).use {
+                                recovered ->
+                                waitForCore {
+                                    recovered.sidebar().rows.map { it.id }.toSet() == expected
+                                }
+                                assertTrue(recovered.linkedDevices().none { it.recovery })
+                            }
+                        }
                         peer.lock()
                     }
                 }

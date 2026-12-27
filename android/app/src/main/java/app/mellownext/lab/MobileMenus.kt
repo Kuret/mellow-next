@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
+import app.mellownext.core.LinkStep
 import app.mellownext.core.searchEngines
 import app.mellownext.core.webAddress
 
@@ -31,6 +32,7 @@ internal class MobileActions(
     },
     val join: () -> Unit = {},
     val link: () -> Unit = {},
+    val recoveryCode: () -> Unit = {},
     val devices: () -> Unit = {},
     val switchProfile: () -> Unit = {},
     val profile: () -> Unit = {},
@@ -275,18 +277,21 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         remember(state.core, side.paired) {
                             runCatching { state.core.deviceLink().step }.getOrNull()
                         }
-                    if (
-                        !state.separate &&
-                            link != null &&
-                            link != app.mellownext.core.LinkStep.UNAVAILABLE
-                    ) {
-                        Option(
-                            R.drawable.ic_link,
-                            if (side.paired) "Add a device" else "Link this device",
-                        ) {
-                            state.dismiss()
-                            actions.link()
-                        }
+                    if (!state.separate && link != null && link != LinkStep.UNAVAILABLE) {
+                        val backup = link == LinkStep.BEFORE_BACKUP || link == LinkStep.BACKUP_CODE
+                        if (!backup)
+                            Option(
+                                R.drawable.ic_link,
+                                if (side.paired) "Add a device" else "Link this device",
+                            ) {
+                                state.dismiss()
+                                actions.link()
+                            }
+                        if (backup || link == LinkStep.LINKED)
+                            Option(R.drawable.ic_lock, "Recovery code") {
+                                state.dismiss()
+                                actions.recoveryCode()
+                            }
                         if (side.paired)
                             Option(
                                 R.drawable.ic_cloud_sync,
