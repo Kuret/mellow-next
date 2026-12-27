@@ -1,0 +1,159 @@
+//! One live top-level document. Its renderer can describe only the tab revision
+//! it was opened for. Detaching preserves unsaved input without restoring a
+//! deleted ID or sending any more changes to peers.
+use mellow_session::{Session, Visit};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Change {
+    Unchanged,
+    Retire,
+    Preserve,
+}
+pub struct Document {
+    visit: Option<Visit>,
+    pub url: String,
+    pub title: String,
+    pub dirty: bool,
+    pub private_result: bool,
+    record: bool,
+}
+
+impl Document {
+    pub fn new(visit: Visit, title: String) -> Self {
+        Self {
+            url: visit.url.clone(),
+            title,
+            visit: Some(visit),
+            dirty: false,
+            private_result: false,
+            record: false,
+        }
+    }
+    pub fn detached(&self) -> bool {
+        self.visit.is_none()
+    }
+    pub fn reconcile(&mut self, core: &Session) -> Change {
+        let Some(visit) = &self.visit else {
+            return Change::Unchanged;
+        };
+        if core
+            .current_visit(visit.id.clone())
+            .is_some_and(|v| v.navigation_id == visit.navigation_id)
+        {
+            return Change::Unchanged;
+        }
+        self.detach();
+        if self.dirty {
+            Change::Preserve
+        } else {
+            Change::Retire
+        }
+    }
+    pub fn detach(&mut self) {
+        self.visit = None;
+        self.record = false;
+    }
+    /// The browser reports the final main-frame address, including redirects.
+    /// No session history, POST destination or private title crosses this boundary.
+    pub fn committed(&mut self, core: &Session, url: String, share: bool) {
+        let Some(dest) = mellow_address::page(&url) else {
+            return;
+        };
+        if self.url != url {
+            if self.url.split('#').next() != url.split('#').next() {
+                self.dirty = false;
+            }
+            self.title = dest.host;
+            self.url = url;
+        }
+        self.private_result = !share;
+        self.record = false;
+        if !share {
+            return;
+        }
+        if let Some(v) = &self.visit
+            && let Ok(next) = core.navigate(v.id.clone(), v.navigation_id.clone(), self.url.clone())
+        {
+            self.visit = Some(next);
+            self.record = true;
+        }
+    }
+
+    pub fn title_changed(&mut self, core: &Session, url: &str, title: String) {
+        if url != self.url || self.title == title {
+            return;
+        }
+        self.title = title;
+        if let Some(v) = &self.visit
+            && !self.private_result
+            && v.url == url
+        {
+            let _ = core.describe(v.id.clone(), v.navigation_id.clone(), self.title.clone());
+        }
+    }
+    pub fn loaded(&mut self, core: &Session, success: bool) {
+        if std::mem::take(&mut self.record)
+            && success
+            && let Some(v) = &self.visit
+        {
+            let _ = core.remember_visit(v.id.clone(), v.navigation_id.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn tab(core: &Session) -> Document {
+        let v = core
+            .open_url(String::new(), "https://first.example/".into())
+            .unwrap();
+        Document::new(v, "First".into())
+    }
+    #[test]
+    fn late_callbacks_after_remote_changes_never_recreate_or_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let mut b = tab(&core);
+        a.dirty = true;
+        let old = a.visit.clone().unwrap();
+        core.navigate(
+            old.id.clone(),
+            old.navigation_id,
+            "https://other.example/".into(),
+        )
+        .unwrap();
+        core.close_tab(b.visit.as_ref().unwrap().id.clone())
+            .unwrap();
+        assert_eq!(a.reconcile(&core), Change::Preserve);
+        assert!(a.detached());
+        assert_eq!(b.reconcile(&core), Change::Retire);
+        a.committed(&core, "https://old.example/".into(), true);
+        a.title_changed(&core, "https://old.example/", "Draft".into());
+        a.loaded(&core, true);
+        b.committed(&core, "https://late.example/".into(), true);
+        assert_eq!(core.sidebar().rows.len(), 1);
+        assert_eq!(core.sidebar().rows[0].url, "https://other.example/");
+        assert!(core.recent().is_empty());
+    }
+    #[test]
+    fn renderer_navigation_tracks_only_shareable_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let initial = core.revision();
+        a.committed(&core, "https://first.example/post".into(), false);
+        a.title_changed(&core, "https://first.example/post", "Private".into());
+        a.loaded(&core, true);
+        assert_eq!(core.revision(), initial);
+        assert!(core.recent().is_empty());
+        a.committed(&core, "https://first.example/article".into(), true);
+        a.title_changed(&core, "https://first.example/article", "Article".into());
+        a.title_changed(&core, "https://first.example/post", "Old title".into());
+        a.loaded(&core, true);
+        assert_eq!(core.sidebar().rows[0].title, "Article");
+        assert_eq!(core.recent()[0].title, "Article");
+        assert_eq!(a.reconcile(&core), Change::Unchanged);
+    }
+}

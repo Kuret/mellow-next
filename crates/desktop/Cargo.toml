@@ -21,3 +21,5 @@ rustix = { version = "1", features = ["time"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 [build-dependencies]
 embed-resource = "3"
+[dev-dependencies]
+tempfile.workspace = true
