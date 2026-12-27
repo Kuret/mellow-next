@@ -32,12 +32,15 @@ mod inspector;
 mod output;
 #[path = "popup.rs"]
 mod popup;
+#[path = "view.rs"]
+mod view;
 
 struct State {
     size: Mutex<Viewport>,
     popup: Mutex<popup::Popup>,
     output: Arc<output::Output>,
     closed: AtomicBool,
+    failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
     web: bool,
@@ -65,6 +68,7 @@ impl State {
             bootstrap: Default::default(),
             favicon: Mutex::new(None),
             closed: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
         }
@@ -84,7 +88,7 @@ impl State {
     }
     fn emit(&self, event: WebEvent) {
         if self.tools.is_none() && self.web && !self.output.event(event) {
-            self.closed.store(true, Ordering::Release);
+            self.failed.store(true, Ordering::Release);
         }
     }
     fn open(&self, target: Option<&CefString>, disposition: WindowOpenDisposition, gesture: i32) {
@@ -613,94 +617,22 @@ fn run(probe: Option<String>) -> Result<()> {
         ensure!(web_url(&url), "This web address cannot open here.");
         url
     };
-    let state = Arc::new(State::new(
-        size,
-        output,
-        Url::parse(&page)?.origin(),
-        web,
-        env::var("MELLOW_FILTER").as_deref() == Ok("1"),
-    ));
-    if web {
-        state.emit(WebEvent::Version(chromium_version()));
-    }
-    let mut client = Page::new(state.clone());
-    let info = WindowInfo {
-        windowless_rendering_enabled: 1,
-        runtime_style: RuntimeStyle::ALLOY,
-        ..Default::default()
-    };
-    let settings = BrowserSettings {
-        windowless_frame_rate: 60,
-        ..Default::default()
-    };
-    let mut handler = ContextRequests::new(state.clone());
-    let mut context = request_context_create_context(
-        Some(&RequestContextSettings::default()),
-        Some(&mut handler),
-    )
-    .context("CEF did not create an isolated request context.")?;
-    let browser = browser_host_create_browser_sync(
-        Some(&info),
-        Some(&mut client),
-        Some(&CefString::from(page.as_str())),
-        Some(&settings),
-        None,
-        Some(&mut context),
-    )
-    .context("CEF did not create an offscreen browser.")?;
-    let host = browser
-        .host()
-        .context("CEF did not create a browser host.")?;
-    host.set_focus(1);
-    let mut seat = input::Seat::default();
-    let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
-    let mut tools = inspector::Dock::default();
-    while !state.closed.load(Ordering::Acquire) {
+    let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
+    let mut view = view::View::new(size, page, output, web, filtering)?;
+    while !view.closed() {
         do_message_loop_work();
-        tools.tick(&host, &state);
+        view.tick();
         match commands.recv_timeout(Duration::from_millis(3)) {
-            Ok(Control::Input(Input::Resize(size))) => state.resize(&host, size),
-            Ok(Control::Input(input)) => seat.apply(input, &host),
-            Ok(Control::Web(WebAction::Shield(active))) if web => {
-                state.filtering.store(active, Ordering::Release);
-                browser.reload_ignore_cache();
-            }
-            Ok(Control::Web(action)) if web => seat.web(action, &browser, &host),
-            Ok(Control::Inspector(id, action)) if inspectable => {
-                tools.command(id, action, &host, &state)
-            }
-            Ok(Control::Pulse { id, document }) if web => {
-                if document {
-                    if let Some(frame) = browser.main_frame() {
-                        pulse(&frame, id);
-                    }
-                } else {
-                    state.emit(WebEvent::Pulse(id));
-                }
-            }
-            Ok(Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. }) => {}
-            Ok(Control::Freeze(frozen)) => {
-                tools.freeze(frozen, &host, &state);
-                host.was_hidden(frozen as i32);
-                if web {
-                    host.set_audio_muted(frozen as i32);
-                    if !frozen {
-                        host.invalidate(PaintElementType::VIEW);
-                    }
-                }
-            }
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(command) => view.dispatch(command),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
-    tools.close(&host, &state);
-    if !state.closed.load(Ordering::Acquire) {
-        host.close_browser(1);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !state.closed.load(Ordering::Acquire) && Instant::now() < deadline {
-            do_message_loop_work();
-            thread::sleep(Duration::from_millis(2));
-        }
+    view.close();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !view.closed() && Instant::now() < deadline {
+        do_message_loop_work();
+        thread::sleep(Duration::from_millis(2));
     }
     Ok(())
 }

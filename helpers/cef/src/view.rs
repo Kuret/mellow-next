@@ -1,0 +1,147 @@
+//! One CEF browser surface. Its state, input seat and developer tools
+//! belong to this view even when other views share the network context.
+use super::*;
+
+pub(super) struct View {
+    pub state: Arc<State>,
+    browser: Browser,
+    host: BrowserHost,
+    seat: input::Seat,
+    tools: inspector::Dock,
+    inspectable: bool,
+    closing: bool,
+}
+
+impl View {
+    pub fn new(
+        size: Viewport,
+        page: String,
+        output: Arc<output::Output>,
+        web: bool,
+        filtering: bool,
+    ) -> Result<Self> {
+        let state = Arc::new(State::new(
+            size,
+            output,
+            Url::parse(&page)?.origin(),
+            web,
+            filtering,
+        ));
+        if web {
+            state.emit(WebEvent::Version(chromium_version()));
+        }
+        let mut client = Page::new(state.clone());
+        let info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            runtime_style: RuntimeStyle::ALLOY,
+            ..Default::default()
+        };
+        let settings = BrowserSettings {
+            windowless_frame_rate: 60,
+            ..Default::default()
+        };
+        let mut handler = ContextRequests::new(state.clone());
+        let mut context = request_context_create_context(
+            Some(&RequestContextSettings::default()),
+            Some(&mut handler),
+        )
+        .context("CEF did not create an isolated request context.")?;
+        let browser = browser_host_create_browser_sync(
+            Some(&info),
+            Some(&mut client),
+            Some(&CefString::from(page.as_str())),
+            Some(&settings),
+            None,
+            Some(&mut context),
+        )
+        .context("CEF did not create an offscreen browser.")?;
+        let host = browser
+            .host()
+            .context("CEF did not create a browser host.")?;
+        host.set_focus(1);
+
+        let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+        Ok(Self {
+            state,
+            browser,
+            host,
+            seat: input::Seat::default(),
+            tools: inspector::Dock::default(),
+            inspectable,
+            closing: false,
+        })
+    }
+
+    pub fn closed(&self) -> bool {
+        self.state.closed.load(Ordering::Acquire)
+    }
+
+    pub fn tick(&mut self) {
+        if self.closed() || self.closing {
+            return;
+        }
+        if self.state.failed.load(Ordering::Acquire) {
+            self.close();
+            return;
+        }
+        self.tools.tick(&self.host, &self.state);
+    }
+
+    pub fn close(&mut self) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        self.tools.close(&self.host, &self.state);
+        if !self.closed() {
+            self.host.close_browser(1);
+        }
+    }
+
+    pub fn dispatch(&mut self, command: Control) {
+        if self.closing || self.closed() {
+            return;
+        }
+        let Self {
+            ref state,
+            ref browser,
+            ref host,
+            ref mut tools,
+            ref mut seat,
+            inspectable,
+            ..
+        } = *self;
+        let web = state.web;
+        match command {
+            Control::Input(Input::Resize(size)) => state.resize(host, size),
+            Control::Input(input) => seat.apply(input, host),
+            Control::Web(WebAction::Shield(active)) if web => {
+                state.filtering.store(active, Ordering::Release);
+                browser.reload_ignore_cache();
+            }
+            Control::Web(action) if web => seat.web(action, browser, host),
+            Control::Inspector(id, action) if inspectable => tools.command(id, action, host, state),
+            Control::Pulse { id, document } if web => {
+                if document {
+                    if let Some(frame) = browser.main_frame() {
+                        pulse(&frame, id);
+                    }
+                } else {
+                    state.emit(WebEvent::Pulse(id));
+                }
+            }
+            Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
+            Control::Freeze(frozen) => {
+                tools.freeze(frozen, host, state);
+                host.was_hidden(frozen as i32);
+                if web {
+                    host.set_audio_muted(frozen as i32);
+                    if !frozen {
+                        host.invalidate(PaintElementType::VIEW);
+                    }
+                }
+            }
+            Control::Close => self.close(),
+        }
+    }
+}
