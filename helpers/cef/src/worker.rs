@@ -510,6 +510,9 @@ wrap_client! {
         fn render_handler(&self) -> Option<RenderHandler> {
             self.state.tools.is_none().then(||Painter::new(self.state.clone()))
         }
+        fn input_handler(&self) -> Option<InputHandler> {
+            self.state.tools.is_some().then(inspector::Keys::new)
+        }
         fn command_handler(&self) -> Option<CommandHandler> {
             self.state.tools.is_some().then(inspector::Commands::new)
         }

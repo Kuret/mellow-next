@@ -2,6 +2,9 @@
 //! module also runs in the sandboxed renderer. It cannot reach the session.
 use cef::*;
 
+#[path = "secondary.rs"]
+mod secondary;
+
 pub const EDITED: &str = "MellowInput";
 
 // Create the listener in a closure before any page script runs. No global
@@ -68,6 +71,7 @@ wrap_render_process_handler! {
 wrap_app! {
     pub struct Observer;
     impl App {
+        fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new())}
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
             Some(Observe::new())
         }

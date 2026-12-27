@@ -42,6 +42,25 @@ impl Bootstrap {
     }
 }
 
+wrap_input_handler! {
+    pub(super) struct Keys;
+    impl InputHandler {
+        fn on_pre_keyboard_event(&self, _browser:Option<&mut Browser>, event:Option<&KeyboardInputEvent>,
+            _context:Option<&InputEventContext>, _shortcut:Option<&mut i32>)->i32 {
+            // Reserve browser-wide shortcuts. Let the frontend handle editing,
+            // search and debugging shortcuts, including AltGr input.
+            event.is_some_and(|key| {
+                key.modifiers & (4 | 128) != 0 && key.modifiers & 8 == 0
+                    && matches!(key.windows_key_code, 0x4e|0x54|0x4f|0x4c)
+            }) as i32
+        }
+        fn on_keyboard_event(&self, _browser:Option<&mut Browser>,event:Option<&KeyboardInputEvent>,
+            _context:Option<&InputEventContext>)->i32 {
+            event.is_some_and(|key| key.modifiers & (4|128)!=0 && key.windows_key_code!=0x57) as i32
+        }
+    }
+}
+
 wrap_command_handler! {
     pub(super) struct Commands {}
     impl CommandHandler {
