@@ -207,3 +207,62 @@ struct DeviceSetupView: View {
     }
   }
 }
+@MainActor
+struct LinkedDevicesView: View {
+  @State private var flow: LinkedDevices
+  @State private var target: SyncDevice?
+  @Environment(\.scenePhase) private var phase
+
+  init(session: Session) {
+    _flow = State(initialValue: LinkedDevices(session: session))
+  }
+
+  var body: some View {
+    List {
+      if let notice = flow.notice { Text(notice).font(.callout) }
+      if let problem = flow.errorText { Text(problem).foregroundStyle(.red) }
+      if phase == .active {
+        ForEach(flow.peers, id: \.id) { peer in
+          HStack(spacing: 15) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(peer.title).font(.headline)
+              Text(peer.detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer()
+            if !peer.current {
+              Button("Remove", role: .destructive) { target = peer }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove \(peer.title)")
+            }
+          }
+          .padding(.vertical, 4)
+        }
+      }
+      Button("Refresh", systemImage: "arrow.clockwise") {
+        Task { await flow.load() }
+      }
+    }
+    .privacySensitive()
+    .navigationTitle("Linked devices")
+    .navigationBarTitleDisplayMode(.inline)
+    .disabled(flow.busy || phase != .active)
+    .interactiveDismissDisabled(flow.busy)
+    .overlay { if flow.busy { ProgressView() } }
+    .task { await flow.load() }
+    .onChange(of: phase) { _, next in if next != .active { target = nil } }
+    .alert(
+      "Remove \(target?.title ?? "device")?",
+      isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+      presenting: target
+    ) { peer in
+      Button("Cancel", role: .cancel) {}
+      Button("Remove device", role: .destructive) {
+        guard phase == .active else { return }
+        Task { await flow.load(removing: peer) }
+      }
+    } message: { peer in
+      Text(peer.confirmation)
+    }
+  }
+}

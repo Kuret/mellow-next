@@ -90,3 +90,42 @@ final class DeviceSetup {
     return .update
   }
 }
+@MainActor @Observable
+final class LinkedDevices {
+  private let session: Session
+  private(set) var peers: [SyncDevice] = []
+  private(set) var notice: String?
+  private(set) var errorText: String?
+  private(set) var busy = false
+
+  init(session: Session) {
+    self.session = session
+  }
+
+  func load(removing: SyncDevice? = nil) async {
+    guard !busy else { return }
+    if let removing {
+      guard !removing.current,
+        peers.contains(where: { $0.id == removing.id && $0.revision == removing.revision })
+      else { return }
+    }
+    busy = true
+    defer { busy = false }
+    notice = nil
+    errorText = nil
+    let session = self.session
+    do {
+      if let removing {
+        try await Task.detached(priority: .userInitiated) {
+          try session.removeLinkedDevice(device: removing)
+        }.value
+        notice = "Device removed. The other devices will use new sync keys."
+      }
+      peers = try await Task.detached(priority: .userInitiated) { try session.linkedDevices() }
+        .value
+    } catch {
+      peers = []
+      errorText = (error as? LabError)?.userMessage ?? "Couldn’t load linked devices. Try again."
+    }
+  }
+}

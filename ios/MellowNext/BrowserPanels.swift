@@ -334,6 +334,11 @@ struct BrowserPanels: View {
             NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
               DeviceSetupView(browser: browser, connected: connected)
             }
+            if linked {
+              NavigationLink("Linked devices") {
+                LinkedDevicesView(session: browser.session)
+              }
+            }
           }
         }
       } footer: {
