@@ -15,7 +15,7 @@ val buildArtwork = tasks.register<Exec>("buildArtwork") {
     commandLine("python3", "scripts/android-artwork.py", art.absolutePath)
     inputs.files(fileTree(file("src/main/java")), fileTree(repository.resolve("artwork/lucide")),
         repository.resolve("scripts/android-artwork.py"), repository.resolve("artwork/stillwater.jpg"),
-        repository.resolve("crates/address/data/adaway.txt"))
+        repository.resolve("crates/address/data/adaway.txt"), fileTree(repository.resolve("crates/blocking/data")))
     outputs.dir(art)
 }
 val buildCore = tasks.register<Exec>("buildCore") {

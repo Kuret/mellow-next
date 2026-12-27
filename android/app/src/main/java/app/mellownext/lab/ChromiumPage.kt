@@ -11,11 +11,48 @@ import android.view.inputmethod.EditorInfo
 import android.webkit.*
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import app.mellownext.core.blockedRequest
+import app.mellownext.core.blockedResource
+import app.mellownext.core.cosmeticScript
 import app.mellownext.core.webAddress
 
-private fun WebResourceRequest.filtered(): WebResourceResponse? {
-    if (!isForMainFrame && blockedRequest(url.toString())) {
+private fun WebResourceRequest.filtered(document: String = ""): WebResourceResponse? {
+    if (isForMainFrame) return null
+    fun header(name: String) =
+        requestHeaders?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    val kind =
+        when (header("Sec-Fetch-Dest")) {
+            "script",
+            "worker",
+            "sharedworker",
+            "serviceworker" -> "script"
+            "image" -> "image"
+            "style" -> "stylesheet"
+            "font" -> "font"
+            "audio",
+            "video" -> "media"
+            "iframe",
+            "frame" -> "sub_frame"
+            "empty" -> "xhr"
+            else ->
+                when (url.lastPathSegment?.substringAfterLast('.', "")?.lowercase()) {
+                    "js",
+                    "mjs" -> "script"
+                    "css" -> "stylesheet"
+                    "jpg",
+                    "jpeg",
+                    "png",
+                    "webp",
+                    "avif",
+                    "gif",
+                    "svg" -> "image"
+                    "woff",
+                    "woff2",
+                    "ttf" -> "font"
+                    else -> "other"
+                }
+        }
+    val source = header("Referer") ?: document
+    if (blockedResource(url.toString(), source, kind, method)) {
         return WebResourceResponse(
             "text/plain",
             "utf-8",
@@ -34,6 +71,7 @@ private object WorkerFilter : ServiceWorkerClient() {
 
 @SuppressLint("SetJavaScriptEnabled")
 internal class ChromiumPage(private val page: MobileTab) : NativePage {
+    @Volatile private var document = page.url
     private var browser: WebView? = null
     private val navigation = NavigationPolicy()
     private var committed: String? = null
@@ -122,12 +160,13 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
                     request.isRedirect,
                 )
             }
-            return request.filtered()
+            return request.filtered(document)
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (closed) return
             page.started()
+            document = url.orEmpty()
             committed = null
         }
 
@@ -148,7 +187,10 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
         override fun onPageFinished(view: WebView, url: String?) {
             if (closed || url == null || view.url != url) return
             commit(view, url)
-            if (page.failure == null && url == committed) page.named(url, view.title)
+            if (page.failure == null && url == committed) {
+                page.named(url, view.title)
+                cosmeticScript(url)?.let { view.evaluateJavascript(it, null) }
+            }
             page.finished(page.failure == null && url == committed)
             history(view)
         }

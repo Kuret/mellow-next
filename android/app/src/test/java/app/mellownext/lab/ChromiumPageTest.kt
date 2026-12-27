@@ -39,6 +39,21 @@ class ChromiumPageTest {
             assertFalse(ShadowWorkers.settings.allowContentAccess)
             assertFalse(ShadowWorkers.settings.allowFileAccess)
             assertNotNull(ShadowWorkers.client)
+            val client = view.webViewClient
+            val script = Resource("https://example.test/ads/cbr.js")
+            assertEquals(403, client.shouldInterceptRequest(view, script)?.statusCode)
+            assertEquals(403, ShadowWorkers.client?.shouldInterceptRequest(script)?.statusCode)
+            assertNull(client.shouldInterceptRequest(view, Resource("https://example.test/app.js")))
+            assertNull(
+                client.shouldInterceptRequest(
+                    view,
+                    Resource("https://example.test/ads/cbr.js", true),
+                )
+            )
+            assertTrue(
+                cosmeticScript("https://developer.mozilla.org/")!!.contains(".page-layout__banner")
+            )
+            assertNull(cosmeticScript("file:///data/example"))
             assertFalse(view.settings.allowFileAccess)
             assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, view.settings.mixedContentMode)
             tab.lifecycle(true, true)
@@ -51,6 +66,22 @@ class ChromiumPageTest {
         }
         screen.pause().stop().destroy()
     }
+}
+
+private class Resource(url: String, val main: Boolean = false) : WebResourceRequest {
+    private val address = android.net.Uri.parse(url)
+
+    override fun getUrl() = address
+
+    override fun getMethod() = "GET"
+
+    override fun hasGesture() = false
+
+    override fun isRedirect() = false
+
+    override fun isForMainFrame() = main
+
+    override fun getRequestHeaders(): Map<String, String> = emptyMap()
 }
 
 // Robolectric doesn't provide a WebView service worker controller.

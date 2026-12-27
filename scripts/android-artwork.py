@@ -71,6 +71,8 @@ def generate(out):
     shutil.copyfile(sources / "stillwater.jpg", wallpaper / "stillwater.jpg")
     shutil.copyfile(icons / "LICENSE", assets / "lucide-license.txt")
     shutil.copyfile(root / "crates/address/data/adaway.txt", assets / "adaway.txt")
+    for filename in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
+        shutil.copyfile(root / "crates/blocking/data" / filename, assets / filename)
 
 
 if __name__ == "__main__":
