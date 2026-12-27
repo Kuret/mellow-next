@@ -1210,8 +1210,14 @@ fn browser_edits_without_typing() -> Result<()> {
     tab.seen.extend(tab.host.events());
     assert!(!tab.seen.iter().any(|e| matches!(e, E::Edited)));
     tab.click(18.);
+    let start = Instant::now();
+    while !tab.host.has_pending_edit() {
+        ensure!(start.elapsed() < Duration::from_secs(8), "No trusted edit");
+        thread::sleep(Duration::from_millis(8));
+    }
     tab.title("On")?;
     tab.wait(|e| matches!(e, E::Edited))?;
+    assert!(!tab.host.has_pending_edit());
     tab.click(18.);
     tab.title("Off")?;
     tab.seen.extend(tab.host.events());

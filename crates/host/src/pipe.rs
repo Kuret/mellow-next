@@ -358,6 +358,14 @@ impl Host for PipeHost {
         true
     }
 
+    fn has_pending_edit(&self) -> bool {
+        self.state
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, WebEvent::Edited))
+    }
     fn events(&self) -> Vec<WebEvent> {
         std::mem::take(&mut *self.state.events.lock().unwrap())
     }

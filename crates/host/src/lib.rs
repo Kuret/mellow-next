@@ -40,6 +40,10 @@ pub trait Host: Send {
     fn can_inspect(&self) -> bool {
         false
     }
+    /// A remote edit can arrive just before the shell drains renderer events.
+    fn has_pending_edit(&self) -> bool {
+        false
+    }
     fn events(&self) -> Vec<WebEvent> {
         Vec::new()
     }
