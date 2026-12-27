@@ -68,7 +68,9 @@ internal fun SiteSymbol(
     val p = LocalShades.current
     val icon = tab?.icon ?: saved
     val size = if (large) 26.dp else 21.dp
-    if (icon != null && !icon.isRecycled) {
+    if (tab?.muted == true && tab.driver?.canMute == true) {
+        Glyph(R.drawable.ic_volume_x, "Muted", size, p.accent)
+    } else if (icon != null && !icon.isRecycled) {
         Image(icon.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(5.dp)))
     } else if (host.isBlank()) {
         Glyph(R.drawable.ic_globe, size = size, color = p.quiet)

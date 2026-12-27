@@ -117,7 +117,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
             },
             update = {
                 it.pending(candidate)
-                page.lifecycle(showing, focused)
+                page.lifecycle(showing, focused, candidate)
             },
             onRelease = { it.release() },
         )

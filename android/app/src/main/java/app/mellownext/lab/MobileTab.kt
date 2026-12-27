@@ -23,6 +23,11 @@ internal fun engineFor(requested: String) =
 
 /** The UI holds a renderer only for tabs opened by a local gesture. */
 internal interface NativePage {
+    val canMute: Boolean
+        get() = false
+
+    fun muteOutput(muted: Boolean) = Unit
+
     fun attach(context: Context): View
 
     fun release(view: View)
@@ -59,6 +64,26 @@ internal class MobileTab(
     val openedRevision = row.navigationId
     val document = LiveDocument(Visit(id, row.navigationId, row.url), row.title)
     var driver by mutableStateOf<NativePage?>(null)
+    var muted by mutableStateOf(false)
+        private set
+
+    private var appliedMute: Boolean? = null
+
+    private fun syncSound() {
+        val surface = driver ?: return
+        val silent = muted || !visible
+        if (appliedMute != silent) {
+            surface.muteOutput(silent)
+            appliedMute = silent
+        }
+    }
+
+    fun mute(value: Boolean) {
+        if (!alive || muted == value) return
+        muted = value
+        syncSound()
+    }
+
     var url by mutableStateOf(row.url)
         private set
 
@@ -217,10 +242,13 @@ internal class MobileTab(
         recovered = true
     }
 
-    fun lifecycle(show: Boolean, select: Boolean) {
+    fun lifecycle(show: Boolean, select: Boolean, candidate: Boolean = false) {
         if (!alive) return
-        visible = show
-        focused = show && select
+        // A replacement may paint in a hidden view before we commit the
+        // engine switch. It can't play audio or ask for user input yet.
+        visible = show && !candidate
+        focused = visible && select
+        syncSound()
         if (!focused) questions.cancel()
         if (show && !focused) uploads.reset()
         driver?.present(show, focused)
@@ -231,6 +259,7 @@ internal class MobileTab(
         if (failure != null) {
             val old = driver
             driver = null
+            appliedMute = null
             old?.close()
             failure = null
             loading = true

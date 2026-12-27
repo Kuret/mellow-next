@@ -54,15 +54,22 @@ class MobileWindowTest {
         }
     }
 
-    private class Surface : NativePage {
+    private class Surface(private val tab: MobileTab? = null) : NativePage {
         var attached = 0
         var releases = 0
         var closed = false
+        override val canMute = true
+        var muted = false
+
+        override fun muteOutput(muted: Boolean) {
+            this.muted = muted
+        }
 
         override fun attach(context: Context): View = View(context).also { attached++ }
 
         override fun release(view: View) {
             releases++
+            tab?.lifecycle(false, false)
         }
 
         override fun present(visible: Boolean, focused: Boolean) = Unit
@@ -295,6 +302,64 @@ class MobileWindowTest {
         }
 
     @Test
+    fun soundFollowsTheLocalTabAcrossVisiblePanesAndRendererChanges() =
+        window(factory = { Surface(it) }) {
+            compose.runOnIdle {
+                open("https://lake.test:8443/path?private")
+                runBlocking { drain() }
+            }
+            val first = compose.runOnIdle {
+                val tab = current!!
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                show(Card.Shield)
+                tab.driver as Surface
+            }
+            compose.onNodeWithText("https://lake.test:8443").assertIsDisplayed()
+            compose.onNodeWithText("Copy origin").assertIsDisplayed()
+            compose.onRoot().saveScreen("protections")
+            compose.onNodeWithText("Mute tab").performClick()
+            val id = compose.runOnIdle {
+                assertTrue(first.muted)
+                val firstId = selected
+                open("https://ridge.test/")
+                runBlocking { drain() }
+                firstId
+            }
+            val second = compose.runOnIdle {
+                assertTrue(first.muted)
+                val currentSurface = current!!.driver as Surface
+                assertFalse(currentSurface.muted)
+                select(id)
+                currentSurface
+            }
+            compose.runOnIdle {
+                assertTrue(first.muted)
+                assertTrue(second.muted)
+                action(Action.TAB_ENGINE, id, "Chromium")
+                runBlocking { drain() }
+            }
+            compose.onNodeWithText("Opening in Chromium…").assertIsDisplayed()
+            compose.runOnIdle {
+                val candidate = requireNotNull(replacement)
+                assertTrue(candidate.muted)
+                candidate.committed(candidate.url, true)
+                candidate.finished(true)
+            }
+            compose.runOnIdle { runBlocking { drain() } }
+            compose.runOnIdle {
+                assertEquals(Engine.Chromium, current!!.engine)
+                assertTrue((current!!.driver as Surface).muted)
+                show(Card.Shield)
+            }
+            compose.onNodeWithText("Unmute tab").performClick()
+            compose.runOnIdle {
+                assertFalse((current!!.driver as Surface).muted)
+                assertTrue(second.muted)
+            }
+        }
+
+    @Test
     fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
         window(factory = { Surface() }) {
             compose.runOnIdle {
@@ -318,6 +383,8 @@ class MobileWindowTest {
             val candidate = compose.runOnIdle {
                 val page = requireNotNull(replacement)
                 assertFalse(page.focused)
+                assertFalse(page.visible)
+                assertTrue((page.driver as Surface).muted)
                 assertSame(original, current!!.driver)
                 page.committed(page.url, true)
                 page.finished(true)
@@ -331,6 +398,7 @@ class MobileWindowTest {
                 assertEquals(1, original.releases)
                 assertTrue(original.closed)
                 assertTrue(current!!.focused)
+                assertFalse(candidate.muted)
             }
         }
 

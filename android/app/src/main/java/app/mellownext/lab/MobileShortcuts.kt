@@ -22,6 +22,10 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
                     )
                 KeyEvent.KEYCODE_COMMA -> state.show(Card.Settings)
                 KeyEvent.KEYCODE_R -> state.reload()
+                KeyEvent.KEYCODE_M ->
+                    return !event.isShiftPressed &&
+                        state.sheet == null &&
+                        state.toggleMute(state.selected)
                 KeyEvent.KEYCODE_B ->
                     if (state.wide) state.preferences { it.copy(compact = !it.compact) }
                     else state.revealing = !state.revealing

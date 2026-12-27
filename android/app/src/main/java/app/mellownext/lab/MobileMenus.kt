@@ -648,6 +648,7 @@ private fun TabActions(state: BrowserState, id: String) {
         val tile = side.essentials.any { it.id == id }
         if (!item.folder) {
             Note(tab?.url ?: item.url)
+            TabSound(state, id)
             Option(R.drawable.ic_link, "Copy address") {
                 context.copyUrl(tab?.url ?: item.url)
                 state.dismiss()
@@ -765,6 +766,19 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
 }
 
 @Composable
+private fun TabSound(state: BrowserState, id: String) {
+    val page = state.tabs[id] ?: return
+    if (page.driver?.canMute != true) return
+    Option(
+        if (page.muted) R.drawable.ic_volume_2 else R.drawable.ic_volume_x,
+        if (page.muted) "Unmute tab" else "Mute tab",
+    ) {
+        if (state.tabs[id] === page) state.toggleMute(id)
+        state.dismiss()
+    }
+}
+
+@Composable
 private fun Protections(state: BrowserState, actions: MobileActions) {
     val tab = state.current
     val origin = tab?.activeOrigin
@@ -796,6 +810,7 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             }
         Divider()
     }
+    TabSound(state, state.selected)
     if (state.protectedSpace) {
         Note(
             "Private GeckoView tabs use tracking protection. Extensions, including uBlock Origin, stay outside this Space. Locking closes each temporary session."

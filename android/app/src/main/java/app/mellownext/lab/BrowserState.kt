@@ -139,6 +139,20 @@ internal class BrowserState(
         tab != null && tab.previous && tab.id == id && tab.alive && tab.failure == null
     }
 
+    private val mutedTabs = mutableSetOf<String>()
+
+    fun toggleMute(id: String): Boolean {
+        val page = tabs[id] ?: return false
+        if (!page.alive || page.driver?.canMute != true) return false
+        val muted = !page.muted
+        if (id !in recovered) {
+            if (muted) mutedTabs.add(id) else mutedTabs.remove(id)
+            replacement?.takeIf { it.id == id }?.mute(muted)
+        }
+        page.mute(muted)
+        return true
+    }
+
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
@@ -332,6 +346,7 @@ internal class BrowserState(
         tabs.clear()
         savedIcons = emptyMap()
         copies.clear()
+        mutedTabs.clear()
         imports.clear()
         downloads.cancel()
         transfers.clear()
@@ -425,7 +440,10 @@ internal class BrowserState(
                     },
                 interaction = { if (protectedSpace && active && foreground) core.protectedInput() },
             )
-            .also { it.document.viewedIn(core, side.spaceId) }
+            .also {
+                it.document.viewedIn(core, side.spaceId)
+                if (row.id in mutedTabs) it.mute(true)
+            }
 
     private fun stage(id: String) {
         if (id in recovered) return

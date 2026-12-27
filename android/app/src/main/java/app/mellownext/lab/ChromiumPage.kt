@@ -110,6 +110,15 @@ internal class ChromiumPage(
     private var closed = false
     private var visible = false
 
+    override val canMute: Boolean
+        get() = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
+
+    override fun muteOutput(muted: Boolean) {
+        val view = browser ?: return
+        if (!closed && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO))
+            WebViewCompat.setAudioMuted(view, muted)
+    }
+
     private fun create(context: Context): WebView {
         val view =
             object : WebView(context) {
@@ -421,6 +430,7 @@ internal class ChromiumPage(
         val native = create(host)
         window = host
         browser = native
+        muteOutput(!visible || page.muted)
         go(page.url)
         return native
     }

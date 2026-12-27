@@ -21,6 +21,15 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 )
                 .build()
         )
+    // Gecko accepts mute changes before playback activates. Register the
+    // delegate before opening so its media control module is listening.
+    private val sound = object : MediaSession(session) {}
+    override val canMute = true
+
+    override fun muteOutput(muted: Boolean) {
+        if (!closed && session.isOpen) sound.muteAudio(muted)
+    }
+
     private var screen: GeckoView? = null
     private var closed = false
     private var opened = false
@@ -36,6 +45,12 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             val storage = blocker.runtime.storageController
             scope.erase = { storage.clearDataForSessionContext(scope.context) }
         }
+        session.mediaSessionDelegate =
+            object : MediaSession.Delegate {
+                override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                    if (session.valid()) mediaSession.muteAudio(!page.visible || page.muted)
+                }
+            }
         session.permissionDelegate = WebMediaPolicy
         session.navigationDelegate = Navigation()
         session.contentDelegate = Content()
@@ -186,6 +201,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (privateContext == null) blocker.attach(session)
         screen?.setSession(session)
         session.setActive(active)
+        muteOutput(!page.visible || page.muted)
         if (focused && privateContext == null) blocker.activate(session)
         session.loadUri(navigation.typed ?: page.url)
     }
@@ -292,6 +308,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.questions.cancel()
         page.uploads.close()
         session.promptDelegate = null
+        session.mediaSessionDelegate = null
         screen?.releaseSession()
         screen = null
         if (privateContext == null) blocker.detach(session)
