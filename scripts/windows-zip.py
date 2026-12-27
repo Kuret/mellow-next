@@ -4,6 +4,7 @@
 import argparse
 import os
 import re
+import runpy
 import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -33,7 +34,7 @@ RUNTIME = (
 )
 
 
-def package(binaries, bundle, sdk, destination, *, trial=False):
+def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
@@ -50,6 +51,9 @@ def package(binaries, bundle, sdk, destination, *, trial=False):
     files.update(
         {f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")}
     )
+    if gecko is not None:
+        renderer = runpy.run_path(str(ROOT / "helpers/gecko/build.py"))
+        files.update(renderer["package_files"]("windows", gecko))
     if "cef/locales/en-US.pak" not in files:
         raise ValueError("The CEF locale files are missing.")
     for name, path in files.items():
@@ -102,5 +106,17 @@ if __name__ == "__main__":
         "sdk", type=Path, help="matching CEF distribution with third-party notices"
     )
     parser.add_argument("destination", type=Path, help="output ZIP file")
+    parser.add_argument(
+        "--gecko",
+        type=Path,
+        help="include the staged Windows Gecko renderer with signed uBlock Origin",
+    )
     args = parser.parse_args()
-    package(args.binaries, args.bundle, args.sdk, args.destination, trial=args.trial)
+    package(
+        args.binaries,
+        args.bundle,
+        args.sdk,
+        args.destination,
+        trial=args.trial,
+        gecko=args.gecko,
+    )

@@ -271,6 +271,49 @@ def verify_stage(stage):
         raise ValueError("The private renderer policies are missing.")
 
 
+def package_files(platform, stage):
+    if platform not in ("linux", "windows"):
+        raise ValueError("Choose linux or windows for the staged Gecko runtime.")
+    stage = Path(stage).resolve(strict=True)
+    names = (HERE / f"{platform}.files").read_text().splitlines()
+    files = {}
+    for name in names:
+        path = stage / name
+        # The allowlist is fixed in the checkout, never read from a profile
+        # or a generated bundle. Do not follow symlinks in packaged inputs.
+        if (
+            path.resolve() != path
+            or not path.is_file()
+            or path.stat().st_size == 0
+            or ".." in Path(name).parts
+            or Path(name).is_absolute()
+        ):
+            raise ValueError(f"Missing or invalid Gecko runtime file {name}")
+        files[f"gecko/{name}"] = path
+    verify_stage(stage)
+    support = (
+        "NOTICE.txt",
+        "build.py",
+        "linux.files",
+        "windows.files",
+        "prefs.js",
+        *SCRIPTS,
+        *ACTORS,
+    )
+    for name in support:
+        files[f"credits/gecko/{name}"] = HERE / name
+    return files
+
+
+def copy_package(stage, destination):
+    for name, path in package_files("linux", stage).items():
+        target = destination / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        if target.exists() or target.is_symlink():
+            raise ValueError(f"Duplicate package file {name}")
+        shutil.copy2(path, target)
+
+
 def build(platform, refresh):
     obj = OUT / platform
     installer = obj / "browser/installer"
@@ -324,8 +367,18 @@ if __name__ == "__main__":
         action="store_true",
         help="repackage an existing build after JavaScript edits",
     )
+    cli.add_argument(
+        "--copy-linux",
+        type=Path,
+        help="copy only the verified renderer into a fresh Linux staging directory",
+    )
     opts = cli.parse_args()
     os.umask(0o077)
+    if opts.copy_linux:
+        if opts.platform != ["linux"]:
+            cli.error("--copy-linux expects only the linux target")
+        copy_package(OUT / "linux/dist/firefox", opts.copy_linux)
+        raise SystemExit(0)
     CACHE.mkdir(parents=True, exist_ok=True)
     prepare_source()
     install_modules()
