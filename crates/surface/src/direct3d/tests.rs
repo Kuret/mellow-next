@@ -187,7 +187,7 @@ fn queued_handles_have_a_fixed_upper_bound_and_acks_only_release_their_own_prefi
 #[test]
 #[ignore = "child of transfers_real_surfaces_from_a_supervised_process"]
 fn produce_test_textures() {
-    use std::io::{Read, Write};
+    use std::io::Write;
     if std::env::var("MELLOW_TEST_DIRECT3D_CHILD").as_deref() != Ok("1") {
         return;
     }
@@ -205,12 +205,23 @@ fn produce_test_textures() {
         let size = crate::Size::new(layout.Width, layout.Height);
         let outgoing = gpu.export(&source, channels, size).unwrap();
         let offer = exports.offer(outgoing).ok().unwrap();
-        offer.write(&mut output).unwrap();
+        let id = match channels {
+            Channels::Bgra => crate::ViewId::MIN,
+            Channels::Rgba => crate::ViewId::MAX,
+        };
+        crate::ProfileReply {
+            id,
+            packet: Some(crate::Packet::Direct3D(offer)),
+        }
+        .write(&mut output)
+        .unwrap();
     }
     output.flush().unwrap();
-    let mut receipt = [0; 8];
-    std::io::stdin().read_exact(&mut receipt).unwrap();
-    let through = std::num::NonZeroU64::new(u64::from_le_bytes(receipt)).unwrap();
+    let crate::ProfileCommand::Received(through) =
+        crate::ProfileCommand::read(&mut std::io::stdin().lock()).unwrap()
+    else {
+        panic!("Missing texture receipt.")
+    };
     assert!(exports.acknowledge(through));
     assert_eq!(through.get(), 2);
 }
@@ -219,7 +230,7 @@ fn produce_test_textures() {
 #[ignore = "requires keyed NT texture sharing on Windows"]
 fn transfers_real_surfaces_from_a_supervised_process() {
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -243,10 +254,18 @@ fn transfers_real_surfaces_from_a_supervised_process() {
             break;
         }
     }
-    let one = Offer::read(&mut stream).unwrap();
+    let mut next = |id| {
+        let reply = crate::ProfileReply::read(&mut stream).unwrap().unwrap();
+        assert_eq!(reply.id, id);
+        let Some(crate::Packet::Direct3D(frame)) = reply.packet else {
+            panic!("Missing texture.")
+        };
+        frame
+    };
+    let one = next(crate::ViewId::MIN);
     let mut first = Vec::new();
     one.write(&mut first).unwrap();
-    let two = Offer::read(&mut stream).unwrap();
+    let two = next(crate::ViewId::MAX);
     let mut later = Vec::new();
     two.write(&mut later).unwrap();
     assert!(
@@ -264,11 +283,8 @@ fn transfers_real_surfaces_from_a_supervised_process() {
     let index = importer.take_receipt().unwrap();
     assert_eq!(index.get(), 2);
     assert!(importer.take_receipt().is_none());
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&index.get().to_le_bytes())
+    crate::ProfileCommand::Received(index)
+        .write(&mut child.stdin.take().unwrap())
         .unwrap();
     assert!(child.wait().unwrap().success());
     drop(importer);

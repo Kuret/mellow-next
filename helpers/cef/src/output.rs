@@ -26,7 +26,11 @@ enum Ready {
     Heartbeat,
 }
 
-pub(super) struct Writer(mpsc::Sender<Ready>);
+pub(super) struct Writer {
+    send: mpsc::Sender<Ready>,
+    #[cfg(target_os = "windows")]
+    pub(super) frames: Arc<Mutex<mellow_surface::direct3d::Exports>>,
+}
 impl Writer {
     pub fn start() -> Self {
         let (send, receive) = mpsc::channel();
@@ -64,23 +68,33 @@ impl Writer {
                 }
             }
         });
-        Self(send)
+        Self::new(send)
+    }
+
+    fn new(send: mpsc::Sender<Ready>) -> Self {
+        Self {
+            send,
+            #[cfg(target_os = "windows")]
+            frames: Arc::default(),
+        }
     }
 
     pub fn open(&self, id: Option<ViewId>) -> Arc<Output> {
         Arc::new(Output {
             pending: Mutex::default(),
             id,
-            ready: self.0.clone(),
+            ready: self.send.clone(),
+            #[cfg(target_os = "windows")]
+            frames: self.frames.clone(),
         })
     }
 
     pub fn heartbeat(&self) {
-        let _ = self.0.send(Ready::Heartbeat);
+        let _ = self.send.send(Ready::Heartbeat);
     }
 
     pub fn closed(&self, id: ViewId) {
-        let _ = self.0.send(Ready::Closed(id));
+        let _ = self.send.send(Ready::Closed(id));
     }
 }
 
@@ -88,6 +102,8 @@ pub(super) struct Output {
     pub(super) id: Option<ViewId>,
     pending: Mutex<Pending>,
     ready: mpsc::Sender<Ready>,
+    #[cfg(target_os = "windows")]
+    frames: Arc<Mutex<mellow_surface::direct3d::Exports>>,
 }
 impl Output {
     fn next(self: &Arc<Self>) -> anyhow::Result<Option<Packet>> {
@@ -109,6 +125,15 @@ impl Output {
         Ok(match image {
             None => None,
             Some(Surface::Pixels(frame)) => Some(Packet::Pixels(frame)),
+            #[cfg(target_os = "windows")]
+            Some(Surface::Texture(frame)) => {
+                anyhow::ensure!(self.id.is_some(), "No graphics route.");
+                let result = self.frames.lock().unwrap().offer(frame);
+                match result {
+                    Ok(offer) => Some(Packet::Direct3D(offer)),
+                    Err(image) => Some(Packet::Pixels(image.readback()?)),
+                }
+            }
             #[cfg(target_os = "linux")]
             Some(Surface::Texture(frame)) => {
                 let id = self
@@ -178,7 +203,7 @@ mod tests {
     #[test]
     fn one_turn_per_view_with_a_single_latest_frame() {
         let (send, receive) = mpsc::channel();
-        let output = Writer(send);
+        let output = Writer::new(send);
         let a = output.open(Some(ViewId::MIN));
         let b = output.open(Some(ViewId::MAX));
         for n in 0..=50 {

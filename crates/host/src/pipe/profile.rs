@@ -116,6 +116,8 @@ pub(super) struct Hub {
     native: bool,
     #[cfg(target_os = "linux")]
     graphics: std::sync::OnceLock<std::os::unix::net::UnixStream>,
+    #[cfg(target_os = "windows")]
+    graphics: std::sync::OnceLock<Mutex<mellow_surface::direct3d::Imports>>,
     #[cfg(target_os = "linux")]
     supervisor: std::sync::OnceLock<thread::Thread>,
     stop: AtomicBool,
@@ -125,6 +127,21 @@ pub(super) struct Hub {
 }
 
 impl Hub {
+    #[cfg(target_os = "windows")]
+    fn chromium(&self, process: &mut Command) -> Result<Connection> {
+        if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("shared")
+            || process.get_args().any(|arg| arg == "--disable-gpu")
+        {
+            return Connection::piped(process);
+        }
+        let connection = Connection::piped(process.env("MELLOW_D3D11", "1"))?;
+        let source = mellow_surface::direct3d::Imports::new(&connection.child.child)?;
+        self.graphics
+            .set(Mutex::new(source))
+            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        Ok(connection)
+    }
+
     #[cfg(target_os = "linux")]
     fn chromium(&self, process: &mut Command) -> Result<Connection> {
         use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
@@ -238,6 +255,12 @@ impl Hub {
     // over a pipe or socket write. Opening IDs must be sent in order.
     fn next(&self) -> Vec<ProfileCommand> {
         let mut batch = vec![];
+        #[cfg(target_os = "windows")]
+        if let Some(graphics) = self.graphics.get()
+            && let Some(number) = graphics.lock().unwrap().take_receipt()
+        {
+            batch.push(ProfileCommand::Received(number));
+        }
         self.routes.lock().unwrap().retain(|&id, route| {
             if let Some(first) = route.open.take() {
                 if route.state.stop.load(Ordering::Acquire) {
@@ -292,6 +315,17 @@ impl Hub {
             } else {
                 None
             };
+            #[cfg(target_os = "windows")]
+            let texture = if let Some(Packet::Direct3D(frame)) = &packet {
+                let source = self.graphics.get().context("Unexpected graphics reply.")?;
+                let image = source.lock().unwrap().receive(*frame)?;
+                // Always acknowledge a valid transfer, even after its tab
+                // has closed or its renderer is temporarily hidden.
+                let _ = wake.try_send(());
+                Some(image)
+            } else {
+                None
+            };
             match &packet {
                 None => self.capture.closed(id),
                 Some(Packet::Event(WebEvent::Capture(event))) => self.capture.observe(id, event),
@@ -323,6 +357,10 @@ impl Hub {
                 }
                 #[cfg(target_os = "linux")]
                 Some(Packet::Texture) if !target.frozen.load(Ordering::Acquire) => {
+                    *target.frame.lock().unwrap() = texture.map(Surface::Texture);
+                }
+                #[cfg(target_os = "windows")]
+                Some(Packet::Direct3D(_)) if !target.frozen.load(Ordering::Acquire) => {
                     *target.frame.lock().unwrap() = texture.map(Surface::Texture);
                 }
                 Some(Packet::Event(event)) => {
@@ -554,9 +592,9 @@ fn supervise(
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             let connection = hub.chromium(&mut process)?;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let connection = Connection::piped(&mut process)?;
             connection
         }

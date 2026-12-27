@@ -100,12 +100,14 @@ pub struct Frame {
     pub size: Size,
     pub pixels: Vec<u8>,
 }
-/// An image delivered by a local engine. The GPU path is negotiated on a
-/// private Unix socket, never on a sync connection.
+/// An image delivered by a local engine. Only a supervised helper can
+/// negotiate a GPU path, never a remote device.
 pub enum Surface {
     Pixels(Frame),
     #[cfg(target_os = "linux")]
     Texture(graphics::DmaBuffer),
+    #[cfg(target_os = "windows")]
+    Texture(direct3d::SharedImage),
 }
 
 impl Surface {
@@ -114,13 +116,15 @@ impl Surface {
             Self::Pixels(f) => f.size,
             #[cfg(target_os = "linux")]
             Self::Texture(f) => f.layout().size,
+            #[cfg(target_os = "windows")]
+            Self::Texture(f) => f.size(),
         }
     }
 
     pub fn into_frame(self) -> Result<Frame> {
         match self {
             Self::Pixels(f) => Ok(f),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Self::Texture(f) => f.readback(),
         }
     }

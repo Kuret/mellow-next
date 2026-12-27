@@ -713,6 +713,11 @@ impl Page {
             self.clear(cx);
             self.image = match frame {
                 mellow_host::Surface::Pixels(f) => image(f.size.width(), f.size.height(), f.pixels),
+                #[cfg(target_os = "windows")]
+                mellow_host::Surface::Texture(source) => source
+                    .readback()
+                    .ok()
+                    .and_then(|f| image(f.size.width(), f.size.height(), f.pixels)),
                 #[cfg(target_os = "linux")]
                 mellow_host::Surface::Texture(source) => {
                     // A tiny placeholder supplies GPUI's cache identity. The

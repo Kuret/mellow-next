@@ -258,6 +258,8 @@ pub enum Packet {
     /// queued on the private command socket. Never sent to a pipe-only host.
     #[cfg(target_os = "linux")]
     Texture,
+    #[cfg(target_os = "windows")]
+    Direct3D(crate::direct3d::Offer),
     Event(WebEvent),
 }
 impl Packet {
@@ -267,6 +269,8 @@ impl Packet {
         match &signature {
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
+            #[cfg(target_os = "windows")]
+            b"MLT1" => Ok(Self::Direct3D(crate::direct3d::Offer::read(reader)?)),
             b"MLW1" => Ok(Self::Pixels(Frame::read(
                 &mut signature.as_slice().chain(reader),
             )?)),
@@ -288,6 +292,13 @@ impl Packet {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         match self {
             Self::Pixels(frame) => frame.write(out),
+            #[cfg(target_os = "windows")]
+            Self::Direct3D(offer) => {
+                out.write_all(b"MLT1")?;
+                offer.write(out)?;
+                out.flush()?;
+                Ok(())
+            }
             #[cfg(target_os = "linux")]
             Self::Texture => {
                 out.write_all(b"MLD1")?;

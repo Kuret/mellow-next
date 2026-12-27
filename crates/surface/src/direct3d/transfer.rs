@@ -19,6 +19,7 @@ use windows::Win32::{
 
 const IN_FLIGHT: usize = 3;
 
+#[derive(Clone, Copy)]
 pub struct Offer {
     index: NonZeroU64,
     size: Size,

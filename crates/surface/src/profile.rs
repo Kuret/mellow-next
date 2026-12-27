@@ -20,6 +20,8 @@ pub enum ProfileCommand {
         id: ViewId,
         command: Control,
     },
+    #[cfg(target_os = "windows")]
+    Received(std::num::NonZeroU64),
     Shutdown,
 }
 
@@ -30,6 +32,8 @@ impl ProfileCommand {
                 ensure!(size.valid() && web_url(url), "Invalid page request.");
             }
             Self::Send { command, .. } => command.validate()?,
+            #[cfg(target_os = "windows")]
+            Self::Received(_) => {}
             Self::Shutdown => {}
         }
         Ok(())

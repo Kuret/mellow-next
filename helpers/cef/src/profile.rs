@@ -57,17 +57,27 @@ pub(super) fn temporary_settings() -> Result<()> {
 }
 
 pub(super) fn run(saved: bool) -> Result<()> {
+    let writer = output::Writer::start();
+    #[cfg(target_os = "windows")]
+    let frames = writer.frames.clone();
     let (to_ui, commands) = mpsc::sync_channel(256);
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = ProfileCommand::read(&mut reader) {
+            // Receipt processing never waits on the UI message pump.
+            #[cfg(target_os = "windows")]
+            if let ProfileCommand::Received(through) = message {
+                if !frames.lock().unwrap().acknowledge(through) {
+                    break;
+                }
+                continue;
+            }
             let done = message == ProfileCommand::Shutdown;
             if to_ui.send(message).is_err() || done {
                 break;
             }
         }
     });
-    let writer = output::Writer::start();
     let mut profile = if saved {
         request_context_get_global_context()
     } else {
@@ -133,6 +143,8 @@ pub(super) fn run(saved: bool) -> Result<()> {
                     view.dispatch(command);
                 }
             }
+            #[cfg(target_os = "windows")]
+            Ok(ProfileCommand::Received(_)) => unreachable!("receipt forwarded by frame reader"),
             Ok(ProfileCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
