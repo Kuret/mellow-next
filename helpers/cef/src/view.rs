@@ -173,7 +173,10 @@ impl View {
             }
             Control::Dialog(reply) => state.answer_dialog(browser, reply),
             Control::Download(command) => state.answer_download(command),
-            Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
+            Control::Web(_)
+            | Control::Inspector(..)
+            | Control::Upload(_)
+            | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
                 state.hide_dialogs(frozen);
                 state.hide_downloads(frozen);

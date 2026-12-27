@@ -6,6 +6,7 @@ mod download;
 pub mod graphics;
 mod inspector;
 mod profile;
+mod upload;
 mod web;
 use anyhow::{Result, ensure};
 pub use dialog::*;
@@ -15,6 +16,7 @@ pub use mellow_address::unsafe_text;
 pub use profile::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
+pub use upload::*;
 use url::Url;
 pub use web::*;
 
@@ -151,6 +153,7 @@ pub enum Control {
     Input(Input),
     Web(WebAction),
     Dialog(DialogReply),
+    Upload(UploadReply),
     Download(DownloadCommand),
     Inspector(u32, InspectorCommand),
     /// Check the document thread too, unless the debugger can be pausing it.
@@ -200,6 +203,9 @@ impl Control {
         }
         if let Self::Inspector(id, action) = self {
             ensure!(*id != 0 && action.valid(), "Invalid inspector action.");
+        }
+        if let Self::Upload(reply) = self {
+            ensure!(reply.valid(), "Invalid file selection.");
         }
         if let Self::Dialog(reply) = self {
             ensure!(reply.valid(), "Invalid page dialog reply.");
