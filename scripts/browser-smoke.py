@@ -476,7 +476,7 @@ def exercise_incoming(root, mixed):
         time.sleep(0.2)
         left.title(EMPTY)
         print(
-            "A cold incoming link opens outside sync. New windows stay in Preview. Dismiss leaves nothing to reopen."
+            "An incoming link on a closed profile opens outside sync. New windows stay in Preview. Dismissing Preview leaves nothing to reopen."
         )
 
         checked(*command(1), "--preview", base + "/form")
@@ -528,7 +528,7 @@ def exercise_incoming(root, mixed):
         left.pixel(GREEN)
         assert visits["/lake"] == 1 and len(windows(APP_ID)) == 2, visits
         print(
-            "The open profile takes a second launch. Its original draft stays live. Two Previews use separate cookie stores."
+            "A second launch hands the link to the open profile. Its original draft stays live. Two Previews use separate cookie stores."
         )
 
         checked(*command(1), "--preview", base + "/entry")
