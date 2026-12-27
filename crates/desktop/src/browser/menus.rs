@@ -7,6 +7,25 @@ fn marked(yes: bool, glyph: &'static str) -> &'static str {
     if yes { "check" } else { glyph }
 }
 impl Browser {
+    pub(super) fn saved_menus(&self) -> Vec<Entry> {
+        let saved = self.core.saved_tabs(self.sidebar.space_id.clone());
+        let mut entries = vec![];
+        for (offline, label) in [(true, "Offline addresses"), (false, "Recently closed")] {
+            let count = saved.iter().filter(|tab| tab.offline == offline).count();
+            if count > 0 {
+                entries.push(
+                    Item::new(
+                        if offline { "hard-drive" } else { "history" },
+                        label,
+                        Menu(SavedTabs(offline)),
+                    )
+                    .hint(format!("{count}  ›")),
+                );
+            }
+        }
+        entries
+    }
+
     pub(super) fn comparison(&self, id: &str) -> Option<(&Row, &'static str)> {
         let row = self.sidebar.rows.iter().find(|r| r.id == id)?;
         let p = self.pages.get(id)?;
@@ -570,6 +589,13 @@ impl Browser {
             }
             Sync => {
                 if s.paired {
+                    if s.conflicts > 0 {
+                        v.extend(
+                            self.saved_menus()
+                                .into_iter()
+                                .filter(|entry| matches!(entry.op, Menu(SavedTabs(true)))),
+                        );
+                    }
                     let offline = s.status == "Offline";
                     v.push(Item::new(
                         "cloud",
@@ -605,7 +631,10 @@ impl Browser {
                 }
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
                 let recent = self.core.recent();
-                if !recent.is_empty() {
+                let saved = self.saved_menus();
+                let clear = !recent.is_empty() || !saved.is_empty();
+                v.extend(saved);
+                if clear {
                     v.push(
                         Item::new("trash-2", "Clear local history…", Menu(Panel::ClearHistory))
                             .danger(),
@@ -613,6 +642,23 @@ impl Browser {
                 }
                 for r in recent.into_iter().take(30) {
                     v.push(Item::new("history", r.title, Op::Visit(r.url, false)).hint(r.host));
+                }
+            }
+            SavedTabs(offline) => {
+                for tab in self
+                    .core
+                    .saved_tabs(current.clone())
+                    .into_iter()
+                    .filter(|tab| tab.offline == *offline)
+                {
+                    v.push(Item::new("undo-2", tab.title, Op::RestoreTab(tab.token)).note(tab.url));
+                }
+                if v.is_empty() {
+                    v.push(Item::new(
+                        "corner-left-up",
+                        "Back to history",
+                        Menu(History),
+                    ));
                 }
             }
             Sites => return self.site_options(),
@@ -892,9 +938,17 @@ impl Browser {
             Downloads => return self.files_header(),
             File(ticket) => return self.file_header(*ticket),
             History => ("Recent pages", ""),
+            SavedTabs(true) => (
+                "Offline addresses",
+                "Another device changed the same tab. Choose an address you visited offline to open it in a new tab.",
+            ),
+            SavedTabs(false) => (
+                "Recently closed",
+                "Choose a tab to reopen the last address you saw on this device.",
+            ),
             ClearHistory => (
                 "Clear history?",
-                "This clears recent pages, recently closed tabs, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
+                "This clears recent pages, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
             ),
             Move(_) => ("Move to", ""),
             Interrupted => (
@@ -989,13 +1043,19 @@ impl Browser {
         };
         let width = match panel {
             History | About | Interrupted | Downloads | Sites | ConfirmSites(_) => 346.,
+            SavedTabs(_) => 396.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
             Protection => 316.,
             _ => 278.,
         };
         let view = window.viewport_size();
-        let height = (entries.len() as f32 * 32.
+        let row_height = if matches!(panel, SavedTabs(_)) {
+            50.
+        } else {
+            32.
+        };
+        let height = (entries.len() as f32 * row_height
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
             + if !title.is_empty() { 38. } else { 0. }
@@ -1071,7 +1131,7 @@ impl Browser {
                 hbox()
                     .id(("menu", i))
                     .w_full()
-                    .h(px(32.))
+                    .h(px(row_height))
                     .flex_none()
                     .role(Role::Button)
                     .aria_label(item.label.clone())
@@ -1093,7 +1153,15 @@ impl Browser {
                     } else {
                         p.sub
                     }))
-                    .child(ellipsis(item.label))
+                    .child(if matches!(panel, SavedTabs(_)) && !item.note.is_empty() {
+                        vbox()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ellipsis(item.label).flex_none())
+                            .child(caption(item.note, p.sub).w_full().truncate())
+                    } else {
+                        ellipsis(item.label)
+                    })
                     .when(!item.shortcut.is_empty(), |r| {
                         r.child(caption(item.shortcut, p.quiet).max_w(px(125.)).truncate())
                     })

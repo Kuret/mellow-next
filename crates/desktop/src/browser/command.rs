@@ -20,6 +20,7 @@ pub(super) enum Panel {
     Sync,
     Spaces,
     History,
+    SavedTabs(bool),
     Downloads,
     File(u64),
     Tab(String),
@@ -52,6 +53,7 @@ pub(super) enum Op {
     Retry(String),
     Restart(String, Instant),
     Reopen,
+    RestoreTab(String),
     ReopenAddress(String, String),
     Visit(String, bool),
     Submit,
@@ -354,13 +356,21 @@ impl Browser {
                     Err(e) => self.tell(e.to_string()),
                 }
             }
-            Op::Reopen => match self.core.reopen(self.sidebar.space_id.clone()) {
-                Ok(v) => {
-                    self.update_side(cx);
-                    self.select(v.id, cx);
+            Op::Reopen | Op::RestoreTab(_) => {
+                let space = self.sidebar.space_id.clone();
+                let result = if let Op::RestoreTab(token) = op {
+                    self.core.restore_tab(space, token)
+                } else {
+                    self.core.reopen(space)
+                };
+                match result {
+                    Ok(v) => {
+                        self.update_side(cx);
+                        self.select(v.id, cx);
+                    }
+                    Err(e) => self.tell(e.to_string()),
                 }
-                Err(e) => self.tell(e.to_string()),
-            },
+            }
             Op::Copy(text) => {
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));

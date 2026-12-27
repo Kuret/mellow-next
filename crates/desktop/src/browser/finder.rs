@@ -66,6 +66,7 @@ impl Browser {
                         Op::Menu(Panel::Move(row.id.clone())),
                     )
                 }))
+                .chain(self.saved_menus())
                 .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))
                 .chain(
