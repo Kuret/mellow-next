@@ -158,7 +158,7 @@ fn locked_sources_and_protected_destinations_cannot_be_chosen() {
 }
 #[test]
 fn offline_round_trip_syncs_two_fresh_tabs_without_copying_names_or_history() {
-    use super::super::tests::{paired, wait_for};
+    use crate::peers::{paired, wait_for};
     let dir = tempdir().unwrap();
     let (rt, task, left, right) = paired(dir.path());
     let work = left.create_isolated("Field notes".into()).unwrap();

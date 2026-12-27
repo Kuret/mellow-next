@@ -20,6 +20,8 @@ pub use protected::{AddressMove, AddressTarget, IsolatedEntry, ProtectedEntry};
 pub use storage::DeviceStorage;
 pub use upload::{UploadPolicy, upload_origin, upload_policy, valid_upload_name};
 mod local;
+#[cfg(test)]
+mod peers;
 pub use local::{Preferences, Recent};
 mod layout;
 pub use layout::{Layout, Region};
