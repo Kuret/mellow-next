@@ -1,12 +1,22 @@
-# First milestone results
+# Browser preview results
 
 **27 December 2026 · Private test build**
 
-The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. The five-device target is still open. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
+The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. A run on all five physical devices is still pending. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
-## Local timing
+## Browser checks
+
+- **Linux x64** · A private Sway display ran the extracted desktop package with two browser windows and a real relay. Three runs exercised opening a remote tab without loading it, selecting it, navigating, closing and reopening, preserving unsaved input, sharing a split and mixing Chromium and Gecko. A deliberate helper failure left the original draft editable. The comparison action kept the draft visible beside a second engine rendering the same address.
+- **Page hosts** · Thirteen local Chromium and Gecko tests passed with the extracted helpers. They cover input, dropdowns, navigation, POST privacy, blocked downloads, link handling, scaling and filtering. Gecko showed a working uBlock Origin popup, blocked an ad request and hid a test element on first load. The site switch disabled those protections. After a static page settled, the renderer sent no duplicate frame during the 900 ms idle sample. Delayed changes still appeared.
+- **Windows x64** · The linked desktop executable contains all 16 compiled DirectX shaders. The two-device ZIP includes the matching CEF bootstrap, renderer DLL, Gecko build and signed uBlock Origin package. The build checks verify the archive, browser protocol markers and staged binaries. Window controls, input, sandboxing and both engines still need a native Windows run.
+- **Android** · The paired ARM64 APK passed signature verification and 39 JVM tests. Robolectric exercised the Compose sidebar at narrow, wide and short landscape sizes. View lifetime, failed engine switching and recovery tests used controlled renderers. Only the earlier sync build has a reported Windows and Android device run. The new APK needs real GeckoView, System WebView, extension and Fold checks.
+- **Apple** · The shared session and Swift state tests ran on Linux, including an offline handoff with Kotlin and a relay. The Swift files parsed and the project structure and Rust targets passed their checks. Xcode compilation, signing and on-device rendering still need a Mac.
+
+The desktop preview transfers rendered pixels through local helpers. The Gecko adapter uses viewport snapshots and a synthetic keyboard. These experiments demonstrate interactive browsing and expose input and rendering issues. They do not establish native composition, sustained video performance, accessibility or release security.
+
+## Original sync lab timing
 
 Every percentile uses the slowest other peer for each edit, with nearest-rank percentiles across those edits. The resume row times the returning client. All times are in milliseconds. Use the rows separately because the clocks stop at different points.
 
@@ -60,9 +70,9 @@ This checked the shared sync code and enrollment flow. Native Windows and Androi
 
 Two Kotlin sessions and a Swift peer used the generated bindings and the same relay on Linux. They reconciled offline edits, changed a split and observed a remote close. This verifies interoperability of those calls. It does not exercise Compose or SwiftUI.
 
-## Limits that matter
+## Limits of the original engine lab
 
 - A Firefox page initially loaded before uBO was ready. The managed test now waits for a rule to take effect on a harmless local page. Chromium initially missed service worker requests. The request context now filters those too. Keep the unfiltered controls in future runs.
-- The built-in filters match the synthetic test routes. They have no general-purpose ad or tracker lists. Only the Linux Firefox test has demonstrated full uBO so far.
+- The original lab filters match the synthetic test routes. They have no general-purpose ad or tracker lists. Only the Linux Firefox test has demonstrated full uBO so far.
 - Linux uses shared-memory Wayland buffers and CPU copies for this experiment. GPU buffer sharing, Hyprland, mixed display scales, IME, accessibility, sustained frame pacing and independent sandbox verification remain open. A passing test on one desktop does not settle the shell choice.
 - The app simulates locking with a key stored in the test profile. Engine storage, app-switcher snapshots, crash recovery of typed text, background workers and password recovery still need dedicated checks. Keep personal data out of the lab.
