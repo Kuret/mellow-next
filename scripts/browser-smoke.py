@@ -476,6 +476,108 @@ def exercise(root, mixed):
             wait("clean window close", lambda client=window: not client.get())
 
 
+def tools_windows():
+    return windows("chromium-browser")
+
+
+def check_private_page():
+    checked("wtype", "-s", "75", "-k", "F12", "-s", "260")
+    key("i", shift=True)
+    time.sleep(0.35)
+    assert not tools_windows()
+
+
+def exercise_tools(root, mixed):
+    with (
+        site() as (base, visits, _requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        def ready():
+            matching = tools_windows()
+            if len(matching) != 1 or not matching[0]["focused"]:
+                return False
+            window = matching[0]
+            if not window["name"].startswith("DevTools - ") or not window[
+                "name"
+            ].endswith("/lake"):
+                return False
+            # The bundled frontend paints a toolbar and tree, unlike the blank
+            # native shell that appears when its bootstrap request is denied.
+            x = window["rect"]["x"]
+            ppm = checked("grim", "-g", f"{x + 1},1 455x188", "-t", "ppm", "-").split(
+                b"\n", 3
+            )[3]
+            return sum(1 for c in ppm[::3] if c < 175) > 1600
+
+        def closed():
+            wait("DevTools closed", lambda: not tools_windows())
+            wait("restored browser size", lambda: left.get()["rect"]["width"] == WIDTH)
+
+        first = launch(1)
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("two windows", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE)
+        time.sleep(0.25)
+        checked("wtype", "-k", "F12")
+        wait("native developer tools frontend", ready)
+        tool_id = tools_windows()[0]["id"]
+        for shortcut in ["n", "t"]:
+            key(shortcut)
+            time.sleep(0.25)
+            assert [w["id"] for w in tools_windows()] == [tool_id]
+            assert ready()
+        key("w")
+        closed()
+        left.focus()
+        left.pixel(BLUE)
+        key("i", shift=True)
+        wait("reopened DevTools", ready)
+        left.focus()
+        key("i", shift=True)
+        closed()
+        left.focus()
+        key("t", value="> developer tools")
+        wait("tools from Finder", ready)
+        left.focus()
+        key("t", value=base + "/ridge")
+        closed()
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        right.title(EMPTY)
+        assert visits == {"/lake": 1, "/ridge": 1}, visits
+        key("1")
+        left.pixel(BLUE)
+        closed()
+        checked("wtype", "-k", "F12")
+        wait("last DevTools window", ready)
+        left.focus()
+        key("w")
+        closed()
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        right.title(EMPTY)
+        print(
+            "Chromium opened its local DevTools window from the keyboard and Finder. Hiding or closing the tab closed its tools. No peer loaded the site."
+        )
+
+
 def exercise_incoming(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -501,6 +603,7 @@ def exercise_incoming(root, mixed):
         left.pixel(BLUE)
         time.sleep(0.35)
         left.focus()
+        check_private_page()
         checked("wtype", "-s", "100", "-k", "Return")
         left.pixel(GREEN)
         left.title(preview_title)
@@ -837,6 +940,7 @@ def exercise_protected(root, mixed):
         assert not requests, requests
         key("t", value=base + "/entry")
         child.pixel(BLUE, x=420)
+        check_private_page()
         if mixed:
             choose_engine(True)
             child.pixel(GECKO, x=420)
@@ -920,6 +1024,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--tools", action="store_true", help="exercise native developer tools"
+    )
+    mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"
     )
     mode.add_argument(
@@ -939,7 +1046,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_protected
+            exercise_tools
+            if args.tools
+            else exercise_protected
             if args.protected
             else exercise_large
             if args.large
