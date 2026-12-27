@@ -22,6 +22,9 @@ impl Browser {
         self.changed(w, cx);
     }
     pub(super) fn choices(&self) -> Vec<Entry> {
+        if self.preview.is_some() {
+            return vec![];
+        }
         let Some(kind) = &self.editing else {
             return vec![];
         };
@@ -138,7 +141,13 @@ impl Browser {
                     return;
                 };
                 self.dismiss();
-                if matches!(kind, Sheet::Go)
+                if self.preview.is_some() {
+                    if self.page().is_some_and(|p| p.crashed()) {
+                        self.preview_reload(dest.url, cx);
+                    } else {
+                        self.web(Web::Load(dest.url));
+                    }
+                } else if matches!(kind, Sheet::Go)
                     && self
                         .page()
                         .is_some_and(|p| !p.crashed() && !p.document.detached())
@@ -242,6 +251,7 @@ impl Browser {
                 .into_any_element();
         }
         let (glyph, placeholder) = match kind {
+            Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
             Sheet::NewFolder => ("folder-plus", "Name this folder"),
             Sheet::NewSpace => ("layers", "Name this Space"),
@@ -338,7 +348,9 @@ impl Browser {
             }
             panel = panel.child(rows);
         } else if matches!(kind, Sheet::Split(..)) || finder && self.field.line.text().is_empty() {
-            let help = if finder {
+            let help = if self.preview.is_some() {
+                "This address opens in Preview."
+            } else if finder {
                 "Type > to find a browser command."
             } else {
                 "Choose another tab in this Space that isn’t already split."

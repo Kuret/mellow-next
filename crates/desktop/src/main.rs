@@ -5,6 +5,7 @@ mod browser;
 mod view;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use mellow_desktop::incoming::{self, Inbox};
 use mellow_session::Session;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::Shell;
@@ -16,10 +17,15 @@ struct Options {
     exit_after: Option<Duration>,
     trace: bool,
     lab: bool,
+    preview: Option<String>,
 }
 
 fn options() -> Result<Options> {
-    let mut args = std::env::args().skip(1);
+    parse_options(std::env::args().skip(1))
+}
+
+fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
+    let mut preview = None;
     let mut directory = None;
     let mut profile = None;
     let mut name = "Desktop".to_owned();
@@ -44,8 +50,24 @@ fn options() -> Result<Options> {
             }
             "--trace" => trace = true,
             "--lab" => lab = true,
+            _ if arg == "--preview" || mellow_address::page(&arg).is_some() => {
+                let url = if arg == "--preview" {
+                    args.next().context("Missing Preview address.")?
+                } else {
+                    arg
+                };
+                if lab || trace || args.next().is_some() {
+                    bail!("Pass one web address as the final browser argument.");
+                }
+                preview = Some(
+                    mellow_address::page(&url)
+                        .context("Preview needs an HTTP or HTTPS address.")?
+                        .url,
+                );
+                break;
+            }
             _ => bail!(
-                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS]."
+                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS] [--preview URL]."
             ),
         }
     }
@@ -72,6 +94,7 @@ fn options() -> Result<Options> {
         exit_after,
         trace,
         lab: lab || trace,
+        preview,
     })
 }
 
@@ -101,7 +124,34 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<()> {
     let options = options()?;
-    let session = Arc::new(Session::desktop(&options.directory, options.profile)?);
+    let session = match Session::desktop(&options.directory, options.profile.clone()) {
+        Ok(session) => Arc::new(session),
+        Err(error)
+            if options.preview.is_some()
+                && matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) =>
+        {
+            return incoming::forward(
+                &options.directory,
+                options.profile.as_deref(),
+                options.preview.as_deref().unwrap(),
+            );
+        }
+        Err(error) => return Err(error),
+    };
+    let mut inbox = Inbox::default();
+    if let Some(url) = &options.preview {
+        inbox.sender().offer(url);
+    }
+    if !options.lab
+        && inbox
+            .listen(&options.directory, options.profile.as_deref())
+            .is_err()
+    {
+        eprintln!("Mellow Next can’t receive links from other windows in this profile.");
+    }
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failure = startup_error.clone();
     #[cfg(target_os = "windows")]
@@ -109,6 +159,14 @@ fn run() -> Result<()> {
         .map_err(|_| anyhow::anyhow!("Windows couldn’t initialize the display."))?;
     #[cfg(not(target_os = "windows"))]
     let desktop_application = gpui_platform::application();
+    if !options.lab {
+        let sender = inbox.sender();
+        desktop_application.on_open_urls(move |urls| {
+            for url in urls {
+                sender.offer(&url);
+            }
+        });
+    }
     desktop_application
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
@@ -152,7 +210,7 @@ fn run() -> Result<()> {
                 })
             } else {
                 open(cx, opts, move |w, cx| {
-                    cx.new(|cx| browser::Browser::new(session, w, cx))
+                    cx.new(|cx| browser::Browser::new(session, inbox, w, cx))
                 })
             };
             cx.spawn(async move |cx| {
@@ -180,4 +238,50 @@ fn open<V: gpui::Render + 'static>(
 ) -> gpui::Task<anyhow::Result<()>> {
     let task = cx.open_window(opts, build);
     cx.spawn(async move |_| task.await.map(drop))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(args: &[&str]) -> Result<Options> {
+        parse_options(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn accept_exactly_one_final_http_address() {
+        for args in [
+            vec!["https://Example.org"],
+            vec!["--data", "dir", "--preview", "https://example.org/"],
+            vec!["--preview", "https://example.org/"],
+        ] {
+            assert_eq!(
+                parse(&args).unwrap().preview.as_deref(),
+                Some("https://example.org/")
+            );
+        }
+        for args in [
+            vec!["--preview"],
+            vec!["--preview", "file:///tmp/test"],
+            vec!["--preview", "https://name@a.test"],
+            vec!["--preview", "--profile"],
+            vec!["--preview", "https://example.org", "--data", "override"],
+            vec!["--lab", "https://a.test"],
+            vec!["--trace", "--preview", "https://example.org/"],
+            vec!["https://a.test", "https://b.test"],
+            vec!["example.org"],
+        ] {
+            assert!(parse(&args).is_err());
+        }
+        assert!(parse(&["--lab"]).unwrap().preview.is_none());
+        assert!(parse(&[]).unwrap().preview.is_none());
+    }
+    #[test]
+    fn a_running_profile_can_be_distinguished_from_an_invalid_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let _owner = Session::desktop(dir.path(), None).unwrap();
+        let err = Session::desktop(dir.path(), None).err().unwrap();
+        assert!(matches!(
+            err.downcast_ref::<std::fs::TryLockError>(),
+            Some(std::fs::TryLockError::WouldBlock)
+        ));
+    }
 }

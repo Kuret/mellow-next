@@ -166,6 +166,8 @@ impl Browser {
                 self.prefs.sidebar_width = self.core.preferences().sidebar_width;
             } else if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
                 self.web(Web::Blocker(BlockerPanel::Closed));
+            } else if self.preview.is_some() {
+                self.run(Op::Close(preview::KEY.into()), w, cx);
             } else if self.peek {
                 self.peek = false;
             } else if self.full {
@@ -200,6 +202,10 @@ impl Browser {
         }
         if cmd {
             let op = match keyname {
+                "enter" if self.preview.is_some() && self.editing.is_none() => self
+                    .preview_address()
+                    .map(|u| Op::Menu(Panel::Keep(u.to_owned())))
+                    .or(Some(Op::Disabled)),
                 "t" if shift => Some(Op::Reopen),
                 "t" => Some(Op::Sheet(Sheet::New)),
                 "l" | "k" => Some(Op::Sheet(Sheet::Go)),
@@ -235,7 +241,9 @@ impl Browser {
                 "-" => Some(Op::Zoom(-10)),
                 "0" => Some(Op::ResetZoom),
                 "tab" => {
-                    self.cycle(shift, cx);
+                    if self.preview.is_none() {
+                        self.cycle(shift, cx);
+                    }
                     cx.stop_propagation();
                     return;
                 }

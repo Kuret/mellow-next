@@ -9,6 +9,7 @@ mod input;
 mod keys;
 mod menus;
 mod panes;
+mod preview;
 mod sidebar;
 mod theme;
 
@@ -18,6 +19,7 @@ use gpui::{Image, ImageFormat, prelude::*, *};
 use mellow_desktop::{
     document::Change,
     editor::Line,
+    incoming::Inbox,
     layout::{self, Pos, Rect, rect},
     page::{Adapters, Page, Signal},
 };
@@ -36,7 +38,9 @@ type Cx<'a> = Context<'a, Browser>;
 
 pub struct Browser {
     focus: FocusHandle,
+    inbox: Inbox,
     core: Arc<Session>,
+    preview: Option<preview::Preview>,
     sidebar: Sidebar,
     prefs: Preferences,
     revision: u64,
@@ -80,7 +84,7 @@ enum Resize {
 }
 
 impl Browser {
-    pub fn new(core: Arc<Session>, window: &mut Window, cx: &mut Cx) -> Self {
+    pub fn new(core: Arc<Session>, inbox: Inbox, window: &mut Window, cx: &mut Cx) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let prefs = core.preferences();
@@ -110,6 +114,8 @@ impl Browser {
         let active = prefs.selected_tab.clone();
         let mut this = Self {
             core,
+            inbox,
+            preview: None,
             focus,
             prefs,
             sidebar,
@@ -171,7 +177,7 @@ impl Browser {
             .unwrap_or_default()
     }
     fn saved(&mut self) {
-        if self.sidebar.locked {
+        if self.sidebar.locked || self.preview.is_some() {
             return;
         }
         self.prefs.space_id = self.sidebar.space_id.clone();
@@ -217,7 +223,10 @@ impl Browser {
             if let Some(page) = self.pages.remove(&id) {
                 let kept = self.preserve(&id, page);
                 if self.active == id {
-                    self.active = kept;
+                    self.active = kept.clone();
+                }
+                if let Some(preview) = self.preview.as_mut().filter(|p| p.previous == id) {
+                    preview.previous = kept;
                 }
                 self.tell("This tab changed elsewhere. Your edits are still open here.");
             }
@@ -243,7 +252,7 @@ impl Browser {
         let mut pages: Vec<_> = self
             .pages
             .iter()
-            .filter(|(_, page)| page.document.detached())
+            .filter(|(id, page)| id.as_str() != preview::KEY && page.document.detached())
             .collect();
         pages.sort_by_key(|(_, page)| std::cmp::Reverse(page.touched));
         pages
@@ -305,6 +314,8 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.preview = None;
+        while self.inbox.receive().is_some() {}
         for (_, mut page) in self.pages.drain() {
             page.retire(cx);
         }
@@ -324,6 +335,7 @@ impl Browser {
         if self.core.revision() != self.revision {
             self.update_side(cx);
         }
+        self.receive_link(cx);
         let mut change = false;
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.clock_tick = Instant::now();
@@ -378,7 +390,7 @@ impl Browser {
                     }
                 }
                 Signal::Open(url, background) => {
-                    if self.pages.get(&id).is_some_and(|p| p.visible) {
+                    if self.preview.is_none() && self.pages.get(&id).is_some_and(|p| p.visible) {
                         self.open(url, background, cx);
                     }
                 }
@@ -500,6 +512,10 @@ impl Browser {
         self.saved();
     }
     fn close(&mut self, id: &str, cx: &mut Cx) {
+        if id == preview::KEY {
+            self.end_preview(cx);
+            return;
+        }
         if id.is_empty() {
             return;
         }

@@ -30,6 +30,8 @@ pub(super) enum Panel {
     Hide,
     Discard(String),
     ConfirmEngine(SwitchRequest),
+    Keep(String),
+    Destination(String, String),
     CloseFolder(String),
 }
 #[derive(Clone, Debug)]
@@ -50,6 +52,7 @@ pub(super) enum Op {
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
+    Keep(String, String, String),
     Move(String, DropTarget, String),
     Compact,
     Flip,
@@ -195,7 +198,18 @@ impl Browser {
         {
             return;
         }
+        if self.preview.is_some() && !self.preview_op(&op) {
+            self.tell("Dismiss Preview to return to your tabs.");
+            cx.notify();
+            return;
+        }
         match op {
+            Op::Keep(url, space, folder) => self.keep_preview(url, space, folder, cx),
+            Op::Retry(_) | Op::Web(Web::Reload { .. })
+                if self.preview.is_some() && self.page().is_some_and(|p| p.crashed()) =>
+            {
+                self.preview_reload(self.url(), cx);
+            }
             Op::Sheet(kind) => self.show_editor(kind, w, cx),
             Op::Menu(panel) => self.popup(panel, at),
             Op::Select(id) => self.select(id, cx),
@@ -398,7 +412,7 @@ impl Browser {
         }
         cx.notify();
     }
-    fn reveal(&mut self, id: &str) {
+    pub(super) fn reveal(&mut self, id: &str) {
         let mut current = id.to_owned();
         while let Some(row) = self.row(&current) {
             current = row.parent_id.clone();

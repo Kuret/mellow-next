@@ -17,7 +17,7 @@ pub(super) fn captions() -> bool {
 }
 impl Browser {
     pub(super) fn docked(&self) -> bool {
-        self.sidebar.locked || !self.prefs.compact && !self.full
+        self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
         let distance = if self.prefs.right_side {
@@ -142,6 +142,9 @@ impl Browser {
         if self.sidebar.locked {
             return "Mellow Next".into();
         }
+        if self.preview.is_some() {
+            return "Preview · Mellow Next".into();
+        }
         let label = self
             .row(&self.active)
             .map(|row| row.title.as_str())
@@ -157,6 +160,11 @@ impl Browser {
 
 impl Render for Browser {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        if let Some(preview) = &mut self.preview
+            && std::mem::take(&mut preview.activate)
+        {
+            w.activate_window();
+        }
         self.full = w.is_fullscreen();
         let size = w.viewport_size();
         let title = self.title();
@@ -209,7 +217,7 @@ impl Render for Browser {
             } else {
                 width as f32
             };
-            if !self.sidebar.locked {
+            if !self.sidebar.locked && self.preview.is_none() {
                 root = root.child(
                     div()
                         .id("sidebar-width")

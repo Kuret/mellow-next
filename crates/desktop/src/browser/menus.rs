@@ -438,13 +438,65 @@ impl Browser {
                 }
             }
             ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
-            Page(link, editable, selection) => {
-                if !link.is_empty() {
+            Keep(url) => {
+                let mut spaces: Vec<_> = s.spaces.iter().collect();
+                spaces.sort_by_key(|s| &s.id != current);
+                for space in spaces {
+                    v.push(
+                        Item::new(
+                            "layers",
+                            &space.name,
+                            Menu(Destination(url.clone(), space.id.clone())),
+                        )
+                        .hint("›"),
+                    );
+                }
+            }
+            Destination(url, space) => {
+                let dest = self.core.workspace(space.clone());
+                if &dest.space_id == space && !dest.locked {
                     v.push(Item::new(
                         "plus",
-                        "Open link in new tab",
-                        Op::Visit(link.clone(), false),
+                        format!("Keep in {}", dest.space_name),
+                        Op::Keep(url.clone(), space.clone(), String::new()),
                     ));
+                    for folder in dest.rows.into_iter().filter(|row| row.folder) {
+                        let label = format!(
+                            "{}{}",
+                            " ".repeat(folder.depth.min(5) as usize),
+                            folder.title
+                        );
+                        v.push(Item::new(
+                            "folder",
+                            label,
+                            Op::Keep(url.clone(), space.clone(), folder.id),
+                        ));
+                    }
+                }
+                v.push(
+                    Item::new(
+                        "arrow-left",
+                        "Choose another Space",
+                        Menu(Keep(url.clone())),
+                    )
+                    .gap(),
+                );
+            }
+            Page(link, editable, selection) => {
+                if !link.is_empty() {
+                    if self.preview.is_some() {
+                        v.push(Item::new(
+                            "arrow-right",
+                            "Follow in Preview",
+                            Op::Web(Web::Load(link.clone())),
+                        ));
+                    } else {
+                        v.push(Item::new(
+                            "plus",
+                            "Open link in new tab",
+                            Op::Visit(link.clone(), false),
+                        ));
+                    }
                     v.push(Item::new("link", "Copy link", Op::Copy(link.clone())));
                 }
                 if *selection {
@@ -519,7 +571,9 @@ impl Browser {
                         Op::Web(Web::Shield(!page.shield)),
                     ));
                 }
-                v.push(Item::new("info", "About Mellow Next", Menu(About)));
+                if self.preview.is_none() {
+                    v.push(Item::new("info", "About Mellow Next", Menu(About)));
+                }
             }
             About => v.push(Item::new("settings", "Settings", Menu(Settings))),
             ConfirmEngine(request) => {
@@ -629,6 +683,15 @@ impl Browser {
                 "Recent pages and recently closed tabs will be erased on this device.",
             ),
             Move(_) => ("Move to", ""),
+            Keep(_) => (
+                "Choose a Space",
+                "Only the address will open in the new tab.",
+            ),
+            Destination(_, _) => ("Keep this address", "Choose the Space itself or a folder."),
+            Discard(_) if self.preview.is_some() => (
+                "Dismiss Preview?",
+                "Any text you entered here will be lost.",
+            ),
             Discard(_) => (
                 "Close this tab?",
                 "You entered text on this page. Unsaved changes may be lost.",

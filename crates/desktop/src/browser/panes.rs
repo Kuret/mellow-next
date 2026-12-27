@@ -187,7 +187,7 @@ impl Browser {
             ));
         };
         if let Some(message) = &page.failure {
-            if page.crashed() && page.document.detached() {
+            if page.crashed() && page.document.detached() && self.preview.is_none() {
                 return card.child(self.panel_message(
                     &id,
                     "This recovered page stopped. You can still copy its address.",

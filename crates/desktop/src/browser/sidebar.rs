@@ -156,7 +156,7 @@ impl Browser {
                     Op::Exit,
                     cx,
                 ));
-        } else if !self.sidebar.locked {
+        } else if !self.sidebar.locked && self.preview.is_none() {
             row = row.child(
                 self.tool(
                     "top-menu",
@@ -695,6 +695,9 @@ impl Browser {
             .child(self.top(w, cx));
         if self.sidebar.locked {
             return rail;
+        }
+        if self.preview.is_some() {
+            return rail.child(self.address(cx)).child(self.preview_rail(cx));
         }
         let url = self.address(cx).id("essentials-target");
         rail = rail.child(self.destination(url, DropTarget::Essentials, String::new(), cx));
