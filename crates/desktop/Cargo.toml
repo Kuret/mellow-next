@@ -18,11 +18,17 @@ mellow-session.workspace = true
 mellow-host = { path = "../host" }
 mellow-model.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 gpui_renderer_wgpu = "=0.3.0"
 ash = { version = "0.38", default-features = false }
 rustix = { version = "1", features = ["time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
+arboard = { version = "3.7.0", default-features = false }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop"
