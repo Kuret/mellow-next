@@ -160,7 +160,7 @@ final class Browsing {
       pending -= 1
       switch result {
       case .success(let value): after(value)
-      case .failure: message = "Couldn’t save this change. Check the tab and try again."
+      case .failure: message = "Couldn’t save this change. Try again."
       }
       refresh()
     }

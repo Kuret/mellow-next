@@ -118,7 +118,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
         if let queued { view.load(URLRequest(url: queued)) }
         queued = nil
       } catch {
-        if !Task.isCancelled { self?.failed("Couldn’t start tracker protection.") }
+        if !Task.isCancelled { self?.failed("Couldn’t start tracker blocking.") }
       }
     }
   }

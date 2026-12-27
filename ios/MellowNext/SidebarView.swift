@@ -257,7 +257,7 @@ struct SidebarView: View {
           .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 12).stroke(look.edge, lineWidth: 0.6))
       }
-      .buttonStyle(.plain).accessibilityLabel("Address and Finder")
+      .buttonStyle(.plain).accessibilityLabel("Address and search")
       SymbolButton("New tab", "plus") { browser.sheet = .newTab }
         .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .keyboardShortcut("t")

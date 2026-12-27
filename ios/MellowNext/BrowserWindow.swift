@@ -36,7 +36,7 @@ private struct PageView: View {
             .center)
           Text(entry.url).font(.footnote).foregroundStyle(look.sub).lineLimit(3).textSelection(
             .enabled)
-          Button("Load on this device") { browser.select(id) }.buttonStyle(.borderedProminent)
+          Button("Open page") { browser.select(id) }.buttonStyle(.borderedProminent)
         }.padding(24)
       }
     }

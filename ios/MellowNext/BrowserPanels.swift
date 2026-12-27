@@ -194,16 +194,16 @@ private struct PreferencesView: View {
         }
         Toggle("Start page artwork", isOn: value(\.wallpaper))
         Toggle("Sidebar on the right", isOn: value(\.rightSide))
-        Toggle("Collapse on iPad", isOn: value(\.compact))
+        Toggle("Collapse sidebar on wide screens", isOn: value(\.compact))
       }
       Section("Browsing") {
-        Picker("Search", selection: value(\.search)) {
+        Picker("Search engine", selection: value(\.search)) {
           ForEach(searchEngines(), id: \.self) { Text($0) }
         }
         EngineChoice(
           browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
         LabeledContent("On this device", value: "WebKit")
-        Label("Tracker filtering", systemImage: "shield")
+        Label("Tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
         Button("Clear history", role: .destructive) { question = true }
           .confirmationDialog("Clear recent visits on this device?", isPresented: $question) {
@@ -215,7 +215,7 @@ private struct PreferencesView: View {
         Button("Hide session") { browser.hide() }
       }
       Section("Experimental build") {
-        Text("Use test pages and accounts. Site permissions and downloads are unavailable.")
+        Text("Use test pages and synthetic data. Site permissions and downloads are unavailable.")
         Button("Open engine tests") {
           browser.sheet = nil
           lab()
@@ -344,7 +344,7 @@ struct BrowserPanels: View {
       }
     case .close(let id):
       Form {
-        Text("Closing this page discards unsaved edits on this device.")
+        Text("Closing this tab discards unsaved edits on this device.")
         Button("Close tab", role: .destructive) {
           browser.sheet = nil
           browser.close(id, confirmed: true)
