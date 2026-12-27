@@ -24,6 +24,12 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
     WebExtensionController.AddonManagerDelegate,
     WebExtensionController.ExtensionProcessDelegate {
     private val controller = runtime.webExtensionController
+    val navigation by lazy {
+        controller.ensureBuiltIn(
+            "resource://android/assets/navigation/",
+            "navigation@mellownext.app",
+        )
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var active by mutableStateOf<GeckoSession?>(null)
     private var defaults by mutableStateOf<WebExtension.Action?>(null)

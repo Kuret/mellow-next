@@ -118,7 +118,7 @@ internal class MobileTab(
         val current = url
         val label = name.trim().take(512)
         title = label
-        send { title(it, current, label) }
+        if (!localResult) send { title(it, current, label) }
     }
 
     fun finished(success: Boolean) {
