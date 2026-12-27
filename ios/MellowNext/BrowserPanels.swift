@@ -16,6 +16,7 @@ extension Panel {
     case .find: "Find on page"
     case .keep: "Keep in a Space"
     case .sync: "Sync"
+    case .protections: "Page protections"
     case .importZen: "Import from Zen"
     case .beforeImport: "Sidebar before import"
     case .move: "Move to"
@@ -43,6 +44,7 @@ private struct Finder: View {
       values.insert(.split(row.id), at: 1)
       if browser.active != nil { values.insert(.find, at: 1) }
     }
+    if browser.active != nil { values.append(.protections) }
     let query = input.dropFirst().trimmingCharacters(in: .whitespaces)
     return values.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
   }
@@ -184,6 +186,49 @@ private struct EditName: View {
       if panel == .renameSpace { name = browser.side.spaceName }
       if case .rename(let id) = panel { name = browser.side.item(id)?.title ?? "" }
       focus = true
+    }
+  }
+}
+
+private struct ProtectionsView: View {
+  let browser: Browsing
+
+  var body: some View {
+    Form {
+      if let page = browser.active, let origin = page.activeOrigin {
+        Section {
+          Text(verbatim: origin).font(.body.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.layoutDirection, .leftToRight)
+          if !browser.protectedSpace && !page.preview {
+            Button("Copy origin", systemImage: "doc.on.doc") {
+              guard browser.active === page, page.activeOrigin == origin else { return }
+              UIPasteboard.general.setItems(
+                [[UTType.plainText.identifier: origin]], options: [.localOnly: true])
+              browser.sheet = nil
+            }
+          }
+        } header: {
+          HStack {
+            if origin.hasPrefix("https://") {
+              Text("HTTPS")
+            } else {
+              Text("Unencrypted HTTP").foregroundStyle(.orange)
+            }
+            Spacer()
+            Text("WebKit")
+          }
+        }
+        Section {
+          Label("Tracker blocking", systemImage: "shield")
+          LabeledContent(
+            "Site data",
+            value: browser.dataStore == nil || page.preview
+              ? "Temporary" : browser.separate ? "Isolated" : "Shared in ordinary Spaces")
+        }
+      } else {
+        Text("Open a page to see its protections.")
+      }
     }
   }
 }
@@ -512,6 +557,7 @@ struct BrowserPanels: View {
       EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
+    case .protections: ProtectionsView(browser: browser)
     case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let id): destinations(id)
     case .confirmMove(let request): review(request)

@@ -274,15 +274,21 @@ struct SidebarView: View {
     let host = url.flatMap { webAddress(url: $0)?.host }
     let insecure = url?.hasPrefix("http://") == true
     return HStack(spacing: 6) {
+      if browser.active != nil {
+        SymbolButton("Page protections", insecure ? "exclamationmark.triangle" : "shield") {
+          browser.sheet = .protections
+        }
+        .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      }
       Button {
         browser.sheet = browser.row == nil ? .newTab : .location
       } label: {
         HStack(spacing: 9) {
-          if insecure {
+          if insecure && browser.active == nil {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
               .accessibilityLabel("HTTP")
-          } else {
-            Image(systemName: host == nil ? "magnifyingglass" : "shield")
+          } else if browser.active == nil {
+            Image(systemName: "magnifyingglass")
           }
           Text(host ?? "Search or enter an address")
             .font(.system(size: 14)).lineLimit(1).truncationMode(host == nil ? .tail : .head)

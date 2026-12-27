@@ -4,7 +4,7 @@ import Observation
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, createIsolated, renameSpace
   case rename(String)
-  case settings, history, find, keep, sync, importZen, beforeImport
+  case settings, history, find, keep, sync, protections, importZen, beforeImport
   case split(String)
   case move(String)
   case unfinished
@@ -35,6 +35,10 @@ final class BrowserPage {
   var title: String
   var committed = false
   var shareable = false
+  var activeOrigin: String? {
+    guard committed, !loading, failure == nil, !closed else { return nil }
+    return siteOrigin(page: url)
+  }
   var canReopen: Bool { committed && shareable && !loading && failure == nil && !closed }
   var loading = true
   var back = false
