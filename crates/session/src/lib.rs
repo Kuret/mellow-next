@@ -12,11 +12,13 @@ pub use import::{ZenPin, ZenReport, zen_file_limit};
 mod sites;
 pub use sites::SiteStorage;
 mod storage;
+mod upload;
 use profile::private_directory;
 #[cfg(test)]
 use profile::read_profile;
 pub use protected::{AddressMove, AddressTarget, IsolatedEntry, ProtectedEntry};
 pub use storage::DeviceStorage;
+pub use upload::{UploadPolicy, upload_origin, upload_policy, valid_upload_name};
 mod local;
 pub use local::{Preferences, Recent};
 mod layout;
