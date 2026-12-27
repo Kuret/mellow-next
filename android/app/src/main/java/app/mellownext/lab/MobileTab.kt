@@ -1,0 +1,190 @@
+package app.mellownext.lab
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.View
+import androidx.compose.runtime.*
+import app.mellownext.core.Change
+import app.mellownext.core.LiveDocument
+import app.mellownext.core.Row
+import app.mellownext.core.Session
+import app.mellownext.core.Visit
+import app.mellownext.core.webAddress
+
+internal enum class Engine {
+    Gecko,
+    Chromium,
+}
+
+internal fun engineFor(requested: String) =
+    if (requested == "Chromium") Engine.Chromium else Engine.Gecko
+
+/** The UI holds a renderer only for tabs opened by a local gesture. */
+internal interface NativePage {
+    fun attach(context: Context): View
+
+    fun release(view: View)
+
+    fun present(visible: Boolean, focused: Boolean)
+
+    fun go(url: String)
+
+    fun stop()
+
+    fun reload()
+
+    fun back()
+
+    fun forward()
+
+    fun find(text: String, backward: Boolean)
+
+    fun close()
+}
+
+internal class MobileTab(
+    row: Row,
+    val engine: Engine,
+    private val dispatch: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit,
+    private val newTab: (MobileTab, String) -> Unit,
+) {
+    val id = row.id
+    val document = LiveDocument(Visit(id, row.navigationId, row.url), row.title)
+    var driver by mutableStateOf<NativePage?>(null)
+    var url by mutableStateOf(row.url)
+        private set
+
+    var title by mutableStateOf(row.title)
+        private set
+
+    var loading by mutableStateOf(true)
+    var progress by mutableIntStateOf(0)
+    var back by mutableStateOf(false)
+    var forward by mutableStateOf(false)
+    var icon by mutableStateOf<Bitmap?>(null)
+    var failure by mutableStateOf<String?>(null)
+    var edited by mutableStateOf(false)
+        private set
+
+    var recovered by mutableStateOf(false)
+        private set
+
+    var alive = true
+        private set
+
+    var visible = false
+    var focused = false
+    var lastUsed = 0L
+    var localResult by mutableStateOf(false)
+        private set
+
+    val host
+        get() = webAddress(url)?.host ?: ""
+
+    var findText = ""
+
+    private fun send(block: LiveDocument.(Session) -> Unit) {
+        if (alive && !recovered) dispatch(this, block)
+    }
+
+    fun userInput() {
+        if (!alive || edited) return
+        edited = true
+        send { userInput() }
+    }
+
+    fun started() {
+        if (!alive) return
+        loading = true
+        failure = null
+        progress = 5
+    }
+
+    fun committed(value: String, share: Boolean) {
+        if (!alive) return
+        val dest = webAddress(value) ?: return
+        if (dest.url != url) {
+            if (dest.url.substringBefore('#') != url.substringBefore('#')) edited = false
+            if (host != dest.host) icon = null
+            title = dest.host
+            url = dest.url
+        }
+        localResult = !share
+        send { commit(it, dest.url, share) }
+    }
+
+    fun named(source: String, name: String?) {
+        if (!alive || name.isNullOrBlank() || webAddress(source)?.url != url) return
+        val current = url
+        val label = name.trim().take(512)
+        title = label
+        send { title(it, current, label) }
+    }
+
+    fun finished(success: Boolean) {
+        if (!alive) return
+        loading = false
+        progress = 100
+        send { finish(it, success) }
+    }
+
+    fun openLink(link: String) {
+        if (alive && visible && !recovered) webAddress(link)?.let { newTab(this, it.url) }
+    }
+
+    fun reconcile(session: Session): Change =
+        if (!alive || recovered) Change.UNCHANGED else document.change(session)
+
+    fun recover() {
+        recovered = true
+    }
+
+    fun lifecycle(show: Boolean, select: Boolean) {
+        if (!alive) return
+        visible = show
+        focused = show && select
+        driver?.present(show, focused)
+    }
+
+    fun refresh() {
+        if (!alive) return
+        if (failure != null) {
+            val old = driver
+            driver = null
+            old?.close()
+            failure = null
+            loading = true
+        } else driver?.reload()
+    }
+
+    fun destroy() {
+        if (!alive) return
+        alive = false
+        driver?.close()
+        driver = null
+        document.close()
+    }
+}
+
+internal fun Row.asVisit() = Visit(id, navigationId, url)
+
+/**
+ * Record the method only for the current main document. A redirect chain that began as a form
+ * submission cannot become a shareable navigation mid-flight.
+ */
+internal class NavigationPolicy {
+    private var allowed: String? = null
+    private var sensitive = false
+
+    @Synchronized
+    fun request(url: String, get: Boolean, redirect: Boolean = false) {
+        sensitive = !get || (redirect && sensitive)
+        allowed = if (!sensitive) webAddress(url)?.url else null
+    }
+
+    @Synchronized
+    fun canShare(url: String): Boolean {
+        val page = webAddress(url) ?: return false
+        return !sensitive && allowed?.substringBefore('#') == page.url.substringBefore('#')
+    }
+}
