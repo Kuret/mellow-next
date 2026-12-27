@@ -530,7 +530,16 @@ async fn personal_https_round_trip() {
     restored.edit(page()).unwrap();
     until(a, |s| s.applied == seq + 2).await;
     assert_eq!(a.snapshot().model, restored.snapshot().model);
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("MELLOW_DRILL_SNAPSHOT") {
+        drill::prepare(&peers[0], std::path::Path::new(&path)).await;
+    }
 }
+
+#[cfg(target_os = "linux")]
+#[path = "devices/drill.rs"]
+mod drill;
+
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;
