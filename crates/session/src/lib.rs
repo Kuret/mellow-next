@@ -13,6 +13,8 @@ use profile::private_directory;
 use profile::read_profile;
 pub use protected::ProtectedEntry;
 pub use storage::DeviceStorage;
+#[cfg(target_os = "linux")]
+pub use storage::LinuxStorage;
 #[cfg(windows)]
 pub use storage::WindowsStorage;
 mod local;

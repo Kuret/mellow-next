@@ -15,6 +15,11 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 mod tests;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::LinuxStorage;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

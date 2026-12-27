@@ -143,6 +143,11 @@ fn start_session(options: &Options) -> Result<Session> {
     if !options.lab && options.profile.is_none() {
         return Session::managed(&options.directory, Arc::new(mellow_session::WindowsStorage));
     }
+    #[cfg(target_os = "linux")]
+    if !options.lab && options.profile.is_none() {
+        return Session::managed(&options.directory, Arc::new(mellow_session::LinuxStorage))
+            .context("Check that the desktop keyring is available and unlocked.");
+    }
     Session::desktop(&options.directory, options.profile.clone())
 }
 
