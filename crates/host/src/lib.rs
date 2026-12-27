@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 pub trait Host: Send {
     fn web(&self, _action: WebAction) {}
+    fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false
     }

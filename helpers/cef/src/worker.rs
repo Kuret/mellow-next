@@ -489,6 +489,15 @@ wrap_life_span_handler! {
     }
 }
 
+fn pulse(frame: &Frame, id: std::num::NonZeroU32) {
+    if let Some(mut message) = process_message_create(Some(&CefString::from(edits::PULSE)))
+        && let Some(args) = message.argument_list()
+        && args.set_int(0, id.get() as i32) == 1
+    {
+        frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+    }
+}
+
 wrap_client! {
     struct Page {
         state: Arc<State>,
@@ -501,6 +510,13 @@ wrap_client! {
             source: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
+            if source == ProcessId::RENDERER && self.state.tools.is_none()
+                && let Some(id) = message.as_deref().and_then(edits::reply)
+                && _frame.is_some_and(|frame|frame.is_main()==1)
+            {
+                self.state.emit(WebEvent::Pulse(id));
+                return 1;
+            }
             if source == ProcessId::RENDERER && message.is_some_and(|msg|CefString::from(&msg.name()).to_string()==edits::EDITED) {
                 self.state.emit(WebEvent::Edited);
                 return 1;
@@ -653,7 +669,16 @@ fn run(probe: Option<String>) -> Result<()> {
             Ok(Control::Inspector(id, action)) if inspectable => {
                 tools.command(id, action, &host, &state)
             }
-            Ok(Control::Web(_) | Control::Inspector(..)) => {}
+            Ok(Control::Pulse { id, document }) if web => {
+                if document {
+                    if let Some(frame) = browser.main_frame() {
+                        pulse(&frame, id);
+                    }
+                } else {
+                    state.emit(WebEvent::Pulse(id));
+                }
+            }
+            Ok(Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. }) => {}
             Ok(Control::Freeze(frozen)) => {
                 tools.freeze(frozen, &host, &state);
                 host.was_hidden(frozen as i32);

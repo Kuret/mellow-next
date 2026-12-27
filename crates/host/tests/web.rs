@@ -111,6 +111,12 @@ impl Site {
                             setInterval(observe,20);
                           </script>"#.to_vec(),
                         "/ads/cbr.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
+                        "/busy" => br#"<!doctype html>
+                          <title>Ready</title>
+                          <body style="margin:0;background:#1470d0" onclick="
+                            const until = performance.now() + 1350;
+                            while (performance.now() < until) {}
+                            document.title = 'Done';">Check</body>"#.to_vec(),
                         "/idle" => br#"<!doctype html>
                           <title>Waiting</title><body style="background:#1470d0">
                           <script>
@@ -793,6 +799,48 @@ fn gecko_dropdown() -> Result<()> {
         }
         tab.paint(|f| !overlay(f))?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_pulse() -> Result<()> {
+    check_pulse(Tab::open)
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_pulse() -> Result<()> {
+    check_pulse(Tab::gecko)
+}
+
+fn check_pulse(open: fn(&str) -> Result<Tab>) -> Result<()> {
+    use std::num::NonZeroU32;
+    let a = Site::new(String::new())?;
+    let mut tab = open(&format!("{}/busy", a.origin))?;
+    tab.title("Ready")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    let first = NonZeroU32::MAX;
+    let page = NonZeroU32::new(1).unwrap();
+    let helper = NonZeroU32::new(2).unwrap();
+    tab.host.pulse(first, true);
+    tab.wait(|e| *e == E::Pulse(first))?;
+    tab.click(10.);
+    thread::sleep(Duration::from_millis(100));
+    // The simulated long task blocks the document, not the browser process.
+    tab.host.pulse(page, true);
+    thread::sleep(Duration::from_millis(20));
+    tab.host.pulse(helper, false);
+    tab.wait(|e| *e == E::Pulse(helper))?;
+    ensure!(!tab.seen.contains(&E::Pulse(page)));
+    tab.wait(|e| *e == E::Pulse(page))?;
+    tab.title("Done")?;
+    tab.host.freeze(true);
+    tab.host.pulse(first, true);
+    tab.host.freeze(false);
+    tab.host.pulse(page, true);
+    tab.wait(|e| *e == E::Pulse(page))?;
+    ensure!(!tab.seen.contains(&E::Pulse(first)));
     Ok(())
 }
 

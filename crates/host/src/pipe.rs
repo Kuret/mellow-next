@@ -64,6 +64,9 @@ impl Pending {
                     Control::Input(Input::Resize(_)),
                     Control::Input(Input::Resize(_))
                 )
+            ) || matches!(
+                (&*last, &message),
+                (Control::Pulse { document: a, .. }, Control::Pulse { document: b, .. }) if a == b
             ) {
                 *last = message;
                 return true;
@@ -226,6 +229,11 @@ impl Host for PipeHost {
     fn web(&self, action: WebAction) {
         if self.web && action.valid() {
             self.post(Control::Web(action));
+        }
+    }
+    fn pulse(&self, id: std::num::NonZeroU32, document: bool) {
+        if self.web && !self.frozen() {
+            self.post(Control::Pulse { id, document });
         }
     }
     fn can_inspect(&self) -> bool {

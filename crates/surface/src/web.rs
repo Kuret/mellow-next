@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v5";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v6";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -139,6 +139,7 @@ impl WebAction {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
     Version(String),
+    Pulse(std::num::NonZeroU32),
     Inspector(u32, InspectorEvent),
     /// Do not promote a form submission to a bookmark or replay it on a peer.
     Address {

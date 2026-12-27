@@ -230,9 +230,40 @@ async function runBrowser() {
     protection.check();
   }, 250);
 
+  browser.addEventListener("oop-browser-crashed", (event) => {
+    if (event.isTrusted && event.isTopFrame) quit();
+  });
+
+  // Check a document through its existing privileged actor. If navigation
+  // replaces it, only a new request can certify the live document. Keep at
+  // most one outstanding query per window, even during a very long stall.
+  let pulsing;
+  async function pulse({ id, document }) {
+    const source = browser.browsingContext?.currentWindowGlobal;
+    if (!document || !source || !web(source.documentURI?.spec)) {
+      emit({ Pulse: id });
+      return;
+    }
+    if (pulsing === source) return;
+    pulsing = source;
+    try {
+      if (
+        (await source.getActor("Mellow").sendQuery("Pulse")) === true &&
+        source === browser.browsingContext?.currentWindowGlobal
+      )
+        emit({ Pulse: id });
+    } catch {
+      // The next pulse will target the replacement window.
+    } finally {
+      if (pulsing === source) pulsing = null;
+    }
+  }
+
   function control(data) {
     if (data === "Close") {
       quit();
+    } else if (data.Pulse) {
+      pulse(data.Pulse);
     } else if (data.Inspector) {
       tools.command(data.Inspector);
     } else if (data.Input) {

@@ -374,6 +374,7 @@ impl Page {
         for event in events {
             match event {
                 WebEvent::Version(v) => self.version = v,
+                WebEvent::Pulse(_) => {}
                 WebEvent::Inspector(id, event) => {
                     if self.inspector.receive(id, event) {
                         out.push(Signal::InspectorFailed);

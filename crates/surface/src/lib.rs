@@ -117,6 +117,11 @@ pub enum Control {
     Input(Input),
     Web(WebAction),
     Inspector(u32, InspectorCommand),
+    /// Check the document thread too, unless the debugger can be pausing it.
+    Pulse {
+        id: std::num::NonZeroU32,
+        document: bool,
+    },
     Freeze(bool),
     Close,
 }
@@ -244,6 +249,10 @@ mod tests {
         let items = [
             Control::Input(Input::Motion(1.5, 4.0)),
             Control::Freeze(false),
+            Control::Pulse {
+                id: std::num::NonZeroU32::MAX,
+                document: true,
+            },
             Control::Input(Input::Resize(size)),
             Control::Close,
         ];

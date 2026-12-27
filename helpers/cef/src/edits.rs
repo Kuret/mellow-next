@@ -5,6 +5,18 @@ use cef::*;
 #[path = "secondary.rs"]
 mod secondary;
 
+// An echo on the renderer's main thread includes a blocked document in
+// the health check. It has no JavaScript endpoint or connection to the UI.
+pub const PULSE: &str = "MellowPulse";
+
+pub fn reply(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
+    if CefString::from(&message.name()).to_string() != PULSE {
+        return None;
+    }
+    let args = message.argument_list()?;
+    (args.size() == 1).then(|| std::num::NonZeroU32::new(args.int(0) as u32))?
+}
+
 pub const EDITED: &str = "MellowInput";
 
 // Create the listener in a closure before any page script runs. No global
@@ -46,6 +58,24 @@ wrap_v8_handler! {
 wrap_render_process_handler! {
     struct Observe;
     impl RenderProcessHandler {
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            source: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            if source == ProcessId::BROWSER
+                && let (Some(frame), Some(message)) = (frame, message)
+                && frame.is_main() == 1
+                && reply(message).is_some()
+                && let Some(mut response) = message.copy()
+            {
+                frame.send_process_message(ProcessId::BROWSER, Some(&mut response));
+                return 1;
+            }
+            0
+        }
         fn on_context_created(
             &self,
             _browser: Option<&mut Browser>,

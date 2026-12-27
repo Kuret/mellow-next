@@ -188,6 +188,7 @@ export class MellowChild extends JSWindowActorChild {
       const { innerWidth, innerHeight, devicePixelRatio } = this.contentWindow;
       return [innerWidth, innerHeight, devicePixelRatio];
     }
+    if (name === "Pulse") return true;
     if (name === "IsGet") {
       try {
         return (
