@@ -168,6 +168,30 @@ internal fun BrowserState.suggestions(
     }
 }
 
+@Composable
+internal fun FilterChoice(label: String, active: Boolean, click: () -> Unit) {
+    val p = LocalShades.current
+    Box(
+        Modifier.heightIn(min = 46.dp)
+            .semantics { selected = active }
+            .clickable(role = Role.Tab, onClick = click),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (active) p.ink else p.sub,
+            fontSize = 13.sp,
+            modifier =
+                Modifier.clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (active) p.accent.copy(alpha = .14f)
+                        else androidx.compose.ui.graphics.Color.Transparent
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+}
+
 private enum class HistoryGroup(val label: String) {
     Visits("Visits"),
     Closed("Closed"),
@@ -203,25 +227,7 @@ private fun HistoryBar(
                     if (item == HistoryGroup.Offline && entries.none { it.offline }) continue
                     if (item == HistoryGroup.Closed && entries.none { !it.offline }) continue
                     val active = item == group
-                    Box(
-                        Modifier.heightIn(min = 46.dp)
-                            .semantics { selected = active }
-                            .clickable(role = Role.Tab) { select(item) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            item.label,
-                            color = if (active) p.ink else p.sub,
-                            fontSize = 13.sp,
-                            modifier =
-                                Modifier.clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (active) p.accent.copy(alpha = .14f)
-                                        else androidx.compose.ui.graphics.Color.Transparent
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
+                    FilterChoice(item.label, active) { select(item) }
                 }
         }
         if (canClear)
