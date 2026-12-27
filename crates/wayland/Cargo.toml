@@ -7,7 +7,7 @@ publish.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow.workspace = true
 mellow-model.workspace = true
-nix = { version = "0.31", features = ["signal", "process"] }
+nix = { version = "0.31", features = ["event", "signal", "process"] }
 smithay = { version = "0.7.1", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman"] }
 tempfile.workspace = true
 mellow-surface = {path="../surface"}
