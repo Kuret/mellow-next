@@ -269,7 +269,7 @@ def exercise(root, mixed):
             left.pixel("ffdddd", x=375)
             left.pixel(PLUM, x=775)
             assert visits == {"/lake": 10, "/ridge": 2}, visits
-            print("Compare opens the same URL in Gecko beside the live Chromium draft.")
+            print("Compare opens the same address in Gecko. The Chromium draft stays editable.")
         for window in (right, left):
             window.focus()
             key("q")

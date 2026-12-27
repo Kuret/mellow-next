@@ -600,11 +600,11 @@ impl Browser {
                         .map(|row| row.requested.as_str())
                         .filter(|name| *name != "Inherit" && *name != page.engine);
                     let status = match preferred {
-                        Some(name) => format!("Running in {current}. Preferred engine · {name}."),
+                        Some(name) => format!("Running in {current}. Requested engine is {name}."),
                         None => format!("Running in {current}."),
                     };
                     format!(
-                        "{status} Switching opens a fresh session without the current sign-ins or page history."
+                        "{status} Switching opens a new session without the current sign-ins or page history."
                     )
                 } else {
                     "This preference follows the tab to your other devices.".into()
