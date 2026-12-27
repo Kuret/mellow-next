@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
 import app.mellownext.core.searchEngines
+import app.mellownext.core.webAddress
 
 internal class MobileActions(
     val extension: () -> Blocker? = { null },
@@ -599,6 +600,9 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
 
 @Composable
 private fun Protections(state: BrowserState, actions: MobileActions) {
+    (state.current?.url ?: state.row?.url)?.let(::webAddress)?.let {
+        Note(it.url.substringBefore("://") + "://" + it.host)
+    }
     if (state.protectedSpace) {
         Note(
             "Private GeckoView tabs use tracking protection. Extensions, including uBlock Origin, stay outside this Space. Locking closes each temporary session."

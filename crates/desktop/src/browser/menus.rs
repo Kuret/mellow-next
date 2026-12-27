@@ -804,16 +804,24 @@ impl Browser {
         let (panel, at) = self.menu.as_ref().unwrap();
         let entries = self.items(panel);
         let (title, detail) = self.header(panel);
-        let width = if matches!(panel, History | About) {
-            346.
+        let origin = if matches!(panel, Protection) {
+            mellow_address::parse_web(&self.url()).map(|url| url.origin().ascii_serialization())
         } else {
-            278.
+            None
+        };
+        let width = match panel {
+            History | About => 346.,
+            Protection => 316.,
+            _ => 278.,
         };
         let view = window.viewport_size();
         let height = (entries.len() as f32 * 32.
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
             + if !title.is_empty() { 38. } else { 0. }
+            + origin
+                .as_ref()
+                .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 10.)
             + if detail.is_empty() {
                 0.
             } else {
@@ -843,6 +851,23 @@ impl Browser {
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
+            );
+        }
+        if let Some(origin) = origin {
+            menu = menu.child(
+                div()
+                    .flex_none()
+                    .px(px(10.))
+                    .pb(px(10.))
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if origin.starts_with("https://") {
+                        p.ink
+                    } else {
+                        p.danger
+                    })
+                    .child(origin),
             );
         }
         if !detail.is_empty() {
