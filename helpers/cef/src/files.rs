@@ -1,34 +1,8 @@
-//! The preview doesn't expose a system file picker, media devices, downloads,
+//! The preview doesn't expose a system file picker, media devices,
 //! or permission grants. Denials must work without a visible native window.
 use super::{State, WebEvent};
 use cef::*;
 use std::sync::Arc;
-
-wrap_download_handler! {
-    pub(super) struct Downloads {
-        state: Arc<State>,
-    }
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _url: Option<&CefString>,
-            _method: Option<&CefString>,
-        ) -> i32 {
-            self.state.emit(WebEvent::Refused);
-            0
-        }
-        fn on_before_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _item: Option<&mut DownloadItem>,
-            _name: Option<&CefString>,
-            _callback: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            0
-        }
-    }
-}
 
 wrap_permission_handler! {
     pub(super) struct Permissions {

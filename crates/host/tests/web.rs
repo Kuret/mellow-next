@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "web/downloads.rs"]
+mod downloads;
 #[path = "web/partitions.rs"]
 mod partitions;
 
@@ -183,6 +185,28 @@ impl Site {
                         }
                         "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
+                        "/files" => {
+                            status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Lax; Path=/");
+                            downloads::PAGE.as_bytes().to_vec()
+                        }
+                        "/get-ticket" => {
+                            status="302 Found\r\nLocation: /file-ticket".into();
+                            vec![]
+                        }
+                        "/file-ticket" => {
+                            status.push_str("\r\nContent-Disposition: attachment; filename=\"water.txt\"\r\nCache-Control: no-store");
+                            mime="text/plain";
+                            if signed_in { b"ticket from the current session".to_vec() } else { b"guest ticket".to_vec() }
+                        }
+                        "/long-transfer" => {
+                            status.push_str("\r\nContent-Disposition: attachment; filename=\"data.txt\"");
+                            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n")?;
+                            for _ in 0..16 {
+                                stream.write_all(&[b'x';65536])?;
+                                thread::sleep(Duration::from_millis(70));
+                            }
+                            return Ok(());
+                        }
                         "/download" => {mime="application/octet-stream"; b"file".to_vec()}
                         "/attachment" => {
                             status.push_str("\r\nContent-Disposition: attachment; filename=sample.html");

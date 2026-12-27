@@ -20,6 +20,8 @@ use url::Url;
 
 #[path = "display.rs"]
 mod display;
+#[path = "download.rs"]
+mod download;
 #[path = "edits.rs"]
 mod edits;
 #[path = "files.rs"]
@@ -40,6 +42,7 @@ mod view;
 struct State {
     size: Mutex<Viewport>,
     popup: Mutex<popup::Popup>,
+    downloads: Mutex<download::Inbox>,
     output: Arc<output::Output>,
     closed: AtomicBool,
     failed: AtomicBool,
@@ -63,6 +66,7 @@ impl State {
         Self {
             size: Mutex::new(size),
             popup: Mutex::default(),
+            downloads: Mutex::default(),
             output,
             web,
             share: AtomicBool::new(true),
@@ -554,7 +558,7 @@ wrap_client! {
             (self.state.web && self.state.tools.is_none()).then(|| display::Menus::new(self.state.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(files::Downloads::new(self.state.clone()))
+            Some(download::Downloads::new(self.state.clone()))
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
             Some(files::Permissions::new(self.state.clone()))

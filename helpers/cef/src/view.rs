@@ -97,6 +97,7 @@ impl View {
             self.close();
             return;
         }
+        self.state.expire_download();
         self.tools.tick(&self.host, &self.state);
     }
 
@@ -105,6 +106,7 @@ impl View {
             return;
         }
         self.closing = true;
+        self.state.abort_download(None);
         self.tools.close(&self.host, &self.state);
         if !self.closed() {
             self.host.close_browser(1);
@@ -143,11 +145,10 @@ impl View {
                     state.emit(WebEvent::Pulse(id));
                 }
             }
-            Control::Download(_)
-            | Control::Web(_)
-            | Control::Inspector(..)
-            | Control::Pulse { .. } => {}
+            Control::Download(command) => state.answer_download(command),
+            Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
+                state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);
                 if web {

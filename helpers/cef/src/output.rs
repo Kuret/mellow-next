@@ -83,7 +83,7 @@ impl Writer {
 }
 
 pub(super) struct Output {
-    id: Option<ViewId>,
+    pub(super) id: Option<ViewId>,
     pending: Mutex<Pending>,
     ready: mpsc::Sender<Ready>,
 }
