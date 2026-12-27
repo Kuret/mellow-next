@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v4";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v5";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -103,6 +103,8 @@ pub enum WebAction {
         down: bool,
     },
     Text(String),
+    /// A clipboard action is distinct from typed input in an engine toolbox.
+    Paste(String),
     Click {
         button: Button,
         down: bool,
@@ -128,7 +130,7 @@ impl WebAction {
             Self::Click {
                 count, modifiers, ..
             } => (1..=3).contains(count) && *modifiers < 512,
-            Self::Text(text) => text.len() <= MAX_TEXT,
+            Self::Text(text) | Self::Paste(text) => text.len() <= MAX_TEXT,
             _ => true,
         }
     }
@@ -349,6 +351,7 @@ mod tests {
             assert!(!WebEvent::Version(v.into()).valid());
         }
         assert!(!WebAction::Text("x".repeat(MAX_TEXT + 1)).valid());
+        assert!(!WebAction::Paste("x".repeat(MAX_TEXT + 1)).valid());
         assert!(
             !WebEvent::Protection {
                 enabled: true,

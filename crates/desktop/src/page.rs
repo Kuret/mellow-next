@@ -284,6 +284,7 @@ impl Page {
                 down: true, text, ..
             }
             | WebAction::Text(text)
+            | WebAction::Paste(text)
                 if text.chars().any(|c| !c.is_control()) =>
             {
                 self.document.dirty = true

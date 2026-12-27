@@ -172,7 +172,7 @@ impl Seat {
             }
             // CEF requires a non-null range even when the current selection
             // should be used. This is CefRange::InvalidRange().
-            Text(text) => host.ime_commit_text(
+            Text(text) | Paste(text) => host.ime_commit_text(
                 Some(&CefString::from(text.as_str())),
                 Some(&Range {
                     from: u32::MAX,
