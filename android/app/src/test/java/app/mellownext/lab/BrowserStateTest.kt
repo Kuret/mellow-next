@@ -81,6 +81,38 @@ class BrowserStateTest {
     }
 
     @Test
+    fun comparingPreservesTheOriginalFormAndKeepsPostResultsOutOfTheGrid() = runBrowser {
+        wide = true
+        open("lake.test")
+        drain()
+        val a = selected
+        val original = requireNotNull(current)
+        original.committed(original.url, true)
+        original.userInput()
+        drain()
+        assertEquals(Engine.Chromium, comparison(a))
+        compare(a)
+        drain()
+        val b = selected
+        assertNotEquals(a, b)
+        assertSame(original, tabs[a])
+        assertTrue(original.edited)
+        assertEquals(Engine.Chromium, current?.engine)
+        assertEquals(original.url, current?.url)
+        assertEquals(listOf(a, b), panes)
+        wide = false
+        assertEquals(listOf(b), panes)
+        select(a)
+        original.committed("https://lake.test/result", false)
+        drain()
+        assertNull(comparison(a))
+        compare(a)
+        drain()
+        assertEquals(2, side.rows.size)
+        assertEquals("https://lake.test/", side.item(a)?.url)
+    }
+
+    @Test
     fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
         wide = true
         open("one.test")

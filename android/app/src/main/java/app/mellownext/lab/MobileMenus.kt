@@ -505,7 +505,9 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
         when (action) {
             Action.GLOBAL_ENGINE -> "Platform default"
             Action.SPACE_ENGINE -> "Use global default"
-            else -> "Use Space default"
+            else ->
+                if (state.side.essentials.any { it.id == sheet.id }) "Use global default"
+                else "Use Space default"
         }
     for (engine in listOf("Inherit", "Gecko", "Chromium", "WebKit")) {
         Option(
@@ -518,6 +520,10 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
         }
     }
     if (action == Action.TAB_ENGINE && row != null) {
+        state.comparison(sheet.id)?.let { other ->
+            Divider()
+            Option(R.drawable.ic_columns_2, "Compare with $other") { state.compare(sheet.id) }
+        }
         val active = state.tabs[sheet.id]?.engine ?: engineFor(row.requested)
         Note(
             "This device uses $active. Switching engines reopens the address. Sign-ins and page history stay with the original engine."

@@ -394,6 +394,36 @@ internal class BrowserState(
         }
     }
 
+    fun comparison(id: String): Engine? {
+        val row = side.rows.firstOrNull { it.id == id } ?: return null
+        val tab = tabs[id] ?: return null
+        if (
+            !tab.alive ||
+                tab.recovered ||
+                tab.localResult ||
+                tab.url != row.url ||
+                tab.failure != null
+        )
+            return null
+        return if (tab.engine == Engine.Gecko) Engine.Chromium else Engine.Gecko
+    }
+
+    fun compare(id: String) {
+        val engine = comparison(id) ?: return
+        val source = side.item(id) ?: return
+        val space = side.spaceId
+        dismiss()
+        queue {
+            if (comparison(id) != engine || side.spaceId != space) return@queue
+            val copy =
+                withContext(io) {
+                    core.compareTab(id, source.navigationId, engine.name, false)
+                }
+            update()
+            if (side.spaceId == space) select(copy.id)
+        }
+    }
+
     fun split(first: String, second: String, stacked: Boolean = false) {
         dismiss()
         queue {
