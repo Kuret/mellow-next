@@ -44,6 +44,35 @@ struct State {
 }
 
 impl State {
+    fn new(
+        size: Viewport,
+        output: Arc<output::Output>,
+        origin: url::Origin,
+        web: bool,
+        filtering: bool,
+    ) -> Self {
+        Self {
+            size: Mutex::new(size),
+            popup: Mutex::default(),
+            output,
+            web,
+            share: AtomicBool::new(true),
+            favicon: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            origin,
+            filtering: AtomicBool::new(filtering),
+        }
+    }
+
+    fn resize(&self, host: &BrowserHost, size: Viewport) {
+        *self.popup.lock().unwrap() = Default::default();
+        let previous = std::mem::replace(&mut *self.size.lock().unwrap(), size);
+        if previous.factor() != size.factor() {
+            host.notify_screen_info_changed();
+        }
+        host.was_resized();
+    }
+
     fn filtering(&self) -> bool {
         self.filtering.load(Ordering::Acquire)
     }
@@ -545,17 +574,13 @@ fn run(probe: Option<String>) -> Result<()> {
         ensure!(web_url(&url), "This web address cannot open here.");
         url
     };
-    let state = Arc::new(State {
-        size: Mutex::new(size),
-        popup: Mutex::default(),
+    let state = Arc::new(State::new(
+        size,
         output,
+        Url::parse(&page)?.origin(),
         web,
-        share: AtomicBool::new(true),
-        favicon: Mutex::new(None),
-        closed: AtomicBool::new(false),
-        origin: Url::parse(&page)?.origin(),
-        filtering: AtomicBool::new(env::var("MELLOW_FILTER").as_deref() == Ok("1")),
-    });
+        env::var("MELLOW_FILTER").as_deref() == Ok("1"),
+    ));
     if web {
         state.emit(WebEvent::Version(chromium_version()));
     }
@@ -592,14 +617,7 @@ fn run(probe: Option<String>) -> Result<()> {
     while !state.closed.load(Ordering::Acquire) {
         do_message_loop_work();
         match commands.recv_timeout(Duration::from_millis(3)) {
-            Ok(Control::Input(Input::Resize(size))) => {
-                *state.popup.lock().unwrap() = Default::default();
-                let previous = std::mem::replace(&mut *state.size.lock().unwrap(), size);
-                if previous.factor() != size.factor() {
-                    host.notify_screen_info_changed();
-                }
-                host.was_resized();
-            }
+            Ok(Control::Input(Input::Resize(size))) => state.resize(&host, size),
             Ok(Control::Input(input)) => seat.apply(input, &host),
             Ok(Control::Web(WebAction::Shield(active))) if web => {
                 state.filtering.store(active, Ordering::Release);
