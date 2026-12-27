@@ -10,7 +10,7 @@ import java.io.File
  * The browser, the probe activity and each dedicated trial have separate profiles. Reopening an
  * Activity must not start a second SQLite writer.
  */
-internal class BrowserProfiles(private val context: Context) {
+internal class BrowserProfiles(private val context: Context, private val storage: AndroidStorage) {
     private val directory
         get() = File(context.noBackupFilesDir, "browser")
 
@@ -31,8 +31,7 @@ internal class BrowserProfiles(private val context: Context) {
         current?.let {
             return it
         }
-        val file = File(directory, "paired.mellow.json").takeIf(File::isFile)
-        return Session.open(directory.path, file?.path).also { current = it }
+        return Session.openBrowser(directory.path, storage).also { current = it }
     }
 
     @Synchronized
@@ -43,7 +42,7 @@ internal class BrowserProfiles(private val context: Context) {
                 val input = requireNotNull(context.contentResolver.openInputStream(uri))
                 val bytes = input.use(::readTestProfile)
                 try {
-                    Session.importProfile(directory.path, bytes)
+                    open().pairProfile(bytes)
                 } finally {
                     bytes.fill(0)
                 }

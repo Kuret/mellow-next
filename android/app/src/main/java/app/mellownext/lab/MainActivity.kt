@@ -31,9 +31,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class LabApplication : Application() {
+open class LabApplication : Application() {
     internal val offered = OfferedLink()
-    internal val profiles by lazy { BrowserProfiles(this) }
+
+    internal open fun deviceStorage() = AndroidStorage()
+
+    internal val profiles by lazy { BrowserProfiles(this, deviceStorage()) }
     private val engine = lazy {
         val settings =
             org.mozilla.geckoview.GeckoRuntimeSettings.Builder()
