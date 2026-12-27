@@ -102,11 +102,11 @@ pub(super) fn connect(
         .arg("--profile")
         .arg(profile)
         .args(["--kiosk", "about:blank"]);
-    let mut child = Process(command.spawn()?);
+    let mut child = Process::spawn(&mut command)?;
     let deadline = Instant::now() + LIMIT;
     while !stop.load(Ordering::Acquire) {
         ensure!(Instant::now() < deadline, "Gecko took too long to start.");
-        if let Some(status) = child.0.try_wait()? {
+        if let Some(status) = child.try_wait()? {
             bail!("Gecko stopped ({status}).")
         }
         match listener.accept() {

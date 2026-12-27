@@ -1,12 +1,14 @@
 mod gecko;
+mod process;
 use crate::{Frame, Host, Input, InspectorCommand, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
+use process::Process;
 use std::{
     collections::VecDeque,
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -119,10 +121,23 @@ impl Backend {
         match self {
             Self::Gecko { inspector } => gecko::connect(binary, home, stop, native, inspector),
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
-                let mut child =
-                    Process(command(binary, home, probe, filtering, self.inspectable()).spawn()?);
-                let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
-                let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
+                let mut child = Process::spawn(&mut command(
+                    binary,
+                    home,
+                    probe,
+                    filtering,
+                    self.inspectable(),
+                ))?;
+                let output = child
+                    .child
+                    .stdout
+                    .take()
+                    .context("Missing CEF output pipe.")?;
+                let input = child
+                    .child
+                    .stdin
+                    .take()
+                    .context("Missing CEF input pipe.")?;
                 Ok(Connection {
                     child,
                     output: Box::new(output),
@@ -442,16 +457,6 @@ impl Drop for TemporaryHome {
     }
 }
 
-struct Process(Child);
-impl Drop for Process {
-    fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
-
 fn serve(
     target: &Arc<State>,
     pending: Arc<Pending>,
@@ -540,7 +545,7 @@ fn serve(
             }
         })?;
     while !target.stop.load(Ordering::Acquire) {
-        if let Some(status) = child.0.try_wait()? {
+        if let Some(status) = child.try_wait()? {
             bail!("{label} stopped ({status}).")
         }
         ensure!(
@@ -570,7 +575,7 @@ fn serve(
         thread::park_timeout(Duration::from_millis(200));
     }
     let deadline = Instant::now() + Duration::from_millis(600);
-    while child.0.try_wait()?.is_none() && Instant::now() < deadline {
+    while child.try_wait()?.is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
     drop(child);

@@ -1,0 +1,199 @@
+//! Own the helper and all its renderer processes for one tab. Always try a
+//! normal browser shutdown first. A blocked or crashed broker cannot complete
+//! its own shutdown, so the supervisor must also retire any remaining children.
+use std::{
+    io,
+    process::{Child, Command, ExitStatus},
+};
+
+#[cfg(unix)]
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle;
+
+pub(super) struct Process {
+    pub(super) child: Child,
+    #[cfg(unix)]
+    group: Option<Pid>,
+    #[cfg(windows)]
+    _job: OwnedHandle,
+}
+
+impl Process {
+    #[cfg(unix)]
+    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let child = command.process_group(0).spawn()?;
+        Ok(Self {
+            group: Some(Pid::from_child(&child)),
+            child,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+        use std::os::windows::{
+            io::{AsRawHandle, FromRawHandle},
+            process::{ChildExt, CommandExt},
+        };
+        use windows_sys::Win32::System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{CREATE_SUSPENDED, ResumeThread},
+        };
+
+        // This unnamed job has no UI or breakaway exceptions. Windows can
+        // nest the engine's own sandbox jobs beneath it. The job handle is
+        // held only in the shell, so a shell crash also closes it.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateJobObjectW transferred a new non-null handle to us.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: info is the complete structure for this information class.
+        if unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size_of_val(&info) as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // Attach before the first instruction, including the CEF bootstrap
+        // or Firefox launcher. Drop also cleans up a failed assignment.
+        let process = Self {
+            child: command.creation_flags(CREATE_SUSPENDED).spawn()?,
+            _job: job,
+        };
+        // SAFETY: all borrowed handles stay live through both calls.
+        if unsafe {
+            AssignProcessToJobObject(process._job.as_raw_handle(), process.child.as_raw_handle())
+                == 0
+                || ResumeThread(process.child.main_thread_handle().as_raw_handle()) == u32::MAX
+        } {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(process)
+    }
+
+    #[cfg(unix)]
+    fn close_group(&mut self) {
+        if let Some(pid) = self.group.take() {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+
+    pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        #[cfg(unix)]
+        if let Some(pid) = self.group {
+            // Leave the leader waitable until the group has been signalled.
+            // Reaping it first could allow the numeric ID to be recycled.
+            let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            match waitid(WaitId::Pid(pid), flags) {
+                Ok(None) | Err(rustix::io::Errno::INTR) => return Ok(None),
+                Ok(Some(_)) => self.close_group(),
+                Err(error) => {
+                    if error == rustix::io::Errno::CHILD {
+                        self.group = None;
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+        self.child.try_wait()
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        self.close_group();
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::Stdio,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn terminate_the_full_tree_even_after_the_leader_exits() {
+        const MODE: &str = "MELLOW_PROCESS_TREE_TEST";
+        fn command(mode: &str) -> Command {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args([
+                "--nocapture",
+                "--exact",
+                "pipe::process::tests::terminate_the_full_tree_even_after_the_leader_exits",
+            ])
+            .env(MODE, mode);
+            cmd
+        }
+        let limit = Duration::from_secs(8);
+        if let Ok(mode) = std::env::var(MODE) {
+            if mode == "leaf" {
+                println!("ready");
+                io::stdout().flush().unwrap();
+                thread::sleep(limit * 3);
+            } else {
+                // The exit case simulates a broker crash after spawning its
+                // renderer. The supervisor above owns cleanup in both cases.
+                #[expect(clippy::zombie_processes, reason = "exercise an orphaned renderer")]
+                let mut leaf = command("leaf").spawn().unwrap();
+                if mode == "wait" {
+                    leaf.wait().unwrap();
+                }
+            }
+            return;
+        }
+        for mode in ["wait", "exit"] {
+            let mut process = Process::spawn(command(mode).stdout(Stdio::piped())).unwrap();
+            let pipe = process.child.stdout.take().unwrap();
+            let (send, receive) = mpsc::channel();
+            let reader = thread::spawn(move || {
+                for line in BufReader::new(pipe).lines() {
+                    if line.unwrap().trim_end().ends_with("ready") {
+                        send.send(()).unwrap();
+                    }
+                }
+            });
+            receive.recv_timeout(limit).unwrap();
+            if mode == "exit" {
+                // A grandchild keeps the pipe open after its parent exits.
+                // Wait for that parent to finish before polling its status.
+                let start = Instant::now();
+                while process.try_wait().unwrap().is_none() {
+                    assert!(start.elapsed() < limit);
+                    thread::sleep(Duration::from_millis(10));
+                }
+            } else {
+                assert!(process.try_wait().unwrap().is_none());
+            }
+            drop(process);
+            assert_eq!(
+                receive.recv_timeout(limit),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            );
+            reader.join().unwrap();
+        }
+    }
+}
