@@ -1,10 +1,6 @@
 package app.mellownext.lab
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.BitmapFactory
-import android.os.PersistableBundle
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,18 +27,6 @@ import app.mellownext.core.DeviceLink
 import app.mellownext.core.LinkCommand
 import app.mellownext.core.LinkStep
 import app.mellownext.core.Session
-
-private fun Context.clipboard() = requireNotNull(getSystemService(ClipboardManager::class.java))
-
-internal fun copyLink(context: Context, raw: String) {
-    val clip = ClipData.newPlainText("Mellow Next", raw)
-    clip.description.extras =
-        PersistableBundle().apply {
-            // ClipDescription.EXTRA_IS_SENSITIVE, including on Android 12 and earlier.
-            putBoolean("android.content.extra.IS_SENSITIVE", true)
-        }
-    context.clipboard().setPrimaryClip(clip)
-}
 
 @Composable
 internal fun DeviceLinkDialog(
@@ -193,7 +177,7 @@ internal fun DeviceLinkDialog(
                         onClick = {
                             notice =
                                 runCatching {
-                                        copyLink(context, core.deviceLinkText(page.id))
+                                        context.copySensitive(core.deviceLinkText(page.id))
                                         "Code copied."
                                     }
                                     .getOrDefault("Couldn’t copy the code.")

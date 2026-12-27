@@ -91,7 +91,7 @@ internal fun LinkMenu(state: BrowserState, link: SiteLink, dismiss: () -> Unit) 
                     }
                 }
                 Option(R.drawable.ic_link, "Copy link") {
-                    state.takeLink(link)?.let { copyLink(context, it) }
+                    state.takeLink(link)?.let { context.copySensitive(it) }
                 }
             }
         }

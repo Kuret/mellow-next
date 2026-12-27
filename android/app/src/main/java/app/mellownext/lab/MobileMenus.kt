@@ -660,7 +660,7 @@ private fun TabActions(state: BrowserState, id: String) {
             Note(tab?.url ?: item.url)
             TabSound(state, id)
             Option(R.drawable.ic_link, "Copy address") {
-                context.copyUrl(tab?.url ?: item.url)
+                context.copySensitive(tab?.url ?: item.url)
                 state.dismiss()
             }
             Option(
@@ -861,7 +861,8 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
         if (!state.separate) FormPermission(state, tab)
         if (!state.protectedSpace)
             Option(R.drawable.ic_link, "Copy origin") {
-                if (state.current === tab && tab.activeOrigin == origin) context.copyUrl(origin)
+                if (state.current === tab && tab.activeOrigin == origin)
+                    context.copySensitive(origin)
                 state.dismiss()
             }
         Divider()

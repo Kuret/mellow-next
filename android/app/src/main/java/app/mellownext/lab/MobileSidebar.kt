@@ -1,8 +1,5 @@
 package app.mellownext.lab
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -32,11 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Row as Item
 import app.mellownext.core.Sidebar
-
-internal fun Context.copyUrl(text: String) {
-    getSystemService(ClipboardManager::class.java)
-        ?.setPrimaryClip(ClipData.newPlainText("Address", text))
-}
 
 private val hues = listOf(0x4460a2, 0xa54a6a, 0x80622f, 0x35736b, 0x7648a2, 0x396b91)
 private val emblems =
@@ -318,7 +310,7 @@ private fun Address(state: BrowserState) {
             )
         }
         if (url != null)
-            Tool(R.drawable.ic_link, "Copy address", size = 18.dp) { context.copyUrl(url) }
+            Tool(R.drawable.ic_link, "Copy address", size = 18.dp) { context.copySensitive(url) }
     }
 }
 

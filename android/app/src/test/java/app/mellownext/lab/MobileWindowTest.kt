@@ -333,6 +333,19 @@ class MobileWindowTest {
                 .onNodeWithText("/en-US/docs/Web/API/URL?tab=overview#examples")
                 .assertIsDisplayed()
             compose.onNode(isDialog()).saveScreen("link-menu")
+            compose.onNodeWithText("Copy link").performClick()
+            compose.runOnIdle {
+                val clipboard = org.robolectric.RuntimeEnvironment.getApplication().clipboard()
+                val saved = checkNotNull(clipboard.primaryClip)
+                assertEquals(link, saved.getItemAt(0).text)
+                assertTrue(
+                    saved.description.extras!!.getBoolean(
+                        android.content.ClipDescription.EXTRA_IS_SENSITIVE
+                    )
+                )
+                clipboard.clearPrimaryClip()
+                assertTrue(source.links.offer(link))
+            }
             compose.onNodeWithText("Open in background").performClick()
             compose.runOnIdle {
                 runBlocking { drain() }
