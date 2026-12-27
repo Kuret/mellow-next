@@ -2,6 +2,8 @@
 //! no dependency on the browser model, sync credentials or profile files.
 mod capture;
 mod dialog;
+#[cfg(target_os = "windows")]
+pub mod direct3d;
 mod download;
 #[cfg(target_os = "linux")]
 pub mod graphics;
