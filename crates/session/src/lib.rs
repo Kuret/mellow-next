@@ -11,7 +11,7 @@ mod storage;
 use profile::private_directory;
 #[cfg(test)]
 use profile::read_profile;
-pub use protected::{IsolatedEntry, ProtectedEntry};
+pub use protected::{AddressMove, AddressTarget, IsolatedEntry, ProtectedEntry};
 pub use storage::DeviceStorage;
 mod local;
 pub use local::{Preferences, Recent};
@@ -124,6 +124,7 @@ pub struct Evidence {
 pub struct Session {
     client: Arc<Client>,
     vault: Option<std::sync::Weak<Client>>,
+    moving: std::sync::Mutex<()>,
     files: Files,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,

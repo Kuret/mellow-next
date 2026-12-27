@@ -3,6 +3,8 @@
 //! the model and key without interrupting other browsing partitions.
 mod idle;
 mod isolated;
+mod transfer;
+pub use transfer::{AddressMove, AddressTarget};
 #[cfg(test)]
 mod tests;
 use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};

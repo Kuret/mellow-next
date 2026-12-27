@@ -204,6 +204,7 @@ impl Session {
         Ok(Self {
             client: Arc::new(client),
             vault: None,
+            moving: Default::default(),
             files,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),

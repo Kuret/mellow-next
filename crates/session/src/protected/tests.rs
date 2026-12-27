@@ -16,7 +16,7 @@ const PASSWORD: &str = "private synthetic river test phrase";
 const NAME: &str = "Orchard hidden window";
 const LINK: &str = "https://private-window.test/unsaved";
 
-fn wait_for(what: &str, check: impl Fn() -> bool) {
+pub(super) fn wait_for(what: &str, check: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(12);
     while !check() {
         assert!(Instant::now() < end, "Timed out waiting for {what}");
@@ -24,7 +24,7 @@ fn wait_for(what: &str, check: impl Fn() -> bool) {
     }
 }
 
-fn scan(dir: &Path) {
+pub(super) fn scan(dir: &Path) {
     for entry in fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -38,7 +38,7 @@ fn scan(dir: &Path) {
     }
 }
 
-fn new_space(root: &Session) -> Arc<Session> {
+pub(super) fn new_space(root: &Session) -> Arc<Session> {
     root.create_protected(root.begin_protected().unwrap(), PASSWORD.into())
         .unwrap()
 }
@@ -124,7 +124,7 @@ fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypa
     scan(dir.path());
 }
 
-fn paired(
+pub(super) fn paired(
     dir: &Path,
 ) -> (
     tokio::runtime::Runtime,
