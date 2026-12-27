@@ -47,6 +47,8 @@ internal class MobileTab(
     val engine: Engine,
     private val dispatch: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit,
     private val newTab: (MobileTab, String) -> Unit,
+    val privateContext: String? = null,
+    private val interaction: () -> Unit = {},
 ) {
     val id = row.id
     val openedRevision = row.navigationId
@@ -97,7 +99,9 @@ internal class MobileTab(
     }
 
     fun userInput() {
-        if (!alive || edited) return
+        if (!alive) return
+        if (focused && privateContext != null) interaction()
+        if (edited) return
         edited = true
         send { userInput() }
     }

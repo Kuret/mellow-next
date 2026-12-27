@@ -71,6 +71,10 @@ private object WorkerFilter : ServiceWorkerClient() {
 
 @SuppressLint("SetJavaScriptEnabled")
 internal class ChromiumPage(private val page: MobileTab) : NativePage {
+    init {
+        require(page.privateContext == null)
+    }
+
     @Volatile private var document = page.url
     private var browser: WebView? = null
     private val navigation = NavigationPolicy()

@@ -85,6 +85,12 @@ internal class BrowserState(
     initial: Preferences = core.preferences(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val protectedSpace = core.isProtected()
+
+    // A renderer without disposable storage cannot host protected tabs.
+    // Keep the requested engine intact for devices that support it.
+    fun localEngine(requested: String) = if (protectedSpace) Engine.Gecko else engineFor(requested)
+
     var prefs by mutableStateOf(initial)
         private set
 
@@ -203,8 +209,9 @@ internal class BrowserState(
     }
 
     fun observe() {
+        if (!active) return
         val now = core.revision()
-        if (now == revision || !active) return
+        if (now == revision) return
         revision = now
         for ((id, tab) in tabs.toMap()) {
             when (tab.reconcile(core)) {
@@ -217,7 +224,7 @@ internal class BrowserState(
         update()
         if (hidden && !side.locked) restoreIcons()
         replacement?.let { candidate ->
-            if (candidate.id != selected || row?.requested?.let(::engineFor) != candidate.engine)
+            if (candidate.id != selected || row?.requested?.let(::localEngine) != candidate.engine)
                 cancelSwitch()
         }
         if (side.locked) clearPages()
@@ -274,6 +281,8 @@ internal class BrowserState(
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
+        if (protectedSpace && kind in listOf(Card.NewSpace, Card.BeforeImport, Card.ImportZen))
+            return
         if (!imports.showing) sheet = Sheet(kind, id, hint)
     }
 
@@ -315,7 +324,7 @@ internal class BrowserState(
     private fun newPage(row: Row) =
         MobileTab(
                 row,
-                engineFor(row.requested),
+                localEngine(row.requested),
                 { page, event ->
                     // A candidate cannot publish anything until it owns the slot.
                     if (tabs[page.id] === page)
@@ -325,6 +334,9 @@ internal class BrowserState(
                         }
                 },
                 { source, url -> if (source === current) open(url) },
+                privateContext =
+                    if (protectedSpace) "protected-" + java.util.UUID.randomUUID() else null,
+                interaction = { if (active && foreground) core.protectedInput() },
             )
             .also { it.document.viewedIn(core, side.spaceId) }
 
@@ -345,7 +357,7 @@ internal class BrowserState(
                     side.spaceEngine
                 else -> side.globalEngine
             }
-        return engineFor(requested)
+        return localEngine(requested)
     }
 
     fun requestEngine(id: String, choice: String) {
@@ -409,7 +421,7 @@ internal class BrowserState(
         select(id)
         val old = tabs[id] ?: return
         val row = side.item(id) ?: return
-        if (old.engine == engineFor(row.requested)) return
+        if (old.engine == localEngine(row.requested)) return
         if (
             destination == null &&
                 (old.failure != null || (old.driver == null && !old.edited && !old.localResult))
@@ -442,7 +454,7 @@ internal class BrowserState(
                 original == null ||
                     id != selected ||
                     visit?.navigationId != candidate.openedRevision ||
-                    row?.requested?.let(::engineFor) != candidate.engine ||
+                    row?.requested?.let(::localEngine) != candidate.engine ||
                     !foreground
             ) {
                 cancelSwitch()
@@ -626,6 +638,7 @@ internal class BrowserState(
     }
 
     fun comparison(id: String): Engine? {
+        if (protectedSpace) return null
         val row = side.rows.firstOrNull { it.id == id } ?: return null
         val tab = tabs[id] ?: return null
         if (replacement?.id == id) return null

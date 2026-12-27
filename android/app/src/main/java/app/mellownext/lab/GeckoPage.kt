@@ -9,12 +9,16 @@ import org.mozilla.geckoview.*
 
 /** A session remains alive when its TextureView leaves the composition. */
 internal class GeckoPage(private val page: MobileTab, private val blocker: Blocker) : NativePage {
+    private val privateContext = page.privateContext
     private val session =
         GeckoSession(
             GeckoSessionSettings.Builder()
-                .contextId("browser")
+                .contextId(privateContext ?: "browser")
+                .usePrivateMode(privateContext != null)
                 .suspendMediaWhenInactive(true)
-                .useTrackingProtection(!(blocker.running && blocker.ready))
+                .useTrackingProtection(
+                    privateContext != null || !(blocker.running && blocker.ready)
+                )
                 .build()
         )
     private var screen: GeckoView? = null
@@ -132,6 +136,10 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             location?.let { page.named(it, title) }
         }
 
+        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+            runCatching { response.body?.close() }
+        }
+
         override fun onCrash(session: GeckoSession) = stopped()
 
         override fun onKill(session: GeckoSession) = stopped()
@@ -179,13 +187,13 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     private fun open(addon: WebExtension?) {
         if (closed || !page.alive || session.isOpen) return
-        if (addon != null)
+        if (privateContext == null && addon != null)
             session.webExtensionController.setMessageDelegate(addon, Method(), "mellow_navigation")
         session.open(blocker.runtime)
-        blocker.attach(session)
+        if (privateContext == null) blocker.attach(session)
         screen?.setSession(session)
         session.setActive(active)
-        if (focused) blocker.activate(session)
+        if (focused && privateContext == null) blocker.activate(session)
         session.loadUri(typed ?: page.url)
     }
 
@@ -206,7 +214,18 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         screen = view
         if (!opened) {
             opened = true
-            blocker.navigation.accept({ open(it) }, { open(null) })
+            if (privateContext == null) blocker.navigation.accept({ open(it) }, { open(null) })
+            else
+                blocker.runtime.inspectPrivateExtensions { safe ->
+                    if (!closed && page.alive) {
+                        if (safe) runCatching { open(null) }.onFailure { stopped() }
+                        else {
+                            page.failure = "Couldn’t verify extension access to private tabs."
+                            page.finished(false)
+                            close()
+                        }
+                    }
+                }
         } else if (session.isOpen) view.setSession(session)
         return view
     }
@@ -223,7 +242,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (active != visible && session.isOpen) session.setActive(visible)
         active = visible
         if (this.focused != focused && session.isOpen) {
-            if (focused) blocker.activate(session)
+            if (focused && privateContext == null) blocker.activate(session)
             session.setFocused(focused)
         }
         this.focused = focused
@@ -271,7 +290,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         closed = true
         screen?.releaseSession()
         screen = null
-        blocker.detach(session)
+        if (privateContext == null) blocker.detach(session)
         if (session.isOpen) session.close()
+        if (privateContext != null)
+            blocker.runtime.storageController.clearDataForSessionContext(privateContext)
     }
 }

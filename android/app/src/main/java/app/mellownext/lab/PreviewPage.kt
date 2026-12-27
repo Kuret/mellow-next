@@ -146,45 +146,32 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         val view = GeckoView(context).also { it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
         surface = view
         runtime = engine
-        engine.webExtensionController
-            .list()
-            .accept(
-                { extensions ->
-                    if (closed) return@accept
-                    if (
-                        extensions == null ||
-                            extensions.any {
-                                !it.isBuiltIn &&
-                                    it.metaData.enabled &&
-                                    it.metaData.allowedInPrivateBrowsing
-                            }
-                    ) {
-                        fail()
-                    } else {
-                        runCatching {
-                            val session =
-                                GeckoSession(
-                                    GeckoSessionSettings.Builder()
-                                        .usePrivateMode(true)
-                                        .contextId(contextId)
-                                        .useTrackingProtection(true)
-                                        .suspendMediaWhenInactive(true)
-                                        .build()
-                                )
-                            browser = session
-                            session.navigationDelegate = Navigation()
-                            session.contentDelegate = Content()
-                            session.progressDelegate = Progress()
-                            session.open(engine)
-                            view.setSession(session)
-                            session.setActive(visible)
-                            session.loadUri(start.url)
-                        }
-                            .onFailure { fail() }
+        engine.inspectPrivateExtensions { safe ->
+            if (!closed) {
+                if (!safe) fail()
+                else
+                    runCatching {
+                        val session =
+                            GeckoSession(
+                                GeckoSessionSettings.Builder()
+                                    .usePrivateMode(true)
+                                    .contextId(contextId)
+                                    .useTrackingProtection(true)
+                                    .suspendMediaWhenInactive(true)
+                                    .build()
+                            )
+                        browser = session
+                        session.navigationDelegate = Navigation()
+                        session.contentDelegate = Content()
+                        session.progressDelegate = Progress()
+                        session.open(engine)
+                        view.setSession(session)
+                        session.setActive(visible)
+                        session.loadUri(start.url)
                     }
-                },
-                { fail() },
-            )
+                        .onFailure { fail() }
+            }
+        }
         return view
     }
 
@@ -210,4 +197,23 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         runtime = null
         navigation.begin()
     }
+}
+
+/** Both kinds of disposable Gecko session exclude private third-party extensions. */
+internal fun GeckoRuntime.inspectPrivateExtensions(ready: (Boolean) -> Unit) {
+    webExtensionController
+        .list()
+        .accept(
+            { extensions ->
+                ready(
+                    extensions != null &&
+                        extensions.none {
+                            !it.isBuiltIn &&
+                                it.metaData.enabled &&
+                                it.metaData.allowedInPrivateBrowsing
+                        }
+                )
+            },
+            { ready(false) },
+        )
 }
