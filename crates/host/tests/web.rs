@@ -79,10 +79,12 @@ impl Site {
                             mime="application/javascript";
                             b"self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));".to_vec()
                         }
-                        "/write-state" | "/read-state" => {
-                            let create = request.starts_with("GET /write-state ");
+                        "/write-state" | "/read-state" | "/write-saved" => {
+                            let save = request.starts_with("GET /write-saved ");
+                            let create = save || request.starts_with("GET /write-state ");
                             status.push_str("\r\nCache-Control: no-store");
                             if create {status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Strict; Path=/");}
+                            if save {status.push_str("; Max-Age=86400");}
                             partitions::page(create)
                         }
                         "/edit" => br#"<!doctype html>

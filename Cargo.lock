@@ -3539,6 +3539,7 @@ dependencies = [
  "anyhow",
  "mellow-model",
  "mellow-probe",
+ "mellow-sites",
  "mellow-surface",
  "mellow-wayland",
  "rand 0.8.8",

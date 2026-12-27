@@ -1,7 +1,8 @@
-//! Local, session-only engine storage. One owner per browser partition.
+//! Local engine storage. One owner per browser partition.
 //! The parent routes typed commands and rendered pages. Site data stays
 //! inside the engine and never travels on the surface protocol.
 use super::*;
+use mellow_sites::{Engine, Store};
 use mellow_surface::{ProfileCommand, ProfileReply, ViewId};
 use std::collections::BTreeMap;
 
@@ -9,14 +10,29 @@ const LIMIT: usize = 32;
 
 #[derive(Default)]
 pub struct SiteData {
+    saved: Option<Store>,
     chromium: Option<Pool>,
     gecko: Option<Pool>,
     draining: Vec<Pool>,
 }
 
 impl SiteData {
+    pub fn saved(store: Store) -> Self {
+        Self {
+            saved: Some(store),
+            ..Self::default()
+        }
+    }
+
+    pub fn generation(&self) -> Option<mellow_model::Id> {
+        self.saved.as_ref().map(Store::id)
+    }
+
     pub fn in_use(&self) -> bool {
-        self.chromium.is_some() || self.gecko.is_some() || !self.draining.is_empty()
+        self.saved.is_some()
+            || self.chromium.is_some()
+            || self.gecko.is_some()
+            || !self.draining.is_empty()
     }
 
     pub fn chromium(
@@ -50,16 +66,31 @@ impl SiteData {
     ) -> Result<Box<dyn Host>> {
         ensure!(web_url(&url), "This web address cannot open here.");
         self.draining.retain(Pool::running);
-        let (slot, shield) = match backend {
-            Backend::Chromium { filtering, .. } => (&mut self.chromium, filtering),
-            Backend::Gecko { .. } => (&mut self.gecko, true),
+        let (slot, engine, shield) = match backend {
+            Backend::Chromium { filtering, .. } => {
+                (&mut self.chromium, Engine::Chromium, filtering)
+            }
+            Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         if slot.as_ref().is_none_or(Pool::stopped) {
             if let Some(old) = slot.take() {
                 self.draining.push(old);
             }
-            *slot = Some(Pool::start(binary, backend)?);
+            // A stalled process can still own the profile on behalf of
+            // another tab. The explicit fresh-session restart must not
+            // open a second writer or interrupt that sibling.
+            let suspended = self.draining.iter().any(|old| {
+                old.saved == Some(engine)
+                    && old.hub.retired.load(Ordering::Acquire)
+                    && old.running()
+            });
+            let store = self
+                .saved
+                .clone()
+                .filter(|_| !suspended)
+                .map(|s| (s, engine));
+            *slot = Some(Pool::start(binary, backend, store)?);
         }
         slot.as_mut().unwrap().open(url, size, shield)
     }
@@ -278,6 +309,7 @@ impl Hub {
 }
 
 struct Pool {
+    saved: Option<Engine>,
     hub: Arc<Hub>,
     worker: Option<JoinHandle<()>>,
     wake: SyncSender<()>,
@@ -285,7 +317,8 @@ struct Pool {
     inspectable: bool,
 }
 impl Pool {
-    fn start(binary: PathBuf, backend: Backend) -> Result<Self> {
+    fn start(binary: PathBuf, backend: Backend, store: Option<(Store, Engine)>) -> Result<Self> {
+        let saved = store.as_ref().map(|(_, engine)| *engine);
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a browser host executable.");
         let (wake, reader) = mpsc::sync_channel(1);
@@ -298,7 +331,7 @@ impl Pool {
         let worker = thread::Builder::new()
             .name(format!("{}-profile", backend.label()))
             .spawn(move || {
-                let result = supervise(&target, reader, done.clone(), backend, &binary);
+                let result = supervise(&target, reader, done.clone(), backend, &binary, store);
                 target.finish(
                     result
                         .err()
@@ -307,6 +340,7 @@ impl Pool {
                 let _ = done.try_send(());
             })?;
         Ok(Self {
+            saved,
             hub,
             worker: Some(worker),
             wake,
@@ -390,7 +424,13 @@ fn supervise(
     wake: SyncSender<()>,
     backend: Backend,
     binary: &Path,
+    store: Option<(Store, Engine)>,
 ) -> Result<()> {
+    // The writer lock must outlive the entire helper process, including
+    // shutdown. Downloads, logs and IPC sockets remain temporary.
+    let lease = store
+        .map(|(store, engine)| store.claim(engine))
+        .transpose()?;
     let label = backend.label();
     let dir = TemporaryHome::new(label)?;
     let staging = dir.0.path().join("transfers");
@@ -404,6 +444,10 @@ fn supervise(
     } else {
         None
     };
+    ensure!(
+        lease.is_none() || matches!(backend, Backend::Chromium { .. }),
+        "Gecko cannot open saved profiles."
+    );
     let Connection {
         mut child,
         input,
@@ -418,10 +462,14 @@ fn supervise(
                 namespace: namespace.as_deref(),
             },
         )?,
-        Backend::Chromium { .. } => Connection::piped(
-            command(binary, dir.0.path(), None, true, backend.inspectable())
-                .env("MELLOW_PROFILE", "1"),
-        )?,
+        Backend::Chromium { .. } => {
+            let mut process = command(binary, dir.0.path(), None, true, backend.inspectable());
+            process.env("MELLOW_PROFILE", "1");
+            if let Some(lease) = &lease {
+                process.env("MELLOW_SITES", lease.path());
+            }
+            Connection::piped(&mut process)?
+        }
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();
@@ -452,7 +500,12 @@ fn supervise(
         }
         thread::park_timeout(Duration::from_millis(100));
     }
-    let deadline = Instant::now() + Duration::from_millis(600);
+    let grace = if lease.is_some() {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(600)
+    };
+    let deadline = Instant::now() + grace;
     while child.try_wait()?.is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }

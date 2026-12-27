@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 mellow-model.workspace = true
+mellow-sites.workspace = true
 mellow-surface = {path="../surface"}
 tempfile.workspace = true
 rand.workspace = true

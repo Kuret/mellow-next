@@ -214,3 +214,50 @@ fn gecko_partition_zoom() -> Result<()> {
     )?;
     check_gecko_zoom(Tab { host, seen: vec![] }, &url)
 }
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_saved_profile() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    saved_profile(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+}
+
+fn saved_profile(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let dir = tempfile::Builder::new()
+        .prefix("browser with spaces ")
+        .tempdir()?;
+    let owner = mellow_model::Id::new_v4();
+    let store = mellow_sites::Store::reserve(dir.path(), owner)?;
+    let open = |owner: &mut SiteData, path: &str| -> Result<Tab> {
+        let host = launch(
+            owner,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    {
+        let mut profile = SiteData::saved(store.clone());
+        assert_eq!(profile.generation(), Some(store.id()));
+        open(&mut profile, "write-saved")?.title("Ready cookie local page index cache worker")?;
+        assert!(store.erase().is_err());
+    }
+    {
+        // Always start a brand new browser process. No grace period for
+        // pending IDB, service worker registrations or cookie writes.
+        let mut profile = SiteData::saved(store.clone());
+        open(&mut profile, "read-state")?.title("Ready cookie local - index cache worker")?;
+        // Replace the saved sign-in with a session cookie.
+        open(&mut profile, "write-state")?.title("Ready cookie local page index cache worker")?;
+    }
+    {
+        let mut profile = SiteData::saved(store.clone());
+        open(&mut profile, "read-state")?.title("Ready guest local - index cache worker")?;
+    }
+    store.erase()?;
+    let mut profile = SiteData::saved(mellow_sites::Store::reserve(dir.path(), owner)?);
+    open(&mut profile, "read-state")?.title("Ready guest - - - - -")?;
+    Ok(())
+}
