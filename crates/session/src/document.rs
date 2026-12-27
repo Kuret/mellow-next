@@ -20,6 +20,7 @@ pub struct Document {
     visit: Option<Visit>,
     origin: Option<Origin>,
     has_commit: bool,
+    replaced: Option<String>,
     pub url: String,
     pub title: String,
     pub dirty: bool,
@@ -37,6 +38,7 @@ impl Document {
             dirty: false,
             origin: None,
             has_commit: false,
+            replaced: None,
             private_result: false,
             record: false,
             may_cache_icon: false,
@@ -52,6 +54,7 @@ impl Document {
             dirty: false,
             origin: None,
             has_commit: false,
+            replaced: None,
             private_result: true,
             record: false,
             may_cache_icon: false,
@@ -62,6 +65,12 @@ impl Document {
         self.visit
             .as_ref()
             .map(|visit| visit.navigation_id.as_str())
+    }
+    pub fn was_replaced(&self) -> bool {
+        self.replaced.is_some()
+    }
+    pub fn replaced_tab(&self) -> Option<&str> {
+        self.replaced.as_deref()
     }
     pub fn detached(&self) -> bool {
         self.visit.is_none()
@@ -150,6 +159,18 @@ impl Document {
             }
             return Change::Unchanged;
         }
+        // A visible, clean document can lend its back stack to a local
+        // recovery copy. The tab itself keeps the new, unloaded address.
+        self.replaced = (self.has_commit
+            && !self.dirty
+            && !self.private_result
+            && visit
+                .id
+                .parse()
+                .ok()
+                .and_then(|id| model.tab(id))
+                .is_some_and(|tab| tab.url.value != self.url))
+        .then(|| visit.id.clone());
         self.detach();
         if self.dirty || self.private_result {
             Change::Preserve
@@ -288,6 +309,9 @@ impl LiveDocument {
     pub fn detach(&self) {
         self.0.lock().unwrap().detach();
     }
+    pub fn was_replaced(&self) -> bool {
+        self.0.lock().unwrap().was_replaced()
+    }
     pub fn reopen_address(
         &self,
         session: &Session,
@@ -407,6 +431,49 @@ mod tests {
         assert_eq!(core.sidebar().rows[0].url, "https://other.example/");
         assert!(core.recent().is_empty());
     }
+    #[test]
+    fn only_a_replaced_clean_page_can_be_parked_for_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        for (loaded, close, dirty) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (true, false, true),
+        ] {
+            let mut page = tab(&core);
+            if loaded {
+                page.committed(&core, page.url.clone(), true);
+            }
+            page.dirty = dirty;
+            let v = page.visit.clone().unwrap();
+            if close {
+                core.close_tab(v.id.clone()).unwrap();
+            } else {
+                core.navigate(
+                    v.id.clone(),
+                    v.navigation_id,
+                    "https://other.example/".into(),
+                )
+                .unwrap();
+            }
+            assert_eq!(
+                page.reconcile(&core),
+                if dirty {
+                    Change::Preserve
+                } else {
+                    Change::Retire
+                }
+            );
+            assert_eq!(page.was_replaced(), loaded && !close && !dirty);
+            page.committed(&core, "https://old.example/".into(), true);
+            assert_eq!(
+                core.current_visit(v.id).map(|v| v.url),
+                (!close).then(|| "https://other.example/".into())
+            );
+        }
+    }
+
     #[test]
     fn renderer_navigation_tracks_only_shareable_documents() {
         let dir = tempfile::tempdir().unwrap();
