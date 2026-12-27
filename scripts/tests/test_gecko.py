@@ -1,7 +1,9 @@
 """Check the Gecko packaging boundary without downloading a browser."""
 
 import json
+import plistlib
 import runpy
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,3 +104,54 @@ class GeckoPackage(unittest.TestCase):
                 self.stage / "out.zip",
                 gecko=self.stage,
             )
+
+    def mac_bundle(self):
+        contents = self.stage / "Mellow.app/Contents"
+        names = (ROOT / "helpers/gecko/macos.files").read_text().splitlines()
+        for name in names:
+            target = contents / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            relative = name.removeprefix("Resources/")
+            if name != relative and (self.stage / relative).is_file():
+                shutil.copyfile(self.stage / relative, target)
+            else:
+                target.write_bytes(name.encode())
+        info = {
+            "CFBundleExecutable": "firefox",
+            "CFBundleIdentifier": "org.mozilla.mellownexthelper",
+            "CFBundleURLTypes": [{"CFBundleURLSchemes": ["https"]}],
+            "CFBundleDocumentTypes": [{}],
+            "SMPrivilegedExecutables": {"updater": "hidden"},
+            "NSAppleScriptEnabled": True,
+        }
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        (contents / "MacOS/updater").write_bytes(b"unexpected")
+        return contents
+
+    def test_only_the_outer_mac_app_can_handle_urls(self):
+        source = self.mac_bundle()
+        output = self.stage / "output"
+        build["copy_package"]("macos", source, output)
+        helper = output / "Helpers/Mellow Gecko.app/Contents"
+        info = plistlib.loads((helper / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "app.mellownext.renderer.gecko")
+        self.assertTrue(info["LSUIElement"])
+        self.assertTrue(set(info).isdisjoint(build["MAC_HANDLERS"]))
+        self.assertTrue((helper / "MacOS" / info["CFBundleExecutable"]).is_file())
+        self.assertTrue((helper / "Resources/mellow-ubo.xpi").is_file())
+        self.assertTrue((output / "Resources/Credits/gecko/NOTICE.txt").is_file())
+        self.assertFalse((helper / "MacOS/updater").exists())
+        self.assertIn(
+            "CFBundleURLTypes", plistlib.loads((source / "Info.plist").read_bytes())
+        )
+
+    def test_mac_requires_the_mellow_renderer_and_its_own_resources(self):
+        source = self.mac_bundle()
+        (source / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleExecutable": "other"})
+        )
+        with self.assertRaisesRegex(ValueError, "identity"):
+            build["copy_package"]("macos", source, self.stage / "output")
+        (source / "Resources/mellow-ubo.xpi").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            build["package_files"]("macos", source)

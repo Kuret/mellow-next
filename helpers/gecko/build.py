@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -344,9 +345,42 @@ def verify_stage(stage):
         raise ValueError("The private renderer policies are missing.")
 
 
+MAC_RUNTIME = "Helpers/Mellow Gecko.app/Contents"
+MAC_HANDLERS = (
+    "CFBundleDocumentTypes",
+    "CFBundleURLTypes",
+    "NSUserActivityTypes",
+    "NSAppleScriptEnabled",
+    "SMPrivilegedExecutables",
+    "ASWebAuthenticationSessionWebBrowserSupportCapabilities",
+)
+
+
+def mac_helper_info(source):
+    plist = plistlib.loads(source.read_bytes())
+    if (
+        plist.get("CFBundleExecutable") != "firefox"
+        or plist.get("CFBundleIdentifier") != "org.mozilla.mellownexthelper"
+    ):
+        raise ValueError("Unexpected Mac renderer identity.")
+    # Only the outer app may claim incoming links or register document
+    # types. This nested app is launched directly by the Rust host.
+    for key in MAC_HANDLERS:
+        plist.pop(key, None)
+    plist.update(
+        LSUIElement=True,
+        CFBundleIdentifier="app.mellownext.renderer.gecko",
+        CFBundleName="Mellow Gecko",
+    )
+    return plistlib.dumps(plist)
+
+
 def package_files(platform, stage):
-    if platform not in ("linux", "windows"):
-        raise ValueError("Choose linux or windows for the staged Gecko runtime.")
+    if platform not in ("linux", "windows", "macos"):
+        raise ValueError("Unknown Gecko platform.")
+    mac = platform == "macos"
+    prefix = MAC_RUNTIME if mac else "gecko"
+    credits = "Resources/Credits" if mac else "credits"
     stage = Path(stage).resolve(strict=True)
     names = (HERE / f"{platform}.files").read_text().splitlines()
     files = {}
@@ -362,29 +396,33 @@ def package_files(platform, stage):
             or Path(name).is_absolute()
         ):
             raise ValueError(f"Missing or invalid Gecko runtime file {name}")
-        files[f"gecko/{name}"] = path
-    verify_stage(stage)
+        files[f"{prefix}/{name}"] = path
+    verify_stage(stage / "Resources" if mac else stage)
     support = (
         "NOTICE.txt",
         "build.py",
         "linux.files",
+        "macos.files",
         "windows.files",
         "prefs.js",
         *SCRIPTS,
         *ACTORS,
     )
     for name in support:
-        files[f"credits/gecko/{name}"] = HERE / name
+        files[f"{credits}/gecko/{name}"] = HERE / name
     return files
 
 
-def copy_package(stage, destination):
-    for name, path in package_files("linux", stage).items():
+def copy_package(platform, stage, destination):
+    for name, path in package_files(platform, stage).items():
         target = destination / name
         target.parent.mkdir(exist_ok=True, parents=True)
         if target.exists() or target.is_symlink():
             raise ValueError(f"Duplicate package file {name}")
-        shutil.copy2(path, target)
+        if name == f"{MAC_RUNTIME}/Info.plist":
+            target.write_bytes(mac_helper_info(path))
+        else:
+            shutil.copy2(path, target)
 
 
 def build(platform, refresh):
@@ -455,12 +493,23 @@ if __name__ == "__main__":
         type=Path,
         help="copy only the verified renderer into a fresh Linux staging directory",
     )
+    cli.add_argument(
+        "--copy-macos",
+        type=Path,
+        help="copy the Mac renderer into a new Mellow Next.app/Contents directory",
+    )
     opts = cli.parse_args()
     os.umask(0o077)
+    if opts.copy_macos:
+        if opts.platform != ["macos"] or opts.copy_linux:
+            cli.error("--copy-macos expects only the macos target")
+        stage = OUT / "macos/dist/firefox/Mellow.app/Contents"
+        copy_package("macos", stage, opts.copy_macos)
+        raise SystemExit(0)
     if opts.copy_linux:
         if opts.platform != ["linux"]:
             cli.error("--copy-linux expects only the linux target")
-        copy_package(OUT / "linux/dist/firefox", opts.copy_linux)
+        copy_package("linux", OUT / "linux/dist/firefox", opts.copy_linux)
         raise SystemExit(0)
     CACHE.mkdir(parents=True, exist_ok=True)
     prepare_source()
