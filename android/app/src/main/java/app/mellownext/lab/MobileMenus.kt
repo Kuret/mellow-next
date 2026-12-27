@@ -1,0 +1,551 @@
+package app.mellownext.lab
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.mellownext.core.Action
+import app.mellownext.core.DropTarget
+import app.mellownext.core.searchEngines
+
+internal class MobileActions(
+    val extension: () -> Blocker? = { null },
+    val factory: (MobileTab) -> NativePage = { tab ->
+        when (tab.engine) {
+            Engine.Gecko -> GeckoPage(tab, requireNotNull(extension()))
+            Engine.Chromium -> ChromiumPage(tab)
+        }
+    },
+    val join: () -> Unit = {},
+    val profile: () -> Unit = {},
+    val lock: () -> Unit = {},
+    val lab: () -> Unit = {},
+)
+
+@Composable
+private fun Option(
+    @DrawableRes glyph: Int,
+    label: String,
+    value: String = "",
+    checked: Boolean = false,
+    danger: Boolean = false,
+    run: () -> Unit,
+) {
+    val p = LocalShades.current
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 49.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .semantics { if (checked) selected = true }
+            .clickable(role = Role.Button, onClick = run)
+            .padding(horizontal = 11.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(
+            glyph,
+            size = 19.dp,
+            color = if (danger) p.error else if (checked) p.accent else p.sub,
+        )
+        Text(
+            label,
+            Modifier.weight(1f),
+            fontSize = 15.sp,
+            color = if (danger) p.error else p.ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (value.isNotEmpty())
+            Text(
+                value,
+                fontSize = 13.sp,
+                color = p.quiet,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp),
+            )
+        if (checked) Glyph(R.drawable.ic_check, "Selected", 18.dp, p.accent)
+    }
+}
+
+@Composable
+private fun Note(value: String) {
+    Text(
+        value,
+        Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+        color = LocalShades.current.sub,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    )
+}
+
+@Composable
+private fun Divider() {
+    HorizontalDivider(
+        Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+        color = LocalShades.current.line,
+    )
+}
+
+private fun engineLabel(value: String) = if (value == "Inherit") "Automatic" else value
+
+private fun status(enabled: Boolean) = if (enabled) "On" else "Off"
+
+private fun BrowserState.title(sheet: Sheet): String =
+    when (sheet.card) {
+        Card.Settings -> "Settings"
+        Card.Info -> "About Mellow Next"
+        Card.Appearance -> "Appearance"
+        Card.SearchEngine -> "Search engine"
+        Card.Space -> "Spaces"
+        Card.Tab -> side.item(sheet.id)?.title ?: tabs[sheet.id]?.title ?: "Tab"
+        Card.Move -> "Move to"
+        Card.Split -> "Split with"
+        Card.Sync -> "Sync"
+        Card.SpaceEngine -> "Engine for " + side.spaceName
+        Card.TabEngine -> "Tab engine"
+        Card.GlobalEngine -> "Default engine"
+        Card.Shield -> "Page protections"
+        Card.Clear -> "Clear history?"
+        Card.RemoveSpace -> "Remove " + side.spaceName + "?"
+        Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
+        else -> "Mellow Next"
+    }
+
+@Composable
+internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileActions) {
+    val p = LocalShades.current
+    val id = sheet.id
+    val side = state.side
+    val item = side.item(id)
+    val title = state.title(sheet)
+    Column(Modifier.fillMaxWidth().padding(9.dp).semantics { paneTitle = title }) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                Modifier.weight(1f).semantics { heading() },
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                color = p.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Tool(R.drawable.ic_x, "Dismiss", size = 19.dp) { state.dismiss() }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            when (sheet.card) {
+                Card.App -> {
+                    Option(R.drawable.ic_plus, "New tab") { state.show(Card.New) }
+                    Option(R.drawable.ic_house, "Start page") { state.home() }
+                    Option(R.drawable.ic_history, "History") { state.show(Card.History) }
+                    Option(R.drawable.ic_undo_2, "Reopen closed tab") { state.restore() }
+                    if (state.current != null)
+                        Option(R.drawable.ic_search, "Find in page") {
+                            state.revealing = false
+                            state.show(Card.Find)
+                        }
+                    if (item != null) {
+                        Divider()
+                        Option(R.drawable.ic_panels_top_left, "Tab options") {
+                            state.show(Card.Tab, id)
+                        }
+                        if (item.split || side.essentials.none { it.id == id })
+                            Option(R.drawable.ic_columns_2, "Split with…") {
+                                state.show(Card.Split, id)
+                            }
+                        Option(
+                            R.drawable.ic_code_xml,
+                            "Rendering engine",
+                            state.current?.engine?.name ?: engineFor(item.requested).name,
+                        ) {
+                            state.show(Card.TabEngine)
+                        }
+                    }
+                    Divider()
+                    Option(R.drawable.ic_layers, "Spaces", side.spaceName) {
+                        state.show(Card.Space, side.spaceId)
+                    }
+                    Option(R.drawable.ic_cloud, "Sync", side.status) { state.show(Card.Sync) }
+                    Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
+                    Option(R.drawable.ic_eye_off, "Hide session") {
+                        state.dismiss()
+                        actions.lock()
+                    }
+                }
+                Card.Settings -> Settings(state)
+                Card.Appearance -> {
+                    for (name in looks) {
+                        val glyph =
+                            when (name) {
+                                "Dusk",
+                                "Graphite" -> R.drawable.ic_moon
+                                "System" -> R.drawable.ic_monitor_smartphone
+                                else -> R.drawable.ic_sun
+                            }
+                        Option(glyph, name, checked = state.prefs.appearance == name) {
+                            state.preferences { it.copy(appearance = name) }
+                        }
+                    }
+                    Divider()
+                    Option(
+                        R.drawable.ic_image,
+                        "Start page artwork",
+                        status(state.prefs.wallpaper),
+                    ) {
+                        state.preferences { it.copy(wallpaper = !it.wallpaper) }
+                    }
+                }
+                Card.SearchEngine ->
+                    for (name in searchEngines()) {
+                        Option(R.drawable.ic_search, name, checked = state.prefs.search == name) {
+                            state.preferences { it.copy(search = name) }
+                            state.dismiss()
+                        }
+                    }
+                Card.Sync -> {
+                    Note(
+                        if (side.paired)
+                            "${side.status} · ${side.pending} pending · ${side.conflicts} conflicts"
+                        else "Only this device has these tabs."
+                    )
+                    if (side.paired) {
+                        val status = side.status == "Offline"
+                        Option(
+                            if (status) R.drawable.ic_cloud else R.drawable.ic_cloud_off,
+                            if (status) "Reconnect" else "Work offline",
+                        ) {
+                            state.core.setOnline(status)
+                        }
+                        if (side.trace.isNotEmpty())
+                            Note("Last change #${side.sequence} · ${side.trace}")
+                    } else {
+                        if (state.core.hasTrial())
+                            Option(R.drawable.ic_cloud_sync, "Join the test") {
+                                state.dismiss()
+                                actions.join()
+                            }
+                        else
+                            Option(R.drawable.ic_file_up, "Import device profile") {
+                                state.dismiss()
+                                actions.profile()
+                            }
+                    }
+                    Note(
+                        "Tab URLs, names and layout sync. Page history and sign-ins stay on this device."
+                    )
+                }
+                Card.Tab -> TabActions(state, id)
+                Card.Space -> {
+                    side.spaces.forEachIndexed { i, space ->
+                        Option(marker(i), space.name, checked = space.id == side.spaceId) {
+                            state.changeSpace(space.id)
+                        }
+                    }
+                    Option(R.drawable.ic_plus, "New Space") { state.show(Card.NewSpace) }
+                    Divider()
+                    Option(R.drawable.ic_pencil, "Rename Space") {
+                        state.show(Card.RenameSpace, side.spaceId)
+                    }
+                    Option(R.drawable.ic_code_xml, "Space engine", engineLabel(side.spaceEngine)) {
+                        state.show(Card.SpaceEngine, side.spaceId)
+                    }
+                    val space = side.spaces.firstOrNull { it.id == side.spaceId }
+                    if (space?.empty == true && space.id != side.spaces.first().id) {
+                        Option(R.drawable.ic_trash_2, "Remove Space", danger = true) {
+                            state.show(Card.RemoveSpace, space.id)
+                        }
+                    }
+                }
+                Card.Move -> {
+                    Option(R.drawable.ic_corner_left_up, "Outside folders") {
+                        state.mutate { relocate(id, DropTarget.SPACE, side.spaceId) }
+                    }
+                    for (row in side.rows) {
+                        if (row.folder && row.id != id) {
+                            Option(R.drawable.ic_folder, row.title) {
+                                state.folded -= row.id
+                                state.mutate { relocate(id, DropTarget.INSIDE, row.id) }
+                            }
+                        }
+                    }
+                    Divider()
+                    side.spaces.forEachIndexed { index, space ->
+                        if (space.id != side.spaceId)
+                            Option(marker(index), space.name) {
+                                state.mutate { relocate(id, DropTarget.SPACE, space.id) }
+                            }
+                    }
+                }
+                Card.Split -> {
+                    val candidates = side.rows.filter { !it.folder && !it.split && it.id != id }
+                    if (candidates.isEmpty())
+                        Note("Open another tab in this Space to create a split.")
+                    else {
+                        var stack by remember { mutableStateOf(false) }
+                        Option(
+                            if (stack) R.drawable.ic_rows_2 else R.drawable.ic_columns_2,
+                            if (stack) "Stack vertically" else "Side by side",
+                            "Change",
+                        ) {
+                            stack = !stack
+                        }
+                        Divider()
+                        for (tab in candidates) Option(R.drawable.ic_globe, tab.title) {
+                            state.split(id, tab.id, stack)
+                        }
+                    }
+                }
+                Card.TabEngine,
+                Card.SpaceEngine,
+                Card.GlobalEngine -> EngineOptions(state, sheet)
+                Card.Shield -> Protections(state, actions)
+                Card.Close -> {
+                    val folder = item?.folder == true
+                    Note(
+                        if (folder)
+                            "The tabs and folders inside will move to Recovered in this Space."
+                        else "This tab may have unsaved edits. Closing it will discard them."
+                    )
+                    Option(
+                        R.drawable.ic_trash_2,
+                        if (folder) "Remove folder" else "Close tab",
+                        danger = true,
+                    ) {
+                        state.closeTab(id, false)
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                }
+                Card.Clear -> {
+                    Note(
+                        "This removes recent visits from this device. Open tabs and site data will stay."
+                    )
+                    Option(R.drawable.ic_trash_2, "Clear history", danger = true) {
+                        state.mutate { clearHistory() }
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                }
+                Card.RemoveSpace -> {
+                    Note("This empty Space will disappear on every connected device.")
+                    Option(R.drawable.ic_trash_2, "Remove Space", danger = true) {
+                        state.mutate { removeSpace(id) }
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                }
+                Card.Info -> {
+                    Note(
+                        "Experimental build for test sites. Avoid signing in or entering private information."
+                    )
+                    Note(
+                        "Android uses GeckoView and Android System WebView. The browser keeps their sign-ins separate."
+                    )
+                    Note(
+                        "Icons by Lucide and Feather. The Chromium host list includes AdAway, licensed under CC BY 3.0."
+                    )
+                    Option(R.drawable.ic_book_open, "Icon license") {
+                        state.open("https://lucide.dev/license")
+                    }
+                    Option(R.drawable.ic_book_open, "AdAway sources") {
+                        state.open("https://github.com/AdAway/adaway.github.io")
+                    }
+                    Option(R.drawable.ic_flask_conical, "Open engine lab") {
+                        state.dismiss()
+                        actions.lab()
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun Settings(state: BrowserState) {
+    val prefs = state.prefs
+    Option(R.drawable.ic_palette, "Appearance", prefs.appearance) { state.show(Card.Appearance) }
+    Option(R.drawable.ic_panel_left, "Sidebar side", if (prefs.rightSide) "Right" else "Left") {
+        state.preferences { it.copy(rightSide = !it.rightSide) }
+    }
+    Option(R.drawable.ic_monitor_smartphone, "Dock on wide screens", status(!prefs.compact)) {
+        state.preferences { it.copy(compact = !it.compact) }
+        state.dismiss()
+    }
+    Option(R.drawable.ic_search, "Search engine", prefs.search) { state.show(Card.SearchEngine) }
+    Option(R.drawable.ic_code_xml, "Default engine", engineLabel(state.side.globalEngine)) {
+        state.show(Card.GlobalEngine)
+    }
+    Option(R.drawable.ic_layers, "Spaces", state.side.spaceName) {
+        state.show(Card.Space, state.side.spaceId)
+    }
+    Divider()
+    Option(R.drawable.ic_shield, "Page protections") { state.show(Card.Shield) }
+    Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
+        state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
+    }
+    Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
+    Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
+    Divider()
+    Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
+}
+
+@Composable
+private fun TabActions(state: BrowserState, id: String) {
+    val side = state.side
+    val item = side.item(id)
+    val context = LocalContext.current
+    val tab = state.tabs[id]
+    if (item != null) {
+        val tile = side.essentials.any { it.id == id }
+        if (!item.folder) {
+            Note(tab?.url ?: item.url)
+            Option(R.drawable.ic_link, "Copy address") {
+                context.copyUrl(tab?.url ?: item.url)
+                state.dismiss()
+            }
+            Option(
+                R.drawable.ic_code_xml,
+                "Rendering engine",
+                tab?.engine?.name ?: engineFor(item.requested).name,
+            ) {
+                state.show(Card.TabEngine, id)
+            }
+            if (!tile) {
+                Option(R.drawable.ic_columns_2, "Split with…") { state.show(Card.Split, id) }
+                if (item.split) {
+                    Option(R.drawable.ic_arrow_left_right, "Swap panes") {
+                        state.action(Action.SWAP, id)
+                    }
+                    Option(R.drawable.ic_x, "Remove split") { state.action(Action.SPLIT, id) }
+                }
+            }
+            Divider()
+            Option(
+                R.drawable.ic_layout_grid,
+                if (tile) "Remove from Essentials" else "Add to Essentials",
+            ) {
+                state.mutate {
+                    relocate(
+                        id,
+                        if (tile) DropTarget.SPACE else DropTarget.ESSENTIALS,
+                        side.spaceId,
+                    )
+                }
+            }
+        }
+        Option(R.drawable.ic_pencil, "Rename") { state.show(Card.Rename, id) }
+        Option(R.drawable.ic_folder_input, "Move to…") { state.show(Card.Move, id) }
+        Option(R.drawable.ic_arrow_up, "Move up") { state.action(Action.MOVE_UP, id) }
+        Option(R.drawable.ic_arrow_down, "Move down") { state.action(Action.MOVE_DOWN, id) }
+    } else if (tab != null) {
+        Note("This local copy keeps your edits separate from the shared tab.")
+        Option(R.drawable.ic_plus, "Reopen address in a new tab") { state.open(tab.url) }
+    }
+    Divider()
+    Option(
+        R.drawable.ic_x,
+        if (item?.folder == true) "Remove folder" else "Close tab",
+        danger = true,
+    ) {
+        state.closeTab(id)
+    }
+}
+
+@Composable
+private fun EngineOptions(state: BrowserState, sheet: Sheet) {
+    val action =
+        when (sheet.card) {
+            Card.GlobalEngine -> Action.GLOBAL_ENGINE
+            Card.SpaceEngine -> Action.SPACE_ENGINE
+            else -> Action.TAB_ENGINE
+        }
+    val row = state.side.item(sheet.id)
+    val selected =
+        when (action) {
+            Action.GLOBAL_ENGINE -> state.side.globalEngine
+            Action.SPACE_ENGINE -> state.side.spaceEngine
+            else -> row?.tabEngine
+        }
+    val inherit =
+        when (action) {
+            Action.GLOBAL_ENGINE -> "Platform default"
+            Action.SPACE_ENGINE -> "Use global default"
+            else -> "Use Space default"
+        }
+    for (engine in listOf("Inherit", "Gecko", "Chromium", "WebKit")) {
+        Option(
+            R.drawable.ic_code_xml,
+            if (engine == "Inherit") inherit else engine,
+            if (engine == "WebKit") "Other devices" else "",
+            selected == engine,
+        ) {
+            state.action(action, sheet.id, engine)
+        }
+    }
+    if (action == Action.TAB_ENGINE && row != null) {
+        val active = state.tabs[sheet.id]?.engine ?: engineFor(row.requested)
+        Note(
+            "This device uses $active. Switching engines reopens the address. Sign-ins and page history stay with the original engine."
+        )
+    }
+    Note("Android uses Gecko when the requested engine is unavailable.")
+}
+
+@Composable
+private fun Protections(state: BrowserState, actions: MobileActions) {
+    val tab = state.current
+    if (tab?.engine == Engine.Chromium) {
+        Note(
+            "This Chromium tab blocks known ad and tracker hosts. uBlock Origin is available on Gecko tabs."
+        )
+        Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
+    } else {
+        val blocker = remember { actions.extension() }
+        if (blocker == null) {
+            Note("Gecko is unavailable.")
+            return
+        }
+        var consent by remember { mutableStateOf(false) }
+        val addon = blocker.extension
+        if (blocker.running && blocker.ready)
+            Note("uBlock Origin ${addon?.metaData?.version.orEmpty()} is active.")
+        else Note("Gecko tracking protection is on.")
+        if (blocker.busy) Note("Checking extensions…")
+        else if (addon == null && blocker.inspected && !blocker.inspectionFailed) {
+            Option(R.drawable.ic_shield, "Install uBlock Origin") { consent = true }
+        } else if (addon != null) {
+            if (blocker.running && tab != null) {
+                Option(R.drawable.ic_shield, "Open uBlock Origin", blocker.badge.orEmpty()) {
+                    state.dismiss()
+                    state.revealing = false
+                    blocker.show()
+                }
+                Option(R.drawable.ic_settings, "uBlock Origin settings") {
+                    state.dismiss()
+                    blocker.options()
+                }
+            }
+            if (blocker.stopped)
+                Option(R.drawable.ic_refresh_cw, "Restart extensions") { blocker.restart() }
+            Option(R.drawable.ic_arrow_down_to_line, "Check for updates") { blocker.update() }
+            Option(R.drawable.ic_trash_2, "Remove uBlock Origin", danger = true) {
+                blocker.remove()
+            }
+        }
+        if (blocker.message.isNotBlank()) Note(blocker.message)
+        if (consent) BlockerConsent(blocker) { consent = false }
+    }
+}
