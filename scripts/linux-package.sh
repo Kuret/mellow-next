@@ -23,6 +23,7 @@ if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
     python3 helpers/gecko/build.py linux --copy-linux "$app"
 fi
 cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
+cp vendor/gpui_renderer_wgpu/LICENSE-APACHE "$app/credits/gpui-renderer-wgpu.txt"
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$app/credits/"
 cp target/release/mellow-{desktop,lab,relay} "$app/"
 cp scripts/linux-launch.sh "$app/Mellow-Next"
