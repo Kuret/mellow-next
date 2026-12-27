@@ -431,6 +431,14 @@ fn supervise(
     let lease = store
         .map(|(store, engine)| store.claim(engine))
         .transpose()?;
+    let _gecko = if matches!(backend, Backend::Gecko { .. }) {
+        lease
+            .as_ref()
+            .map(|l| gecko::Saved::prepare(l.path()))
+            .transpose()?
+    } else {
+        None
+    };
     let label = backend.label();
     let dir = TemporaryHome::new(label)?;
     let staging = dir.0.path().join("transfers");

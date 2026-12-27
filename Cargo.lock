@@ -3544,6 +3544,7 @@ dependencies = [
  "mellow-wayland",
  "rand 0.8.8",
  "rustix",
+ "sha2 0.10.9",
  "subtle",
  "tempfile",
  "tokio",

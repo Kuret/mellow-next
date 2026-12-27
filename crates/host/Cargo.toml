@@ -11,6 +11,7 @@ mellow-sites.workspace = true
 mellow-surface = {path="../surface"}
 tempfile.workspace = true
 rand.workspace = true
+sha2 = "0.10"
 subtle = "2.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
