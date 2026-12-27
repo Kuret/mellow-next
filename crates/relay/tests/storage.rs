@@ -173,7 +173,12 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        4
+        5
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        0
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM scopes", [], |r| r.get::<_, u32>(0))
