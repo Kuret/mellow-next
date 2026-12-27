@@ -78,14 +78,25 @@ pub struct Node {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Space {
+    #[serde(default = "home_name")]
+    pub name: Field<String>,
     pub engine: Field<Option<Engine>>,
     pub roots: Vec<Id>,
     pub recovered: Vec<Id>,
 }
 
+fn home_name() -> Field<String> {
+    Field::new("Personal".into(), HOME)
+}
+
 impl Space {
     fn new(revision: Revision) -> Self {
         Self {
+            name: if revision.is_nil() {
+                home_name()
+            } else {
+                Field::new("New Space".into(), revision)
+            },
             engine: Field::new(None, revision),
             roots: vec![],
             recovered: vec![],
@@ -104,6 +115,19 @@ pub enum Target {
 pub enum Command {
     NewSpace {
         id: Id,
+    },
+    CreateSpace {
+        id: Id,
+        name: String,
+    },
+    RenameSpace {
+        id: Id,
+        prior: Revision,
+        name: String,
+    },
+    RemoveEmptySpace {
+        id: Id,
+        prior: Revision,
     },
     Open {
         id: Id,
@@ -182,6 +206,10 @@ impl Default for Model {
             closed: BTreeSet::new(),
         }
     }
+}
+
+fn valid_space(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 128 && valid_title(name)
 }
 
 fn valid_title(title: &str) -> bool {
@@ -377,6 +405,37 @@ impl Model {
                 self.unused(id)?;
                 self.spaces.insert(id, Space::new(rev));
             }
+            Command::CreateSpace { id, ref name } => {
+                if !valid_space(name) {
+                    return Err(Conflict::Invalid);
+                }
+                self.unused(id)?;
+                let mut space = Space::new(rev);
+                space.name.value.clone_from(name);
+                self.spaces.insert(id, space);
+            }
+            Command::RenameSpace {
+                id,
+                prior,
+                ref name,
+            } => {
+                if !valid_space(name) {
+                    return Err(Conflict::Invalid);
+                }
+                let space = self.spaces.get_mut(&id).ok_or(Conflict::Missing)?;
+                space.name.replace(name.clone(), prior, rev)?;
+            }
+            Command::RemoveEmptySpace { id, prior } => {
+                let space = self.spaces.get(&id).ok_or(Conflict::Missing)?;
+                if id == HOME || !space.roots.is_empty() || !space.recovered.is_empty() {
+                    return Err(Conflict::Invalid);
+                }
+                if space.name.revision != prior {
+                    return Err(Conflict::Stale);
+                }
+                self.spaces.remove(&id);
+                self.closed.insert(id);
+            }
             Command::Open {
                 id,
                 ref title,
@@ -472,7 +531,9 @@ impl Model {
 
     /// Check imported checkpoints before exposing their contents to a client.
     pub fn validate(&self) -> Result<(), Conflict> {
-        if !self.spaces.contains_key(&HOME) {
+        if !self.spaces.contains_key(&HOME)
+            || self.spaces.values().any(|s| !valid_space(&s.name.value))
+        {
             return Err(Conflict::Invalid);
         }
         let mut visited = BTreeSet::new();
