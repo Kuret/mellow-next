@@ -279,6 +279,15 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             "/mark.svg",
             get(|| async { asset("image/svg+xml", include_str!("../../../artwork/dusk.svg")) }),
         )
+        .route(
+            "/mark.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../../../artwork/dusk-64.png").as_slice(),
+                )
+            }),
+        )
         .route("/zen-sessions.jsonlz4", get(zen_example))
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))

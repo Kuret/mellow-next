@@ -184,6 +184,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/lake",
         "/ridge",
         "/mark.svg",
+        "/mark.png",
         "/zen-sessions.jsonlz4",
         "/stillwater.jpg",
         "/Mellow-Next-Windows.zip",
