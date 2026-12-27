@@ -191,6 +191,28 @@ class PreviewTest {
     }
 
     @Test
+    fun theEndOfALongAddressIsAvailableBeforeChoosingASpace() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val app = screen.get().application as LabApplication
+        val state = BrowserState(app.profiles.open())
+        val link = requireNotNull(webAddress("https://docs.test/report?ref=" + "file".repeat(145)))
+        try {
+            screen.get().setContent {
+                MellowTheme("Mist") { KeepDialog(state, link, {}) }
+            }
+            val address = compose.onNodeWithText(link.url)
+            address.assertIsDisplayed().assert(hasScrollAction())
+            address.performTouchInput { swipeUp() }
+            compose.onNodeWithText(state.side.spaceName).performClick()
+            compose.onNodeWithText("Keep in this Space").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").assertIsDisplayed()
+        } finally {
+            state.close()
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun aProtectedReviewIsConfinedToTheUnlockedSession() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val app = screen.get().application as LabApplication

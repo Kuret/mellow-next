@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -134,7 +136,13 @@ internal fun KeepDialog(
         },
         text = {
             Column {
-                Text(link.url, color = p.sub, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    link.url,
+                    Modifier.fillMaxWidth()
+                        .heightIn(max = 92.dp)
+                        .verticalScroll(rememberScrollState()),
+                    color = p.sub,
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     if (failed || (space != null && chosen == null)) "Couldn’t open this Space."
