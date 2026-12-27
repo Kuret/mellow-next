@@ -154,9 +154,13 @@ Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/de
 
 ## Open an incoming link in Preview
 
-On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link over a local socket. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. **Keep** or **Ctrl+Enter** lets you choose an ordinary Space and folder for a new tab. Only the address transfers. The original page, its sign-ins and its temporary storage stay separate.
+On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link over a local socket. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. Use **Keep** or **Ctrl+Enter** to choose a Space or folder for the current address. If the page redirects during the review, choose **Keep** again.
 
 Android handles incoming web links in a private GeckoView session. **Keep original link** saves the address the other app sent, even after a redirect. The private session can’t establish whether a later page came from a form. The iOS client handles incoming links through WebKit. Default-browser distribution needs Apple entitlements. Avoid making a test build the system default.
+
+Select an ordinary, isolated or protected Space. Choose the Space itself or a folder to open a new tab there. For a protected Space, unlock it first. Unlocking alone saves nothing. You can still cancel before choosing a destination.
+
+Only the address transfers, including any query or fragment. Preview sign-ins, browsing history and form entries stay behind. The new tab syncs to the destination Space. On your other devices, select the tab to load the page.
 
 ## Review a Zen snapshot
 
