@@ -68,11 +68,11 @@ To exercise readback, add `--window-icd /path/to/lvp_icd.json --expect-readback`
 
 ### Desktop Gecko
 
-Run the [Gecko builder](../helpers/gecko/build.py) on Linux with Python 3.11+, Git, Node.js, make, GNU tar, curl and the [Mozilla build prerequisites](https://firefox-source-docs.mozilla.org/setup/linux_build.html). For Windows also install 7-Zip with `7z` on PATH. The first run unpacks the source tree and runs Mozilla’s [artifact build](https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html) with the matching native libraries. The build, caches and temporary source checkout stay under `target/gecko-build`. Use a filesystem with room for an expanded browser source tree.
+Run the [Gecko builder](../helpers/gecko/build.py) on Linux with Python 3.11+, Git, Node.js, make, GNU tar, curl and the [Mozilla build prerequisites](https://firefox-source-docs.mozilla.org/setup/linux_build.html). For Windows, install 7-Zip with `7z` on PATH. For a Mac target, install `7zz` or `7z` and `rsync`. The first run unpacks the source tree and runs Mozilla’s [artifact build](https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html) with the matching native libraries. The build, caches and temporary source checkout stay under `target/gecko-build`. Use a filesystem with room for an expanded browser source tree.
 
 ```sh
-python3 helpers/gecko/build.py linux windows
-python3 helpers/gecko/build.py --refresh linux windows
+python3 helpers/gecko/build.py linux windows macos
+python3 helpers/gecko/build.py --refresh linux windows macos
 ```
 
 Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper connects back once to the local shell. Its profile is temporary unless the user chooses to [keep site data](BROWSER.md#site-data-on-this-device). A regular Firefox executable has no Mellow integration.
@@ -105,7 +105,26 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
-**macOS** · Use Xcode and its command line tools, CMake and Rustup. Start with macOS 14 or newer. Run `scripts/desktop-lab.sh scripts/macos-app.sh` to include CEF or `scripts/macos-app.sh` to test just the sidebar. The script prints the app path and verifies the local ad hoc signatures. For a two-window trial, run `scripts/desktop-lab.sh target/release/mellow-lab demo 2`. Native signing, sandbox and window behavior still need verification.
+**macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip. Build the private app with both engines by running
+
+```sh
+MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
+```
+
+Omit `MELLOW_WITH_GECKO` to build with Chromium only. Run `scripts/macos-app.sh` directly for a sidebar test without the engines. The app builder signs the nested helpers before the main app and prints its path. Use that path in the first line below. Run these checks in Terminal before trying a two-window demo.
+
+```sh
+app="/path/to/Mellow Next.app"
+codesign --verify --deep --strict "$app"
+(
+    export MELLOW_CEF_OSR="$app/Contents/Helpers/mellowcef.app/Contents/MacOS/mellowcef"
+    export MELLOW_GECKO="$app/Contents/Helpers/Mellow Gecko.app/Contents/MacOS/firefox"
+    cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --skip browser_capture_consent --test-threads 2
+)
+"$app/Contents/MacOS/mellow-lab" demo 2
+```
+
+The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. Native signing, sandbox behavior and rendering still need a Mac.
 
 ## Mobile
 

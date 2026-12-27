@@ -69,7 +69,7 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 | Build | Local engines and filtering |
 |---|---|
 | Linux and Windows with both helpers | Chromium through CEF by default. Gecko with full uBlock Origin is available from the engine picker. |
-| macOS | CEF in the browser bundle. Native testing and additional engines are pending. |
+| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Both engines still need native Mac testing. |
 | Android | GeckoView by default. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
