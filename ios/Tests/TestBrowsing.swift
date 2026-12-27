@@ -226,6 +226,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exercisePreviousPage()
   try await exerciseInPageHistory()
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
@@ -235,6 +236,36 @@ func exerciseBrowser() async throws {
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
+}
+
+@MainActor
+private func exercisePreviousPage() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let start = "https://lake.test/first"
+  let next = "https://other.test/"
+  browser.submit(start)
+  await browser.drain()
+  let page = browser.active!
+  browser.commit(page, url: start, share: true)
+  browser.finished(page, title: "First", success: true)
+  await browser.drain()
+  let tab = session.currentVisit(tab: page.tab)!
+  _ = try session.navigate(tab: tab.id, expected: tab.navigationId, url: next)
+  browser.refresh()
+  precondition(browser.row?.url == next && browser.active == nil)
+  let previous = browser.previousPage(tab.id)!
+  browser.select(previous)
+  precondition(browser.active === page && page.previous && !page.closed)
+  browser.commit(page, url: "https://lake.test/old", share: true)
+  await browser.drain()
+  precondition(session.currentVisit(tab: tab.id)?.url == next)
+  browser.select(tab.id)
+  browser.trim(1)
+  precondition(page.closed && browser.previousPage(tab.id) == nil)
 }
 
 @MainActor

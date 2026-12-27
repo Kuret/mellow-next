@@ -43,6 +43,7 @@ final class BrowserPage {
   var edited = false
   var failure: String?
   var local = false
+  var previous = false
   var closed = false
   var lastUse: UInt64 = 0
   @ObservationIgnored var dialogsLeft = 3
@@ -217,15 +218,29 @@ final class Browsing {
     refresh()
   }
 
+  func previousPage(_ id: String) -> String? {
+    recovered.last { key in
+      guard let page = pages[key] else { return false }
+      return page.previous && page.tab == id && page.failure == nil && !page.closed
+    }
+  }
+
   func refresh() {
     guard live, pending == 0 else { return }
     let revision = session.revision()
     guard revision != currentRevision else { return }
     currentRevision = revision
     for (id, page) in pages where !page.local {
-      switch page.document?.change(session: session) {
-      case .retire: drop(id)
-      case .preserve:
+      let change = page.document?.change(session: session)
+      switch change {
+      case .retire, .preserve:
+        if change == .retire {
+          guard panes.contains(id), page.failure == nil, page.document?.wasReplaced() == true else {
+            drop(id)
+            continue
+          }
+          page.previous = true
+        }
         cancelRequests(from: page)
         if download?.owner == page.key { dismissDownload() }
         pages[id] = nil
@@ -233,6 +248,11 @@ final class Browsing {
         page.local = true
         pages[key] = page
         copies.append(key)
+        if page.previous {
+          message =
+            "Another device changed this tab. The previous page is in Recovered on this device."
+          continue
+        }
         if let source = page.document?.recoverySpace(session: session), selections[source] == id {
           selections[source] = key
         }
@@ -443,7 +463,7 @@ final class Browsing {
   func trim(_ limit: Int, parked: Bool = false) {
     let idle = pages.filter {
       (parked || !panes.contains($0.key)) && download?.owner != $0.value.key && !$0.value.edited
-        && !$0.value.local
+        && (!$0.value.local || $0.value.previous)
         && (!$0.value.committed || $0.value.shareable)
     }
     .sorted { $0.value.lastUse < $1.value.lastUse }

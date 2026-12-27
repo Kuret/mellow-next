@@ -36,7 +36,15 @@ private struct PageView: View {
             .center)
           Text(entry.url).font(.footnote).foregroundStyle(look.sub).lineLimit(3).textSelection(
             .enabled)
+          let previous = browser.previousPage(id)
+          if previous != nil {
+            Text("Another device changed this tab’s address.").font(.footnote).foregroundStyle(
+              look.sub)
+          }
           Button("Open page") { browser.select(id) }.buttonStyle(.borderedProminent)
+          if let previous {
+            Button("Return to previous page") { browser.select(previous) }
+          }
         }.padding(24)
       }
     }
