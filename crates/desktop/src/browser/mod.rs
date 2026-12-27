@@ -17,6 +17,7 @@ mod preview;
 mod sidebar;
 mod site_data;
 mod theme;
+mod upload;
 mod vault;
 mod zen;
 
@@ -75,6 +76,7 @@ pub struct Browser {
     resize: Option<Resize>,
     message: Option<(String, Instant)>,
     question: Option<dialog::Question>,
+    picker: Option<upload::Picker>,
     editing: Option<Sheet>,
     field: input::Field,
     menu: Option<(Panel, Pos)>,
@@ -167,6 +169,7 @@ impl Browser {
             resize: None,
             message: None,
             question: None,
+            picker: None,
             editing: None,
             field: input::Field::default(),
             menu: None,
@@ -540,6 +543,7 @@ impl Browser {
             change = true;
         }
         change |= self.sync_question();
+        change |= self.sync_picker();
         if change {
             cx.notify();
         }
@@ -689,6 +693,7 @@ impl Browser {
     }
     fn dismiss(&mut self) {
         self.cancel_question();
+        self.cancel_picker();
         self.editing = None;
         self.menu = None;
         self.pointer = 0;

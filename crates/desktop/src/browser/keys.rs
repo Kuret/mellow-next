@@ -225,6 +225,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if keyname == "escape" && self.picker.is_some() {
+            self.picker_key(e, w, cx);
+            return;
+        }
         if keyname == "escape" && self.question.is_some() {
             self.question_key(e, w, cx);
             return;
@@ -353,6 +357,10 @@ impl Browser {
                 return;
             }
         }
+        if self.picker.is_some() {
+            self.picker_key(e, w, cx);
+            return;
+        }
         if self.question.is_some() {
             self.question_key(e, w, cx);
             return;
@@ -455,6 +463,7 @@ impl Browser {
         if !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()
             && self.question.is_none()
+            && self.picker.is_none()
             && self.editing.is_none()
             && self.menu.is_none()
             && self.transfer.is_none()

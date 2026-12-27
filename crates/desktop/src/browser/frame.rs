@@ -307,6 +307,10 @@ impl Render for Browser {
             );
         }
         self.sync_question();
+        self.sync_picker();
+        if let Some(card) = self.picker_view(cx) {
+            root = root.child(card);
+        }
         if let Some(dialog) = self.question_view(cx) {
             root = root.child(dialog);
         }
