@@ -50,7 +50,7 @@ fn source_details(choice: &Selection) -> ZenSource {
     let s = choice.plan.summary();
     let mut parts = Vec::new();
     if let Some(value) = counts(
-        "New",
+        "New items",
         &[
             (s.tabs, "tab"),
             (s.essentials, "Essential"),

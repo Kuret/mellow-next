@@ -3063,7 +3063,7 @@ def exercise_zen_private(root, mixed):
         left.title(EMPTY)
         assert not visits["/ridge"], visits
         print(
-            "The locked Zen Space opens only in the new protected Space. The other container stays out."
+            "The locked Zen Space opens only in the new protected Space. The container is not imported."
         )
 
         right.focus()
@@ -3324,7 +3324,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--zen-private",
         action="store_true",
-        help="review containers in a protected Space",
+        help="review a locked Space and a container in a protected Space",
     )
     mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"

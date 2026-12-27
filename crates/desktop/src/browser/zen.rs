@@ -224,7 +224,7 @@ impl Browser {
             return;
         };
         let session = self.core.clone();
-        let token = self.start_transfer("Saving your sidebar…", cx);
+        let token = self.start_transfer("Saving the import…", cx);
         cx.spawn(async move |this, cx| {
             let result =
                 cx.background_executor()
