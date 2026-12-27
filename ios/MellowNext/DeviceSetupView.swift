@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct DeviceSetupView: View {
   let browser: Browsing
   let connected: (Session) -> Void
+  let backup: Bool
   @State private var flow: DeviceSetup
   @State private var value = ""
   @State private var notice: String?
@@ -15,7 +16,8 @@ struct DeviceSetupView: View {
   @Environment(\.scenePhase) private var phase
   @Environment(\.look) private var look
 
-  init(browser: Browsing, connected: @escaping (Session) -> Void) {
+  init(browser: Browsing, backup: Bool = false, connected: @escaping (Session) -> Void) {
+    self.backup = backup
     self.browser = browser
     self.connected = connected
     _flow = State(initialValue: DeviceSetup(session: browser.session))
@@ -119,14 +121,15 @@ struct DeviceSetupView: View {
   }
 
   @ViewBuilder private func offer(_ page: DeviceLink) -> some View {
-    if page.step == .share {
+    if page.step == .share || page.step == .backupCode {
+      let recovery = page.step == .backupCode
       Section {
         if let data = flow.image(), let image = UIImage(data: data) {
           Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
             .frame(maxWidth: 235, maxHeight: 235).frame(maxWidth: .infinity)
-            .accessibilityLabel("Private link code")
+            .accessibilityLabel(recovery ? "Private recovery code" : "Private link code")
         }
-        Button("Copy link code") { copyCode() }
+        Button(recovery ? "Copy recovery code" : "Copy link code") { copyCode() }
       }
     }
     if page.step == .verify, let digits = flow.verification() {
@@ -165,7 +168,8 @@ struct DeviceSetupView: View {
           .disabled(flow.acceptsCode && value.isEmpty)
         if flow.canCancel {
           Button(
-            page.step == .first || page.step == .review ? "Use a different code" : "Cancel link"
+            page.step == .first || page.step == .review || page.step == .restore
+              ? "Use a different code" : (page.step == .beforeBackup ? "Cancel" : "Cancel link")
           ) {
             advance(cancel: true)
           }
@@ -182,6 +186,8 @@ struct DeviceSetupView: View {
     Group {
       if phase != .active {
         look.wash.ignoresSafeArea()
+      } else if backup && flow.page?.step == .linked {
+        if let message = flow.failure { Text(message) } else { ProgressView() }
       } else if let page = flow.page, page.step != .unavailable {
         panel(page)
       } else {
@@ -189,6 +195,7 @@ struct DeviceSetupView: View {
       }
     }
     .privacySensitive()
+    .task { if backup && flow.page?.step == .linked { _ = await flow.submit(backup: true) } }
     .onDisappear { value.removeAll() }
     .onChange(of: phase) { _, state in
       if state != .active { scanning = false }
@@ -257,7 +264,7 @@ struct LinkedDevicesView: View {
       presenting: target
     ) { peer in
       Button("Cancel", role: .cancel) {}
-      Button("Remove device", role: .destructive) {
+      Button(peer.recovery ? "Remove recovery code" : "Remove device", role: .destructive) {
         guard phase == .active else { return }
         Task { await flow.load(removing: peer) }
       }

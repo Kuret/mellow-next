@@ -331,8 +331,16 @@ struct BrowserPanels: View {
           if !browser.side.paired && browser.hasLocalEdits {
             Text("Save your edits and close recovery copies before linking this device.")
           } else {
-            NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
-              DeviceSetupView(browser: browser, connected: connected)
+            let recovery = page.step == .beforeBackup || page.step == .backupCode
+            if !recovery {
+              NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
+                DeviceSetupView(browser: browser, connected: connected)
+              }
+            }
+            if recovery || page.step == .linked {
+              NavigationLink("Recovery code") {
+                DeviceSetupView(browser: browser, backup: true, connected: connected)
+              }
             }
             if linked {
               NavigationLink("Linked devices") {

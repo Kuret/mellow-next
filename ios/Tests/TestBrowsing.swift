@@ -931,5 +931,28 @@ func exercisePersonalLink(directory: String) async throws {
   try send("removed")
   try await seen("https://returned.test/", on: owner)
   precondition(last.sidebar().rows.count == 3)
+  let kit = DeviceSetup(session: owner)
+  _ = await kit.submit(backup: true)
+  precondition(kit.page?.step == .beforeBackup && kit.canCancel)
+  _ = await kit.submit()
+  guard let secret = kit.invitation(), let qr = kit.image() else {
+    fatalError("Missing recovery code")
+  }
+  precondition(
+    !kit.canCancel && secret.hasPrefix("mellow-recovery-v1:") && DeviceSetup.recognizes(secret)
+      && !qr.isEmpty)
+  guard case .dismissed = await kit.submit() else { fatalError("Missing acknowledgement") }
+  precondition(kit.invitation() == nil)
+  let empty = try Session.openBrowser(
+    directory: directory + "/replacement", storage: TestDeviceStorage())
+  let restore = DeviceSetup(session: empty)
+  _ = await restore.submit(secret)
+  precondition(restore.canCancel && restore.page?.step == .restore)
+  guard case .connected(let recovered?) = await restore.submit() else {
+    fatalError("Could not recover sync")
+  }
+  try await seen("https://returned.test/", on: recovered)
+  await management.load()
+  precondition(management.peers.count == 3 && !management.peers.contains(where: { $0.recovery }))
   try send("updated")
 }

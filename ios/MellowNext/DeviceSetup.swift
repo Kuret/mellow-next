@@ -24,22 +24,23 @@ final class DeviceSetup {
   var acceptsCode: Bool { page?.step == .enter || page?.step == .approve }
   var canCancel: Bool {
     guard let page else { return false }
-    return !page.id.isEmpty && page.step != .install
+    return !page.id.isEmpty && page.step != .install && page.step != .backupCode
   }
 
   static func recognizes(_ text: String) -> Bool {
     text.utf8.count <= 768
-      && (text.hasPrefix("mellow-link-v1:") || text.hasPrefix("mellow-setup-v1:"))
+      && (text.hasPrefix("mellow-link-v1:") || text.hasPrefix("mellow-setup-v1:")
+        || text.hasPrefix("mellow-recovery-v1:"))
       && text.utf8.allSatisfy { (33...126).contains($0) }
   }
 
   func invitation() -> String? {
-    guard let page, page.step == .share else { return nil }
+    guard let page, page.step == .share || page.step == .backupCode else { return nil }
     return try? session.deviceLinkText(id: page.id)
   }
 
   func image() -> Data? {
-    guard let page, page.step == .share else { return nil }
+    guard let page, page.step == .share || page.step == .backupCode else { return nil }
     return try? session.deviceLinkQr(id: page.id)
   }
 
@@ -52,7 +53,7 @@ final class DeviceSetup {
 
   // QR recognition and pasting reach only the review step. Connecting to a
   // new server always takes a separate tap after its address is displayed.
-  func submit(_ value: String = "", cancel: Bool = false) async -> Result {
+  func submit(_ value: String = "", cancel: Bool = false, backup: Bool = false) async -> Result {
     guard !busy, let current = page, current.step != .unavailable, !cancel || canCancel else {
       return .update
     }
@@ -62,7 +63,7 @@ final class DeviceSetup {
     } else {
       switch current.step {
       case .enter: command = .review
-      case .linked: command = .invite
+      case .linked: command = backup ? .backup : .invite
       case .approve: command = .approve
       default: command = .next
       }
@@ -81,7 +82,7 @@ final class DeviceSetup {
         return .connected(next)
       }
       page = try session.deviceLink()
-      if cancel || page?.step == .unavailable { return .dismissed }
+      if cancel || current.step == .backupCode || page?.step == .unavailable { return .dismissed }
       if page?.step == .linked { return .connected(nil) }
     } catch {
       page = try? session.deviceLink()
@@ -119,7 +120,9 @@ final class LinkedDevices {
         try await Task.detached(priority: .userInitiated) {
           try session.removeLinkedDevice(device: removing)
         }.value
-        notice = "Device removed. Remaining devices will use new sync keys."
+        notice =
+          removing.recovery
+          ? "Recovery code removed." : "Device removed. Remaining devices will use new sync keys."
       }
       peers = try await Task.detached(priority: .userInitiated) { try session.linkedDevices() }
         .value
