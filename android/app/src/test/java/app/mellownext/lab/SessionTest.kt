@@ -91,6 +91,15 @@ class SessionTest {
                     assertEquals(reopened.url, a.sidebar().essentials.single().url)
                     assertEquals(a.workspace(work), b.workspace(work))
                     assertEquals(next.id, a.findTabs(work, "next", 10u).single().id)
+                    val compare = a.compareTab(next.id, next.navigationId, "Chromium", false)
+                    b.through(11u)
+                    val matching = b.workspace(work).rows
+                    assertEquals(listOf(next.id, compare.id), matching.map { it.id })
+                    assertEquals("Chromium", matching.last().requested)
+                    assertEquals(next.url, matching.last().url)
+                    assertEquals(a.layout(next.id), b.layout(compare.id))
+                    assertEquals(compare, b.currentVisit(compare.id))
+                    assertTrue(b.recent().isEmpty())
                 }
             }
         } finally {
