@@ -152,6 +152,15 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             )
                 return null
             val source = webAddress(sender.url)?.url ?: return null
+            if (
+                message is String &&
+                    page.icon == null &&
+                    source == location &&
+                    share &&
+                    proof == source
+            ) {
+                readGeckoIcon(message)?.let { page.receivedIcon(source, it) }
+            }
             when (message) {
                 "edited" -> if (source == location) page.userInput()
                 "get" -> {

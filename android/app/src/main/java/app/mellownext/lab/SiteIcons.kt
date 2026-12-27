@@ -43,3 +43,12 @@ internal data class SavedIcon(val revision: String, val bitmap: Bitmap)
 
 internal fun SiteIcon.restore(): SavedIcon? =
     SitePixels(width.toInt(), height.toInt(), bgra).bitmap()?.let { SavedIcon(navigationId, it) }
+
+internal fun readGeckoIcon(message: String): SitePixels? {
+    if (message.length != 5 + 3072 || !message.startsWith("icon:")) return null
+    val bytes = runCatching {
+        java.util.Base64.getDecoder().decode(message.substring(5))
+    }.getOrNull()
+    if (bytes == null || bytes.size != 24 * 24 * 4) return null
+    return SitePixels(24, 24, bytes)
+}

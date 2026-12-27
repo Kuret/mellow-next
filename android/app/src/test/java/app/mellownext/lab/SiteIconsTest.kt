@@ -20,6 +20,17 @@ class SiteIconsTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun onlyACompleteGeckoRasterIsAccepted() {
+        val input = ByteArray(24 * 24 * 4) { (it % 251).toByte() }
+        val payload = java.util.Base64.getEncoder().encodeToString(input)
+        assertArrayEquals(input, requireNotNull(readGeckoIcon("icon:" + payload)).bgra)
+        assertNull(readGeckoIcon("icon:" + payload.drop(1)))
+        assertNull(readGeckoIcon("icon:" + "!".repeat(payload.length)))
+        assertNull(readGeckoIcon("data:" + payload))
+        assertNull(readGeckoIcon("icon:" + payload + payload))
+    }
+
+    @Test
     fun rasterConversionUsesBgraAndRejectsOversizeOrTruncatedRecords() {
         val image = Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888)
         image.eraseColor(Color.rgb(0x10, 0x20, 0x30))

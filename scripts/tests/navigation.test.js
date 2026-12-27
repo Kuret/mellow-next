@@ -65,3 +65,83 @@ test("the content script only reports a method or a trusted edit", async () => {
   events.change({isTrusted:true});
   assert.deepEqual(sent,[["mellow_navigation","get"],["mellow_navigation","edited"]]);
 });
+async function iconTrial(options={}) {
+  const events=[];
+  const requests=[];
+  const window={};
+  window.top = options.frame ? {} : window;
+  const location={href:nav.url};
+  const link={href:options.icon ?? "https://one.test/mark.png",type:options.type ?? ""};
+  const document={hidden:!!options.hidden,querySelectorAll:()=>[link]};
+  let cancelled=false;
+  async function fetch(url,policy){
+    requests.push({url,policy});
+    let read=false;
+    const reader={
+      async read(){
+        if(read) return {done:true};
+        read=true;
+        return {value:new Uint8Array(options.length ?? 70)};
+      },
+      async cancel() { cancelled=true; },
+    };
+    return {ok:true,url:options.final ?? url,headers:{get:()=>options.mime ?? "image/png"},
+      body:{getReader:()=>reader}};
+  }
+  async function createImageBitmap(){
+    if(options.changed) location.href="https://two.test/new";
+    return {width:24,height:24,close(){}};
+  }
+  class OffscreenCanvas {
+    getContext() {
+      const data=new Uint8ClampedArray(24*24*4);
+      data.set([1,2,3,255]);
+      return {drawImage(){},getImageData(){return {data};}};
+    }
+  }
+  const browser={runtime:{
+    sendNativeMessage: async (target,event) => events.push([target,event]),
+    sendMessage: async () => options.get ?? true,
+  }};
+  await vm.runInNewContext(source("icon.js"),{
+    browser,window,location,document,URL,AbortSignal,fetch,Blob,createImageBitmap,OffscreenCanvas,btoa,
+  });
+  return {events,requests,cancelled};
+}
+
+test("only a same-origin GET icon reaches the phone as a 24px raster", async () => {
+  const {events,requests}=await iconTrial();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].policy.credentials,"omit");
+  assert.equal(requests[0].policy.referrerPolicy,"no-referrer");
+  assert.equal(requests[0].policy.redirect,"error");
+  assert.equal(events.length,1);
+  const [[app,msg]]=events;
+  assert.equal(app,"mellow_navigation");
+  assert.equal(msg.slice(0,5),"icon:");
+  const bytes=Buffer.from(msg.slice(5),"base64");
+  assert.equal(bytes.length,24*24*4);
+  assert.deepEqual([...bytes.slice(0,4)],[3,2,1,255]);
+});
+
+test("hidden, private, embedded or unrelated documents cannot fetch an icon", async () => {
+  for(const options of [{hidden:true},{get:false},{frame:true},
+      {icon:"https://cdn.test/icon.png"},{icon:"http://one.test/icon.png"},
+      {icon:"data:image/png;base64,xxxx"},{icon:"https://me:pass@one.test/icon.png"},
+      {icon:"blob:https://one.test/not-an-icon"},{icon:"https://one.test/icon.svg"},
+      {type:"image/svg+xml"}]) {
+    const {events,requests}=await iconTrial(options);
+    assert.deepEqual(requests,[]);
+    assert.deepEqual(events,[]);
+  }
+});
+
+test("untrusted images stay out of the bridge after a redirect or navigation", async () => {
+  for(const options of [{final:"https://other.test/icon.png"},{changed:true},{mime:"image/svg+xml"},
+      {mime:"text/html"},{length:0},{length:196609}]) {
+    const {events,requests,cancelled}=await iconTrial(options);
+    assert.equal(requests.length,1);
+    assert.deepEqual(events,[]);
+    if (options.length===196609) assert.equal(cancelled,true);
+  }
+});
