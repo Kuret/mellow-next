@@ -902,6 +902,12 @@ impl Browser {
                         Op::Web(Web::Shield(!page.shield)),
                     ));
                 }
+                if !self.core.is_protected()
+                    && self.preview.is_none()
+                    && let Some(origin) = self.page().and_then(|page| page.site_origin())
+                {
+                    v.push(Item::new("link", "Copy origin", Op::Copy(origin)).gap());
+                }
                 if self.preview.is_none() {
                     v.push(Item::new("info", "About Mellow Next", Menu(About)));
                 }
@@ -1146,7 +1152,7 @@ impl Browser {
         let entries = self.items(panel);
         let (title, detail) = self.header(panel);
         let origin = if matches!(panel, Protection) {
-            mellow_address::parse_web(&self.url()).map(|url| url.origin().ascii_serialization())
+            self.page().and_then(|page| page.site_origin())
         } else {
             None
         };
@@ -1158,7 +1164,7 @@ impl Browser {
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
-            Protection => 316.,
+            Protection => 336.,
             _ => 278.,
         };
         let view = window.viewport_size();
@@ -1173,7 +1179,7 @@ impl Browser {
             + if !title.is_empty() { 38. } else { 0. }
             + origin
                 .as_ref()
-                .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 10.)
+                .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 54.)
             + if detail.is_empty() {
                 0.
             } else {
@@ -1205,21 +1211,38 @@ impl Browser {
                     .child(title),
             );
         }
-        if let Some(origin) = origin {
+        if let (Some(origin), Some(page)) = (origin, self.page()) {
+            let https = origin.starts_with("https://");
+            let transport = if https { "HTTPS" } else { "Unencrypted HTTP" };
             menu = menu.child(
                 div()
                     .flex_none()
-                    .px(px(10.))
-                    .pb(px(10.))
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if origin.starts_with("https://") {
-                        p.ink
-                    } else {
-                        p.danger
-                    })
-                    .child(origin),
+                    .mx(px(6.))
+                    .mb(px(8.))
+                    .p(px(9.))
+                    .rounded(px(9.))
+                    .bg(p.field)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(
+                        hbox()
+                            .mb(px(4.))
+                            .gap(px(7.))
+                            .justify_between()
+                            .child(
+                                caption(transport, if https { p.sub } else { p.danger })
+                                    .flex_none(),
+                            )
+                            .child(caption(page.engine_label(), p.sub).min_w_0().truncate()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
+                            .child(origin),
+                    ),
             );
         }
         if !detail.is_empty() {

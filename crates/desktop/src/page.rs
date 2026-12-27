@@ -280,6 +280,18 @@ impl Page {
         }
     }
 
+    /// An unloaded sidebar row, an error screen or a provisional navigation
+    /// cannot speak for the origin of a live document.
+    pub fn site_origin(&self) -> Option<String> {
+        (self.document.has_committed()
+            && !self.loading
+            && self.failure.is_none()
+            && self.host.is_some()
+            && self.panel == BlockerPanel::Closed)
+            .then(|| mellow_address::dialog_origin(&self.document.url))
+            .flatten()
+    }
+
     pub fn engine_label(&self) -> String {
         if self.version.is_empty() {
             self.engine.to_owned()
