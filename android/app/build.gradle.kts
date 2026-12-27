@@ -114,14 +114,16 @@ dependencies {
 val buildTestRelay = tasks.register<Exec>("buildTestRelay") {
     workingDir = repository
     dependsOn(buildCore)
-    commandLine("cargo", "build", "--locked", "-p", "mellow-lab")
+    commandLine("cargo", "build", "--locked", "-p", "mellow-lab", "-p", "mellow-relay")
 }
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildTestRelay)
     val binaries = repository.resolve("target/debug")
     val relay = binaries.resolve("mellow-lab")
-    inputs.files(relay, binaries.resolve(System.mapLibraryName("mellow_session")))
+    val personal = binaries.resolve("mellow-relay")
+    inputs.files(relay, personal, binaries.resolve(System.mapLibraryName("mellow_session")))
+    systemProperty("mellow.relay", personal.absolutePath)
     systemProperty("mellow.lab", relay.absolutePath)
     providers.gradleProperty("mellowScreens").orNull?.let {
         systemProperty("mellow.screens", File(it).absolutePath)
