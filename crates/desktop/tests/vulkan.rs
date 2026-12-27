@@ -78,7 +78,7 @@ fn validate_vulkan_13() -> Result<()> {
                 .args(["--relax-block-layout", "--target-env", "vulkan1.3"])
                 .arg(&file)
                 .output()
-                .context("Run spirv-val")?;
+                .context("Could not run spirv-val.")?;
             ensure!(
                 run.status.success(),
                 "{} failed validation. {}",

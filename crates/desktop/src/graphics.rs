@@ -172,7 +172,7 @@ impl Frame {
                 unsafe {
                     hal::Device::destroy_texture(&*vk, texture);
                 }
-                anyhow::bail!("Cannot acquire the graphics encoder.");
+                anyhow::bail!("Cannot acquire the Vulkan command encoder.");
             }
             texture
         };

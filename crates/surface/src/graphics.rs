@@ -130,7 +130,7 @@ impl DmaBuffer {
         let fds = [self.fd.as_fd()];
         ensure!(
             ancillary.push(SendAncillaryMessage::ScmRights(&fds)),
-            "No descriptor space."
+            "No space for a graphics file descriptor."
         );
         let bytes = self.layout.header(view);
         let written = sendmsg(

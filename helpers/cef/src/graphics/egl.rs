@@ -103,7 +103,7 @@ impl<'a> Binding<'a> {
     fn bind(api: &'a egl::DynamicInstance) -> Result<Self> {
         ensure!(
             api.get_current_context().is_none(),
-            "CEF is using the current EGL context."
+            "An EGL context is already current."
         );
         let old = api.query_api();
         api.bind_api(egl::OPENGL_ES_API)?;

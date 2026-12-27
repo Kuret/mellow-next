@@ -194,13 +194,13 @@ def animate(root, options):
             counts.append(sum(1 for _ in Path(f"/proc/{process.pid}/fd").iterdir()))
         if counts[-1] > counts[0] + 24:
             raise RuntimeError("Too many open descriptors after rescaling.", counts)
-        print(f"Window descriptors after each pass {counts}")
+        print(f"Open descriptors after each scale pass {counts}")
         data = inspect(log)
         if not options.expect_readback and "Chromium readback" in data:
             raise RuntimeError("Unexpected fallback.", data[-500:])
         if process.poll() is not None:
             raise RuntimeError("The browser exited during the scale test.")
-        print("Finder opened over the page and dismissed at each scale.")
+        print("Opened and dismissed Finder over the page at each scale.")
 
 
 if __name__ == "__main__":

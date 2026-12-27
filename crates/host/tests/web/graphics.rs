@@ -49,7 +49,7 @@ fn browser_animation() -> Result<()> {
     )?;
     ensure!(
         host.can_inspect(),
-        "Wayland unavailable, started a headless helper"
+        "Wayland is unavailable, so the helper started headless."
     );
     let start = Instant::now();
     loop {
