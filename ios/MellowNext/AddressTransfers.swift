@@ -16,7 +16,7 @@ extension Browsing {
         sheet = .confirmMove(request)
       } else {
         sheet = nil
-        message = "Reopen the saved address before moving this tab."
+        message = "Open this tab’s saved address before moving it."
       }
     }
   }
@@ -40,7 +40,7 @@ extension Browsing {
         message = "Address moved to \(request.target.label)."
       case .failure(let error):
         if pendingMoves.contains(where: { $0.tab == request.tab }) {
-          message = "Move interrupted. Open Unfinished moves to review it."
+          message = "An address move was interrupted. Open Unfinished moves to review it."
         } else {
           message = (error as? LabError)?.userMessage ?? "Couldn’t save this change. Try again."
         }

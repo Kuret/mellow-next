@@ -52,7 +52,7 @@ internal class MobileTransfers(
                 state.sheet = Sheet(Card.ConfirmMove, tab, move = request)
             } else {
                 state.dismiss()
-                state.message = "Reopen the saved address before moving this tab."
+                state.message = "Open this tab’s saved address before moving it."
             }
         }
     }
@@ -77,7 +77,8 @@ internal class MobileTransfers(
             } catch (e: LabException) {
                 reload()
                 if (pending.none { it.tab == request.tab }) throw e
-                state.message = "Move interrupted. Open Unfinished moves to review it."
+                state.message =
+                    "An address move was interrupted. Open Unfinished moves to review it."
             }
         }
     }

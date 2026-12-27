@@ -389,11 +389,11 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     sheet.move?.let { request ->
                         val kind = if (request.target.isolated) "isolated" else "ordinary"
                         Note(
-                            "A new tab in the $kind Space “${request.target.label}” gets the full address, including any query."
+                            "A new tab in the $kind Space “${request.target.label}” will save the full address, including any query or fragment."
                         )
                         Note(request.url)
                         Note(
-                            "Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved."
+                            "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
                         )
                         Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                         Option(

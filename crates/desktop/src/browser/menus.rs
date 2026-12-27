@@ -421,7 +421,7 @@ impl Browser {
                     v.push(
                         Item::new(
                             "square",
-                            "Stop move and keep existing tabs",
+                            "Stop move",
                             Op::StopMove(m.tab.clone(), receipt.clone()),
                         )
                         .gap(),
@@ -889,10 +889,15 @@ impl Browser {
                 } else {
                     "Move only the address?"
                 };
+                let stop_note = if m.receipt.is_some() {
+                    " Stopping keeps the original tab and any copy already saved."
+                } else {
+                    ""
+                };
                 return (
                     title.into(),
                     format!(
-                        "A new tab in the {destination} Space “{}” gets the full address, including any query. Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved.\n\n{}",
+                        "A new tab in the {destination} Space “{}” will save the full address, including any query or fragment. Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved.{stop_note}\n\n{}",
                         m.target.label, m.url
                     ),
                 );

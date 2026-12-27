@@ -27,7 +27,7 @@ impl Browser {
             Ok(review) if self.can_move_address(&review.tab, &review.url, &review.revision) => {
                 self.popup(Panel::ConfirmMove(Box::new(review)), at)
             }
-            Ok(_) => self.tell("Reopen the saved address before moving this tab."),
+            Ok(_) => self.tell("Open this tab’s saved address before moving it."),
             Err(e) => {
                 self.interrupted = self.core.pending_address_moves();
                 self.tell(e.to_string());

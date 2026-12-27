@@ -349,11 +349,11 @@ struct BrowserPanels: View {
     return Form {
       Section {
         Text(
-          "A new tab in the \(kind) Space “\(request.target.label)” gets the full address, including any query."
+          "A new tab in the \(kind) Space “\(request.target.label)” will save the full address, including any query or fragment."
         )
         Text(verbatim: request.url).textSelection(.enabled)
         Text(
-          "Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved."
+          "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
         )
       }
       Button("Cancel", role: .cancel) { browser.sheet = nil }
