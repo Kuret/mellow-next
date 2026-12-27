@@ -135,6 +135,10 @@ impl Browser {
         }
         let result = match kind {
             Sheet::New | Sheet::Go => {
+                if text.starts_with('>') && self.preview.is_none() {
+                    // An unmatched local command must never turn into a web search.
+                    return;
+                }
                 let Some(dest) = mellow_address::resolve(&text, &self.prefs.search) else {
                     self.tell("Enter an HTTP or HTTPS address, or a search.");
                     cx.notify();
