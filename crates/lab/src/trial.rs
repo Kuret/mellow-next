@@ -153,14 +153,23 @@ async fn access(
         }
         req.extensions_mut().insert(peer);
     }
-    let download =
-        req.uri().path().starts_with("/Mellow-Next") || req.uri().path() == "/zen-sessions.jsonlz4";
+    let path = req.uri().path();
+    let download = path.starts_with("/Mellow-Next")
+        || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
+    let journal = matches!(path, "/lake" | "/ridge");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
     h.insert("referrer-policy", "no-referrer".parse().unwrap());
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    h.insert("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse().unwrap());
+    // The sample journal has no scripts or form submission. The file
+    // input exercises the browser's picker entirely on the local device.
+    let policy = if journal {
+        "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    } else {
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    };
+    h.insert("content-security-policy", policy.parse().unwrap());
     if download {
         h.insert(header::CONTENT_DISPOSITION, "attachment".parse().unwrap());
     }
@@ -289,6 +298,10 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             }),
         )
         .route("/zen-sessions.jsonlz4", get(zen_example))
+        .route(
+            "/trail-note.txt",
+            get(|| async { "Stillwater Lake\nTwo swifts above the reeds.\n" }),
+        )
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))
         .route(

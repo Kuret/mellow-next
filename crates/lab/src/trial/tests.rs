@@ -186,6 +186,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/mark.svg",
         "/mark.png",
         "/zen-sessions.jsonlz4",
+        "/trail-note.txt",
         "/stillwater.jpg",
         "/Mellow-Next-Windows.zip",
         "/Mellow-Next.apk",
@@ -201,7 +202,8 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         );
         assert_eq!(
             response.headers().contains_key(header::CONTENT_DISPOSITION),
-            path.starts_with("/Mellow-Next") || path == "/zen-sessions.jsonlz4"
+            path.starts_with("/Mellow-Next")
+                || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt")
         );
         assert!(
             response.headers()["content-security-policy"]
@@ -228,10 +230,19 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
                 plan.differences()[0].pinned_url,
                 "https://desk.example:9443/ridge"
             );
+        } else if path == "/trail-note.txt" {
+            let bytes = to_bytes(response.into_body(), 128).await.unwrap();
+            assert!(bytes.starts_with(b"Stillwater Lake\n"));
         } else if matches!(path, "/lake" | "/ridge") {
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            assert!(policy.contains("script-src 'none'") && policy.contains("connect-src 'none'"));
             let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
             let html = std::str::from_utf8(&bytes).unwrap();
             assert!(html.contains("<textarea") && !html.contains("<script") && !html.contains('{'));
+            assert!(html.contains("<input type=\"file\"") && !html.contains("<form"));
+            assert!(html.contains("href=\"/trail-note.txt\""));
             assert!(html.contains(if path == "/lake" {
                 "href=\"/ridge\""
             } else {

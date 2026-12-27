@@ -72,6 +72,12 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
 .journal textarea { padding: 16px; resize: vertical; font-size: 18px; min-height: 124px }
 .journal a.next { text-decoration: none; align-self: flex-end; font-weight: 615; margin-top: 26px }
 .journal a.next:hover { text-decoration: underline }
+.journal details { margin-top: 21px; padding: 14px 18px; border: 1px solid var(--rule); border-radius: 14px; background: var(--card) }
+.journal summary { cursor: pointer; color: var(--link); font-weight: 580 }
+.journal details p { margin: 12px 0 15px; color: var(--quiet); font-size: 15px }
+.journal input { display: block; max-width: 100%; font: inherit; font-size: 14px; color: var(--quiet) }
+.journal input::file-selector-button { cursor: pointer; border: 1px solid var(--rule); background: var(--wash); color: var(--link); padding: 11px 14px; min-height: 44px; margin-right: 12px; font: inherit; font-weight: 585; border-radius: 10px }
+.journal input::file-selector-button:hover { border-color: var(--link) }
 @media (max-width: 670px) {
   :root { --width: calc(100% - 34px) }
   header { padding: 19px 0 }
