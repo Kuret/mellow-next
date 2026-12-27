@@ -482,6 +482,28 @@ wrap_client! {
     }
 }
 
+fn chromium_version() -> String {
+    #[cfg(not(target_os = "macos"))]
+    let [major, minor, build, patch] = {
+        unsafe extern "C" {
+            fn cef_version_info(entry: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: CEF is initialized. Its cef_version_info.h defines
+        // indices 4 through 7 for the runtime Chromium version.
+        [4, 5, 6, 7].map(|index| unsafe { cef_version_info(index) })
+    };
+    // The macOS library loader binds the API table dynamically. Its bundle
+    // ships with the matching framework from the pinned SDK.
+    #[cfg(target_os = "macos")]
+    let [major, minor, build, patch] = [
+        sys::CHROME_VERSION_MAJOR,
+        sys::CHROME_VERSION_MINOR,
+        sys::CHROME_VERSION_BUILD,
+        sys::CHROME_VERSION_PATCH,
+    ];
+    format!("{major}.{minor}.{build}.{patch}")
+}
+
 fn run(probe: Option<String>) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
     let output = output::Output::writer();
@@ -519,6 +541,9 @@ fn run(probe: Option<String>) -> Result<()> {
         origin: Url::parse(&page)?.origin(),
         filtering: AtomicBool::new(env::var("MELLOW_FILTER").as_deref() == Ok("1")),
     });
+    if web {
+        state.emit(WebEvent::Version(chromium_version()));
+    }
     let mut client = Page::new(state.clone());
     let info = WindowInfo {
         windowless_rendering_enabled: 1,

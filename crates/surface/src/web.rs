@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v2";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v3";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -135,6 +135,7 @@ impl WebAction {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
+    Version(String),
     /// Do not promote a form submission to a bookmark or replay it on a peer.
     Address {
         url: String,
@@ -193,6 +194,12 @@ impl WebEvent {
                 web_url(url)
             }
             Self::Hover(url) | Self::Context { link: url, .. } => url.is_empty() || web_url(url),
+            Self::Version(v) => {
+                v.len() <= 40
+                    && (2..=4).contains(&v.split('.').count())
+                    && v.split('.')
+                        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            }
             Self::Selection(text) => text.len() <= MAX_TEXT,
             Self::Protection { badge, .. } => {
                 badge.len() <= 12
@@ -334,6 +341,10 @@ mod tests {
             super::super::Control::read(&mut &b"{\"Web\":{\"Load\":\"file:///etc\"}}\n"[..])
                 .is_err()
         );
+        assert!(WebEvent::Version("158.0.8127.108".into()).valid());
+        for v in ["9", "1.2\n", "1..3", "Gecko 161", "1.2.3.4.5"] {
+            assert!(!WebEvent::Version(v.into()).valid());
+        }
         assert!(!WebAction::Text("x".repeat(MAX_TEXT + 1)).valid());
         assert!(
             !WebEvent::Protection {

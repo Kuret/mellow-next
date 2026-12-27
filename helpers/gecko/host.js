@@ -100,6 +100,7 @@ async function runBrowser() {
     messageManagerGroups: ["browsers"],
     safeForUntrustedWebProcess: true,
   });
+  emit({ Version: Services.appinfo.version });
   const view = makeSurface();
   const input = makeInput(view);
   const icon = siteIcon();

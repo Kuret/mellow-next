@@ -229,6 +229,7 @@ fn browser_navigation() -> Result<()> {
     let root = format!("{}/", a.origin);
     let next = format!("{}/second", b.origin);
     let mut tab = Tab::open(&root)?;
+    tab.wait(|e| matches!(e,E::Version(v) if v=="158.0.8127.108"))?;
     for i in 0..10000 {
         tab.host.send(Input::Motion((i % 700) as f64, 340.));
     }
@@ -400,6 +401,7 @@ fn gecko_navigation() -> Result<()> {
     let root = format!("{}/", a.origin);
     let next = format!("{}/second", b.origin);
     let mut tab = Tab::gecko(&root)?;
+    tab.wait(|e| matches!(e,E::Version(v) if v=="162.0.2"))?;
     tab.address(&root, true)?;
     tab.title("Seabirds")?;
     let blue = [208, 112, 20, 255];
