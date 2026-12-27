@@ -21,9 +21,17 @@ The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 
 
 ### Package the personal relay
 
-On x64 Linux, run `scripts/relay-package.sh`. The archive includes the release binary, `mellow-sync` and the [setup guide](PERSONAL-SYNC.md). The regular Linux browser archive includes the same tools. You can also use `scripts/mellow-sync` from the repository after building the release relay.
+On x64 Linux, run `scripts/relay-package.sh`. The archive includes the relay, the `mellow-sync` launcher, the `mellow-rescue` offline client and the [setup guide](PERSONAL-SYNC.md). The regular Linux browser archive includes the same tools. You can also use `scripts/mellow-sync` from the repository after building the release relay.
 
 Use `scripts/test-personal-sync.sh 19455` for a disposable integration test. It starts a temporary private Tailscale Serve mapping on the requested port, links five Rust clients, measures 101 edits, removes a device, redeems a recovery code and verifies a backup of the running relay. The test removes its private directory and mapping on exit. All clients run on the same host. The timings end when the models agree.
+
+To test a [restore](PERSONAL-SYNC.md#restore-to-a-new-relay), install Python’s `pexpect` module and run the following commands. The last one tests both hidden prompts with disposable data. It stops the original relay, restores the backup and checks that a second client can link over HTTPS. The test removes the temporary files and Serve mapping on exit.
+
+```sh
+cargo test --locked -p mellow-sync -p mellow-relay --features restore
+cargo build --locked --release -p mellow-sync --features restore --bin mellow-rescue
+MELLOW_DRILL_RESCUE="$PWD/target/release/mellow-rescue" scripts/test-personal-sync.sh 19455
+```
 
 The relay also accepts `mellow-relay serve DB 127.0.0.1:9127` or, on Unix, `mellow-relay serve DB unix:/absolute/private/path.sock`. A private HTTPS proxy must support WebSocket upgrades and forward authorization headers at `/v1/live`, `/v1/link`, `/v1/devices` and `/v1/recovery`. Do not log bearer credentials. Public hosting has not been tested.
 

@@ -61,4 +61,28 @@ From another terminal you can save a consistent snapshot while the relay runs. U
 
 The launcher uses SQLite’s [online backup API](https://www.sqlite.org/backup.html). Before publishing the file, the relay checks [database integrity](https://www.sqlite.org/pragma.html#pragma_integrity_check), references, stream positions and entry headers. Only a client with the keys can verify the encrypted contents. A recovery code cannot replace a missing database. A database backup alone cannot unlock your tabs.
 
-**If you lose the live database, stop the relay and keep every browser profile.** Keep a copy of the damaged database with its SQLite sidecar files. Check the backup separately. An older copy can omit edits, restore revoked credentials or make a spent recovery code usable again. This build has no safe automated way to replace a live relay with an older snapshot. Leave the backup offline until you have reconciled those changes.
+## Restore to a new relay
+
+**Stop the damaged relay. Keep its database, SQLite sidecar files and every browser profile.** An older snapshot can omit edits and still recognize a code or device you revoked later. Never put the old database back online. Offline edits stay on the original devices. Keep each local profile intact until you have compared its tabs with the restored copy.
+
+You need a trusted standalone backup, the recovery code that was active when you made the backup and the password for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
+
+1. Choose a free port and find the new host’s Tailscale DNS name. Run `tailscale status --json | jq -r .Self.DNSName` on that host. Omit the final dot when you enter the address below.
+2. On a **trusted x64 Linux computer**, extract the relay package. Replace the example hostname and port with the new host’s address. Choose an output directory that does not exist.
+
+   ```sh
+   ./mellow-rescue "$HOME/mellow-relay-01.sqlite" "$HOME/mellow-restored" \
+       wss://relay.example.ts.net:9445/v1/live
+   ```
+
+3. Enter the recovery code and each requested Space password at the hidden prompts. The tool works offline. It reads the backup without changing it, creates a new relay identity and keys, then checks the restored contents by replaying them. A missing Space, incorrect password or failed check stops the restore.
+4. **Keep `mellow-restored/recovery-code.txt` on the trusted computer.** Transfer only the `relay` subdirectory to the new host. Keep it private with mode `700` on the directory and `600` on the files. If the host is the same trusted computer, use the directory in place.
+5. On the new host, adjust the path below and run the launcher from the extracted package. Use the same `MELLOW_RELAY_HOME` for future commands.
+
+   ```sh
+   export MELLOW_RELAY_HOME="$HOME/mellow-restored/relay"
+   ./mellow-sync serve
+   ```
+
+6. In a fresh browser profile, choose **Sync → Link this device** and use the new code once. Verify the tabs, folders, split layouts and isolated Spaces before linking any other devices. The old device credentials and unused link codes cannot join the new relay.
+7. Make a new recovery code and backup. Compare any newer work on the old devices manually. The restore does not merge later edits or recover local history, cookies, page sessions, downloads or drafts.
