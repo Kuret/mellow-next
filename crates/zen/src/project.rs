@@ -159,18 +159,19 @@ struct Directory<'a> {
     splits: BTreeSet<String>,
 }
 
-impl Directory<'_> {
-    fn spaces(&mut self, data: Vec<&RawValue>, plan: &mut Plan) {
-        let mut spaces = vec![];
-        for source in data {
-            if let Some(space) = parse::<raw::Space>(source)
-                && valid_key(&space.uuid)
-            {
-                spaces.push(space);
-            } else {
-                plan.summary.skipped_spaces += 1;
-            }
+impl<'m> Directory<'m> {
+    fn new(namespace: Id, model: &'m Model) -> Self {
+        Self {
+            namespace,
+            model,
+            spaces: BTreeMap::new(),
+            protected: BTreeSet::new(),
+            folders: BTreeMap::new(),
+            folder_order: vec![],
+            splits: BTreeSet::new(),
         }
+    }
+    fn spaces(&mut self, spaces: Vec<raw::Space>, plan: &mut Plan) {
         let ambiguous = duplicates(spaces.iter().map(|space| space.uuid.as_str()));
         for space in spaces {
             let key = space.uuid;
@@ -333,121 +334,166 @@ impl Directory<'_> {
 
 type Groups = BTreeMap<String, BTreeMap<String, (Id, Id)>>;
 
-fn project_tab(
-    row: raw::Tab<'_>,
-    ambiguous: &BTreeSet<String>,
-    dir: &Directory<'_>,
-    placed: &mut BTreeSet<Id>,
-    groups: &mut Groups,
-    plan: &mut Plan,
-) {
-    let space = row.zen_workspace.as_deref().unwrap_or_default();
-    let group = row.group_id.as_deref().unwrap_or_default();
-    let essential = set(&row.zen_essential);
-    let pinned = essential || set(&row.pinned);
-    if context(row.user_context_id) != 0
-        || set(&row.is_private)
-        || dir.protected.contains(space)
-        || pinned
-            && row
-                .pin
-                .as_ref()
-                .is_some_and(|p| context(p.user_context_id) != 0)
-    {
-        plan.summary.protected_tabs += 1;
-        return;
-    }
-    if set(&row.zen_is_empty) {
-        // Empty group sentinels reserve a folder's position in strip order.
-        if !group.is_empty() {
-            let owner = if space.is_empty() {
-                dir.folders
-                    .get(group)
-                    .and_then(|f| f.workspace_id.as_deref())
-                    .unwrap_or_default()
-            } else {
-                space
-            };
-            dir.placement(owner, group, placed, plan);
-        }
-        plan.summary.placeholders += 1;
-        return;
-    }
-    let key = row.zen_sync_id.as_deref().unwrap_or_default();
-    if !valid_key(key)
-        || ambiguous.contains(key)
-        || set(&row.zen_is_glance)
-        || set(&row.zen_live_folder_item_id)
-    {
-        plan.summary.skipped_tabs += 1;
-        return;
-    }
-    let tab = id(dir.namespace, "tab", key);
-    if exists(dir.model, tab) {
-        plan.summary.existing += 1;
-        return;
-    }
-    let current = current(&row);
-    let original = if pinned {
-        row.pin.as_ref().and_then(|pin| link(pin.entry?))
-    } else {
-        None
-    };
-    let (main, alternative) = match (original, current) {
-        (Some(a), Some(b)) if a.url != b.url => (a, Some(b)),
-        (Some(one), _) | (None, Some(one)) => (one, None),
-        _ => {
-            plan.summary.skipped_tabs += 1;
-            return;
-        }
-    };
-    let at = if essential {
-        if !group.is_empty() || (!space.is_empty() && !dir.spaces.contains_key(space)) {
-            plan.summary.skipped_tabs += 1;
-            return;
-        }
-        plan.summary.essentials += 1;
-        Placement {
-            parent: Parent::Essentials,
-            ..Placement::end(HOME)
-        }
-    } else {
-        let Some(at) = dir.placement(space, group, placed, plan) else {
-            plan.summary.skipped_tabs += 1;
-            return;
-        };
-        plan.summary.tabs += 1;
-        if !pinned {
-            plan.summary.only_pins = false;
-        }
-        if dir.splits.contains(group) {
-            groups
-                .entry(group.to_owned())
-                .or_default()
-                .insert(key.to_owned(), (tab, at.space));
-        }
-        at
-    };
-    if let Some(other) = alternative {
-        plan.changes.push(PinChoice {
-            tab,
-            pinned_url: main.url.clone(),
-            current_url: other.url,
-            current_title: other.title,
-        });
-    }
-    let custom = label(row.zen_static_label.as_deref(), "", 1024);
-    let renamed = !custom.is_empty();
-    plan.commands.push(Command::Reopen {
-        id: tab,
-        at,
-        title: if renamed { custom } else { main.title },
-        url: main.url,
-        renamed,
-        engine: None,
-    });
+struct Board {
+    plan: Plan,
+    placed: BTreeSet<Id>,
+    groups: Groups,
 }
 
+impl Board {
+    fn new(summary: Summary) -> Self {
+        Self {
+            plan: Plan {
+                summary,
+                commands: vec![],
+                changes: vec![],
+            },
+            placed: BTreeSet::new(),
+            groups: Groups::new(),
+        }
+    }
+
+    fn tab(&mut self, row: raw::Tab<'_>, ambiguous: &BTreeSet<String>, dir: &Directory<'_>) {
+        let Self {
+            plan,
+            placed,
+            groups,
+        } = self;
+        let space = row.zen_workspace.as_deref().unwrap_or_default();
+        let group = row.group_id.as_deref().unwrap_or_default();
+        let essential = set(&row.zen_essential);
+        let pinned = essential || set(&row.pinned);
+        if context(row.user_context_id) != 0
+            || set(&row.is_private)
+            || dir.protected.contains(space)
+            || pinned
+                && row
+                    .pin
+                    .as_ref()
+                    .is_some_and(|p| context(p.user_context_id) != 0)
+        {
+            plan.summary.protected_tabs += 1;
+            return;
+        }
+        if set(&row.zen_is_empty) {
+            // Empty group sentinels reserve a folder's position in strip order.
+            if !group.is_empty() {
+                let owner = if space.is_empty() {
+                    dir.folders
+                        .get(group)
+                        .and_then(|f| f.workspace_id.as_deref())
+                        .unwrap_or_default()
+                } else {
+                    space
+                };
+                dir.placement(owner, group, placed, plan);
+            }
+            plan.summary.placeholders += 1;
+            return;
+        }
+        let key = row.zen_sync_id.as_deref().unwrap_or_default();
+        if !valid_key(key)
+            || ambiguous.contains(key)
+            || set(&row.zen_is_glance)
+            || set(&row.zen_live_folder_item_id)
+        {
+            plan.summary.skipped_tabs += 1;
+            return;
+        }
+        let tab = id(dir.namespace, "tab", key);
+        if exists(dir.model, tab) {
+            plan.summary.existing += 1;
+            return;
+        }
+        let current = current(&row);
+        let original = if pinned {
+            row.pin.as_ref().and_then(|pin| link(pin.entry?))
+        } else {
+            None
+        };
+        let (main, alternative) = match (original, current) {
+            (Some(a), Some(b)) if a.url != b.url => (a, Some(b)),
+            (Some(one), _) | (None, Some(one)) => (one, None),
+            _ => {
+                plan.summary.skipped_tabs += 1;
+                return;
+            }
+        };
+        let at = if essential {
+            if !group.is_empty() || (!space.is_empty() && !dir.spaces.contains_key(space)) {
+                plan.summary.skipped_tabs += 1;
+                return;
+            }
+            plan.summary.essentials += 1;
+            Placement {
+                parent: Parent::Essentials,
+                ..Placement::end(HOME)
+            }
+        } else {
+            let Some(at) = dir.placement(space, group, placed, plan) else {
+                plan.summary.skipped_tabs += 1;
+                return;
+            };
+            plan.summary.tabs += 1;
+            if !pinned {
+                plan.summary.only_pins = false;
+            }
+            if dir.splits.contains(group) {
+                groups
+                    .entry(group.to_owned())
+                    .or_default()
+                    .insert(key.to_owned(), (tab, at.space));
+            }
+            at
+        };
+        if let Some(other) = alternative {
+            plan.changes.push(PinChoice {
+                tab,
+                pinned_url: main.url.clone(),
+                current_url: other.url,
+                current_title: other.title,
+            });
+        }
+        let custom = label(row.zen_static_label.as_deref(), "", 1024);
+        let renamed = !custom.is_empty();
+        plan.commands.push(Command::Reopen {
+            id: tab,
+            at,
+            title: if renamed { custom } else { main.title },
+            url: main.url,
+            renamed,
+            engine: None,
+        });
+    }
+
+    fn finish(self, dir: &Directory<'_>, splits: &[raw::Split<'_>]) -> Result<Plan, Error> {
+        let Self {
+            mut plan, groups, ..
+        } = self;
+        dir.apply_anchors(&mut plan.commands);
+        let ambiguous = duplicates(splits.iter().map(|s| s.group_id.as_str()));
+        for split in splits {
+            let grid = id(dir.namespace, "grid", &split.group_id);
+            if exists(dir.model, grid) {
+                plan.summary.existing += 1;
+            } else if !ambiguous.contains(&split.group_id)
+                && let Some(cmd) = groups
+                    .get(&split.group_id)
+                    .and_then(|g| layout(split, grid, g))
+            {
+                plan.commands.push(cmd);
+                plan.summary.splits += 1;
+            } else {
+                plan.summary.skipped_splits += 1;
+            }
+        }
+        plan.summary.only_pins &= plan.summary.tabs + plan.summary.essentials > 0;
+        if plan.commands.len() > 12000 {
+            return Err(Error::Limit);
+        }
+        Ok(plan)
+    }
+}
 fn layout(
     data: &raw::Split<'_>,
     grid: Id,
@@ -469,35 +515,37 @@ fn layout(
     })
 }
 
-/// Prepare additions against an immutable snapshot. The caller must recheck
-/// the plan before commit. No profile is opened or modified by this crate.
-pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Error> {
-    let buffer = decode(bytes)?;
-    let raw: raw::Sidebar<'_> = serde_json::from_slice(&buffer).map_err(|_| Error::Format)?;
+struct Rows<'a> {
+    spaces: Vec<raw::Space>,
+    tabs: Vec<raw::Tab<'a>>,
+    splits: Vec<raw::Split<'a>>,
+    ambiguous: BTreeSet<String>,
+    summary: Summary,
+}
+
+fn index<'a>(buffer: &'a [u8], dir: &mut Directory<'_>) -> Result<Rows<'a>, Error> {
+    let raw: raw::Sidebar<'_> = serde_json::from_slice(buffer).map_err(|_| Error::Format)?;
     if set(&raw.is_private) || raw.spaces.0.is_empty() {
         return Err(Error::Format);
     }
-    let mut plan = Plan {
-        summary: Summary {
-            collected_ms: raw.last_collected,
-            only_pins: true,
-            ..Summary::default()
-        },
-        commands: vec![],
-        changes: vec![],
+
+    let mut summary = Summary {
+        collected_ms: raw.last_collected,
+        only_pins: true,
+        ..Summary::default()
     };
-    let mut dir = Directory {
-        namespace,
-        model,
-        spaces: BTreeMap::new(),
-        protected: BTreeSet::new(),
-        folders: BTreeMap::new(),
-        folder_order: vec![],
-        splits: BTreeSet::new(),
-    };
-    dir.spaces(raw.spaces.0, &mut plan);
+    let mut spaces = vec![];
+    for source in raw.spaces.0 {
+        if let Some(space) = parse::<raw::Space>(source)
+            && valid_key(&space.uuid)
+        {
+            spaces.push(space);
+        } else {
+            summary.skipped_spaces += 1;
+        }
+    }
     if let Some(rows) = raw.folders {
-        dir.folders(rows.0, &mut plan.summary);
+        dir.folders(rows.0, &mut summary);
     }
     let mut splits: Vec<raw::Split<'_>> = vec![];
     if let Some(items) = raw.split_view_data {
@@ -508,7 +556,7 @@ pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Err
                 dir.splits.insert(split.group_id.clone());
                 splits.push(split);
             } else {
-                plan.summary.skipped_splits += 1;
+                summary.skipped_splits += 1;
             }
         }
     }
@@ -517,14 +565,31 @@ pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Err
         if let Some(tab) = parse::<raw::Tab>(row) {
             tabs.push(tab);
         } else {
-            plan.summary.skipped_tabs += 1;
+            summary.skipped_tabs += 1;
         }
     }
+
     let ambiguous = duplicates(tabs.iter().filter_map(|tab| tab.zen_sync_id.as_deref()));
-    let mut placed = BTreeSet::new();
-    let mut groups = Groups::new();
-    for tab in tabs {
-        project_tab(tab, &ambiguous, &dir, &mut placed, &mut groups, &mut plan);
+    Ok(Rows {
+        spaces,
+        tabs,
+        splits,
+        ambiguous,
+        summary,
+    })
+}
+
+/// Prepare additions against an immutable snapshot. The caller must recheck
+/// the plan before commit. No profile is opened or modified by this crate.
+pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Error> {
+    let buffer = decode(bytes)?;
+
+    let mut dir = Directory::new(namespace, model);
+    let rows = index(&buffer, &mut dir)?;
+    let mut board = Board::new(rows.summary);
+    dir.spaces(rows.spaces, &mut board.plan);
+    for tab in rows.tabs {
+        board.tab(tab, &rows.ambiguous, &dir);
     }
     for folder_id in &dir.folder_order {
         let space = dir.folders[folder_id]
@@ -532,32 +597,12 @@ pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Err
             .as_deref()
             .unwrap_or_default();
         if dir
-            .placement(space, folder_id, &mut placed, &mut plan)
+            .placement(space, folder_id, &mut board.placed, &mut board.plan)
             .is_none()
         {
-            plan.summary.skipped_folders += 1;
+            board.plan.summary.skipped_folders += 1;
         }
     }
-    dir.apply_anchors(&mut plan.commands);
-    let ambiguous = duplicates(splits.iter().map(|s| s.group_id.as_str()));
-    for split in splits {
-        let grid = id(namespace, "grid", &split.group_id);
-        if exists(model, grid) {
-            plan.summary.existing += 1;
-        } else if !ambiguous.contains(&split.group_id)
-            && let Some(cmd) = groups
-                .get(&split.group_id)
-                .and_then(|g| layout(&split, grid, g))
-        {
-            plan.commands.push(cmd);
-            plan.summary.splits += 1;
-        } else {
-            plan.summary.skipped_splits += 1;
-        }
-    }
-    plan.summary.only_pins &= plan.summary.tabs + plan.summary.essentials > 0;
-    if plan.commands.len() > 12000 {
-        return Err(Error::Limit);
-    }
-    Ok(plan)
+
+    board.finish(&dir, &rows.splits)
 }
