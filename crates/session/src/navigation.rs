@@ -1,6 +1,6 @@
 use crate::{LabError, Session};
 use mellow_address::{Destination, page, resolve, unsafe_text};
-use mellow_model::{Command, HOME, Id, Placement};
+use mellow_model::{Command, HOME, Id, Item, Parent, Placement};
 use std::str::FromStr;
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -96,16 +96,35 @@ impl Session {
     /// The shell opens an engine only in response to a local gesture. Blank targets
     /// create a new tab. An existing tab always supplies the revision it displayed.
     pub fn open_url(&self, space: String, url: String) -> Result<Visit, LabError> {
+        self.open_in_folder(space, String::new(), url)
+    }
+
+    /// Keep a link by opening just its URL in the chosen destination. No
+    /// temporary tab in another Space, preview identifier or engine state.
+    pub fn open_in_folder(
+        &self,
+        space: String,
+        folder: String,
+        url: String,
+    ) -> Result<Visit, LabError> {
         let space = space_id(&space)?;
         let snap = self.client.snapshot();
-        if !snap
-            .model
-            .as_ref()
-            .ok_or(LabError::Locked)?
-            .spaces
-            .contains_key(&space)
-        {
+        let model = snap.model.as_ref().ok_or(LabError::Locked)?;
+        if !model.spaces.contains_key(&space) {
             return Err(LabError::Space);
+        }
+        let mut at = Placement::end(space);
+        if !folder.is_empty() {
+            let id: Id = folder.parse().map_err(|_| LabError::Destination)?;
+            if model.space_of(id) != Some(space)
+                || !matches!(
+                    model.nodes.get(&id).map(|node| &node.item),
+                    Some(Item::Folder(_))
+                )
+            {
+                return Err(LabError::Destination);
+            }
+            at.parent = Parent::Folder(id);
         }
         let dest = page(&url).ok_or(LabError::Address)?;
         let id = Id::new_v4();
@@ -113,7 +132,7 @@ impl Session {
             .client
             .edit(Command::Open {
                 id,
-                at: Placement::end(space),
+                at,
                 title: dest.host,
                 url: dest.url.clone(),
             })
@@ -190,6 +209,40 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn keeping_a_url_never_transits_another_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let space = s.create_space("Reading".into()).unwrap();
+        let folder = s
+            .perform(Action::NewFolder, space.clone(), "Later".into())
+            .unwrap();
+        let url = "https://example.test/note".to_owned();
+        assert!(
+            s.open_in_folder("".into(), folder.clone(), url.clone())
+                .is_err()
+        );
+        assert!(
+            s.open_in_folder(space.clone(), folder.clone(), "file:///etc/hosts".into())
+                .is_err()
+        );
+        let tab = s
+            .open_in_folder(space.clone(), folder.clone(), url.clone())
+            .unwrap();
+        assert!(
+            s.open_in_folder(space.clone(), tab.id.clone(), url)
+                .is_err()
+        );
+        let rows = s.workspace(space).rows;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].parent_id, folder);
+        assert_eq!(rows[1].id, tab.id);
+        assert_eq!(rows[1].url, tab.url);
+        assert_eq!(rows[1].title, "example.test");
+        assert!(s.sidebar().rows.is_empty());
+        assert!(s.recent().is_empty());
+    }
 
     #[test]
     fn only_a_live_main_frame_can_advance_the_tab() {
