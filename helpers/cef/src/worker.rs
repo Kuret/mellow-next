@@ -35,6 +35,8 @@ mod graphics;
 mod input;
 #[path = "inspector.rs"]
 mod inspector;
+#[path = "navigation.rs"]
+mod navigation;
 #[path = "output.rs"]
 mod output;
 #[path = "popup.rs"]
@@ -56,7 +58,7 @@ struct State {
     origin: url::Origin,
     filtering: AtomicBool,
     web: bool,
-    share: AtomicBool,
+    navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
     bootstrap: inspector::Bootstrap,
     favicon: Mutex<Option<(String, String)>>,
@@ -78,7 +80,7 @@ impl State {
             downloads: Mutex::default(),
             output,
             web,
-            share: AtomicBool::new(true),
+            navigation: Mutex::default(),
             tools: None,
             bootstrap: Default::default(),
             favicon: Mutex::new(None),
@@ -426,9 +428,7 @@ wrap_request_handler! {
                 self.state.reset_files();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
-                if redirect == 0 || !get {
-                    self.state.share.store(get, Ordering::Release);
-                }
+                self.state.navigation.lock().unwrap().request(get, redirect != 0);
             }
             0
         }
@@ -484,6 +484,19 @@ wrap_load_handler! {
         state: Arc<State>,
     }
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            // CEF calls this immediately before OnAddressChange only when a
+            // different document commits. A cancelled request cannot change
+            // the method inherited by a fragment or pushState on the old page.
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                self.state.navigation.lock().unwrap().load_start();
+            }
+        }
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,

@@ -1,7 +1,7 @@
 use super::State;
 use cef::*;
 use mellow_surface::{Pointer, WebEvent, unsafe_text, web_url};
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 type CursorHandle = std::os::raw::c_ulong;
@@ -73,17 +73,20 @@ wrap_display_handler! {
     impl DisplayHandler {
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             url: Option<&CefString>,
         ) {
             if frame.is_some_and(|f| f.is_main() == 1)
                 && let Some(url) = url
             {
-                self.state.emit(WebEvent::Address {
-                    url: url.to_string(),
-                    share: self.state.share.load(Ordering::Acquire),
-                });
+                let url = url.to_string();
+                let no_post = browser.and_then(|b| b.host())
+                    .and_then(|host| host.visible_navigation_entry())
+                    .filter(|entry| entry.is_valid() != 0 && CefString::from(&entry.url()).to_string() == url)
+                    .map(|entry| entry.has_post_data() == 0);
+                let (share, same_document) = self.state.navigation.lock().unwrap().address(&url, no_post);
+                self.state.emit(WebEvent::Address { url, share, same_document });
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {

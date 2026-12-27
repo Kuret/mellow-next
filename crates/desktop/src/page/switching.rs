@@ -34,6 +34,10 @@ impl FirstPaint {
                 | WebEvent::Failure { .. }
                 | WebEvent::Address { share: false, .. } => return Err(()),
                 WebEvent::Version(_) => self.version = true,
+                WebEvent::Address {
+                    same_document: true,
+                    ..
+                } if !self.committed => return Err(()),
                 WebEvent::Address { share: true, .. } => {
                     self.committed = true;
                 }
@@ -180,6 +184,7 @@ mod tests {
     fn address(share: bool) -> WebEvent {
         WebEvent::Address {
             share,
+            same_document: false,
             url: "https://site.test/".into(),
         }
     }
@@ -205,6 +210,26 @@ mod tests {
             Ok(false)
         );
         assert_eq!(other.push(vec![address(true)], None), Ok(true));
+    }
+    #[test]
+    fn history_alone_cannot_confirm_the_replacement_engine() {
+        let history = WebEvent::Address {
+            url: "https://site.test/editor".into(),
+            share: true,
+            same_document: true,
+        };
+        let version = WebEvent::Version("162.0".into());
+        let mut state = FirstPaint::default();
+        assert!(
+            state
+                .push(vec![version.clone(), history.clone()], paint())
+                .is_err()
+        );
+        let mut other = FirstPaint::default();
+        assert_eq!(
+            other.push(vec![version, address(true), history], paint()),
+            Ok(true)
+        );
     }
     #[test]
     fn failed_loads_and_form_results_never_replace_a_page() {

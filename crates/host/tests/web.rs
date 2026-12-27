@@ -20,6 +20,8 @@ mod downloads;
 #[cfg(target_os = "linux")]
 #[path = "web/graphics.rs"]
 mod graphics;
+#[path = "web/history.rs"]
+mod history;
 #[path = "web/partitions.rs"]
 mod partitions;
 #[path = "web/permissions.rs"]
@@ -104,6 +106,8 @@ impl Site {
                             if save {status.push_str("; Max-Age=86400");}
                             partitions::page(create)
                         }
+                        "/editor" => history::ENTRY.to_vec(),
+                        "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),
                         "/edit" => br#"<!doctype html>
                           <title>Unchanged</title><style>body{margin:0;background:#1470d0}
                           input{display:block;width:100px;height:40px;margin:0}</style>
@@ -337,7 +341,7 @@ impl Tab {
     }
     #[track_caller]
     fn address(&mut self, value: &str, shared: bool) -> Result<()> {
-        self.wait(|e| matches!(e,E::Address{url,share} if url==value && *share==shared))
+        self.wait(|e| matches!(e,E::Address{url,share,..} if url==value && *share==shared))
     }
     #[track_caller]
     fn painted(&mut self, corner: [u8; 4]) -> Result<()> {

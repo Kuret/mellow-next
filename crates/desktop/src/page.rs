@@ -489,13 +489,24 @@ impl Page {
                         out.push(Signal::InspectorFailed);
                     }
                 }
-                WebEvent::Address { url, share } => {
+                WebEvent::Address {
+                    url,
+                    share,
+                    same_document,
+                } => {
                     if self.document.url != url || !share {
                         self.keep_current();
                     }
                     self.cancel_dialog();
                     self.cancel_upload();
-                    self.document.committed(core, url, share);
+                    if same_document {
+                        self.document.history_changed(core, url, share);
+                        if !self.loading {
+                            self.document.loaded(core, self.failure.is_none());
+                        }
+                    } else {
+                        self.document.committed(core, url, share);
+                    }
                     self.attachment = None;
                     self.hover.clear();
                     self.selection.clear();

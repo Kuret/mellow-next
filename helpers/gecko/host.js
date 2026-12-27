@@ -195,6 +195,7 @@ function startView({ extension, action }, owners) {
   let navigation = 0;
   let previousTitle = "";
   let current = "";
+  let committedGlobal = null;
   let share = false;
   let loading = false;
   function loadStatus() {
@@ -221,15 +222,15 @@ function startView({ extension, action }, owners) {
       emit({ Title: { url: current, title: label } });
     }
   }
-  function location(url, method) {
+  function location(url, method, sameDocument) {
     if (!web(url)) return;
     const safe = method === "GET";
-    if (current === url && share === safe) return;
+    if (sameDocument && current === url && share === safe) return;
     current = url;
     share = safe;
     previousTitle = "";
-    input.reset();
-    emit({ Address: { url, share } });
+    if (!sameDocument) input.reset();
+    emit({ Address: { url, share, same_document: sameDocument } });
     view.wake();
     loadStatus();
   }
@@ -245,10 +246,19 @@ function startView({ extension, action }, owners) {
         return;
       }
       let method;
-      if (flags & wp.LOCATION_CHANGE_SAME_DOCUMENT) {
+      const source = browser.browsingContext.currentWindowGlobal;
+      // An inline replaceState can win the race with the first method query.
+      // Resolve the channel again unless this exact document already committed.
+      const sameDocument = !!(
+        flags & wp.LOCATION_CHANGE_SAME_DOCUMENT &&
+        source &&
+        committedGlobal === source &&
+        current
+      );
+      if (sameDocument) {
         if (share) method = "GET";
       } else {
-        const source = browser.browsingContext.currentWindowGlobal;
+        committedGlobal = null;
         current = "";
         share = false;
         try {
@@ -265,7 +275,8 @@ function startView({ extension, action }, owners) {
         )
           return;
       }
-      location(uri.spec, method);
+      committedGlobal = source;
+      location(uri.spec, method, sameDocument);
       reportTitle();
     },
     onStateChange(target, prog, request, flags) {
