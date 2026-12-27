@@ -98,9 +98,11 @@ impl Model {
         let mut tabs = BTreeSet::new();
         if !matches!(tree, Pane::Split { .. })
             || !tree.valid(&mut BTreeSet::new(), &mut tabs, 0)
-            || tabs
-                .iter()
-                .any(|tab| self.tab(*tab).is_none() || self.space_of(*tab) != Some(space))
+            || tabs.iter().any(|tab| {
+                self.tab(*tab).is_none()
+                    || self.space_of(*tab) != Some(space)
+                    || self.nodes[tab].parent.value == Parent::Essentials
+            })
             || self
                 .grids
                 .iter()

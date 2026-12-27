@@ -89,3 +89,87 @@ fn deleting_a_space_can_never_delete_tabs_or_the_home_space() {
     apply(&mut m, Command::RemoveEmptySpace { id, prior });
     reject(&mut m, Command::NewSpace { id });
 }
+#[test]
+fn essentials_are_ordered_tabs_independent_of_space_lifetime_and_defaults() {
+    let mut m = Model::default();
+    let space = Id::new_v4();
+    let space_rev = apply(&mut m, Command::NewSpace { id: space });
+    let at = Placement {
+        parent: Parent::Essentials,
+        ..Placement::end(space)
+    };
+    let one = Id::new_v4();
+    let two = Id::new_v4();
+    let open = |id, at| Command::Open {
+        id,
+        title: "Page".into(),
+        url: "https://example.test/".into(),
+        at,
+    };
+    reject(
+        &mut m,
+        Command::Folder {
+            id: one,
+            title: "Folder".into(),
+            at,
+        },
+    );
+    let first = apply(&mut m, open(one, Placement::end(space)));
+    apply(
+        &mut m,
+        Command::Move {
+            id: one,
+            prior: first,
+            at,
+        },
+    );
+    apply(
+        &mut m,
+        open(
+            two,
+            Placement {
+                before: Some(one),
+                ..at
+            },
+        ),
+    );
+    assert!(m.spaces[&space].roots.is_empty());
+    assert_eq!(m.essentials, [two, one]);
+    apply(
+        &mut m,
+        Command::RemoveEmptySpace {
+            id: space,
+            prior: space_rev,
+        },
+    );
+    apply(
+        &mut m,
+        Command::Engine {
+            target: Target::Space(HOME),
+            prior: HOME,
+            requested: Some(Engine::Gecko),
+        },
+    );
+    apply(
+        &mut m,
+        Command::Engine {
+            target: Target::Global,
+            prior: HOME,
+            requested: Some(Engine::Chromium),
+        },
+    );
+    assert_eq!(m.requested(one), Some(Engine::Chromium));
+    apply(&mut m, Command::Close { id: one });
+    let prior = m.nodes[&two].parent.revision;
+    apply(
+        &mut m,
+        Command::Move {
+            id: two,
+            prior,
+            at: Placement::end(HOME),
+        },
+    );
+    assert!(m.essentials.is_empty());
+    assert_eq!(m.requested(two), Some(Engine::Gecko));
+    assert_eq!(m.spaces[&HOME].roots, [two]);
+}

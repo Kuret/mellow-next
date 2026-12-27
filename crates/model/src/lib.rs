@@ -33,6 +33,7 @@ impl<T> Field<T> {
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Parent {
+    Essentials,
     Root(Id),
     Recovered(Id),
     Folder(Id),
@@ -190,6 +191,8 @@ pub enum Conflict {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub global: Field<Option<Engine>>,
+    #[serde(default)]
+    pub essentials: Vec<Id>,
     pub spaces: BTreeMap<Id, Space>,
     pub nodes: BTreeMap<Id, Node>,
     pub grids: BTreeMap<Id, Grid>,
@@ -200,6 +203,7 @@ impl Default for Model {
     fn default() -> Self {
         Self {
             global: Field::new(None, HOME),
+            essentials: vec![],
             spaces: [(HOME, Space::new(HOME))].into(),
             nodes: BTreeMap::new(),
             grids: BTreeMap::new(),
@@ -230,6 +234,7 @@ fn valid_url(value: &str) -> bool {
 impl Model {
     pub fn children(&self, parent: Parent) -> &[Id] {
         match parent {
+            Parent::Essentials => Some(self.essentials.as_slice()),
             Parent::Root(id) => self.spaces.get(&id).map(|s| s.roots.as_slice()),
             Parent::Recovered(id) => self.spaces.get(&id).map(|s| s.recovered.as_slice()),
             Parent::Folder(id) => self.nodes.get(&id).and_then(|node| match &node.item {
@@ -242,6 +247,7 @@ impl Model {
 
     fn children_mut(&mut self, parent: Parent) -> &mut Vec<Id> {
         match parent {
+            Parent::Essentials => &mut self.essentials,
             Parent::Root(id) => &mut self.spaces.get_mut(&id).unwrap().roots,
             Parent::Recovered(id) => &mut self.spaces.get_mut(&id).unwrap().recovered,
             Parent::Folder(id) => match &mut self.nodes.get_mut(&id).unwrap().item {
@@ -254,6 +260,7 @@ impl Model {
     pub fn space_of(&self, mut id: Id) -> Option<Id> {
         for _ in 0..self.nodes.len() {
             match self.nodes.get(&id)?.parent.value {
+                Parent::Essentials => return Some(HOME),
                 Parent::Root(space) | Parent::Recovered(space) => return Some(space),
                 Parent::Folder(folder) => id = folder,
             }
@@ -270,10 +277,12 @@ impl Model {
 
     pub fn requested(&self, id: Id) -> Option<Engine> {
         let tab = self.tab(id)?;
-        tab.engine
-            .value
-            .or(self.spaces.get(&self.space_of(id)?)?.engine.value)
-            .or(self.global.value)
+        let space_default = if self.nodes[&id].parent.value == Parent::Essentials {
+            None
+        } else {
+            self.spaces.get(&self.space_of(id)?)?.engine.value
+        };
+        tab.engine.value.or(space_default).or(self.global.value)
     }
 
     fn tab_mut(&mut self, id: Id) -> Result<&mut Tab, Conflict> {
@@ -299,6 +308,7 @@ impl Model {
             return Err(Conflict::Missing);
         }
         match at.parent {
+            Parent::Essentials => Ok(at.parent),
             Parent::Root(id) | Parent::Recovered(id) if id == at.space => Ok(at.parent),
             Parent::Folder(id) if self.closed.contains(&id) => Ok(Parent::Recovered(at.space)),
             Parent::Folder(id)
@@ -333,7 +343,8 @@ impl Model {
         rev: Revision,
     ) -> Result<(), Conflict> {
         self.unused(id)?;
-        if !valid_title(title) {
+        if !valid_title(title) || (at.parent == Parent::Essentials && !matches!(item, Item::Tab(_)))
+        {
             return Err(Conflict::Invalid);
         }
         let parent = self.destination(at)?;
@@ -361,12 +372,15 @@ impl Model {
             return Err(Conflict::Stale);
         }
         let parent = self.destination(at)?;
+        if parent == Parent::Essentials && self.tab(id).is_none() {
+            return Err(Conflict::Invalid);
+        }
         let subtree = self.subtree(id);
         if matches!(parent, Parent::Folder(other) if subtree.contains(&other)) {
             return Err(Conflict::Cycle);
         }
         let from = current.value;
-        if self.space_of(id) != Some(at.space) {
+        if self.space_of(id) != Some(at.space) || parent == Parent::Essentials {
             self.prune_grids(&subtree, rev);
         }
         self.children_mut(from).retain(|v| *v != id);
@@ -542,6 +556,7 @@ impl Model {
             .keys()
             .flat_map(|id| [Parent::Root(*id), Parent::Recovered(*id)])
             .collect();
+        parents.push(Parent::Essentials);
         while let Some(parent) = parents.pop() {
             for id in self.children(parent) {
                 if !visited.insert(*id)
@@ -557,6 +572,9 @@ impl Model {
                 }
                 match &node.item {
                     Item::Tab(tab) if !valid_url(&tab.url.value) => return Err(Conflict::Invalid),
+                    Item::Folder(_) if parent == Parent::Essentials => {
+                        return Err(Conflict::Invalid);
+                    }
                     Item::Folder(_) => parents.push(Parent::Folder(*id)),
                     _ => {}
                 }

@@ -342,7 +342,7 @@ pub fn build(
                         to.after = Some(folder);
                     }
                     Parent::Recovered(_) => to.parent = Parent::Root(HOME),
-                    Parent::Root(_) => return Err(LabError::Edge),
+                    Parent::Essentials | Parent::Root(_) => return Err(LabError::Edge),
                 },
                 _ => unreachable!(),
             }
