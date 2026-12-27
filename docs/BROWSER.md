@@ -12,6 +12,9 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 |---|---|
 | Ctrl+T | Open Finder for a new tab |
 | Ctrl+L or Ctrl+K | Edit the current address or switch to an open tab |
+| Ctrl+Tab or Ctrl+Shift+Tab | Switch tabs by recent use, forward or backward |
+| Ctrl+Page Up or Ctrl+Page Down | Switch tabs in sidebar order |
+| Ctrl+1 through Ctrl+8 or Ctrl+9 | Select a numbered tab or the last tab |
 | Ctrl+F | Find in the page |
 | Ctrl+E | Set this tab’s engine or compare it with another engine |
 | F12 or Ctrl+Shift+I | Toggle Developer Tools for the active desktop pane |
@@ -26,9 +29,11 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+, | Open Settings |
 | F11 | Toggle full screen |
 
-Use Command on macOS. In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
+Use Command on macOS, except for Ctrl+Tab and Ctrl+Shift+Tab. To switch in sidebar order without Page Up and Page Down, use `Ctrl+Shift+[` or `Ctrl+Shift+]` (`Command+Shift+[` or `Command+Shift+]` on macOS). In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
 
 ## Work with tabs
+
+Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press **Tab** repeatedly to see the list. Release **Ctrl** to switch to the highlighted tab or press **Escape** to stay on the current tab. The list includes Essentials, tabs inside folders and recovered pages in the current Space. Highlighting a tab makes no requests. Only your final choice can load a page or its split. Each device keeps its own order.
 
 Drag desktop rows to reorder them, nest them in folders or add a tab to Essentials. Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
@@ -158,4 +163,4 @@ Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers 
 
 ## Interface references
 
-[Zen’s compact mode](https://docs.zen-browser.app/user-manual/compact-mode) informed the edge reveal and the narrow page frame. [Ardia’s sidebar](https://ardia.dev/docs/sidebar-and-tabs) and [desktop views](https://ardia.dev/press/) informed the spacing, unified tab tree and placement of window controls. Mellow uses its own artwork, mark and palettes with [Lucide icons](https://lucide.dev/license). System appearance is the starting point. Try Dusk, Graphite, Mist or Rose under Appearance. The wallpaper, sidebar position and width stay local.
+[Zen’s compact mode](https://docs.zen-browser.app/user-manual/compact-mode) informed the edge reveal and the narrow page frame. [Ardia’s shortcuts](https://ardia.dev/docs/shortcuts) informed switching by recent use and by sidebar order. [Ardia’s sidebar](https://ardia.dev/docs/sidebar-and-tabs) and [desktop views](https://ardia.dev/press/) informed the spacing, unified tab tree and placement of window controls. Mellow uses its own artwork, mark and palettes with [Lucide icons](https://lucide.dev/license). System appearance is the starting point. Try Dusk, Graphite, Mist or Rose under Appearance. The wallpaper, sidebar position and width stay local.

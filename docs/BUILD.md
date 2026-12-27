@@ -120,12 +120,13 @@ python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --test-threads 6
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
+for mode in switcher cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
