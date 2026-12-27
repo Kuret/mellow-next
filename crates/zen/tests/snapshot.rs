@@ -321,3 +321,19 @@ fn malformed_privacy_flags_do_not_default_to_public() {
     assert_eq!(p.summary().tabs, 0);
     assert_eq!(p.summary().skipped_tabs, 1);
 }
+#[test]
+fn empty_folders_follow_their_saved_siblings_even_without_sentinels() {
+    let data = json!({
+    "spaces":[{"uuid":"w","name":"Travel"}],
+    "tabs":[ordinary("first",""),ordinary("last","")],
+    "folders":[
+        {"id":"top","name":"Top","workspaceId":"w","prevSiblingInfo":{"type":"start","id":null}},
+        {"id":"empty","name":"Middle","workspaceId":"w","prevSiblingInfo":{"type":"tab","id":"first"}},
+        {"id":"other","name":"Second","workspaceId":"w","prevSiblingInfo":{"type":"group","id":"empty"}},
+    ]});
+    let m = apply(plan(&data).into_commands(&BTreeSet::new()));
+    assert_eq!(
+        labels(&m, Parent::Root(m.space_order[0])),
+        ["Top", "first", "Middle", "Second", "last"]
+    );
+}

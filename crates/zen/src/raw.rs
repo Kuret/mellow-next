@@ -92,6 +92,7 @@ pub struct Space {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
+    pub prev_sibling_info: Option<Previous>,
     pub id: String,
     pub name: Option<String>,
     pub workspace_id: Option<String>,
@@ -101,6 +102,13 @@ pub struct Folder {
     pub is_private: Option<Flag>,
     pub locked: Option<Flag>,
     pub user_context_id: Option<Flag>,
+}
+
+#[derive(Deserialize)]
+pub struct Previous {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: Option<String>,
 }
 
 #[derive(Deserialize)]

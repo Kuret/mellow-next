@@ -260,6 +260,40 @@ impl Directory<'_> {
         Some(path)
     }
 
+    // Empty folders can lack a tab sentinel. Honor a saved sibling only
+    // within the destination parent. Missing anchors fall back to strip order.
+    fn apply_anchors(&self, commands: &mut [Command]) {
+        let mut hints = BTreeMap::new();
+        for folder in self.folders.values() {
+            if let Some(previous) = &folder.prev_sibling_info {
+                hints.insert(id(self.namespace, "folder", &folder.id), previous);
+            }
+        }
+        let mut first = BTreeMap::new();
+        for cmd in commands {
+            let (item, at) = match cmd {
+                Command::Reopen { id, at, .. } | Command::Folder { id, at, .. } => (*id, at),
+                _ => continue,
+            };
+            let parent = match at.parent {
+                Parent::Root(id) | Parent::Folder(id) => id,
+                _ => continue,
+            };
+            if let Some(hint) = hints.get(&item) {
+                let key = hint.id.as_deref().filter(|s| valid_key(s));
+                match (hint.kind.as_str(), key) {
+                    ("tab", Some(key)) => at.after = Some(id(self.namespace, "tab", key)),
+                    ("group", Some(key)) => at.after = Some(id(self.namespace, "folder", key)),
+                    ("start", _) => {
+                        at.before = first.insert(parent, item);
+                    }
+                    _ => {}
+                }
+            }
+            first.entry(parent).or_insert(item);
+        }
+    }
+
     fn placement(
         &self,
         space: &str,
@@ -321,7 +355,15 @@ fn project_tab(
     if set(&row.zen_is_empty) {
         // Empty group sentinels reserve a folder's position in strip order.
         if !group.is_empty() {
-            dir.placement(space, group, placed, plan);
+            let owner = if space.is_empty() {
+                dir.folders
+                    .get(group)
+                    .and_then(|f| f.workspace_id.as_deref())
+                    .unwrap_or_default()
+            } else {
+                space
+            };
+            dir.placement(owner, group, placed, plan);
         }
         plan.summary.placeholders += 1;
         return;
@@ -491,6 +533,7 @@ pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Err
             plan.summary.skipped_folders += 1;
         }
     }
+    dir.apply_anchors(&mut plan.commands);
     let ambiguous = duplicates(splits.iter().map(|s| s.group_id.as_str()));
     for split in splits {
         let grid = id(namespace, "grid", &split.group_id);
