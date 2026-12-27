@@ -1,0 +1,120 @@
+package app.mellownext.lab
+
+import app.mellownext.core.*
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class MobilePartitionTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun isolatedDraftSurvivesItsRemoteCloseWhileOrdinaryTabsStayIndependent() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core)
+            val spaces = BrowserPartitions(root)
+            try {
+                root.open("https://lake.test")
+                root.drain()
+                val draft = requireNotNull(root.current)
+                draft.userInput()
+                draft.lifecycle(true, true)
+                spaces.open(null, "Office", chromium = true)
+                val office = spaces.current
+                val partition = requireNotNull(office.partition)
+                assertFalse(root.foreground || draft.visible || office.protectedSpace)
+                assertEquals("Office", office.side.spaceName)
+                assertTrue(office.side.rows.isEmpty())
+                assertEquals(Engine.Chromium, office.localEngine("Chromium"))
+                val id = partition.id
+                office.open("https://notes.test")
+                office.drain()
+                val edited = requireNotNull(office.current)
+                val original = edited.id
+                assertEquals(partition.context, edited.privateContext)
+                assertNotNull(office.comparison(original))
+                edited.userInput()
+                office.drain()
+                var erasures = 0
+                partition.erase = { erasures++ }
+                spaces.main()
+                assertFalse(office.foreground)
+                assertSame(draft, root.current)
+                assertEquals(1, root.side.rows.size)
+                assertTrue(spaces.hasParkedEdits())
+                office.core.closeTab(original)
+                spaces.trim(0)
+                spaces.open(id, "", chromium = true)
+                assertSame(office, spaces.current)
+                assertTrue(office.side.rows.isEmpty())
+                assertSame(edited, office.current)
+                assertEquals(office.selected, office.recovered.single())
+                assertTrue(edited.alive && edited.recovered)
+                spaces.main()
+                assertEquals(0, erasures)
+                assertTrue(root.recovered.isEmpty())
+                spaces.clearIsolated()
+                assertEquals(1, erasures)
+                assertFalse(edited.alive)
+                assertTrue(draft.alive)
+                assertSame(root, spaces.states.single())
+
+                spaces.open(id, "", chromium = true)
+                val reopened = requireNotNull(spaces.current.partition)
+                assertNotEquals(partition.context, reopened.context)
+                assertEquals(partition.profile, reopened.profile)
+                assertTrue(spaces.current.recovered.isEmpty())
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
+    fun androidWithoutNamedWebViewProfilesUsesPrivateGeckoWhileKeepingThePreference() =
+        runBlocking {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val spaces = BrowserPartitions(BrowserState(core))
+                try {
+                    spaces.open(null, "Safari", chromium = false)
+                    val work = spaces.current
+                    val context = requireNotNull(work.partition)
+                    work.open("https://bird.test")
+                    work.drain()
+                    work.requestEngine(work.selected, "Chromium")
+                    work.drain()
+                    assertEquals("Chromium", work.row!!.requested)
+                    val first = requireNotNull(work.current)
+                    assertEquals(Engine.Gecko, first.engine)
+                    assertNull(work.comparison(first.id))
+                    assertEquals(context.context, first.privateContext)
+                    work.open("https://swifts.test")
+                    work.drain()
+                    assertEquals(first.privateContext, work.current?.privateContext)
+                    work.show(Card.NewIsolated)
+                    assertNull(work.sheet)
+                    spaces.main()
+                    spaces.open(null, "Gallery", chromium = true)
+                    val other = requireNotNull(spaces.current.partition)
+                    assertNotEquals(context.profile, other.profile)
+                    assertNotEquals(context.context, other.context)
+                    assertFalse(other.profile.contains("Gallery"))
+                    val view = spaces.current
+                    view.open("https://gallery.test")
+                    view.drain()
+                    view.requestEngine(view.selected, "Chromium")
+                    view.drain()
+                    assertEquals(Engine.Chromium, view.current?.engine)
+                    assertSame(other, view.current?.partition)
+                    assertNull(view.current?.privateContext)
+                    assertTrue(core.sidebar().rows.isEmpty())
+                } finally {
+                    spaces.close()
+                }
+            }
+            Unit
+        }
+}

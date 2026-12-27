@@ -34,6 +34,11 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private var name: String? = null
 
     init {
+        page.partition?.let { scope ->
+            check(privateContext == scope.context)
+            val storage = blocker.runtime.storageController
+            scope.erase = { storage.clearDataForSessionContext(scope.context) }
+        }
         session.navigationDelegate = Navigation()
         session.contentDelegate = Content()
         session.progressDelegate = Progress()
@@ -293,7 +298,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         screen = null
         if (privateContext == null) blocker.detach(session)
         if (session.isOpen) session.close()
-        if (privateContext != null)
+        if (privateContext != null && page.partition == null)
             blocker.runtime.storageController.clearDataForSessionContext(privateContext)
     }
 }

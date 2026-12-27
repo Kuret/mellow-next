@@ -12,6 +12,7 @@ internal enum class Card {
     Find,
     NewFolder,
     NewSpace,
+    NewIsolated,
     Rename,
     RenameSpace,
     App,
@@ -84,12 +85,16 @@ internal class BrowserState(
     val core: Session,
     initial: Preferences = core.preferences(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    profiles: Boolean = false,
 ) {
     val protectedSpace = core.isProtected()
+    val partition = core.isolatedId()?.let { MobilePartition(it, profiles) }
+    val separate = protectedSpace || partition != null
+    val canUseChromium = !protectedSpace && partition?.chromium != false
 
     // A renderer without disposable storage cannot host protected tabs.
     // Keep the requested engine intact for devices that support it.
-    fun localEngine(requested: String) = if (protectedSpace) Engine.Gecko else engineFor(requested)
+    fun localEngine(requested: String) = if (canUseChromium) engineFor(requested) else Engine.Gecko
 
     var prefs by mutableStateOf(initial)
         private set
@@ -250,11 +255,15 @@ internal class BrowserState(
         tabs.remove(id)?.destroy()
     }
 
-    fun trim(limit: Int = 8) {
+    fun trim(limit: Int = 8, parked: Boolean = false) {
         if (tabs.size <= limit) return
         tabs.entries
             .filter { (id, tab) ->
-                id !in panes && !tab.edited && !tab.localResult && !tab.recovered && !tab.visible
+                (id !in panes || parked) &&
+                    !tab.edited &&
+                    !tab.localResult &&
+                    !tab.recovered &&
+                    !tab.visible
             }
             .sortedBy { it.value.lastUsed }
             .take(tabs.size - limit)
@@ -274,14 +283,24 @@ internal class BrowserState(
         layout = null
     }
 
+    fun park() {
+        foreground = false
+        unobstruct()
+        tabs.values.toList().forEach { it.lifecycle(false, false) }
+    }
+
     fun close() {
         active = false
         pending.cancel()
         clearPages()
+        partition?.close()
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
-        if (protectedSpace && kind in listOf(Card.NewSpace, Card.BeforeImport, Card.ImportZen))
+        if (
+            separate &&
+                kind in listOf(Card.NewSpace, Card.NewIsolated, Card.BeforeImport, Card.ImportZen)
+        )
             return
         if (!imports.showing) sheet = Sheet(kind, id, hint)
     }
@@ -333,10 +352,16 @@ internal class BrowserState(
                                 withContext(io) { page.document.event(core) }
                         }
                 },
-                { source, url -> if (source === current) open(url) },
+                { source, url -> if (foreground && source === current) open(url) },
+                partition = partition,
                 privateContext =
-                    if (protectedSpace) "protected-" + java.util.UUID.randomUUID() else null,
-                interaction = { if (active && foreground) core.protectedInput() },
+                    when {
+                        protectedSpace -> "protected-" + java.util.UUID.randomUUID()
+                        partition != null && localEngine(row.requested) == Engine.Gecko ->
+                            partition.context
+                        else -> null
+                    },
+                interaction = { if (protectedSpace && active && foreground) core.protectedInput() },
             )
             .also { it.document.viewedIn(core, side.spaceId) }
 
@@ -638,7 +663,7 @@ internal class BrowserState(
     }
 
     fun comparison(id: String): Engine? {
-        if (protectedSpace) return null
+        if (!canUseChromium) return null
         val row = side.rows.firstOrNull { it.id == id } ?: return null
         val tab = tabs[id] ?: return null
         if (replacement?.id == id) return null

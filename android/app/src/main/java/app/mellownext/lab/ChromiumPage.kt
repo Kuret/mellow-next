@@ -72,7 +72,7 @@ private object WorkerFilter : ServiceWorkerClient() {
 @SuppressLint("SetJavaScriptEnabled")
 internal class ChromiumPage(private val page: MobileTab) : NativePage {
     init {
-        require(page.privateContext == null)
+        require(page.privateContext == null && page.partition?.chromium != false)
     }
 
     @Volatile private var document = page.url
@@ -94,10 +94,21 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
                 }
             }
         val workers =
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                WebViewCompat.setProfile(view, "Browser")
-                WebViewCompat.getProfile(view).serviceWorkerController
-            } else ServiceWorkerController.getInstance()
+            try {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    val name = page.partition?.profile ?: "Browser"
+                    WebViewCompat.setProfile(view, name)
+                    val profile = WebViewCompat.getProfile(view)
+                    check(profile.name == name)
+                    profile.serviceWorkerController
+                } else {
+                    check(page.partition == null)
+                    ServiceWorkerController.getInstance()
+                }
+            } catch (e: Exception) {
+                view.destroy()
+                throw e
+            }
         view.settings.apply {
             allowFileAccess = false
             allowContentAccess = false

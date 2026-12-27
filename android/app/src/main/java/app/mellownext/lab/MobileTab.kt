@@ -48,6 +48,7 @@ internal class MobileTab(
     private val dispatch: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit,
     private val newTab: (MobileTab, String) -> Unit,
     val privateContext: String? = null,
+    val partition: MobilePartition? = null,
     private val interaction: () -> Unit = {},
 ) {
     val id = row.id
