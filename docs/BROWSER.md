@@ -35,7 +35,11 @@ Use Command on macOS, except for Ctrl+Tab and Ctrl+Shift+Tab. To switch in sideb
 
 Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press **Tab** repeatedly to see the list. Release **Ctrl** to switch to the highlighted tab or press **Escape** to stay on the current tab. The list includes Essentials, tabs inside folders and recovered pages in the current Space. Highlighting a tab makes no requests. Only your final choice can load a page or its split. Each device keeps its own order.
 
-Drag desktop rows to reorder them, nest them in folders or add a tab to Essentials. Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
+Drag a tab or folder to change its position. Drop in the center of a folder to put it inside. Drop near the top or bottom of a row to place it above or below. On Android, hold a row until it lifts. Keep it near the top or bottom of a long list to scroll. Release without moving to open the menu.
+
+On a phone or tablet, use **Move to… → Choose position…** to search for a destination by name or address. Choose **Before**, **After** or **Inside folder**. If another device moves the tab or folder while you’re dragging it, pick it up again at its new position.
+
+Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
 ## When two devices change the same tab
 
