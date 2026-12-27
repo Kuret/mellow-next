@@ -1,4 +1,6 @@
+mod outline;
 use super::*;
+pub(super) use outline::{TabList, expand_path};
 
 impl Browser {
     pub(super) fn tool(
@@ -789,7 +791,7 @@ impl Browser {
                 cx.listener(move |this, _, w, cx| this.run(Op::Select(select.clone()), w, cx)),
             )
     }
-    pub(super) fn sidebar(&self, w: &Window, cx: &mut Cx) -> Stateful<Div> {
+    pub(super) fn sidebar(&mut self, w: &Window, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let width = f32::from(self.prefs.sidebar_width);
         let floating = !self.docked();
@@ -821,55 +823,7 @@ impl Browser {
         }
         let url = self.address(cx).id("essentials-target");
         rail = rail.child(self.destination(url, DropTarget::Essentials, String::new(), cx));
-        let mut stack = vbox()
-            .id("tab-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .mt(px(7.))
-            .py(px(2.))
-            .gap(px(2.));
-        if !self.sidebar.essentials.is_empty() {
-            let mut grid = hbox()
-                .w_full()
-                .flex_none()
-                .flex_wrap()
-                .gap(px(5.))
-                .mb(px(6.));
-            let columns = if width >= 286. { 5. } else { 4. };
-            let tile_width = ((width - 18. - 5. * (columns - 1.)) / columns).floor();
-            for r in &self.sidebar.essentials {
-                grid = grid.child(self.tile(r, tile_width, cx));
-            }
-            stack = stack.child(grid);
-        }
-        stack = stack.child(self.space_heading(cx));
-        let mut skip = None;
-        let mut recovered = false;
-        for row in &self.sidebar.rows {
-            if skip.is_some_and(|d| row.depth > d) {
-                continue;
-            }
-            skip = (row.folder && self.closed.contains(&row.id)).then_some(row.depth);
-            if row.recovered && !recovered {
-                stack = stack.child(caption("Recovered", p.quiet).px(px(10.)).mt(px(8.)));
-                recovered = true;
-            }
-            stack = stack.child(self.list_row(row, cx));
-        }
-        stack = stack.child(self.new_tab_row(cx));
-        let copies = self.recovered();
-        if !copies.is_empty() {
-            stack = stack.child(
-                caption("Recovered on this device", p.quiet)
-                    .px(px(10.))
-                    .mt(px(12.)),
-            );
-        }
-        for (id, page) in copies {
-            stack = stack.child(self.detached_row(id, page, cx));
-        }
-        rail = rail.child(stack);
+        rail = rail.child(self.scrolling_tabs(cx));
         if self.core.has_trial() {
             rail = rail.child(
                 hbox()

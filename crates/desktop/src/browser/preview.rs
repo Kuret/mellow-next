@@ -88,7 +88,6 @@ impl Browser {
                 if self.sidebar.space_id != space {
                     self.switch_space(space, cx);
                 }
-                self.reveal(&visit.id);
                 self.select(visit.id, cx);
             }
             Err(e) => self.tell(e.to_string()),

@@ -227,7 +227,6 @@ impl Browser {
                 if self.sidebar.space_id != space {
                     self.switch_space(space, cx);
                 }
-                self.reveal(&id);
                 self.select(id, cx);
             }
             Op::Visit(url, background) => {
@@ -265,7 +264,6 @@ impl Browser {
             Op::Reopen => match self.core.reopen(self.sidebar.space_id.clone()) {
                 Ok(v) => {
                     self.update_side(cx);
-                    self.reveal(&v.id);
                     self.select(v.id, cx);
                 }
                 Err(e) => self.tell(e.to_string()),
@@ -344,6 +342,7 @@ impl Browser {
                 self.update_side(cx);
             }
             Op::ToggleFolder(id) => {
+                self.tab_list.invalidate();
                 if !self.closed.remove(&id) {
                     self.closed.insert(id);
                 }
@@ -388,7 +387,6 @@ impl Browser {
                     match self.core.compare_tab(id, navigation_id, engine, false) {
                         Ok(tab) => {
                             self.update_side(cx);
-                            self.reveal(&tab.id);
                             self.select(tab.id, cx);
                         }
                         Err(e) => self.tell(e.to_string()),
@@ -421,15 +419,5 @@ impl Browser {
             Op::Disabled => {}
         }
         cx.notify();
-    }
-    pub(super) fn reveal(&mut self, id: &str) {
-        let mut current = id.to_owned();
-        while let Some(row) = self.row(&current) {
-            current = row.parent_id.clone();
-            if current.is_empty() {
-                break;
-            }
-            self.closed.remove(&current);
-        }
     }
 }

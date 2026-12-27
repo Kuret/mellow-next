@@ -43,6 +43,7 @@ pub struct Browser {
     core: Arc<Session>,
     preview: Option<preview::Preview>,
     sidebar: Sidebar,
+    tab_list: sidebar::TabList,
     prefs: Preferences,
     revision: u64,
     active: String,
@@ -127,6 +128,7 @@ impl Browser {
             focus,
             prefs,
             sidebar,
+            tab_list: Default::default(),
             revision,
             theme,
             wallpaper,
@@ -161,6 +163,7 @@ impl Browser {
         if this.row(&this.active).is_none() {
             this.active.clear();
         }
+        this.tab_list.reveal(&this.active);
         this.layout = this.core.layout(this.active.clone());
         this.restore_icons(cx);
         if zen.is_some() {
@@ -335,6 +338,7 @@ impl Browser {
         self.transfer = None;
         self.history.clear();
         self.closed.clear();
+        self.tab_list = Default::default();
         self.active.clear();
         self.layout = None;
         self.message = None;
@@ -473,6 +477,10 @@ impl Browser {
         {
             return;
         }
+        if sidebar::expand_path(&self.sidebar.rows, &id, &mut self.closed) {
+            self.tab_list.invalidate();
+        }
+        self.tab_list.reveal(&id);
         self.active = id;
         self.layout = self.core.layout(self.active.clone());
         for (id, bounds) in self.rectangles() {
@@ -522,6 +530,7 @@ impl Browser {
         } else {
             String::new()
         };
+        self.tab_list.reveal(&self.active);
         self.update_side(cx);
         self.dismiss();
         self.saved();

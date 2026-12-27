@@ -105,6 +105,7 @@ impl Browser {
                 let target = placement(bounds.get(), w.mouse_position(), tile, folder);
                 if matches!(target, DropTarget::Inside) {
                     this.closed.remove(&id);
+                    this.tab_list.invalidate();
                 }
                 this.run(Op::Move(d.id.clone(), target, id.clone()), w, cx);
             }))
