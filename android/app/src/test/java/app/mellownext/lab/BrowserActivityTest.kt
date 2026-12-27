@@ -72,6 +72,101 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun syncPanelLinksTwoProfilesWithoutMergingLocalTabs() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val temp = java.nio.file.Files.createTempDirectory("peer").toFile()
+        try {
+            val owner = screen.get().owner
+            fun wait(step: LinkStep?) {
+                waitForCore { owner.link?.step == step && !owner.busy }
+                compose.waitForIdle()
+            }
+            fun button(label: String) {
+                compose.onNodeWithText(label).performScrollTo().performClick()
+            }
+            fun start(paired: Boolean) {
+                compose.runOnIdle {
+                    owner.welcome = false
+                    checkNotNull(owner.partitions).root.show(Card.Sync)
+                }
+                button(if (paired) "Add a device" else "Link this device")
+                wait(if (paired) LinkStep.LINKED else LinkStep.ENTER)
+            }
+            fun typeCode(digits: String) {
+                compose.onNodeWithContentDescription("Verification digits").performTextInput(digits)
+                button("Approve")
+            }
+            waitForCore { owner.partitions != null && !owner.busy }
+            val local = checkNotNull(owner.partitions).root.core
+            val note = local.openUrl("", "https://private.test/")
+            withPersonalRelay(screen.get().cacheDir) { secret ->
+                start(false)
+                compose.onNode(isDialog()).saveScreen("link-code")
+                compose.onNodeWithContentDescription("Device code").performTextInput(secret)
+                button("Review code")
+                wait(LinkStep.FIRST)
+                compose.onNode(isDialog()).saveScreen("link-first")
+                button("Start sync")
+                wait(null)
+                val trusted = checkNotNull(owner.partitions).root.core
+                waitForCore { trusted.sidebar().connected }
+                start(true)
+                button("Create link code")
+                wait(LinkStep.SHARE)
+                compose.onNodeWithContentDescription("Private link code").assertIsDisplayed()
+                button("Copy link code")
+                val clipboard =
+                    screen.get().getSystemService(android.content.ClipboardManager::class.java)!!
+                val clip = checkNotNull(clipboard.primaryClip)
+                assertTrue(
+                    clip.description.extras!!.getBoolean(
+                        android.content.ClipDescription.EXTRA_IS_SENSITIVE
+                    )
+                )
+                val code = clip.getItemAt(0).text.toString()
+                clipboard.clearPrimaryClip()
+                app.mellownext.core.Session.openBrowser(temp.path, testStore()).use { second ->
+                    second.changeLink("", LinkCommand.REVIEW, code)
+                    val review = second.deviceLink()
+                    assertEquals(LinkStep.REVIEW, review.step)
+                    second.changeLink(review.id, LinkCommand.NEXT, "")
+                    val verify = second.deviceLink()
+                    assertEquals(LinkStep.VERIFY, verify.step)
+                    val digits = second.deviceLinkText(verify.id)
+                    button("Check for request")
+                    wait(LinkStep.APPROVE)
+                    screen.recreate()
+                    wait(LinkStep.APPROVE)
+                    typeCode(if (digits == "11111111") "00000000" else "11111111")
+                    waitForCore { !owner.busy && owner.linkError != null }
+                    assertEquals(LinkStep.APPROVE, owner.link?.step)
+                    compose.onNode(isDialog()).saveScreen("link-approve")
+                    typeCode(digits)
+                    wait(LinkStep.SENT)
+                    checkNotNull(second.changeLink(verify.id, LinkCommand.NEXT, "")).use { peer ->
+                        button("Check connection")
+                        wait(null)
+                        waitForCore { peer.sidebar().connected }
+                        val a = trusted.openUrl("", "https://one.test/")
+                        val b = peer.openUrl("", "https://two.test/")
+                        val expected = setOf(a.id, b.id)
+                        waitForCore {
+                            trusted.sidebar().rows.map { it.id }.toSet() == expected &&
+                                peer.sidebar().rows.map { it.id }.toSet() == expected
+                        }
+                        assertFalse(expected.contains(note.id))
+                        assertTrue(checkNotNull(owner.partitions).root.tabs.isEmpty())
+                        peer.lock()
+                    }
+                }
+            }
+        } finally {
+            screen.pause().stop().destroy()
+            temp.deleteRecursively()
+        }
+    }
+
+    @Test
     fun startupUsesSeparateStorage() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {

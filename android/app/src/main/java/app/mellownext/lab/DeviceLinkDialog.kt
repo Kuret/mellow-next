@@ -1,0 +1,291 @@
+package app.mellownext.lab
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.PersistableBundle
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import app.mellownext.core.DeviceLink
+import app.mellownext.core.LinkCommand
+import app.mellownext.core.LinkStep
+import app.mellownext.core.Session
+
+private fun Context.clipboard() = requireNotNull(getSystemService(ClipboardManager::class.java))
+
+internal fun copyLink(context: Context, raw: String) {
+    val clip = ClipData.newPlainText("Mellow Next", raw)
+    clip.description.extras =
+        PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    context.clipboard().setPrimaryClip(clip)
+}
+
+@Composable
+internal fun DeviceLinkDialog(
+    core: Session,
+    page: DeviceLink,
+    busy: Boolean,
+    failure: String?,
+    close: () -> Unit,
+    send: (LinkCommand, String) -> Unit,
+) {
+    val p = LocalShades.current
+    val context = LocalContext.current
+    val step = page.step
+    val input = remember(page.id, step) { TextFieldState() }
+    DisposableEffect(input) { onDispose { input.clearText() } }
+    var notice by remember(page.id, step) { mutableStateOf<String?>(null) }
+    val command =
+        when (step) {
+            LinkStep.ENTER -> LinkCommand.REVIEW
+            LinkStep.LINKED -> LinkCommand.INVITE
+            LinkStep.APPROVE -> LinkCommand.APPROVE
+            else -> LinkCommand.NEXT
+        }
+    val editable = step == LinkStep.ENTER || step == LinkStep.APPROVE
+    fun submit() {
+        if (busy) return
+        notice = null
+        val body = input.text.toString().trim()
+        input.clearText()
+        send(command, body)
+    }
+    Dialog(
+        onDismissRequest = close,
+        properties =
+            DialogProperties(
+                securePolicy = SecureFlagPolicy.SecureOn,
+                usePlatformDefaultWidth = false,
+            ),
+    ) {
+        Surface(
+            Modifier.safeDrawingPadding()
+                .imePadding()
+                .padding(15.dp)
+                .widthIn(max = 428.dp)
+                .fillMaxWidth()
+                .semantics { paneTitle = page.title },
+            color = p.panel,
+            shape = RoundedCornerShape(24.dp),
+            shadowElevation = 17.dp,
+        ) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState())
+                    .padding(start = 21.dp, end = 21.dp, bottom = 18.dp, top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Glyph(R.drawable.ic_link, size = 20.dp, color = p.accent)
+                    Text(
+                        page.title,
+                        Modifier.weight(1f),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink,
+                    )
+                    IconButton(
+                        enabled = !busy,
+                        onClick = close,
+                        modifier = Modifier.semantics { contentDescription = "Close" },
+                    ) {
+                        Glyph(R.drawable.ic_x, size = 18.dp, color = p.sub)
+                    }
+                }
+                if (page.endpoint.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(p.field, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Glyph(R.drawable.ic_cloud, size = 18.dp, color = p.sub)
+                        Text(page.endpoint, fontSize = 13.sp, lineHeight = 18.sp, color = p.ink)
+                    }
+                }
+                Text(page.detail, color = p.sub, fontSize = 15.sp, lineHeight = 21.sp)
+                if (editable) {
+                    LinkInput(input, step == LinkStep.APPROVE, busy, ::submit)
+                    TextButton(
+                        onClick = {
+                            val text = runCatching {
+                                context
+                                    .clipboard()
+                                    .primaryClip
+                                    ?.getItemAt(0)
+                                    ?.text
+                                    ?.toString()
+                                    ?.trim()
+                            }.getOrNull()
+                            if (text.isNullOrEmpty() || text.length > 768)
+                                notice = "Copy the code first."
+                            else {
+                                input.setTextAndPlaceCursorAtEnd(text)
+                                notice = null
+                            }
+                        },
+                        enabled = !busy,
+                    ) {
+                        Text("Paste code")
+                    }
+                }
+                if (step == LinkStep.SHARE) {
+                    InviteImage(core, page.id)
+                    TextButton(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        enabled = !busy,
+                        onClick = {
+                            notice =
+                                runCatching {
+                                        copyLink(context, core.deviceLinkText(page.id))
+                                        "Code copied."
+                                    }
+                                    .getOrDefault("Couldn’t copy the code.")
+                        },
+                    ) {
+                        Text("Copy link code")
+                    }
+                }
+                if (step == LinkStep.VERIFY) {
+                    val digits =
+                        remember(page.id) {
+                            runCatching {
+                                    core.deviceLinkText(page.id).chunked(4).joinToString(" ")
+                                }
+                                .getOrDefault("")
+                        }
+                    Text(
+                        digits,
+                        Modifier.align(Alignment.CenterHorizontally).padding(vertical = 10.dp),
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 3.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 29.sp,
+                        color = p.accent,
+                    )
+                }
+                notice?.let { Text(it, color = p.sub, fontSize = 14.sp) }
+                failure?.let {
+                    Text(
+                        it,
+                        color = p.error,
+                        fontSize = 14.sp,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                Button(
+                    onClick = ::submit,
+                    enabled = !busy && (!editable || input.text.isNotBlank()),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 47.dp),
+                    shape = RoundedCornerShape(13.dp),
+                ) {
+                    if (busy)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    else Text(page.primary, fontSize = 15.sp)
+                }
+                if (page.id.isNotEmpty() && step != LinkStep.INSTALL) {
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { send(LinkCommand.CANCEL, "") },
+                        enabled = !busy,
+                    ) {
+                        Text(
+                            if (step == LinkStep.REVIEW || step == LinkStep.FIRST)
+                                "Use a different code"
+                            else "Cancel link",
+                            color = p.sub,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.InviteImage(core: Session, id: String) {
+    val bitmap =
+        remember(id) {
+            runCatching {
+                val encoded = core.deviceLinkQr(id)
+                try {
+                    BitmapFactory.decodeByteArray(encoded, 0, encoded.size)
+                } finally {
+                    encoded.fill(0)
+                }
+            }
+                .getOrNull()
+        }
+    if (bitmap != null) {
+        DisposableEffect(bitmap) { onDispose { bitmap.recycle() } }
+        Image(
+            bitmap.asImageBitmap(),
+            contentDescription = "Private link code",
+            modifier = Modifier.align(Alignment.CenterHorizontally).size(212.dp),
+            filterQuality = FilterQuality.None,
+        )
+    }
+}
+
+@Composable
+private fun LinkInput(input: TextFieldState, digits: Boolean, busy: Boolean, submit: () -> Unit) {
+    val p = LocalShades.current
+    val label = if (digits) "Verification digits" else "Device code"
+    BasicSecureTextField(
+        state = input,
+        enabled = !busy,
+        textObfuscationMode = TextObfuscationMode.Hidden,
+        inputTransformation = InputTransformation.maxLengthReject(if (digits) 10 else 768),
+        modifier =
+            Modifier.fillMaxWidth()
+                .semantics { contentDescription = label }
+                .border(1.dp, p.accent, RoundedCornerShape(12.dp))
+                .padding(horizontal = 13.dp),
+        textStyle = TextStyle(color = p.ink, fontSize = 17.sp),
+        cursorBrush = SolidColor(p.accent),
+        keyboardOptions =
+            KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = if (digits) KeyboardType.NumberPassword else KeyboardType.Password,
+                imeAction = ImeAction.Done,
+            ),
+        onKeyboardAction = { submit() },
+        decorator = { field ->
+            Box(Modifier.heightIn(min = 51.dp), contentAlignment = Alignment.CenterStart) {
+                if (input.text.isEmpty()) Text(label, color = p.quiet, fontSize = 16.sp)
+                field()
+            }
+        },
+    )
+}

@@ -30,6 +30,7 @@ internal class MobileActions(
         }
     },
     val join: () -> Unit = {},
+    val link: () -> Unit = {},
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
     val lock: () -> Unit = {},
@@ -248,6 +249,23 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device."
                         else "Only this device has these tabs."
                     )
+                    val link =
+                        remember(state.core, side.paired) {
+                            runCatching { state.core.deviceLink().step }.getOrNull()
+                        }
+                    if (
+                        !state.separate &&
+                            link != null &&
+                            link != app.mellownext.core.LinkStep.UNAVAILABLE
+                    ) {
+                        Option(
+                            R.drawable.ic_link,
+                            if (side.paired) "Add a device" else "Link this device",
+                        ) {
+                            state.dismiss()
+                            actions.link()
+                        }
+                    }
                     if (state.protectedSpace) {
                         Note("Lock this Space to manage sync.")
                     } else if (state.partition != null) {

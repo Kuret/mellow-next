@@ -91,7 +91,7 @@ class BrowserActivity : ComponentActivity() {
                 val hidden = state?.side?.locked == true
                 val cover = welcome || hidden || state == null
                 SideEffect {
-                    showingUi = !cover && !busy
+                    showingUi = !cover && !busy && owner.link == null
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !cover && !p.dark
                     controller.isAppearanceLightNavigationBars = !cover && !p.dark
@@ -123,6 +123,10 @@ class BrowserActivity : ComponentActivity() {
                                                 ?.also { addon = it }
                                         },
                                         join = { owner.welcome = true },
+                                        link = {
+                                            addon?.dismiss()
+                                            owner.openLink()
+                                        },
                                         profile = { choose.launch(arrayOf("*/*")) },
                                         zen = {
                                             runCatching { chooseZen.launch(arrayOf("*/*")) }
@@ -177,10 +181,24 @@ class BrowserActivity : ComponentActivity() {
                                     .imePadding()
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
-                            if (!state.separate) addon?.let { BlockerPopup(it) }
+                            if (!state.separate) {
+                                addon?.let { BlockerPopup(it) }
+                                owner.link?.let { page ->
+                                    DeviceLinkDialog(
+                                        state.core,
+                                        page,
+                                        busy,
+                                        owner.linkError,
+                                        owner::dismissLink,
+                                    ) { action, value ->
+                                        owner.changeLink(page, action, value)
+                                    }
+                                }
+                            }
                             if (
                                 awake &&
                                     !busy &&
+                                    owner.link == null &&
                                     !state.imports.showing &&
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null
