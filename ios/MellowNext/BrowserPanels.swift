@@ -19,6 +19,9 @@ extension Panel {
     case .importZen: "Import from Zen"
     case .beforeImport: "Sidebar before import"
     case .move: "Move to"
+    case .unfinished: "Unfinished moves"
+    case .confirmMove(let request):
+      request.receipt == nil ? "Move only the address?" : "Finish this move?"
     case .split: "Split with"
     case .close: "Unsaved changes"
     }
@@ -320,6 +323,49 @@ struct BrowserPanels: View {
         ForEach(browser.side.spaces, id: \.id) { space in
           Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
         }
+        if let source, browser.side.item(source)?.folder == false, !browser.protectedSpace {
+          let targets = browser.session.addressTargets()
+          if !targets.isEmpty {
+            Section(
+              browser.isolatedID == nil
+                ? "Move address to an isolated Space" : "Move address to an ordinary Space"
+            ) {
+              ForEach(targets, id: \.id) { target in
+                Button(
+                  target.label, systemImage: target.isolated ? "shippingbox" : "square.stack.3d.up"
+                ) {
+                  browser.reviewAddress(source, to: target.id)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func review(_ request: AddressMove) -> some View {
+    let kind = request.target.isolated ? "isolated" : "ordinary"
+    return Form {
+      Section {
+        Text(
+          "A new tab in the \(kind) Space “\(request.target.label)” gets the full address, including any query."
+        )
+        Text(verbatim: request.url).textSelection(.enabled)
+        Text(
+          "Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved."
+        )
+      }
+      Button("Cancel", role: .cancel) { browser.sheet = nil }
+      Button(request.receipt == nil ? "Move address" : "Finish move", systemImage: "arrow.right") {
+        browser.confirmAddress(request)
+      }
+      if request.receipt != nil {
+        Section {
+          Button("Stop move") { browser.stopMove(request) }
+        } footer: {
+          Text("Stopping keeps the original tab and any copy already saved.")
+        }
       }
     }
   }
@@ -366,6 +412,15 @@ struct BrowserPanels: View {
     case .sync: sync
     case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let id): destinations(id)
+    case .confirmMove(let request): review(request)
+    case .unfinished:
+      List(browser.pendingMoves, id: \.tab) { request in
+        Button {
+          browser.reviewAddress(request.tab, to: request.target.id)
+        } label: {
+          LabeledContent(request.target.label, value: webAddress(url: request.url)?.host ?? "")
+        }
+      }
     case .keep: destinations(nil)
     case .split(let id): split(id)
     case .find:

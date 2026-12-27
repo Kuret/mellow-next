@@ -224,6 +224,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseAddressMoves()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
@@ -347,5 +348,68 @@ private func exerciseIsolatedWindow() async throws {
   await ordinary.drain()
   precondition(access.isolated?.dataStore == key && access.isolated?.active == nil)
   precondition(ordinary.side.rows.count == 1 && ordinary.dataStore == home)
+  ordinary.dispose()
+}
+@MainActor
+private func exerciseAddressMoves() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let child = try root.createIsolated(title: "Writing")
+  let ordinary = Browsing(session: root)
+  let isolated = Browsing(session: child)
+  let address = "https://lake.test/notes?lake=north#trip"
+  ordinary.submit(address)
+  await ordinary.drain()
+  guard let original = ordinary.active, let space = isolated.isolatedID else {
+    fatalError("Missing origin or target")
+  }
+  ordinary.commit(original, url: address, share: true)
+  ordinary.finished(original, title: "Journal", success: true)
+  await ordinary.drain()
+
+  func review() async -> AddressMove {
+    ordinary.sheet = .move(original.tab)
+    ordinary.reviewAddress(original.tab, to: space)
+    await ordinary.drain()
+    guard case .confirmMove(let request) = ordinary.sheet else { fatalError("Missing review") }
+    precondition(request.url == address && request.target.label == "Writing")
+    return request
+  }
+
+  let first = await review()
+  ordinary.sheet = nil
+  ordinary.confirmAddress(first)
+  await ordinary.drain()
+  precondition(child.sidebar().rows.isEmpty && ordinary.active === original)
+  let again = await review()
+  ordinary.commit(original, url: address, share: false)
+  ordinary.finished(original, title: nil, success: true)
+  ordinary.confirmAddress(again)
+  await ordinary.drain()
+  precondition(child.sidebar().rows.isEmpty && ordinary.side.rows.count == 1)
+  ordinary.commit(original, url: address, share: true)
+  ordinary.finished(original, title: nil, success: true)
+  original.input()
+  ordinary.confirmAddress(await review())
+  await ordinary.drain()
+  isolated.refresh()
+  precondition(ordinary.side.rows.isEmpty && ordinary.recovered.count == 1)
+  precondition(
+    ordinary.active === original && original.local && original.edited && !original.closed)
+  precondition(isolated.pages.isEmpty && isolated.side.rows.count == 1)
+  let copy = isolated.side.rows[0]
+  precondition(copy.url == address && copy.id != original.tab && copy.title != "Journal")
+  isolated.sheet = .move(copy.id)
+  isolated.reviewAddress(copy.id, to: ordinary.side.spaceId)
+  await isolated.drain()
+  guard case .confirmMove(let back) = isolated.sheet else { fatalError("Missing return review") }
+  precondition(!back.target.isolated)
+  isolated.confirmAddress(back)
+  await isolated.drain()
+  ordinary.refresh()
+  precondition(isolated.side.rows.isEmpty && ordinary.side.rows.count == 1)
+  precondition(ordinary.side.rows[0].url == address && ordinary.active === original)
+  isolated.dispose()
   ordinary.dispose()
 }

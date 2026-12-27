@@ -316,6 +316,9 @@ struct SidebarView: View {
         Button("Start page", systemImage: "house") { browser.home() }
         Button("Reopen closed tab", systemImage: "arrow.uturn.backward") { browser.restore() }
         Button("History", systemImage: "clock") { browser.sheet = .history }
+        if !browser.pendingMoves.isEmpty {
+          Button("Unfinished moves", systemImage: "folder") { browser.sheet = .unfinished }
+        }
         if let active {
           Button("Find on page", systemImage: "magnifyingglass") { browser.sheet = .find }
           if !browser.protectedSpace, let link = URL(string: active.url) { ShareLink(item: link) }

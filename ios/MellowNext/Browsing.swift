@@ -7,6 +7,8 @@ enum Panel: Hashable, Identifiable {
   case settings, history, find, keep, sync, importZen, beforeImport
   case split(String)
   case move(String)
+  case unfinished
+  case confirmMove(AddressMove)
   case close(String)
   var id: Panel { self }
 }
@@ -138,6 +140,7 @@ final class Browsing {
   var reveal = false
   var wide = false
   var transfer: ZenTransfer?
+  var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
       if oldValue != sheet && (oldValue == .importZen || oldValue == .beforeImport) {
@@ -166,6 +169,7 @@ final class Browsing {
     currentRevision = session.revision()
     let side = session.workspace(space: prefs.spaceId)
     self.side = side
+    if !side.locked && !protectedSpace { pendingMoves = session.pendingAddressMoves() }
     selected = side.item(prefs.selectedTab)?.folder == false ? prefs.selectedTab : ""
     layout = session.layout(tab: selected)
   }
@@ -224,12 +228,17 @@ final class Browsing {
           selections[source] = key
         }
         if selected == id { selected = key }
-        message = "This tab changed elsewhere. Your edits are in Recovered on this device."
+        message = "This tab changed. Your edits are in Recovered on this device."
       default: break
       }
     }
+    let locked = side.locked
     update()
-    if side.locked { clear() }
+    if side.locked {
+      clear()
+    } else if !protectedSpace && (locked || !pendingMoves.isEmpty) {
+      pendingMoves = session.pendingAddressMoves()
+    }
   }
 
   private func update() {
@@ -441,6 +450,7 @@ final class Browsing {
     for page in pages.values { page.close() }
     pages = [:]
     copies = []
+    pendingMoves = []
     selected = ""
     layout = nil
     message = nil
