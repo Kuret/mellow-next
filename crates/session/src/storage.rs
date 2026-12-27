@@ -74,7 +74,7 @@ pub(super) struct Loaded {
 }
 
 fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>> {
-    ensure!(path.metadata()?.is_file(), "Choose a regular file.");
+    ensure!(path.metadata()?.is_file(), "Choose a profile file.");
     let mut bytes = Zeroizing::new(Vec::new());
     fs::File::open(path)?
         .take(limit as u64)
@@ -136,7 +136,7 @@ impl Record {
                 && restored.endpoint == profile.endpoint
                 && restored.key == profile.key
                 && restored.token == profile.token,
-            "The saved profile could not be verified."
+            "Couldn’t verify the saved profile."
         );
         Ok(bytes)
     }
@@ -153,10 +153,7 @@ impl Storage {
 
     pub fn load(&self, path: &Path, paired: bool, migrate: bool) -> Result<Loaded> {
         if let Self::Device(vault) = self {
-            ensure!(
-                path.symlink_metadata()?.is_file(),
-                "Choose a regular profile file."
-            );
+            ensure!(path.symlink_metadata()?.is_file(), "Choose a profile file.");
             let bytes = read(path, MAX_RECORD)?;
             if let Ok(saved) = serde_json::from_slice::<Record>(&bytes) {
                 return Ok(Loaded {

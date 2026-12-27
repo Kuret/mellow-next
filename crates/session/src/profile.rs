@@ -112,7 +112,7 @@ impl Session {
     fn import(dir: &Path, storage: Storage, data: Zeroizing<Vec<u8>>) -> Result<Self> {
         private_directory(dir)?;
         let target = dir.join(PAIRED);
-        ensure!(!target.try_exists()?, "Already paired.");
+        ensure!(!target.try_exists()?, "This profile is already paired.");
         let profile = storage::parse(&data)?;
         let session = Self::prepare(dir, target, storage, true, &profile)?;
         session
