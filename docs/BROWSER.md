@@ -48,13 +48,15 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 
 **Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. **Compare with Gecko** or **Compare with Chromium** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
 
-Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings last for that tab’s session. The desktop extension ships with the helper and has no automatic update path yet.
+On desktop, ordinary Spaces share one temporary profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium has separate cookies and storage. Closing a tab leaves that engine’s session available. Quitting the browser ends it. Preview and password-protected pages each use a fresh profile.
+
+Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile until you quit. The desktop extension ships with the helper and has no automatic update path yet.
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
 ## Recover an unresponsive page
 
-If a visible desktop page stops responding, Mellow Next hides that page and waits. The other panes, sidebar and sync keep running. When the page responds, you can continue editing. To reopen the tab’s saved address in a fresh session, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
+If a visible desktop page stops responding, Mellow Next hides that page and waits. Pages in another profile, the sidebar and sync keep running. A stalled engine process can affect several tabs in the same profile. When the page responds, you can continue editing. To reopen the tab’s saved address, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
 
 In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the renderer crashes, choose **Try again**. A crash can erase unsaved form entries.
 
@@ -87,7 +89,7 @@ On another device, choose **Isolated Space 1**. The name appears after that devi
 
 Anyone with the ordinary profile keys can open these Spaces. For a separate password, create a protected Space instead.
 
-- Desktop test sessions still use temporary profiles for each tab.
+- On desktop, each isolated Space has its own temporary profile per engine. Tabs in the same Space that use the same engine share sign-ins on this device until you quit.
 - Android keeps GeckoView tabs in a private [session context](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html) with tracking protection. These tabs share sign-ins only inside the same Space for this browser session. Extensions, including uBlock Origin, stay out. Chromium keeps a separate [WebView profile](https://developer.android.com/reference/androidx/webkit/Profile) for each Space. Devices without WebView profile support use GeckoView here.
 - The iOS client selects a separate named WebKit data store for each isolated Space. Native verification is pending.
 
