@@ -13,6 +13,7 @@
 		263576B460937D1F07216B74 /* WebPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA00E121C650F08ED136874A /* WebPolicy.swift */; };
 		312FE6604A53BB056CE091A6 /* AddressTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E09845C3164BABC9BDD4401D /* AddressTransfers.swift */; };
 		3198FB51CB72787629FFB3D3 /* easyprivacy.txt.gz in Resources */ = {isa = PBXBuildFile; fileRef = 7869C499AD52823645875F58 /* easyprivacy.txt.gz */; };
+		4B49E5685AE6FF93CA5D0B12 /* DownloadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5C2A10D3E5D132D89962A1F /* DownloadView.swift */; };
 		544BB408164258D72D8D4585 /* MPL-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = D6FA6605D31AD44616330B7F /* MPL-2.0.txt */; };
 		6322F290E688E9E987E7C942 /* NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9383CE8D4C245648D16F6761 /* NOTICE.txt */; };
 		69F111AD4182E46F858AE0C6 /* WebSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF19DC2BE381F7DC305F262E /* WebSurface.swift */; };
@@ -26,6 +27,7 @@
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
 		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
+		ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B341F59C6A8444F3157B6AF /* WebDownloads.swift */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
 		D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */; };
 		D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8799C54A20D4B2BCADD8E7 /* ZenTransfer.swift */; };
@@ -45,6 +47,7 @@
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7869C499AD52823645875F58 /* easyprivacy.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easyprivacy.txt.gz; path = ../../crates/blocking/data/easyprivacy.txt.gz; sourceTree = "<group>"; };
 		9383CE8D4C245648D16F6761 /* NOTICE.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = NOTICE.txt; path = ../../crates/blocking/data/NOTICE.txt; sourceTree = "<group>"; };
+		9B341F59C6A8444F3157B6AF /* WebDownloads.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebDownloads.swift; sourceTree = "<group>"; };
 		9E968E31E1C87A716085E1B0 /* PasswordView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordView.swift; sourceTree = "<group>"; };
 		A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ZenPanel.swift; sourceTree = "<group>"; };
 		A9C6C903BED3C91C29A2DB11 /* EngineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngineView.swift; sourceTree = "<group>"; };
@@ -52,6 +55,7 @@
 		B187ED38FB4896AC84067B72 /* MellowNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MellowNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserWindow.swift; sourceTree = "<group>"; };
 		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		C5C2A10D3E5D132D89962A1F /* DownloadView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadView.swift; sourceTree = "<group>"; };
 		C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpaceAccess.swift; sourceTree = "<group>"; };
 		CE196C2C9FC55C53FAA6991F /* FileDownload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FileDownload.swift; sourceTree = "<group>"; };
 		CE5C4ACB2B2504500455B582 /* SidebarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
@@ -140,6 +144,8 @@
 				9E968E31E1C87A716085E1B0 /* PasswordView.swift */,
 				E09845C3164BABC9BDD4401D /* AddressTransfers.swift */,
 				CE196C2C9FC55C53FAA6991F /* FileDownload.swift */,
+				9B341F59C6A8444F3157B6AF /* WebDownloads.swift */,
+				C5C2A10D3E5D132D89962A1F /* DownloadView.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -261,6 +267,8 @@
 				9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */,
 				312FE6604A53BB056CE091A6 /* AddressTransfers.swift in Sources */,
 				955B69538BB56F02E2EA43CA /* FileDownload.swift in Sources */,
+				ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */,
+				4B49E5685AE6FF93CA5D0B12 /* DownloadView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

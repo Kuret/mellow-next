@@ -272,7 +272,12 @@ struct BrowserWindow: View {
             browser.wide = width >= 700
             if browser.docked { browser.reveal = false }
           }
-      }.accessibilityHidden(browser.preview != nil)
+      }.accessibilityHidden(
+        browser.preview != nil || (browser.download != nil && browser.download?.phase != .receiving)
+      )
+      if let file = browser.download {
+        DownloadView(browser: browser, file: file).id(file.id)
+      }
       if let preview = browser.preview { IncomingPreview(browser: browser, page: preview) }
     }
     .sheet(item: $browser.sheet, onDismiss: { browser.offered = nil }) { panel in

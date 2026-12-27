@@ -29,6 +29,7 @@ struct WebNavigation {
   private var allowed: String?
   private var confirmed: String?
   private var share = false
+  var permitsFile: Bool { share && allowed != nil }
 
   mutating func request(url: String, method: String?, hasBody: Bool) -> Bool {
     guard let dest = webAddress(url: url) else { return false }

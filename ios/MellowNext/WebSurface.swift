@@ -70,6 +70,33 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private weak var browser: Browsing?
   private weak var page: BrowserPage?
   private var navigation = WebNavigation()
+  private let downloads = WebDownloads()
+  private var changingToFile = false
+
+  private var canDownload: Bool {
+    guard let page, let browser, showing, !downloads.busy,
+      UIApplication.shared.applicationState == .active
+    else { return false }
+    return browser.acceptsFile(from: page)
+  }
+
+  private func receive(_ file: WKDownload) {
+    navigation = WebNavigation()
+    downloads.attach(
+      file, browser: browser, page: page,
+      visible: showing && UIApplication.shared.applicationState == .active)
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) {
+    receive(download)
+  }
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    receive(download)
+  }
   private var first: Task<Void, Never>?
   private var progress: NSKeyValueObservation?
   private var ready = false
@@ -152,6 +179,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func destroy() {
+    downloads.cancel()
     first?.cancel()
     first = nil
     progress = nil
@@ -185,10 +213,15 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
   ) {
-    guard let page, !page.closed, let raw = action.request.url?.absoluteString,
-      !action.shouldPerformDownload
+    guard let page, !page.closed, let raw = action.request.url?.absoluteString
     else {
       decisionHandler(.cancel)
+      return
+    }
+    if action.shouldPerformDownload {
+      let main = action.targetFrame?.isMainFrame ?? (action.navigationType == .linkActivated)
+      changingToFile = main && canDownload && WebDownloads.permitted(action.request)
+      decisionHandler(changingToFile ? .download : .cancel)
       return
     }
     let method = action.request.httpMethod
@@ -208,6 +241,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       decisionHandler(permitted ? .allow : .cancel)
       return
     }
+    changingToFile = false
     decisionHandler(
       navigation.request(url: raw, method: method, hasBody: hasBody) ? .allow : .cancel)
   }
@@ -218,7 +252,17 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   ) {
     let disposition = (response.response as? HTTPURLResponse)?.value(
       forHTTPHeaderField: "Content-Disposition")?.lowercased()
-    guard page != nil, response.canShowMIMEType, disposition?.hasPrefix("attachment") != true else {
+    if !response.canShowMIMEType
+      || disposition?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("attachment")
+        == true
+    {
+      changingToFile =
+        canDownload && response.isForMainFrame && navigation.permitsFile
+        && response.response.url.flatMap { webAddress(url: $0.absoluteString) } != nil
+      decisionHandler(changingToFile ? .download : .cancel)
+      return
+    }
+    guard page != nil else {
       decisionHandler(.cancel)
       return
     }
@@ -250,16 +294,19 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func webView(_ webView: WKWebView, didFail slot: WKNavigation!, withError error: Error) {
+    if changingToFile && (error as NSError).code == 102 { return }
     if (error as NSError).code != NSURLErrorCancelled { failed("This page couldn’t load.") }
   }
 
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation slot: WKNavigation!, withError error: Error
   ) {
+    if changingToFile && (error as NSError).code == 102 { return }
     if (error as NSError).code != NSURLErrorCancelled { failed("Couldn’t reach this site.") }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    downloads.cancel()
     failed("WebKit stopped. Reload this page to try again.")
   }
 
