@@ -4,6 +4,7 @@ mod health;
 pub use download::{Download, Publication};
 mod inspector;
 mod switching;
+mod upload;
 use crate::document::Document;
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};
@@ -17,6 +18,7 @@ use std::{
 pub struct Page {
     pub document: Document,
     question: Option<dialog::Question>,
+    upload: Option<upload::Selection>,
     pub download: Option<Download>,
     pub attachment: Option<u64>,
     pub image: Option<Arc<RenderImage>>,
@@ -211,6 +213,7 @@ impl Page {
         Self {
             preview: document.detached(),
             question: None,
+            upload: None,
             download: None,
             attachment: None,
             document,
@@ -271,6 +274,15 @@ impl Page {
                 .is_some_and(|host| host.restart_stalled())
     }
 
+    fn accepts_page_request(&self) -> bool {
+        self.visible
+            && !self.preview
+            && self.failure.is_none()
+            && self.panel == BlockerPanel::Closed
+            && self.host.is_some()
+            && !self.document.detached()
+            && self.document.has_committed()
+    }
     pub fn crashed(&self) -> bool {
         self.host.is_none()
     }
@@ -282,6 +294,7 @@ impl Page {
             self.cancel_dialog();
         }
         if !visible || self.document.detached() {
+            self.cancel_upload();
             self.close_inspector();
             if self.download.as_ref().is_some_and(Download::offered) {
                 self.drop_download();
@@ -314,7 +327,7 @@ impl Page {
         }
     }
     pub fn action(&mut self, action: WebAction) {
-        if self.question.is_some() || self.stalled().is_some() {
+        if self.question.is_some() || self.upload.is_some() || self.stalled().is_some() {
             return;
         }
         if !matches!(
@@ -370,7 +383,7 @@ impl Page {
         ));
     }
     pub fn input(&mut self, input: Input) {
-        if self.question.is_some() || self.stalled().is_some() {
+        if self.question.is_some() || self.upload.is_some() || self.stalled().is_some() {
             return;
         }
         if let Some(host) = &mut self.host {
@@ -386,6 +399,7 @@ impl Page {
     }
     pub fn retire(&mut self, cx: &mut App) {
         self.cancel_switch(cx);
+        self.cancel_upload();
         self.cancel_dialog();
         self.drop_download();
         self.close_inspector();
@@ -463,6 +477,7 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
+                WebEvent::Upload(event) => self.receive_upload(event, core.is_protected()),
                 WebEvent::Dialog(event) => self.receive_dialog(event, core.is_protected()),
                 WebEvent::Download(event) => {
                     self.receive_download(event, core.is_protected(), out, cx)
@@ -479,6 +494,7 @@ impl Page {
                         self.keep_current();
                     }
                     self.cancel_dialog();
+                    self.cancel_upload();
                     self.document.committed(core, url, share);
                     self.attachment = None;
                     self.hover.clear();
@@ -503,6 +519,7 @@ impl Page {
                 }
                 WebEvent::Failure { code, .. } => {
                     self.cancel_dialog();
+                    self.cancel_upload();
                     self.failure = Some(describe_failure(self.engine, code));
                     self.loading = false;
                 }

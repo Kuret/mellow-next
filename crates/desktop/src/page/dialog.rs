@@ -11,14 +11,9 @@ pub(super) struct Question {
 
 impl Page {
     fn accepts_dialog(&self, request: &PageDialog) -> bool {
-        self.visible
-            && self.focused
-            && !self.preview
-            && self.failure.is_none()
-            && self.panel == BlockerPanel::Closed
-            && self.host.is_some()
-            && !self.document.detached()
-            && self.document.has_committed()
+        self.focused
+            && self.upload.is_none()
+            && self.accepts_page_request()
             && request.matches(&self.document.url)
     }
 
