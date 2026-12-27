@@ -182,6 +182,7 @@ pub enum Command {
         prior: Revision,
         requested: Option<Engine>,
     },
+    Compare(Comparison),
     Grid {
         id: Id,
         space: Id,
@@ -560,6 +561,7 @@ impl Model {
                 };
                 field.replace(requested, prior, rev)?;
             }
+            Command::Compare(ref pair) => self.compare(pair, rev)?,
             Command::Grid {
                 id,
                 space,

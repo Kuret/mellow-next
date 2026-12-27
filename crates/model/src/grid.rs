@@ -162,3 +162,91 @@ impl Model {
         result
     }
 }
+/// A comparison is one edit. It has no new URL field, so replay can only
+/// copy the precise committed navigation the user selected.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub source: Id,
+    pub navigation: Revision,
+    pub space: Id,
+    pub copy: Id,
+    pub engine: crate::Engine,
+    pub grid: Id,
+    pub prior: Option<Revision>,
+    pub divider: Id,
+    pub original_pane: Id,
+    pub new_pane: Id,
+    pub axis: Axis,
+}
+
+impl Model {
+    pub(crate) fn compare(&mut self, pair: &Comparison, rev: Revision) -> Result<(), Conflict> {
+        use crate::{Field, Item, Placement, Tab};
+        self.unused(pair.copy)?;
+        let source = self.tab(pair.source).ok_or(Conflict::Missing)?;
+        let node = &self.nodes[&pair.source];
+        let parent = node.parent.value;
+        if parent == Parent::Essentials || pair.copy == pair.grid {
+            return Err(Conflict::InvalidGrid);
+        }
+        if source.url.revision != pair.navigation || self.space_of(pair.source) != Some(pair.space)
+        {
+            return Err(Conflict::Stale);
+        }
+        let current = self
+            .grids
+            .iter()
+            .find(|(_, g)| g.tree.contains(pair.source));
+        let mut tree = match current {
+            Some((id, g)) if *id == pair.grid && Some(g.revision) == pair.prior => g.tree.clone(),
+            None if pair.prior.is_none() => {
+                self.unused(pair.grid)?;
+                Pane::Tab {
+                    tab: pair.source,
+                    pane: pair.original_pane,
+                }
+            }
+            _ => return Err(Conflict::Stale),
+        };
+        // All previous leaves have already been checked, and the new ID is
+        // unused. Check depth and duplicate dividers before touching the list.
+        if !tree.split(
+            pair.source,
+            pair.copy,
+            pair.axis,
+            pair.divider,
+            pair.new_pane,
+        ) || !tree.valid(&mut BTreeSet::new(), &mut BTreeSet::new(), 0)
+        {
+            return Err(Conflict::InvalidGrid);
+        }
+        let title = node.title.value.clone();
+        let other = Item::Tab(Tab {
+            page_title: source.page_title.clone(),
+            renamed: source.renamed,
+            url: Field::new(source.url.value.clone(), rev),
+            engine: Field::new(Some(pair.engine), rev),
+        });
+        self.insert(
+            pair.copy,
+            Placement {
+                space: pair.space,
+                parent,
+                before: None,
+                after: Some(pair.source),
+            },
+            &title,
+            other,
+            rev,
+        )?;
+        self.grids.insert(
+            pair.grid,
+            Grid {
+                space: pair.space,
+                revision: rev,
+                tree,
+            },
+        );
+        Ok(())
+    }
+}
