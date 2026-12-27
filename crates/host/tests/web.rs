@@ -57,6 +57,10 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/screen" => br#"<!doctype html>
+                          <style>body{margin:0;background:#1470d0}
+                          button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
+                          <button onclick="document.title='click '+devicePixelRatio+' '+innerWidth+' '+innerHeight">test</button>"#.to_vec(),
                         "/icon.png" => {
                             mime="image/png";
                             // A 1x1 PNG.
@@ -100,13 +104,11 @@ struct Tab {
 }
 impl Tab {
     fn open(url: &str) -> Result<Self> {
+        Self::at(url, Size::new(720, 460))
+    }
+    fn at(url: &str, size: Size) -> Result<Self> {
         Ok(Self {
-            host: browse(
-                env::var("MELLOW_CEF_OSR")?.into(),
-                url.into(),
-                Size::new(720, 460),
-                true,
-            )?,
+            host: browse(env::var("MELLOW_CEF_OSR")?.into(), url.into(), size, true)?,
             seen: Vec::new(),
         })
     }
@@ -141,12 +143,16 @@ impl Tab {
     }
     #[track_caller]
     fn painted(&mut self, corner: [u8; 4]) -> Result<()> {
+        self.paint(|f| f.pixels.ends_with(&corner)).map(drop)
+    }
+    #[track_caller]
+    fn paint(&mut self, check: impl Fn(&mellow_host::Frame) -> bool) -> Result<mellow_host::Frame> {
         let start = Instant::now();
         loop {
             if let Some(f) = self.host.take_frame()
-                && f.pixels.ends_with(&corner)
+                && check(&f)
             {
-                return Ok(());
+                return Ok(f);
             }
             if let Some(reason) = self.host.error() {
                 bail!("{reason}")
@@ -262,6 +268,38 @@ fn browser_navigation() -> Result<()> {
     tab.title("Private form")?;
     tab.host.web(A::Load(next.clone()));
     tab.address(&next, true)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
+fn device_scale() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/screen", a.origin);
+    let mut tab = Tab::at(&url, Size::new(720, 460).scaled(1.5))?;
+    for (width, height, scale) in [
+        (720, 460, 1.5),
+        (720, 460, 1.25),
+        (721, 461, 1.25),
+        (720, 460, 2.),
+        (720, 460, 1.),
+    ] {
+        let size = Size::new(width, height).scaled(scale);
+        tab.host.send(Input::Resize(size));
+        let frame = tab.paint(|p| p.pixels.ends_with(&[0xd0, 0x70, 0x14, 0xff]))?;
+        ensure!(
+            size.accepts(frame.size),
+            "Received {:?} for {size:?}",
+            frame.size
+        );
+        tab.click(128.);
+        // Blink reports the window extent after rounding its physical
+        // backing store. At 125% a 721-DIP request can occupy 902 pixels.
+        let css = |physical: u32| (physical as f32 / scale).round() as u32;
+        let (w, h) = (css(frame.size.width()), css(frame.size.height()));
+        ensure!(w.abs_diff(width) <= 1 && h.abs_diff(height) <= 1);
+        tab.title(&format!("click {scale} {w} {h}"))?;
+    }
     Ok(())
 }
 

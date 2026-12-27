@@ -87,6 +87,17 @@ wrap_render_handler! {
                 };
             }
         }
+        fn screen_info(&self,_browser:Option<&mut Browser>,screen_info:Option<&mut ScreenInfo>) -> i32 {
+            let Some(info) = screen_info else { return 0 };
+            let view=*self.state.size.lock().unwrap();
+            let (width,height)=view.pair();
+            info.device_scale_factor=view.factor();
+            info.depth=32;
+            info.depth_per_component=8;
+            info.rect=Rect { x:0, y:0, width, height };
+            info.available_rect=info.rect.clone();
+            1
+        }
         fn on_text_selection_changed(
             &self,
             _browser: Option<&mut Browser>,
@@ -108,9 +119,10 @@ wrap_render_handler! {
             width: i32,
             height: i32,
         ) {
-            let size = *self.state.size.lock().unwrap();
+            let view = *self.state.size.lock().unwrap();
+            let size = Viewport::new(width as u32, height as u32);
             if kind != PaintElementType::VIEW || buffer.is_null() || size.pair() != (width, height)
-            {
+                || !view.accepts(size) {
                 return;
             }
             // SAFETY: CEF provides width × height × 4 bytes in BGRA order for
@@ -480,7 +492,10 @@ fn run(probe: Option<String>) -> Result<()> {
         do_message_loop_work();
         match commands.recv_timeout(Duration::from_millis(3)) {
             Ok(Control::Input(Input::Resize(size))) => {
-                *state.size.lock().unwrap() = size;
+                let previous = std::mem::replace(&mut *state.size.lock().unwrap(), size);
+                if previous.factor() != size.factor() {
+                    host.notify_screen_info_changed();
+                }
                 host.was_resized();
             }
             Ok(Control::Input(input)) => seat.apply(input, &host),
