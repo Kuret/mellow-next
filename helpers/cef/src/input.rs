@@ -82,3 +82,116 @@ fn decode(code: u32, shift: bool) -> Option<(i32, u8)> {
         if shift { ch.to_ascii_uppercase() } else { ch },
     ))
 }
+impl Seat {
+    pub fn web(
+        &mut self,
+        action: mellow_surface::WebAction,
+        browser: &Browser,
+        host: &BrowserHost,
+    ) {
+        use mellow_surface::{Button, Edit, WebAction::*};
+        match action {
+            Load(url) => {
+                if let Some(frame) = browser.main_frame() {
+                    frame.load_url(Some(&CefString::from(url.as_str())));
+                }
+            }
+            Back if browser.can_go_back() != 0 => browser.go_back(),
+            Forward if browser.can_go_forward() != 0 => browser.go_forward(),
+            Reload { fresh: true } => browser.reload_ignore_cache(),
+            Reload { fresh: false } => browser.reload(),
+            Stop => browser.stop_load(),
+            Focus(focused) => host.set_focus(focused as i32),
+            Zoom(percent) => host.set_zoom_level((percent as f64 / 100.0).log(1.2)),
+            Find { ref text, .. } if text.is_empty() => host.stop_finding(1),
+            Find {
+                text,
+                forward,
+                next,
+            } => host.find(
+                Some(&CefString::from(text.as_str())),
+                forward as i32,
+                0,
+                next as i32,
+            ),
+            Leave => host.send_mouse_move_event(Some(&self.mouse), 1),
+            Click {
+                button,
+                down,
+                count,
+                modifiers,
+            } => {
+                let (button, flag) = match button {
+                    Button::Left => (MouseButtonType::LEFT, 16),
+                    Button::Middle => (MouseButtonType::MIDDLE, 32),
+                    Button::Right => (MouseButtonType::RIGHT, 64),
+                };
+                self.mouse.modifiers = modifiers | if down { flag } else { 0 };
+                if down {
+                    host.set_focus(1);
+                }
+                host.send_mouse_click_event(
+                    Some(&self.mouse),
+                    button,
+                    (!down) as i32,
+                    count as i32,
+                );
+            }
+            Key {
+                code,
+                modifiers,
+                text,
+                down,
+            } => {
+                let mut event = KeyEvent {
+                    type_: if down {
+                        KeyEventType::RAWKEYDOWN
+                    } else {
+                        KeyEventType::KEYUP
+                    },
+                    modifiers,
+                    windows_key_code: code as i32,
+                    character: text.encode_utf16().next().unwrap_or_default(),
+                    unmodified_character: text
+                        .to_lowercase()
+                        .encode_utf16()
+                        .next()
+                        .unwrap_or_default(),
+                    ..Default::default()
+                };
+                host.send_key_event(Some(&event));
+                if down {
+                    event.type_ = KeyEventType::CHAR;
+                    for c in text.encode_utf16() {
+                        event.character = c;
+                        event.unmodified_character = c;
+                        event.windows_key_code = c as i32;
+                        host.send_key_event(Some(&event));
+                    }
+                }
+            }
+            // CEF requires a non-null range even when the current selection
+            // should be used. This is CefRange::InvalidRange().
+            Text(text) => host.ime_commit_text(
+                Some(&CefString::from(text.as_str())),
+                Some(&Range {
+                    from: u32::MAX,
+                    to: u32::MAX,
+                }),
+                0,
+            ),
+            Edit(edit) => {
+                if let Some(frame) = browser.focused_frame() {
+                    match edit {
+                        Edit::Cut => frame.cut(),
+                        Edit::Copy => frame.copy(),
+                        Edit::SelectAll => frame.select_all(),
+                        Edit::Undo => frame.undo(),
+                        Edit::Redo => frame.redo(),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

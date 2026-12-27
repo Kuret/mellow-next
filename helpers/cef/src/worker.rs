@@ -1,11 +1,13 @@
 //! CEF owns the UI thread in this process. Only this process links the runtime.
-//! All browser instances here open one local, synthetic probe URL.
+//! Probe sessions are origin-pinned. A web session has a separate launch path.
 use anyhow::{Context, Result, ensure};
 use cef::*;
-use mellow_surface::{Control, Frame as Pixels, Input, Size as Viewport};
+use mellow_surface::{
+    Control, Frame as Pixels, Input, Size as Viewport, WebAction, WebEvent, web_resource, web_url,
+};
 use std::{
     env,
-    io::{self, BufReader, BufWriter},
+    io::{self, BufReader},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -16,60 +18,160 @@ use std::{
 };
 use url::Url;
 
+#[path = "display.rs"]
+mod display;
+#[path = "files.rs"]
+mod files;
 #[path = "input.rs"]
 mod input;
+#[path = "output.rs"]
+mod output;
 
 struct State {
     size: Mutex<Viewport>,
-    frames: mpsc::SyncSender<Pixels>,
+    output: Arc<output::Output>,
     closed: AtomicBool,
     origin: url::Origin,
-    filtering: bool,
+    filtering: AtomicBool,
+    web: bool,
+    share: AtomicBool,
+    favicon: Mutex<Option<(String, String)>>,
 }
 
 impl State {
-    fn allowed(&self, raw: &str) -> bool {
+    fn filtering(&self) -> bool {
+        self.filtering.load(Ordering::Acquire)
+    }
+    fn emit(&self, event: WebEvent) {
+        if self.web && !self.output.event(event) {
+            self.closed.store(true, Ordering::Release);
+        }
+    }
+    fn open(&self, target: Option<&CefString>, disposition: WindowOpenDisposition, gesture: i32) {
+        if gesture != 0
+            && let Some(url) = target
+        {
+            self.emit(WebEvent::Open {
+                url: url.to_string(),
+                background: disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB,
+            });
+        }
+    }
+    fn allowed(&self, raw: &str, main: bool) -> bool {
+        if self.web {
+            let ok = web_resource(raw, main, self.filtering());
+            if !ok && !main {
+                self.emit(WebEvent::Blocked);
+            }
+            return ok;
+        }
         Url::parse(raw).is_ok_and(|url| {
-            url.origin() == self.origin && !(self.filtering && url.path().starts_with("/ads/"))
+            url.origin() == self.origin && !(self.filtering() && url.path().starts_with("/ads/"))
         })
     }
 }
 
 wrap_render_handler! {
-    struct Painter { state: Arc<State> }
+    struct Painter {
+        state: Arc<State>,
+    }
     impl RenderHandler {
-        fn view_rect(&self,_browser:Option<&mut Browser>,rect:Option<&mut Rect>){
-            if let Some(rect)=rect {
-                let (width,height)=self.state.size.lock().unwrap().pair();
-                *rect=Rect{x:0,y:0,width,height};
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(rect) = rect {
+                let (width, height) = self.state.size.lock().unwrap().pair();
+                *rect = Rect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                };
             }
         }
-        fn on_paint(&self,_browser:Option<&mut Browser>,kind:PaintElementType,_dirty:Option<&[Rect]>,buffer:*const u8,width:i32,height:i32){
-            let size=*self.state.size.lock().unwrap();
-            if kind!=PaintElementType::VIEW || buffer.is_null() || size.pair()!=(width,height) {return}
+        fn on_text_selection_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            text: Option<&CefString>,
+            _range: Option<&Range>,
+        ) {
+            let text = text
+                .map(ToString::to_string)
+                .filter(|s| s.len() <= mellow_surface::MAX_TEXT)
+                .unwrap_or_default();
+            self.state.emit(WebEvent::Selection(text));
+        }
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            kind: PaintElementType,
+            _dirty: Option<&[Rect]>,
+            buffer: *const u8,
+            width: i32,
+            height: i32,
+        ) {
+            let size = *self.state.size.lock().unwrap();
+            if kind != PaintElementType::VIEW || buffer.is_null() || size.pair() != (width, height)
+            {
+                return;
+            }
             // SAFETY: CEF provides width × height × 4 bytes in BGRA order for
             // this callback only. Size was checked against the bounded viewport.
-            let bytes=unsafe{std::slice::from_raw_parts(buffer,(width*height*4) as usize)};
-            let _=self.state.frames.try_send(Pixels{size,pixels:bytes.to_vec()});
+            let bytes =
+                unsafe { std::slice::from_raw_parts(buffer, (width * height * 4) as usize) };
+            self.state.output.frame(Pixels {
+                size,
+                pixels: bytes.to_vec(),
+            });
         }
     }
 }
 
 wrap_resource_request_handler! {
-    struct Filter { state: Arc<State> }
+    struct Filter {
+        state: Arc<State>,
+    }
     impl ResourceRequestHandler {
-        fn on_before_resource_load(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
-            request:Option<&mut Request>,_callback:Option<&mut Callback>)->ReturnValue {
-            if request.is_some_and(|request| self.state.allowed(&CefString::from(&request.url()).to_string())){
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            if request.is_some_and(|request| {
+                self.state.allowed(
+                    &CefString::from(&request.url()).to_string(),
+                    request.resource_type() == ResourceType::MAIN_FRAME,
+                )
+            }) {
                 ReturnValue::CONTINUE
             } else {
                 ReturnValue::CANCEL
             }
         }
-        fn on_resource_redirect(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
-            _request:Option<&mut Request>,_response:Option<&mut Response>,target:Option<&mut CefString>){
-            if let Some(target)=target && !self.state.allowed(&target.to_string()){
-                *target=CefString::from("about:blank");
+        fn on_protocol_execution(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            allow: Option<&mut i32>,
+        ) {
+            if let Some(allow) = allow {
+                *allow = 0;
+            }
+        }
+        fn on_resource_redirect(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _response: Option<&mut Response>,
+            target: Option<&mut CefString>,
+        ) {
+            let main = request.is_some_and(|r| r.resource_type() == ResourceType::MAIN_FRAME);
+            if let Some(target) = target
+                && !self.state.allowed(&target.to_string(), main)
+            {
+                *target = CefString::from("about:blank");
             }
         }
     }
@@ -78,73 +180,239 @@ wrap_resource_request_handler! {
 // Service workers can start requests without a Browser or Frame. CEF dispatches
 // those through the request context, outside the per-browser handler.
 wrap_request_context_handler! {
-    struct ContextRequests { state: Arc<State> }
+    struct ContextRequests {
+        state: Arc<State>,
+    }
     impl RequestContextHandler {
-        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
-            _request: Option<&mut Request>, _navigation: i32, _download: i32,
-            _origin: Option<&CefString>, _disable: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _navigation: i32,
+            _download: i32,
+            _origin: Option<&CefString>,
+            _disable: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
             Some(Filter::new(self.state.clone()))
         }
     }
 }
 
 wrap_request_handler! {
-    struct Requests { state:Arc<State> }
+    struct Requests {
+        state: Arc<State>,
+    }
     impl RequestHandler {
-        fn on_render_process_terminated(&self, browser: Option<&mut Browser>, _status: TerminationStatus,
-            _error_code: i32, _error: Option<&CefString>) {
-            if let Some(host) = browser.and_then(|browser| browser.host()) { host.close_browser(1); }
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _gesture: i32,
+            redirect: i32,
+        ) -> i32 {
+            let Some(request) = request else { return 1 };
+            let main = frame.is_none_or(|f| f.is_main() != 0);
+            let url = CefString::from(&request.url()).to_string();
+            if !self.state.allowed(&url, main) {
+                if main {
+                    self.state.emit(WebEvent::Refused);
+                }
+                return 1;
+            }
+            if main && self.state.web {
+                let get = CefString::from(&request.method()).to_string() == "GET"
+                    && request.post_data().is_none();
+                if redirect == 0 || !get {
+                    self.state.share.store(get, Ordering::Release);
+                }
+            }
+            0
         }
-        fn resource_request_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,
-            _request:Option<&mut Request>,_navigation:i32,_download:i32,_origin:Option<&CefString>,
-            _disable:Option<&mut i32>)->Option<ResourceRequestHandler>{
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+            disposition: WindowOpenDisposition,
+            gesture: i32,
+        ) -> i32 {
+            self.state.open(url, disposition, gesture);
+            1
+        }
+        fn on_certificate_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            _error: Errorcode,
+            _url: Option<&CefString>,
+            _ssl: Option<&mut Sslinfo>,
+            _callback: Option<&mut Callback>,
+        ) -> i32 {
+            0
+        }
+        fn on_render_process_terminated(
+            &self,
+            browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: i32,
+            _error: Option<&CefString>,
+        ) {
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                host.close_browser(1);
+            }
+        }
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _navigation: i32,
+            _download: i32,
+            _origin: Option<&CefString>,
+            _disable: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
             Some(Filter::new(self.state.clone()))
         }
     }
 }
 
 wrap_load_handler! {
-    struct Styles;
+    struct Loads {
+        state: Arc<State>,
+    }
     impl LoadHandler {
-        fn on_load_end(&self,_browser:Option<&mut Browser>,frame:Option<&mut Frame>,_status:i32){
-            if let Some(frame)=frame && frame.is_main()==1 {
-                let script=CefString::from("document.querySelector('.ad-banner')?.style.setProperty('display','none','important')");
-                frame.execute_java_script(Some(&script),None,0);
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            running: i32,
+            back: i32,
+            forward: i32,
+        ) {
+            self.state.emit(WebEvent::Loading {
+                running: running != 0,
+                back: back != 0,
+                forward: forward != 0,
+            });
+        }
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error: Errorcode,
+            _message: Option<&CefString>,
+            url: Option<&CefString>,
+        ) {
+            if error != Errorcode::ABORTED
+                && frame.is_some_and(|f| f.is_main() == 1)
+                && let Some(url) = url
+            {
+                self.state.emit(WebEvent::Failure {
+                    url: url.to_string(),
+                    code: *error.as_ref() as i32,
+                });
+            }
+        }
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _status: i32,
+        ) {
+            if !self.state.web
+                && self.state.filtering()
+                && let Some(frame) = frame
+                && frame.is_main() == 1
+            {
+                let script = CefString::from(
+                    "document.querySelector('.ad-banner')?.style.setProperty('display','none','important')",
+                );
+                frame.execute_java_script(Some(&script), None, 0);
             }
         }
     }
 }
 
 wrap_life_span_handler! {
-    struct Lifecycle { state:Arc<State> }
+    struct Lifecycle {
+        state: Arc<State>,
+    }
     impl LifeSpanHandler {
-        fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
-            _id: i32, _url: Option<&CefString>, _name: Option<&CefString>,
-            _disposition: WindowOpenDisposition, _gesture: i32, _features: Option<&PopupFeatures>,
-            _info: Option<&mut WindowInfo>, _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>,
-            _blocked: Option<&mut i32>) -> i32 {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _id: i32,
+            url: Option<&CefString>,
+            _name: Option<&CefString>,
+            disposition: WindowOpenDisposition,
+            gesture: i32,
+            _features: Option<&PopupFeatures>,
+            _info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra: Option<&mut Option<DictionaryValue>>,
+            _blocked: Option<&mut i32>,
+        ) -> i32 {
+            self.state.open(url, disposition, gesture);
             1
         }
-        fn on_before_close(&self,_browser:Option<&mut Browser>){
-            self.state.closed.store(true,Ordering::Release);
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            self.state.closed.store(true, Ordering::Release);
         }
     }
 }
 
 wrap_client! {
-    struct Page { state:Arc<State> }
+    struct Page {
+        state: Arc<State>,
+    }
     impl Client {
-        fn render_handler(&self)->Option<RenderHandler>{Some(Painter::new(self.state.clone()))}
-        fn request_handler(&self)->Option<RequestHandler>{Some(Requests::new(self.state.clone()))}
-        fn load_handler(&self)->Option<LoadHandler>{self.state.filtering.then(Styles::new)}
-        fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Lifecycle::new(self.state.clone()))}
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(Painter::new(self.state.clone()))
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(Requests::new(self.state.clone()))
+        }
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(Loads::new(self.state.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            self.state
+                .web
+                .then(|| display::Display::new(self.state.clone()))
+        }
+        fn find_handler(&self) -> Option<FindHandler> {
+            self.state
+                .web
+                .then(|| display::Find::new(self.state.clone()))
+        }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            self.state
+                .web
+                .then(|| display::Menus::new(self.state.clone()))
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(files::Downloads::new(self.state.clone()))
+        }
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(files::Permissions::new(self.state.clone()))
+        }
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(files::Files::new(self.state.clone()))
+        }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(files::Dialogs::new())
+        }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(Lifecycle::new(self.state.clone()))
+        }
     }
 }
 
-fn run(page: &str) -> Result<()> {
+fn run(probe: Option<String>) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
-    let (output, frames) = mpsc::sync_channel::<Pixels>(1);
+    let output = output::Output::writer();
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = Control::read(&mut reader) {
@@ -154,23 +422,29 @@ fn run(page: &str) -> Result<()> {
             }
         }
     });
-    thread::spawn(move || {
-        let mut writer = BufWriter::new(io::stdout().lock());
-        for frame in frames {
-            if frame.write(&mut writer).is_err() {
-                break;
-            }
-        }
-    });
     let Control::Input(Input::Resize(size)) = commands.recv_timeout(Duration::from_secs(8))? else {
         anyhow::bail!("The first command must set the viewport.")
     };
+    let web = probe.is_none();
+    let page = if let Some(page) = probe {
+        page
+    } else {
+        let Control::Web(WebAction::Load(url)) = commands.recv_timeout(Duration::from_secs(8))?
+        else {
+            anyhow::bail!("The web session needs a starting address.")
+        };
+        ensure!(web_url(&url), "This web address cannot open here.");
+        url
+    };
     let state = Arc::new(State {
         size: Mutex::new(size),
-        frames: output,
+        output,
+        web,
+        share: AtomicBool::new(true),
+        favicon: Mutex::new(None),
         closed: AtomicBool::new(false),
-        origin: Url::parse(page)?.origin(),
-        filtering: env::var("MELLOW_FILTER").as_deref() == Ok("1"),
+        origin: Url::parse(&page)?.origin(),
+        filtering: AtomicBool::new(env::var("MELLOW_FILTER").as_deref() == Ok("1")),
     });
     let mut client = Page::new(state.clone());
     let info = WindowInfo {
@@ -191,7 +465,7 @@ fn run(page: &str) -> Result<()> {
     let browser = browser_host_create_browser_sync(
         Some(&info),
         Some(&mut client),
-        Some(&CefString::from(page)),
+        Some(&CefString::from(page.as_str())),
         Some(&settings),
         None,
         Some(&mut context),
@@ -210,8 +484,21 @@ fn run(page: &str) -> Result<()> {
                 host.was_resized();
             }
             Ok(Control::Input(input)) => seat.apply(input, &host),
+            Ok(Control::Web(WebAction::Shield(active))) if web => {
+                state.filtering.store(active, Ordering::Release);
+                browser.reload_ignore_cache();
+            }
+            Ok(Control::Web(action)) if web => seat.web(action, &browser, &host),
             Ok(Control::Web(_)) => {}
-            Ok(Control::Freeze(frozen)) => host.was_hidden(frozen as i32),
+            Ok(Control::Freeze(frozen)) => {
+                host.was_hidden(frozen as i32);
+                if web {
+                    host.set_audio_muted(frozen as i32);
+                    if !frozen {
+                        host.invalidate(PaintElementType::VIEW);
+                    }
+                }
+            }
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -233,8 +520,13 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     if code >= 0 {
         return Ok(code);
     }
-    let page = env::var("MELLOW_PROBE")?;
-    mellow_surface::validate(&page)?;
+    let probe = if env::var("MELLOW_MODE").as_deref() == Ok("web") {
+        None
+    } else {
+        let page = env::var("MELLOW_PROBE")?;
+        mellow_surface::validate(&page)?;
+        Some(page)
+    };
     let dir = env::var("MELLOW_HOST_HOME")?;
     let settings = Settings {
         root_cache_path: CefString::from(dir.as_str()),
@@ -246,7 +538,7 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), None::<&mut App>, sandbox) == 1,
         "CEF initialization failed."
     );
-    let result = run(&page);
+    let result = run(probe);
     shutdown();
     result.map(|_| 0)
 }
