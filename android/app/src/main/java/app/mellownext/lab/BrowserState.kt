@@ -326,6 +326,17 @@ internal class BrowserState(
         }
     }
 
+    fun keep(url: String, space: String, folder: String) {
+        if (space.isBlank() || webAddress(url) == null) return
+        queue {
+            val visit = withContext(io) { core.openInFolder(space, folder, url) }
+            changeSpace(space)
+            update()
+            folded = emptySet()
+            select(visit.id)
+        }
+    }
+
     fun restore() {
         val space = side.spaceId
         dismiss()

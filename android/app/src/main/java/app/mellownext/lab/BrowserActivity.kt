@@ -154,6 +154,10 @@ class BrowserActivity : ComponentActivity() {
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
                             addon?.let { BlockerPopup(it) }
+                            if (awake && !busy)
+                                app.offered.link?.let { offer ->
+                                    KeepDialog(state, offer, app.offered::clear)
+                                }
                         }
                     if (busy && !cover)
                         Surface(Modifier.fillMaxSize(), color = p.panel.copy(alpha = .85f)) {

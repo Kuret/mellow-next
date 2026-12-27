@@ -60,6 +60,27 @@ class BrowserStateTest {
     }
 
     @Test
+    fun keepTransfersOnlyTheConfirmedAddressToOneFolder() = runBrowser {
+        val home = side.spaceId
+        val space = core.createSpace("Reading")
+        val folder = core.perform(Action.NEW_FOLDER, space, "Weekend")
+        observe()
+        keep("javascript:malicious()", space, folder)
+        keep("https://test.example/path", home, folder)
+        drain()
+        assertTrue(side.rows.isEmpty())
+        assertNull(current)
+        assertTrue(core.recent().isEmpty())
+        keep("https://test.example/path", space, folder)
+        drain()
+        assertEquals(space, side.spaceId)
+        assertEquals(folder, row?.parentId)
+        assertEquals("test.example", current?.host)
+        assertTrue(core.workspace(home).rows.isEmpty())
+        assertTrue(core.recent().isEmpty())
+    }
+
+    @Test
     fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
         wide = true
         open("one.test")

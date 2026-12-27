@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LabApplication : Application() {
+    internal val offered = OfferedLink()
     internal val profiles by lazy { BrowserProfiles(this) }
     private val engine = lazy {
         val settings =
