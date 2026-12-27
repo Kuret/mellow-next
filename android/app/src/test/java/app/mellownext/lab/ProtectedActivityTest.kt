@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import app.mellownext.core.Action
 import app.mellownext.core.webAddress
 import org.junit.Assert.*
 import org.junit.Rule
@@ -107,6 +108,74 @@ class ProtectedActivityTest {
             space.lock()
         }
         assertNull(root.beforeImport(""))
+    }
+
+    @Test
+    fun incomingLinksWaitForThePasswordAndAnExplicitFolderChoice() {
+        val root = app.profiles.open()
+        root.createIsolated("Field notes").close()
+        root.createProtected(root.beginProtected(), phrase).use { space ->
+            space.perform(Action.NEW_FOLDER, space.sidebar().spaceId, "Private ideas")
+            space.lock()
+        }
+        val id = root.protectedSpaces().single().id
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val launch: Intent
+        val link = requireNotNull(webAddress("https://docs.test/report"))
+        try {
+            val owner = screen.get().owner
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                owner.partitions != null && !owner.busy
+            }
+            compose.runOnIdle {
+                owner.welcome = false
+                app.offered.offer(link)
+            }
+            compose.onNodeWithText("Private ideas").assertDoesNotExist()
+            compose.onNodeWithText("Keep in a Space").assertIsDisplayed()
+            compose.onNode(isDialog()).saveScreen("keep")
+            compose.onNodeWithText("Protected Space 1").performClick()
+            launch = org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity
+            assertEquals(ProtectedActivity::class.java.name, launch.component?.className)
+            assertNull(launch.data)
+            assertNull(launch.clipData)
+            assertEquals(
+                setOf(ProtectedActivity.SPACE, ProtectedActivity.KEEP),
+                launch.extras?.keySet(),
+            )
+            assertEquals(id, launch.getStringExtra(ProtectedActivity.SPACE))
+            java.util.UUID.fromString(launch.getStringExtra(ProtectedActivity.KEEP))
+            assertNull(app.offered.link)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+        val child = Robolectric.buildActivity(ProtectedActivity::class.java, launch).setup()
+        try {
+            compose.onNodeWithText(link.url).assertDoesNotExist()
+            compose.onNodeWithText("Private ideas").assertDoesNotExist()
+            submit("a different password")
+            waitFor("Couldn’t unlock this Space. Check the password and try again.")
+            compose.onNodeWithText(link.url).assertDoesNotExist()
+            submit(phrase)
+            waitFor("Keep in this Space")
+            compose.onNodeWithText(link.url).assertIsDisplayed()
+            compose.onNodeWithText("Private ideas").assertIsDisplayed()
+            compose.onNodeWithText("All Spaces").assertDoesNotExist()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText(link.url).assertDoesNotExist()
+        } finally {
+            child.pause().stop().destroy()
+        }
+        val stale = Robolectric.buildActivity(ProtectedActivity::class.java, launch).create()
+        assertTrue(stale.get().isFinishing)
+        stale.destroy()
+        root.openProtected(root.beginProtected(), id, phrase).use { space ->
+            assertTrue(space.sidebar().rows.single().folder)
+            space.lock()
+        }
+        assertTrue(root.sidebar().rows.isEmpty())
+        assertTrue(root.recent().isEmpty())
     }
 
     @Test

@@ -28,6 +28,7 @@ class ProtectedActivity : ComponentActivity() {
     private var parentSession: Session? = null
     private var entry: ProtectedEntry? = null
     private var snapshot: android.net.Uri? = null
+    private var incoming by mutableStateOf<Address?>(null)
     private var browser: BrowserState? by mutableStateOf(null)
     private var working by mutableStateOf(false)
     private var failure by mutableStateOf<String?>(null)
@@ -48,6 +49,19 @@ class ProtectedActivity : ComponentActivity() {
         intent.getStringExtra(SPACE)?.let { id ->
             entry =
                 root.protectedSpaces().firstOrNull { it.id == id }
+                    ?: run {
+                        finish()
+                        return
+                    }
+        }
+        intent.getStringExtra(KEEP)?.let { key ->
+            val id = entry?.id
+            if (id == null || intent.hasExtra(REVIEW)) {
+                finish()
+                return
+            }
+            incoming =
+                app.profiles.takeKeep(root, id, key)
                     ?: run {
                         finish()
                         return
@@ -94,6 +108,20 @@ class ProtectedActivity : ComponentActivity() {
                             shortcut(it.nativeKeyEvent)
                         },
                     )
+                    incoming?.let { link ->
+                        KeepDialog(
+                            state,
+                            link,
+                            dismiss = { incoming = null },
+                            protectedLabel = entry?.label,
+                            current = {
+                                !closed &&
+                                    browser === state &&
+                                    incoming === link &&
+                                    app.profiles.currentSession() === root
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -160,6 +188,7 @@ class ProtectedActivity : ComponentActivity() {
         window.decorView.visibility = View.INVISIBLE
         val state = browser
         browser = null
+        incoming = null
         snapshot = null
         val job = serving
         serving = null
@@ -214,5 +243,6 @@ class ProtectedActivity : ComponentActivity() {
     internal companion object {
         const val SPACE = "space"
         const val REVIEW = "review"
+        const val KEEP = "keep"
     }
 }

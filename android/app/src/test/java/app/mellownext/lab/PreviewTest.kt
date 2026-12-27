@@ -122,6 +122,111 @@ class PreviewTest {
     }
 
     @Test
+    fun reviewingIsolatedFoldersCanBeCancelledWithoutSwitchingOrOpeningAnyPage() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val app = screen.get().application as LabApplication
+        val root = app.profiles.open()
+        val target =
+            root.createIsolated("Field notes").use { child ->
+                child.perform(Action.NEW_FOLDER, child.sidebar().spaceId, "Surveys")
+            }
+        val state = BrowserState(root)
+        val window = BrowserPartitions(state)
+        val link = requireNotNull(webAddress("https://docs.test/report"))
+        try {
+            state.open("https://lake.test")
+            runBlocking { state.drain() }
+            val draft = requireNotNull(state.current)
+            draft.userInput()
+            screen.get().setContent {
+                MellowTheme("Mist") {
+                    app.offered.pending?.let { offer ->
+                        androidx.compose.runtime.key(offer) {
+                            KeepDialog(window.current, offer.address, app.offered::clear, window)
+                        }
+                    }
+                }
+            }
+            fun review() {
+                compose.runOnIdle { app.offered.offer(link) }
+                compose.onNodeWithText("Field notes").performClick()
+                compose.waitUntil(7500) {
+                    compose.onAllNodesWithText("Surveys").fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            review()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.waitForIdle()
+            assertSame(state, window.current)
+            assertSame(draft, state.current)
+            val child = window.states.last()
+            assertTrue(child.tabs.isEmpty())
+            assertTrue(child.side.rows.single().folder)
+            review()
+            compose.onNodeWithText("Surveys").performClick()
+            compose.waitForIdle()
+            runBlocking { child.drain() }
+            assertSame(child, window.current)
+            assertEquals(target, child.row?.parentId)
+            assertEquals(link.url, child.row?.url)
+            assertNotNull(child.current?.privateContext)
+            assertTrue(root.findTabs("", "docs.test", 10u).isEmpty())
+            assertTrue(root.recent().isEmpty())
+
+            val home = state.side.spaceName
+            val second = requireNotNull(webAddress("https://woods.test/new"))
+            compose.runOnIdle { app.offered.offer(second) }
+            compose.onNodeWithText(home).performClick()
+            compose.onNodeWithText("Keep in this Space").performClick()
+            compose.waitForIdle()
+            runBlocking { state.drain() }
+            assertSame(state, window.current)
+            assertTrue(draft.alive)
+            assertEquals(second.url, state.row?.url)
+            assertTrue(child.core.findTabs("", "woods.test", 10u).isEmpty())
+        } finally {
+            window.close()
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun aProtectedReviewIsConfinedToTheUnlockedSession() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val app = screen.get().application as LabApplication
+        val root = app.profiles.open()
+        root.createSpace("Public")
+        val link = requireNotNull(webAddress("https://notes.test/review"))
+        val child = root.createProtected(root.beginProtected(), "by the tall pines at dawn")
+        val folder = child.perform(Action.NEW_FOLDER, child.sidebar().spaceId, "Journal")
+        val state = BrowserState(child)
+        try {
+            screen.get().setContent {
+                MellowTheme("Mist") {
+                    app.offered.link?.let { KeepDialog(state, it, app.offered::clear) }
+                }
+            }
+            compose.runOnIdle { app.offered.offer(link) }
+            compose.onNodeWithText("All Spaces").assertDoesNotExist()
+            compose.onNodeWithText("Public").assertDoesNotExist()
+            compose.onNodeWithText("Journal").performClick()
+            compose.waitForIdle()
+            runBlocking { state.drain() }
+            assertEquals(folder, state.row?.parentId)
+            assertEquals(link.url, state.current?.url)
+            assertEquals(Engine.Gecko, state.current?.engine)
+            assertNotNull(state.current?.privateContext)
+            assertTrue(root.findTabs("", "notes.test", 10u).isEmpty())
+            assertTrue(root.recent().isEmpty())
+        } finally {
+            state.close()
+            child.lock()
+            child.close()
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun invalidExternalRequestsStopBeforeCreatingAnEngine() {
         val screen =
             Robolectric.buildActivity(

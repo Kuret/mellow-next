@@ -65,6 +65,7 @@ class BrowserActivity : ComponentActivity() {
                     state != null &&
                     state.sheet == null &&
                     !state.revealing &&
+                    app.offered.pending == null &&
                     state.current?.forms?.available() == true
             }
         ) {
@@ -231,8 +232,39 @@ class BrowserActivity : ComponentActivity() {
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null
                             )
-                                app.offered.link?.let { offer ->
-                                    KeepDialog(state, offer, app.offered::clear)
+                                app.offered.pending?.let { offer ->
+                                    val window = partitions ?: return@let
+                                    fun current() =
+                                        awake &&
+                                            !owner.busy &&
+                                            partitions === window &&
+                                            window.current === state &&
+                                            app.offered.pending === offer
+                                    key(offer) {
+                                        KeepDialog(
+                                            state,
+                                            offer.address,
+                                            dismiss = {
+                                                if (app.offered.pending === offer)
+                                                    app.offered.clear()
+                                            },
+                                            window = window,
+                                            current = ::current,
+                                            protect = { id ->
+                                                if (current())
+                                                    profiles
+                                                        .offerKeep(
+                                                            window.root.core,
+                                                            id,
+                                                            offer.address,
+                                                        )
+                                                        ?.let { token ->
+                                                            app.offered.clear()
+                                                            openProtected(id, keep = token)
+                                                        }
+                                            },
+                                        )
+                                    }
                                 }
                         }
                     if (busy && !cover)
@@ -253,11 +285,12 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun openProtected(id: String?, review: String? = null) {
+    private fun openProtected(id: String?, review: String? = null, keep: String? = null) {
         addon?.dismiss()
         val intent = Intent(this, ProtectedActivity::class.java)
         if (id != null) intent.putExtra(ProtectedActivity.SPACE, id)
         if (review != null) intent.putExtra(ProtectedActivity.REVIEW, review)
+        if (keep != null) intent.putExtra(ProtectedActivity.KEEP, keep)
         startActivity(intent)
     }
 
