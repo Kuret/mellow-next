@@ -16,24 +16,29 @@ fn restrict(profile: &RequestContext) -> Result<()> {
         ("autofill.profile_enabled", false),
         ("autofill.credit_card_enabled", false),
     ] {
-        let key = CefString::from(name);
-        let value = i32::from(enabled);
-        if profile.can_set_preference(Some(&key)) != 0 {
-            let mut pref = value_create().context("Chromium cannot create a preference.")?;
-            let mut error = CefString::from("");
-            ensure!(pref.set_bool(value) != 0, "Invalid Chromium preference.");
-            ensure!(
-                profile.set_preference(Some(&key), Some(&mut pref), Some(&mut error)) != 0,
-                "Chromium could not set {name}. {error}"
-            );
-        }
+        set_bool(profile, name, enabled)?;
+    }
+    Ok(())
+}
+
+fn set_bool(preferences: &impl ImplPreferenceManager, name: &str, enabled: bool) -> Result<()> {
+    let key = CefString::from(name);
+    let value = i32::from(enabled);
+    if preferences.can_set_preference(Some(&key)) != 0 {
+        let mut pref = value_create().context("Chromium cannot create a preference.")?;
+        let mut error = CefString::from("");
+        ensure!(pref.set_bool(value) != 0, "Invalid Chromium preference.");
         ensure!(
-            profile
-                .preference(Some(&key))
-                .is_some_and(|p| p.get_type() == ValueType::BOOL && p.bool() == value),
-            "Chromium could not verify {name}."
+            preferences.set_preference(Some(&key), Some(&mut pref), Some(&mut error)) != 0,
+            "Chromium could not set {name}. {error}"
         );
     }
+    ensure!(
+        preferences
+            .preference(Some(&key))
+            .is_some_and(|p| p.get_type() == ValueType::BOOL && p.bool() == value),
+        "Chromium could not verify {name}."
+    );
     Ok(())
 }
 
