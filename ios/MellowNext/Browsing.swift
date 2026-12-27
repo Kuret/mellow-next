@@ -120,6 +120,7 @@ extension Layout {
 final class Browsing {
   let session: Session
   let access: SpaceAccess?
+  @ObservationIgnored weak var linkAccess: SpaceAccess?
   let protectedSpace: Bool
   let isolatedID: String?
   var separate: Bool { access == nil }
@@ -175,6 +176,7 @@ final class Browsing {
   var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
+      if oldValue == .keep && sheet != .keep { offered = nil }
       if sheet != nil { cancelRequests() }
       if oldValue != sheet && (oldValue == .importZen || oldValue == .beforeImport) {
         cancelTransfer()
@@ -185,7 +187,7 @@ final class Browsing {
     didSet { if message != nil { cancelRequests() } }
   }
   var preview: BrowserPage?
-  var offered: Address?
+  var offered: IncomingLink?
   var offline = false
   @ObservationIgnored private var currentRevision: UInt64
   @ObservationIgnored private var previous: Task<Void, Never>?
@@ -210,6 +212,8 @@ final class Browsing {
     if !side.locked && !protectedSpace { pendingMoves = session.pendingAddressMoves() }
     selected = side.item(prefs.selectedTab)?.folder == false ? prefs.selectedTab : ""
     layout = session.layout(tab: selected)
+    access?.primary = self
+    linkAccess = access
   }
 
   var row: Row? { side.item(selected) }
@@ -526,7 +530,7 @@ final class Browsing {
     dismissDownload()
     sheet = nil
     offered = nil
-    access?.close()
+    linkAccess?.close()
     preview?.close()
     preview = BrowserPage(preview: link)
   }
@@ -537,15 +541,12 @@ final class Browsing {
     preview = nil
     page.close()
     if keep && canKeep, let link = webAddress(url: page.url) {
-      offered = link
+      offered = IncomingLink(link, in: self)
       sheet = .keep
     }
   }
 
-  func keep(space: String, folder: String) {
-    guard let url = offered?.url else { return }
-    offered = nil
-    sheet = nil
+  func openKeptLink(_ url: String, space: String, folder: String) {
     write({ try $0.openInFolder(space: space, folder: folder, url: url) }) { [weak self] visit in
       guard let self else { return }
       choose(space)

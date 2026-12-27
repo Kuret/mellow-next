@@ -299,7 +299,7 @@ struct BrowserWindow: View {
       }
       if let preview = browser.preview { IncomingPreview(browser: browser, page: preview) }
     }
-    .sheet(item: $browser.sheet, onDismiss: { browser.offered = nil }) { panel in
+    .sheet(item: $browser.sheet) { panel in
       BrowserPanels(browser: browser, panel: panel, pair: pair, connected: connected, lab: lab)
         .trackInput(in: browser)
     }

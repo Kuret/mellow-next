@@ -303,6 +303,63 @@ private struct PreferencesView: View {
   }
 }
 
+private struct KeepDestinationList: View {
+  let offer: IncomingLink
+
+  var body: some View {
+    List {
+      Section {
+        Text(verbatim: offer.link.url).textSelection(.enabled)
+      } footer: {
+        Text("Open a new tab in the selected Space. The preview’s sign-ins stay separate.")
+      }
+      if offer.failed { Text("Couldn’t open this Space.").foregroundStyle(.secondary) }
+      if offer.busy {
+        ProgressView()
+      } else if let place = offer.chosen {
+        if let side = place.sidebar {
+          Section(place.name) {
+            Button("Keep in this Space", systemImage: "arrow.up.right") {
+              offer.keep(place, folder: "")
+            }
+            ForEach(side.rows.filter { $0.folder }, id: \.id) { folder in
+              Button(folder.title, systemImage: "folder") {
+                offer.keep(place, folder: folder.id)
+              }
+              .padding(.leading, CGFloat(min(5, folder.depth)) * 13)
+            }
+          }
+        }
+        if offer.directory != nil {
+          Button("All Spaces", systemImage: "chevron.left") { offer.reset() }
+        }
+      } else if let main = offer.directory {
+        ForEach(main.sidebar().spaces, id: \.id) { space in
+          Button(space.name, systemImage: "square.stack.3d.up") { offer.ordinary(space.id) }
+        }
+        let isolated = main.isolatedSpaces()
+        if !isolated.isEmpty {
+          Section("Isolated") {
+            ForEach(isolated, id: \.id) { entry in
+              Button(entry.label, systemImage: "shippingbox") {
+                Task { await offer.isolated(entry.id) }
+              }
+            }
+          }
+        }
+        let protected = main.protectedSpaces()
+        if !protected.isEmpty {
+          Section("Unlock to choose a folder") {
+            ForEach(protected, id: \.id) { entry in
+              Button(entry.label, systemImage: "lock") { offer.unlock(entry.id) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 struct BrowserPanels: View {
   let browser: Browsing
   let panel: Panel
@@ -416,22 +473,15 @@ struct BrowserPanels: View {
     }
   }
 
-  @ViewBuilder private func destinations(_ source: String?) -> some View {
+  @ViewBuilder private func destinations(_ source: String) -> some View {
     List {
-      if source == nil, let link = browser.offered {
-        Section {
-          Text(link.url).textSelection(.enabled)
-        } footer: {
-          Text("Open a new tab in the selected Space. The preview’s sign-ins stay separate.")
-        }
-      }
       if !chosen.isEmpty, let space = browser.side.spaces.first(where: { $0.id == chosen }) {
         Section(space.name) {
-          Button("Keep in this Space", systemImage: "arrow.up.right") {
+          Button("Move to this Space", systemImage: "arrow.up.right") {
             place(source, in: space.id, folder: "")
           }
           let exclude =
-            source.flatMap { browser.side.item($0) }.map {
+            browser.side.item(source).map {
               TabPickup($0, in: browser.side.spaceId).excludes(in: browser.side)
             } ?? []
           let available = browser.session.workspace(space: space.id).rows.filter {
@@ -446,7 +496,7 @@ struct BrowserPanels: View {
         }
         Button("All Spaces", systemImage: "chevron.left") { chosen = "" }
       } else {
-        if let source, let row = browser.side.item(source) {
+        if let row = browser.side.item(source) {
           NavigationLink {
             TabPositionView(browser: browser, pickup: TabPickup(row, in: browser.side.spaceId))
           } label: {
@@ -456,7 +506,7 @@ struct BrowserPanels: View {
         ForEach(browser.side.spaces, id: \.id) { space in
           Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
         }
-        if let source, browser.side.item(source)?.folder == false, !browser.protectedSpace {
+        if browser.side.item(source)?.folder == false, !browser.protectedSpace {
           let targets = browser.session.addressTargets()
           if !targets.isEmpty {
             Section(
@@ -503,17 +553,13 @@ struct BrowserPanels: View {
     }
   }
 
-  private func place(_ item: String?, in space: String, folder: String) {
-    if let item {
-      browser.write {
-        try $0.relocate(
-          item: item, placement: folder.isEmpty ? .space : .inside,
-          anchor: folder.isEmpty ? space : folder)
-      }
-      browser.sheet = nil
-    } else {
-      browser.keep(space: space, folder: folder)
+  private func place(_ item: String, in space: String, folder: String) {
+    browser.write {
+      try $0.relocate(
+        item: item, placement: folder.isEmpty ? .space : .inside,
+        anchor: folder.isEmpty ? space : folder)
     }
+    browser.sheet = nil
   }
 
   private func split(_ id: String) -> some View {
@@ -568,7 +614,8 @@ struct BrowserPanels: View {
           LabeledContent(request.target.label, value: webAddress(url: request.url)?.host ?? "")
         }
       }
-    case .keep: destinations(nil)
+    case .keep:
+      if let offer = browser.offered { KeepDestinationList(offer: offer) }
     case .split(let id): split(id)
     case .find:
       Form {
@@ -627,7 +674,9 @@ struct BrowserPanels: View {
     NavigationStack {
       bodyPanel.navigationTitle(panel.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Done") { browser.sheet = nil } }
+          ToolbarItem(placement: .cancellationAction) {
+            Button(panel == .keep ? "Cancel" : "Done") { browser.sheet = nil }
+          }
         }
         .scrollContentBackground(.hidden).background(look.wash)
     }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)

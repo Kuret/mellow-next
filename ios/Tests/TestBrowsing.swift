@@ -166,7 +166,9 @@ func exerciseBrowser() async throws {
   browser.finished(browser.preview!, title: "Keep", success: true)
   browser.dismissPreview(keep: true)
   precondition(browser.sheet == .keep)
-  browser.keep(space: reading, folder: target)
+  let offer = browser.offered!
+  offer.ordinary(reading)
+  offer.keep(offer.chosen!, folder: target)
   await browser.drain()
   precondition(
     browser.row?.parentId == target && browser.row?.url == "https://kept.example/redirect")
@@ -243,6 +245,7 @@ func exerciseBrowser() async throws {
   try await exerciseUploadReview()
   try await exerciseAddressMoves()
   try await exerciseZenPartitions()
+  try await exerciseKeptLinks()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
@@ -482,6 +485,124 @@ private func exerciseZenPartitions() async throws {
   let copy = try root.beforeImport(space: "")
   let after = try Data(contentsOf: source)
   precondition(after == bytes && copy == nil && root.sidebar().rows.isEmpty)
+}
+
+@MainActor
+private func exerciseKeptLinks() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let access = ordinary.access!
+  let home = ordinary.side.spaceId
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  let draft = ordinary.active!
+  draft.input()
+
+  func offer(_ caller: Browsing, _ address: String) -> IncomingLink {
+    caller.incoming(address)
+    let preview = caller.preview!
+    caller.commit(preview, url: address, share: true)
+    caller.finished(preview, title: "Preview", success: true)
+    caller.dismissPreview(keep: true)
+    precondition(preview.closed && caller.sheet == .keep)
+    return caller.offered!
+  }
+
+  func makeOffice() throws -> String {
+    let child = try root.createIsolated(title: "Office")
+    return try child.perform(action: .newFolder, selected: child.sidebar().spaceId, value: "Plans")
+  }
+
+  let plans = try makeOffice()
+  let id = root.isolatedSpaces().first!.id
+  let early = offer(ordinary, "https://docs.test/first")
+  await early.isolated(id)
+  let stale = early.chosen!
+  let office = stale.browser!
+  precondition(office.active == nil && office.pages.isEmpty && access.isolated == nil)
+  precondition(ordinary.active === draft && draft.edited)
+  ordinary.sheet = nil
+  early.keep(stale, folder: plans)
+  await office.drain()
+  precondition(ordinary.offered == nil && office.side.rows.count == 1 && access.isolated == nil)
+
+  let keep = offer(ordinary, "https://docs.test/report")
+  await keep.isolated(id)
+  precondition(keep.chosen?.browser === office)
+  keep.keep(stale, folder: plans)
+  precondition(keep.failed && ordinary.sheet == .keep)
+  keep.keep(keep.chosen!, folder: plans)
+  await office.drain()
+  precondition(access.isolated === office && ordinary.active === draft)
+  precondition(office.row?.parentId == plans && office.row?.url == "https://docs.test/report")
+  precondition(office.active != nil && office.dataStore != ordinary.dataStore)
+  precondition(root.findTabs(space: "", query: "docs.test", limit: 5).isEmpty)
+  precondition(root.recent().isEmpty)
+
+  let phrase = "cedar trees under the snow"
+  func newFolder() throws -> String {
+    let child = try root.createProtected(ticket: root.beginProtected(), password: phrase)
+    defer { try? child.lock() }
+    return try child.perform(
+      action: .newFolder, selected: child.sidebar().spaceId, value: "Private")
+  }
+  let folder = try newFolder()
+  let locked = root.protectedSpaces().first!.id
+  let link = "https://private.test/report"
+  offer(office, link).unlock(locked)
+  let canceled = access.prompt!
+  precondition(office.offered == nil && canceled.link?.url == link && access.child == nil)
+  access.close()
+  precondition(access.isolated === office && canceled.link == nil)
+  offer(office, link).unlock(locked)
+  let request = access.prompt!
+  request.password = "another phrase"
+  await access.submit(request)
+  precondition(access.child == nil && request.error != nil)
+  request.password = phrase
+  await access.submit(request)
+  func dismissUnlocked() -> (IncomingLink, IncomingLink.Destination) {
+    let first = access.child!
+    let review = first.offered!
+    let destination = review.chosen!
+    precondition(request.link == nil && first.side.rows.count == 1 && first.pages.isEmpty)
+    precondition(destination.name == "Protected Space 1" && review.directory == nil)
+    review.reset()
+    review.ordinary(home)
+    precondition(review.chosen === destination)
+    access.close()
+    review.keep(destination, folder: folder)
+    precondition(first.side.locked && first.offered == nil && access.isolated === office)
+    return (review, destination)
+  }
+  let (oldReview, oldPlace) = dismissUnlocked()
+  precondition(oldPlace.browser == nil)
+  offer(office, link).unlock(locked)
+  let next = access.prompt!
+  next.password = phrase
+  await access.submit(next)
+  guard let second = access.child else { fatalError(next.error ?? "Missing unlocked window") }
+  oldReview.keep(oldPlace, folder: folder)
+  await second.drain()
+  precondition(second.side.rows.count == 1 && second.pages.isEmpty)
+  let secret = second.offered!
+  secret.keep(secret.chosen!, folder: folder)
+  await second.drain()
+  precondition(second.row?.url == link && second.row?.parentId == folder)
+  precondition(second.dataStore == nil && second.active != nil && second.offered == nil)
+  access.close()
+  precondition(root.findTabs(space: "", query: "private.test", limit: 5).isEmpty)
+  precondition(office.session.findTabs(space: "", query: "private.test", limit: 5).isEmpty)
+  let back = offer(office, "https://public.test/news")
+  back.ordinary(home)
+  back.keep(back.chosen!, folder: "")
+  await ordinary.drain()
+  precondition(access.isolated == nil && !draft.closed && draft.edited)
+  precondition(ordinary.row?.url == "https://public.test/news")
+  precondition(office.side.rows.count == 2)
+  ordinary.dispose()
 }
 
 @MainActor

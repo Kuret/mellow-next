@@ -10,14 +10,17 @@ final class PasswordRequest {
   var ticket: String?
 
   private(set) var snapshot: URL?
+  private(set) var link: Address?
 
-  init(entry: ProtectedEntry?, snapshot: URL? = nil) {
+  init(entry: ProtectedEntry?, snapshot: URL? = nil, link: Address? = nil) {
     self.entry = entry
     self.snapshot = snapshot
+    self.link = link
   }
 
   func clear() {
     snapshot = nil
+    link = nil
     password = ""
     first = nil
     ticket = nil
@@ -50,6 +53,7 @@ final class PasswordRequest {
 @MainActor @Observable
 final class SpaceAccess {
   private let root: Session
+  @ObservationIgnored weak var primary: Browsing?
   private(set) var prompt: PasswordRequest?
   private(set) var child: Browsing?
   private(set) var isolated: Browsing?
@@ -94,11 +98,67 @@ final class SpaceAccess {
       guard let self, request == intent, let id = session.isolatedId(), !session.sidebar().locked
       else { return }
       request = nil
-      let window = Browsing(session: session)
-      window.lockWindow = { [weak self] in self?.leave() }
-      parked[id] = window
-      isolated = window
+      isolated = park(session, id: id)
     }
+  }
+
+  private func park(_ session: Session, id: String) -> Browsing {
+    let window = Browsing(session: session)
+    window.lockWindow = { [weak self] in self?.leave() }
+    window.linkAccess = self
+    parked[id] = window
+    return window
+  }
+
+  func acceptsLink(from source: Browsing) -> Bool {
+    guard let primary, primary.session === root, primary.access === self,
+      prompt == nil, child == nil, request == nil, !root.sidebar().locked,
+      source === (isolated ?? primary), !source.side.locked,
+      source.preview == nil, source.sheet == .keep, source.offered != nil
+    else { return false }
+    return true
+  }
+
+  // A parked window owns the session lease and any live, unsaved pages.
+  // Inspect its folders without changing the displayed window.
+  func reviewIsolated(_ id: String, from source: Browsing) async -> Browsing? {
+    guard acceptsLink(from: source), let offer = source.offered else { return nil }
+    if let window = parked[id] {
+      window.refresh()
+      return window.side.locked ? nil : window
+    }
+    let parent = root
+    let session = await Task.detached(priority: .userInitiated) {
+      try? parent.openIsolated(space: id)
+    }.value
+    guard !Task.isCancelled, let session, session.isolatedId() == id, !session.sidebar().locked,
+      source.offered === offer, acceptsLink(from: source)
+    else { return nil }
+    return park(session, id: id)
+  }
+
+  func reviewProtected(_ link: Address, in entry: ProtectedEntry, from source: Browsing) {
+    guard acceptsLink(from: source), source.offered?.link == link else { return }
+    source.sheet = nil
+    source.reveal = false
+    prompt = PasswordRequest(entry: entry, link: link)
+  }
+
+  func activate(_ destination: Browsing, from source: Browsing) -> Bool {
+    guard acceptsLink(from: source), !destination.session.sidebar().locked else { return false }
+    if let id = destination.isolatedID {
+      guard parked[id] === destination else { return false }
+    } else if primary !== destination {
+      return false
+    }
+    if destination !== source {
+      source.cancelRequests()
+      source.dismissDownload()
+      source.reveal = false
+      if source === isolated { leave() }
+      if destination !== primary { isolated = destination }
+    }
+    return true
   }
 
   private func leave() {
@@ -144,12 +204,17 @@ final class SpaceAccess {
         return
       }
       let snapshot = request.snapshot
+      let link = request.link
       request.clear()
       prompt = nil
       let window = Browsing(session: session)
       window.lockWindow = { [weak self] in self?.close() }
       child = window
       if let snapshot { window.reviewZen(snapshot) }
+      if let link, let entry = request.entry {
+        window.offered = IncomingLink(link, in: window, protectedLabel: entry.label)
+        window.sheet = .keep
+      }
     } catch {
       guard prompt === request else { return }
       request.ticket = nil
