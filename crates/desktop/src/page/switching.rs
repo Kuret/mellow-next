@@ -16,7 +16,7 @@ struct FirstPaint {
     events: Vec<WebEvent>,
     version: bool,
     committed: bool,
-    paint: Option<mellow_host::Frame>,
+    paint: Option<mellow_host::Surface>,
     blocked: u32,
 }
 
@@ -24,7 +24,7 @@ impl FirstPaint {
     fn push(
         &mut self,
         events: Vec<WebEvent>,
-        paint: Option<mellow_host::Frame>,
+        paint: Option<mellow_host::Surface>,
     ) -> Result<bool, ()> {
         for event in events {
             match &event {
@@ -69,7 +69,7 @@ impl Switch {
             .pending
             .paint
             .as_ref()
-            .is_some_and(|p| !self.next.size.accepts(p.size))
+            .is_some_and(|p| !self.next.size.accepts(p.size()))
         {
             self.pending.paint = None;
         }
@@ -81,7 +81,7 @@ impl Switch {
         if host.error().is_some() || self.next.started.elapsed() > Duration::from_secs(30) {
             return Err(());
         }
-        let paint = host.take_frame();
+        let paint = host.take_surface();
         self.pending.push(host.events(), paint)
     }
 }
@@ -181,12 +181,12 @@ mod tests {
             url: "https://site.test/".into(),
         }
     }
-    fn paint() -> Option<mellow_host::Frame> {
+    fn paint() -> Option<mellow_host::Surface> {
         let size = Size::new(240, 150);
-        Some(mellow_host::Frame {
+        Some(mellow_host::Surface::Pixels(mellow_host::Frame {
             size,
             pixels: vec![0; 240 * 150 * 4],
-        })
+        }))
     }
     #[test]
     fn swapping_needs_a_runtime_version_a_committed_get_and_a_frame() {

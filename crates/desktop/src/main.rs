@@ -175,6 +175,10 @@ fn run() -> Result<()> {
     {
         eprintln!("Mellow Next can’t receive links from other windows in this profile.");
     }
+    #[cfg(target_os = "linux")]
+    if !options.lab {
+        mellow_desktop::graphics::install();
+    }
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failure = startup_error.clone();
     #[cfg(target_os = "windows")]

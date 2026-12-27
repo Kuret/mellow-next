@@ -18,6 +18,8 @@ pub struct Page {
     pub download: Option<Download>,
     pub attachment: Option<u64>,
     pub image: Option<Arc<RenderImage>>,
+    #[cfg(target_os = "linux")]
+    texture: Option<gpui_renderer_wgpu::external::Registration>,
     pub failure: Option<String>,
     pub cursor: CursorStyle,
     pub hover: String,
@@ -210,6 +212,8 @@ impl Page {
             attachment: None,
             document,
             image: None,
+            #[cfg(target_os = "linux")]
+            texture: None,
             failure,
             cursor: CursorStyle::Arrow,
             hover: String::new(),
@@ -371,6 +375,8 @@ impl Page {
         if let Some(img) = self.image.take() {
             cx.drop_image(img, None)
         }
+        #[cfg(target_os = "linux")]
+        self.texture.take();
     }
     pub fn retire(&mut self, cx: &mut App) {
         self.cancel_switch(cx);
@@ -404,7 +410,7 @@ impl Page {
             self.failure = Some(error);
             return true;
         }
-        let frame = host.take_frame();
+        let frame = host.take_surface();
         let mut events = host.events();
         let before = self.health.stalled();
         let now = Instant::now();
@@ -440,7 +446,7 @@ impl Page {
         &mut self,
         core: &Session,
         events: Vec<WebEvent>,
-        frame: Option<mellow_host::Frame>,
+        frame: Option<mellow_host::Surface>,
         out: &mut Vec<Signal>,
         cx: &mut App,
     ) -> bool {
@@ -552,11 +558,19 @@ impl Page {
                 _ => {}
             }
         }
-        if let Some(f) = frame
-            && let Some(next) = image(f.size.width(), f.size.height(), f.pixels)
-        {
+        if let Some(frame) = frame {
             self.clear(cx);
-            self.image = Some(next);
+            self.image = match frame {
+                mellow_host::Surface::Pixels(f) => image(f.size.width(), f.size.height(), f.pixels),
+                #[cfg(target_os = "linux")]
+                mellow_host::Surface::Texture(source) => {
+                    // A tiny placeholder supplies GPUI's cache identity. The
+                    // atlas imports the full texture on demand during paint.
+                    let handle = image(1, 1, vec![0; 4]).expect("one BGRA pixel");
+                    self.texture = Some(crate::graphics::register(handle.id, source));
+                    Some(handle)
+                }
+            };
         }
         changed
     }
