@@ -18,6 +18,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+W or Ctrl+Shift+T | Close or reopen a tab |
 | Ctrl+H | Open recent history on this device |
 | Ctrl+B | Collapse or dock the sidebar |
+| Ctrl+Shift+L | Lock the active protected Space |
 | Ctrl+, | Open Settings |
 | F11 | Toggle full screen |
 
@@ -27,11 +28,13 @@ Use Command on macOS. In Finder type `>` for commands. Suggestions come from loc
 
 Drag desktop rows to reorder them, nest them in folders or add a tab to Essentials. Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
-The relay orders edits. Each device saves local changes while offline and replays them when it reconnects. A close wins over an older move or rename. Reopening creates a new tab ID. A remote close or navigation can leave a local copy of an edited document under **Recovered**. This depends on the renderer reporting the edit. The copy lives in memory. Treat quitting, hiding the session or a renderer crash as potential loss of unsaved text.
+The relay orders edits. Each device saves local changes while offline and replays them when it reconnects. A close wins over an older move or rename. Reopening creates a new tab ID. A remote close or navigation can leave a live copy of an edited document under **Recovered on this device**. This depends on the renderer reporting the edit. The copy lives in memory. Treat quitting, hiding the session or a renderer crash as potential loss of unsaved text.
+
+Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
 
 ## Choose an engine
 
-A tab override takes precedence over a Space default, then the global default, then the local platform choice. Essentials skip the Space default. The requested engine syncs even when the device uses a fallback. Changing a default or receiving a peer’s preference leaves live pages running.
+Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. The requested engine syncs even when the device uses a fallback. Changing a default or receiving a peer’s preference leaves live pages running. On desktop and Android the next deliberate reload or address entry uses the new preference. An unsuccessful engine switch leaves the original page available.
 
 | Build | Local engines and filtering |
 |---|---|
@@ -44,11 +47,34 @@ A tab override takes precedence over a Space default, then the global default, t
 
 Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origin add-on](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Its shield opens the real popup and dashboard. Changes to dashboard settings last for that tab’s session. The picker, logger and extension updates still need testing. Android installs the pinned add-on on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
-## Keep the preview separate
+## Open an incoming link in Preview
 
-Use controlled HTTP or HTTPS pages. Avoid personal accounts. Test profiles store the key with the local files. The browser has no production key store, independent password-protected Spaces or signed update channel yet. Desktop helpers restrict downloads, file pickers, permissions and external protocols. Security features and coverage differ by engine. Verify sandboxing on each target before considering everyday use.
+On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link over a local socket. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. **Keep** or **Ctrl+Enter** lets you choose an ordinary Space and folder for a new tab. Only the address transfers. The original page, its sign-ins and its temporary storage stay separate.
 
-On Android a link from another app opens in Preview. Choose **Keep** to open its address in the selected Space or folder. The temporary session does not transfer. The iOS client has an incoming-link path, but default-browser distribution still needs Apple entitlements. Avoid making a test build the system default.
+Android handles incoming web links in a private GeckoView session. **Keep original link** saves the address the other app sent, even after a redirect. The private session can’t establish whether a later page came from a form. The iOS client handles incoming links through WebKit. Default-browser distribution needs Apple entitlements. Avoid making a test build the system default.
+
+## Review a Zen snapshot
+
+1. For a test with no personal data, download the **sample snapshot** from the private two-device page. The importer accepts a copy of `zen-sessions.jsonlz4` or its JSON equivalent. Put any real profile files aside for this preview.
+2. Choose **Settings → Import from Zen**. The desktop flag `--import-zen FILE` also opens the review. Check the date, counts, skipped items and any pins whose current address differs from their original one. Select the address you want for each pin.
+3. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. If the sidebar changed during review, start a fresh review.
+4. **Settings → Sidebar before import** shows a read-only local copy from the last successful import. Reopen an address or delete the copy there. It never rolls other devices back.
+
+The importer preserves eligible Spaces, Essentials, folder order and supported split layouts. Pins become regular tabs. It skips locked Spaces, containers, private tabs, form submissions and unsupported addresses. It leaves out history, sign-ins and session data. Repeating the import skips existing IDs and deliberately closed items. The browser never writes to Zen or subscribes to Zen sync.
+
+## Test a protected Space
+
+Choose the name of the current Space in the sidebar, then **New protected Space**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
+
+**Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. Five minutes without input also locks the Space. A suspended process or clock change can lock it sooner.
+
+- Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. After the first unlock in a running browser, a locked Space can keep receiving encrypted edits. Ordinary tabs sync independently. After a cold start, unlock to reconnect that Space.
+- Desktop helpers use temporary profiles. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
+- The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. These builds still store ordinary sync credentials in plain text. Device lock, capture protection and process cleanup need checks on each operating system.
+
+## Limits of this build
+
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers restrict downloads, file pickers, permissions and external protocols. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. There is no production key store or signed update channel.
 
 ## Interface references
 

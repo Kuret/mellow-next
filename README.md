@@ -2,7 +2,7 @@
 
 Open a page on one device. The tab appears in the other sidebars without taking focus or making a request to the site. Select it to load it locally. On a device with two engines, try the same address in Chromium and Gecko side by side.
 
-**Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep passwords, personal browsing and existing profiles out of this build. The relay stores encrypted edits, but the test profiles contain the keys in plain text. **Hide session** is a screen test. It offers no password protection.
+**Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep personal browsing, real credentials and existing profiles out of this build. Test profiles store the ordinary sync key in plain text. **Hide session** only covers the screen. [Protected Spaces](docs/BROWSER.md#test-a-protected-space) have their own passwords and separate encrypted data.
 
 [Try Windows and Android](docs/TWO-DEVICE.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
 
@@ -26,5 +26,6 @@ Use `demo 5` for five windows. The demo starts a local relay with separate profi
 2. In the first window, press **Ctrl+E** and choose **Compare with Gecko** or **Compare with Chromium**. The original page stays open. Drag the divider and release it to save the proportions.
 3. Type some disposable text in a form. Close the same tab from the other window. The shared tab should disappear while the edited page stays available locally. Copy any text you need before hiding the session or quitting.
 4. Choose **Work offline** in the sidebar’s sync menu. Make a change on each side, then choose **Resume sync**. Confirm both changes arrived. Check the [measurement guide](docs/HARDWARE.md) before timing a run.
+5. Try a [sample Zen import](docs/BROWSER.md#review-a-zen-snapshot) or create a protected Space with a disposable password. Check what the other device can see before you unlock the protected Space.
 
 The browser uses its own data directory and relay. Existing Mellow and Zen profiles remain separate. Use matching builds on a new stream when testing new commands.

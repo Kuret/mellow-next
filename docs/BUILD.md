@@ -7,11 +7,15 @@ Run commands from the repository root. Rustup reads the toolchain pin. Keep Carg
 Use a C/C++ toolchain, CMake and Rustup. Only the desktop and engine tests need a display stack.
 
 ```sh
-cargo test --locked -p mellow-address -p mellow-blocking -p mellow-model -p mellow-relay -p mellow-sync -p mellow-lab -p mellow-session
+cargo test --locked -p mellow-address -p mellow-blocking -p mellow-model -p mellow-relay -p mellow-sync -p mellow-lab -p mellow-session -p mellow-zen
 cargo build --locked --release -p mellow-lab -p mellow-relay
 ```
 
 The model owns stable IDs, command ordering rules, folder recovery and split trees. The relay orders encrypted envelopes per stream and commits them to SQLite before publishing. The sync client applies edits in sequence, replays its durable local queue and keeps receipt and application positions separate while locked. The session crate exposes that same state to GPUI and to the generated Kotlin and Swift bindings.
+
+The relay upgrades schema 1 to 2 on open. Stop older writers and take a [consistent snapshot](HARDWARE.md#give-each-device-its-own-profile) first. Use matching clients. A protected Space has its own stream, sequence, ciphertext journal and replay cursor. The relay checks membership against the parent at its current epoch. Ordinary records contain the opaque reference, salt and wrapped key. The Space name and tabs stay in the child stream. Creating or unlocking a Space uses the second [Argon2id profile in RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) through [RustCrypto](https://docs.rs/argon2/latest/argon2/). Each attempt needs 64 MiB of working memory. Password recovery, device key rotation and durable OS-backed storage for ordinary credentials remain open.
+
+The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 MiB after decompression. It maps IDs to the destination stream. The [session review](../crates/session/src/import.rs) binds a one-use ticket to the reviewed model. On confirmation, the recovery copy, local commands and outbox commit together. Never test this with an existing user profile.
 
 ## Desktop
 
@@ -36,6 +40,8 @@ python3 helpers/gecko/build.py --refresh linux windows
 ```
 
 Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper uses its own temporary profile and connects back once to the local shell. A regular Firefox executable has no Mellow integration.
+
+On Linux each Gecko page connects to a private Wayland compositor and presents shared-memory buffers. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
 
 ### Windows and macOS
 
@@ -88,9 +94,12 @@ python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
+for mode in incoming zen large protected; do
+    scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
+done
 ```
 
-The [browser smoke test](../scripts/browser-smoke.py) starts two real windows, a relay and local web pages. It measures page requests, reads the displayed colors and enters text through the compositor. With `--mixed` it also switches engines and forces one replacement helper to fail. The [trace test](../scripts/wayland-timing.py) uses the separate instrumented lab view.
+The [browser smoke test](../scripts/browser-smoke.py) starts two real windows, a relay and local web pages. It measures page requests, reads the displayed colors and enters text through the compositor. With `--mixed` it also switches engines and forces one replacement helper to fail. The additional runs exercise incoming links and cookie separation, a synthetic Zen import, keyboard navigation through 10,000 tabs and locked cross-device replay. Set `MELLOW_BIN` to an extracted package directory and `MELLOW_CEF_OSR` to its `cef/mellowcef` executable to run the Python checks directly against the package. Unset `MELLOW_GECKO` so the shell resolves its sibling Gecko build. The [trace test](../scripts/wayland-timing.py) uses the separate instrumented lab view.
 
 Use new trace paths for each run. These commands create disposable directories for their databases. The JSONL files contain one record per edit or resume trial. `network` adds jitter and delay to the WebSocket byte streams on loopback. `burst` starts all writers together against one folder. `faults` uses a seeded delivery schedule.
 

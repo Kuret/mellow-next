@@ -1,6 +1,6 @@
 # Test sync on Windows and Android
 
-You need a Windows x64 PC and an ARM64 Android phone. You can manage the Linux host entirely over SSH. It serves the downloads and runs the relay. Use synthetic data only. Both apps save their test keys in local files.
+You need a Windows x64 PC and an ARM64 Android phone. You can manage the Linux host entirely over SSH. It serves the downloads and runs the relay. Use synthetic data only. Both apps save their ordinary test keys in local files.
 
 ## Join a running test
 
@@ -10,8 +10,10 @@ You need a Windows x64 PC and an ARM64 Android phone. You can manage the Linux h
 4. Check that the private page shows both devices connected. Copy the **Stillwater Lake** link from that page into Mellow Next on the PC. The phone should show the tab without loading it. Tap it to load the page.
 5. On the PC press **Ctrl+E** and choose **Compare with Gecko**. Drag the divider. Try selecting each pane on the phone and folding the screen. The PC should keep the same proportions. On the phone, hold a tab and choose **Rendering engine** to set an override.
 6. Type a test draft on the PC. Close that tab on the phone. Check that the draft stays available on the PC. Then choose **Work offline** on the phone, edit on both devices and tap **Reconnect**. Look for both edits after a restart.
+7. In **Settings → Protected Spaces**, create a Space with a disposable password and open a test page. Leave the protected Space. Check that the ordinary sidebar, history and Finder still have no entry for that test page. Unlock the numbered Space on the other device. See the [lock behavior](BROWSER.md#test-a-protected-space) before trying this with a draft.
+8. Download the sample Zen snapshot from the private page and [review the import](BROWSER.md#review-a-zen-snapshot). Verify folder order, pane sizes and the pin address. Review the same file on the second device after sync catches up. It should have no new items.
 
-The private page shows connections and the latest edit the relay committed. Look at the apps themselves for the visible result. To [measure latency](HARDWARE.md), film both screens together.
+The private page shows connections and the latest edit committed in the ordinary stream. It can show that a protected Space was created. Edits inside the Space have their own sequence. Look at the apps themselves for the visible result. To [measure latency](HARDWARE.md), film both screens together.
 
 The first PC and first phone to join keep their slots for the rest of the test. The browser keeps each trial in a separate directory under `%USERPROFILE%\.mellow-next\trials`. Each Android test build gets its own application ID. If joining fails, open the private page on that device and retry from the same installation. Clearing app data, reinstalling or changing devices can leave a slot tied to the previous installation. Use a fresh test in that case.
 

@@ -25,7 +25,7 @@ The client accepts secure WebSockets on `/v1/live`. Plain WebSockets work only w
 
 ## Give each device its own profile
 
-Transfer exactly one of `peer-1.mellow.json` through `peer-5.mellow.json` to each device over a private channel. Never reuse a file on another device. Each contains a device credential and the shared test key. Keep them out of source control, shared logs and screenshots. Anyone with the key can read the test data.
+Transfer exactly one of `peer-1.mellow.json` through `peer-5.mellow.json` to each device over a private channel. Never reuse a file on another device. Each contains a device credential and the shared test key. Keep them out of source control, shared logs and screenshots. Anyone with the key can read the ordinary test data. Each protected Space requires its own password.
 
 Start the app in its own window. On Linux launch `./Mellow-Next`, on Windows use `mellow-desktop.exe` and on macOS open the locally built app. On Android and iOS, launch Mellow Next. Open **Sync**, choose **Import device profile**, then select that device’s file. The app keeps a private copy and never merges previous local experiments into the shared stream. Import is available only in an unpaired profile. Keep the original credentials secure.
 
@@ -45,6 +45,9 @@ The host can take a consistent snapshot with `target/release/mellow-relay backup
 | Disconnect the iPhone. Move a tab elsewhere and rename it on the phone. Close another tab while the phone moves it. Reconnect. | The rename and move survive. The closed tab stays closed. Pending counts drain and the sequence agrees. |
 | Set Chromium globally, Gecko for the Space and Chromium for one tab. Split it with a tab that inherits its engine, swap panes, restart and open on iOS. | The requested engines and pane order survive. WebKit on iOS leaves those preferences intact. Folding and rotation only change the local view. |
 | Type into a loaded tab. Close or navigate it remotely. Freeze or stop one desktop host while the other plays video. | Unsaved text remains available locally while the pane stays open. The other pane and the sidebar still work. |
+| Create a [protected Space](BROWSER.md#test-a-protected-space) with a disposable password. Add a distinctive tab and rename the Space. | Other devices show only a numbered entry. Ordinary search, history, recently closed tabs and Essentials contain no protected records. Wrong passwords leave the Space locked. |
+| Lock one device. Edit protected and ordinary tabs on another. Quit the first app and restart it. | Ordinary changes arrive independently. Unlocking the numbered Space restores its changes. Check for stale frames, site cookies, extension access and a leaked title in the OS task switcher. |
+| Use the [sample snapshot](BROWSER.md#review-a-zen-snapshot). Import once, repeat after sync and inspect the saved sidebar. | No page loads during review or import. The second review skips the earlier items. The recovery copy stays on the importing device. |
 | Lock during playback, edit elsewhere and unlock. Repeat after idle, backgrounding, device lock and sleep. | No old frame, media, keyboard input or protected title should escape. Record each missing lifecycle hook as a failure. |
 
 ### Check blocking and storage in the engine lab
