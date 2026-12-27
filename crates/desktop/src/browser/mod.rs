@@ -2,6 +2,7 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod command;
 mod drag;
+mod engine;
 mod finder;
 mod frame;
 mod input;
