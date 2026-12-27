@@ -197,6 +197,11 @@ fn run() -> Result<()> {
     desktop_application
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+            cx.background_executor()
+                .spawn(async {
+                    let _ = mellow_host::cleanup_temporary_profiles();
+                })
+                .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

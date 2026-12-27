@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import select
 import shlex
 import signal
 import struct
@@ -596,7 +597,7 @@ def suspended(browser, binary, pid):
         assert pid in renderer_children(browser, binary)
         signal.pidfd_send_signal(fd, signal.SIGSTOP)
         try:
-            yield
+            yield fd
         finally:
             try:
                 signal.pidfd_send_signal(fd, signal.SIGCONT)
@@ -616,6 +617,89 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_cleanup(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i, name):
+            return start(
+                name,
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        def leases():
+            return set(root.glob("mellow-next-*/*.lease"))
+
+        first = launch(1, "peer-1")
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2, "peer-2")
+        wait("second browser", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/stay")
+        left.pixel(color)
+        (old,) = leases()
+        stale = old.with_suffix("")
+        assert stale.is_dir()
+        right.focus()
+        key("1")
+        right.pixel(color)
+        (live,) = leases() - {old}
+        owner = live.with_suffix("")
+        assert owner.is_dir()
+        # A forced shell exit skips every Rust destructor. Keep the second
+        # browser open in the same temp directory throughout recovery.
+        binary = helper_binary(mixed)
+        (helper,) = renderer_children(first, binary)
+        with suspended(first, binary, helper) as fd:
+            # Even a helper that cannot handle EOF must get no more time
+            # to write after the browser is gone.
+            exited = select.poll()
+            exited.register(fd, select.POLLIN)
+            first.kill()
+            first.wait(timeout=8)
+            if not exited.poll(3000):
+                raise RuntimeError("The suspended page helper outlived its browser")
+        wait("only the peer is active", lambda: len(windows(APP_ID)) == 1)
+        assert leases() == {old, live}
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        before = visits.copy()
+        back = launch(1, "peer-restored")
+        left = Window(back)
+        wait("closed helper cleanup", lambda: not old.exists() and not stale.exists())
+        assert leases() == {live} and owner.is_dir()
+        assert visits == before
+        right.focus()
+        key("t", value=base + "/article")
+        right.pixel(GREEN)
+        print(
+            "Relaunch cleared only the crashed browser's profile. The peer stayed signed in."
+        )
+        left.focus()
+        key("2")
+        left.pixel(PLUM)
+        for process, window in [(back, left), (second, right)]:
+            window.focus()
+            key("q")
+            status = process.wait(timeout=12)
+            if status != 0:
+                raise RuntimeError(f"Browser exit status {status}")
+        assert not leases()
+        assert not owner.exists() and not stale.exists()
+        print("Clean exits removed all temporary homes without another launch.")
 
 
 def exercise_uploads(root, mixed):
@@ -2130,6 +2214,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--cleanup", action="store_true", help="verify cleanup after a crash"
+    )
+    mode.add_argument(
         "--stall", action="store_true", help="suspend a page helper on Linux"
     )
     mode.add_argument(
@@ -2169,7 +2256,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_stall
+            exercise_cleanup
+            if args.cleanup
+            else exercise_stall
             if args.stall
             else exercise_uploads
             if args.uploads
