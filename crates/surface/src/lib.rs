@@ -1,6 +1,8 @@
-//! Private per-pane IPC for the CPU rendering experiments. This crate has
+//! Private per-pane IPC for desktop rendering. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
 mod download;
+#[cfg(target_os = "linux")]
+pub mod graphics;
 mod inspector;
 mod profile;
 mod web;
