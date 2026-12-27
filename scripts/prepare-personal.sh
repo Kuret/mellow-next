@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Add unpaired downloads to an existing private trial. A single rename
-# publishes the four checked builds and their matching checksums.
+# publishes the checked builds and their matching checksums.
 set -euo pipefail
 umask 077
-if [[ $# != 4 ]]; then
-    echo "Usage: prepare-personal.sh TRIAL_ROOT WINDOWS_ZIP ANDROID_APK LINUX_ARCHIVES" >&2
+if [[ $# != 4 && $# != 5 ]]; then
+    echo "Usage: prepare-personal.sh TRIAL_ROOT WINDOWS_ZIP ANDROID_APK LINUX_ARCHIVES [APPLE_KITS]" >&2
     exit 2
 fi
 root=$1
@@ -24,12 +24,19 @@ for name in Mellow-Next-Linux-x64.tar.gz Mellow-Next-Relay-Linux-x64.tar.gz; do
     cp --reflink=auto -- "$4/$name" "$stage/$name"
 done
 
+if [[ $# == 5 ]]; then
+    for name in Mellow-Next-iOS.zip Mellow-Next-Apple-source.zip; do
+        cp --reflink=auto -- "$5/$name" "$stage/$name"
+    done
+fi
+
 apksigner verify "$stage/Mellow-Next-Personal.apk"
 aapt2 dump badging "$stage/Mellow-Next-Personal.apk" >"$stage/badging"
 grep -q "^package: name='app.mellownext' " "$stage/badging"
 rm "$stage/badging"
 python3 - "$stage" "$root/target" <<'PY'
 from pathlib import Path
+import re
 import sys
 import tarfile
 import zipfile
@@ -78,6 +85,41 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
         if app == "Mellow-Next":
             required += ["Mellow-Next", "mellow-desktop", "cef/mellowcef", "gecko/firefox", "ublock.xpi"]
         check(names, [f"{app}/{name}" for name in required])
+
+apple = folder / "Mellow-Next-iOS.zip"
+if apple.exists():
+    with zipfile.ZipFile(apple) as kit:
+        root = "Mellow-Next-iOS/"
+        check(set(kit.namelist()), [root + name for name in (
+            "Core/MellowCore.swift", "Core/module.modulemap", "Core/MellowCoreFFI.h",
+            "Core/iphoneos/libmellow_session.a", "Core/iphonesimulator/libmellow_session.a",
+            "MellowNext.xcodeproj/project.pbxproj", "MellowNext/Info.plist", "REVISION",
+        )])
+        revision = kit.read(root + "REVISION").strip()
+        if not re.fullmatch(b"[a-f0-9]{40,64}", revision):
+            sys.exit("Missing source revision in the iOS kit.")
+        if b"PBXShellScriptBuildPhase" in kit.read(root + "MellowNext.xcodeproj/project.pbxproj"):
+            sys.exit("Choose the Xcode-only kit.")
+        for item in kit.namelist():
+            standalone(kit.read(item))
+    with zipfile.ZipFile(folder / "Mellow-Next-Apple-source.zip") as source:
+        check(set(source.namelist()), ["Mellow-Next/" + name for name in (
+            "scripts/macos-app.sh", "scripts/ios-core.sh", "docs/APPLE.md", "Cargo.lock",
+        )])
+        if source.comment != revision:
+            sys.exit("The Apple source and iOS kit are from different builds.")
+        for item in source.namelist():
+            standalone(source.read(item))
+
+# Allow upgrading the original four-package set to six. Never replace
+# unrelated files or silently remove kits from a later release.
+previous = folder.parent / "personal"
+if previous.is_dir():
+    current = {p.name for p in previous.iterdir()}
+    planned = {p.name for p in folder.iterdir()} | {"SHA256SUMS"}
+    original = planned - {"Mellow-Next-iOS.zip", "Mellow-Next-Apple-source.zip"}
+    if current not in (original, planned):
+        sys.exit("The existing download folder contains a different set of files.")
 PY
 
 (cd "$stage" && sha256sum Mellow-Next* > SHA256SUMS)
@@ -85,7 +127,6 @@ if [[ -d $target ]]; then
     # Never remove an unrelated directory. Only replace prior complete sets.
     (
         cd "$target"
-        cmp <(printf '%s\n' *) <(cd "$stage" && printf '%s\n' *)
         [[ -z $(find . -mindepth 1 -maxdepth 1 \( ! -type f -o -name '.*' \) -print -quit) ]]
     )
     mv --exchange -T -- "$stage" "$target"
