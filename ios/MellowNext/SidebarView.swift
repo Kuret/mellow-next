@@ -34,6 +34,18 @@ struct EngineChoice: View {
   }
 }
 
+struct TabMediaControl: View {
+  let browser: Browsing
+  let id: String
+  var body: some View {
+    let suspended = browser.mediaSuspended(in: id)
+    Button(suspended ? "Resume media" : "Suspend media", systemImage: suspended ? "play" : "pause")
+    {
+      browser.toggleMedia(in: id)
+    }
+  }
+}
+
 private struct TabCommands: View {
   let browser: Browsing
   let item: Row
@@ -51,6 +63,7 @@ private struct TabCommands: View {
         }
       }
       EngineChoice(browser: browser, action: .tabEngine, target: item.id, value: item.tabEngine)
+      TabMediaControl(browser: browser, id: item.id)
       if !essential {
         Button("Split with…", systemImage: "rectangle.split.2x1") {
           browser.sheet = .split(item.id)
@@ -116,6 +129,9 @@ private struct SpaceList: View {
         if item.folder {
           Image(systemName: folded ? "folder" : "folder.fill")
             .font(.system(size: 16, weight: .medium)).foregroundStyle(look.sub).frame(width: 20)
+        } else if browser.mediaSuspended(in: item.id) {
+          Image(systemName: "pause.circle").foregroundStyle(look.accent).frame(width: 20)
+            .accessibilityLabel("Media suspended")
         } else {
           SiteBadge(host: item.host)
         }

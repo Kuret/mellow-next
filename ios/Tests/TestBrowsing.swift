@@ -62,7 +62,12 @@ func exerciseBrowser() async throws {
   let remote = try session.openUrl(space: home, url: "https://first.example/test")
   browser.refresh()
   precondition(browser.pages.isEmpty && browser.selected.isEmpty)
+  browser.toggleMedia(in: remote.id)
+  precondition(browser.mediaSuspended(in: remote.id) && browser.pages.isEmpty)
   browser.select(remote.id)
+  precondition(browser.active?.mediaSuspended == true)
+  browser.toggleMedia(in: remote.id)
+  precondition(browser.active?.mediaSuspended == false)
   let original = browser.active!
   precondition(original.activeOrigin == nil)
   browser.commit(original, url: remote.url, share: true)

@@ -221,6 +221,7 @@ private struct ProtectionsView: View {
         }
         Section {
           Label("Tracker blocking", systemImage: "shield")
+          TabMediaControl(browser: browser, id: browser.selected)
           LabeledContent(
             "Site data",
             value: browser.dataStore == nil || page.preview

@@ -22,6 +22,7 @@ protocol PageDriver: AnyObject {
   func stop()
   func find(_ text: String, reverse: Bool)
   func active(_ visible: Bool)
+  func updatePlayback()
   func destroy()
 }
 
@@ -40,6 +41,7 @@ final class BrowserPage {
     return siteOrigin(page: url)
   }
   var canReopen: Bool { committed && shareable && !loading && failure == nil && !closed }
+  var mediaSuspended = false
   var loading = true
   var back = false
   var forward = false
@@ -131,6 +133,23 @@ final class Browsing {
   private(set) var layout: Layout?
   private(set) var prefs: Preferences
   private(set) var pages: [String: BrowserPage] = [:]
+  private var suspendedTabs = Set<String>()
+
+  func mediaSuspended(in id: String) -> Bool {
+    pages[id]?.mediaSuspended ?? suspendedTabs.contains(id)
+  }
+
+  func toggleMedia(in id: String) {
+    guard !side.locked, side.item(id)?.folder == false || recovered.contains(id) else { return }
+    let suspend = !mediaSuspended(in: id)
+    if !recovered.contains(id) {
+      if suspend { suspendedTabs.insert(id) } else { suspendedTabs.remove(id) }
+    }
+    if let page = pages[id], !page.closed {
+      page.mediaSuspended = suspend
+      page.driver?.updatePlayback()
+    }
+  }
   private var copies: [String] = []
   var hasLocalEdits: Bool {
     download != nil || upload != nil || !copies.isEmpty
@@ -345,6 +364,7 @@ final class Browsing {
     for key in panes {
       if pages[key] == nil, let row = side.item(key), !row.folder, webAddress(url: row.url) != nil {
         pages[key] = BrowserPage(row: row)
+        pages[key]?.mediaSuspended = suspendedTabs.contains(key)
       }
       pages[key]?.document?.viewedIn(session: session, space: side.spaceId)
       counter &+= 1
@@ -541,6 +561,7 @@ final class Browsing {
     offered = nil
     for page in pages.values { page.close() }
     pages = [:]
+    suspendedTabs.removeAll()
     copies = []
     pendingMoves = []
     selected = ""

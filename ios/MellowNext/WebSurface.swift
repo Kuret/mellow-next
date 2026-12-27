@@ -213,7 +213,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var documentCheckPending = false
   private var ready = false
   private var queued: URL?
-  private var showing = true
+  private var showing = false
 
   init(_ page: BrowserPage, in browser: Browsing) {
     self.browser = browser
@@ -293,8 +293,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     if visible != showing {
       showing = visible
       if !visible { cancelRequests() }
-      view.setAllMediaPlaybackSuspended(!visible, completionHandler: nil)
+      updatePlayback()
     }
+  }
+
+  func updatePlayback() {
+    view.setAllMediaPlaybackSuspended(
+      !showing || page?.mediaSuspended == true, completionHandler: nil)
   }
 
   func destroy() {
