@@ -1,6 +1,8 @@
 //! Local checkpoints make a server response repeatable after an interruption.
 //! Keep transfer secrets out of the synced model, clipboard history API and
 //! plaintext profile files. Only an ordinary managed browser can enroll.
+mod devices;
+pub use devices::SyncDevice;
 mod page;
 mod qr;
 use crate::{LabError, Session, profile::PAIRED, storage::Storage};

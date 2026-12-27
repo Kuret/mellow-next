@@ -330,3 +330,91 @@ fn returning_to_local_keeps_profiles_separate_across_restart() {
     fs::rename(dir.join(PAIRED), dir.join("backup")).unwrap();
     assert!(open().is_err());
 }
+fn pair_to(owner: &Session, local: &Session) -> Arc<Session> {
+    use LinkCommand::*;
+    choose(owner, Invite, "").unwrap();
+    let code = owner
+        .device_link_text(step(owner, LinkStep::Share).id)
+        .unwrap();
+    choose(local, Review, &code).unwrap();
+    choose(local, Next, "").unwrap();
+    let pass = local
+        .device_link_text(step(local, LinkStep::Verify).id)
+        .unwrap();
+    choose(owner, Next, "").unwrap();
+    choose(owner, Approve, &pass).unwrap();
+    let peer = choose(local, Next, "").unwrap().unwrap();
+    choose(owner, Next, "").unwrap();
+    wait_for("the new device", || peer.sidebar().connected);
+    peer
+}
+
+#[test]
+fn removal_is_bound_to_the_reviewed_device_and_fresh_keys_survive_reopening() {
+    let dir = tempdir().unwrap();
+    let (_service, setup) = server(dir.path());
+    let vault = Arc::new(MemoryStore::default());
+    let open = |name: &str| Session::managed(&dir.path().join(name), vault.clone()).unwrap();
+    let initial = open("a");
+    assert!(matches!(
+        initial.linked_devices(),
+        Err(LabError::DeviceAccess)
+    ));
+    let owner = start(&initial, &setup);
+    let first = pair_to(&owner, &open("b"));
+    let second = pair_to(&first, &open("c"));
+    let rows = owner.linked_devices().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].current);
+    assert_eq!(rows[0].id, owner.files.binding.device.to_string());
+    assert!(matches!(
+        owner.remove_linked_device(rows[0].clone()),
+        Err(LabError::DeviceChanged)
+    ));
+    let choice = |session: &Session| {
+        rows.iter()
+            .find(|r| r.id == session.files.binding.device.to_string())
+            .unwrap()
+            .clone()
+    };
+    owner.lock().unwrap();
+    assert!(matches!(
+        owner.remove_linked_device(choice(&first)),
+        Err(LabError::Locked)
+    ));
+    owner.unlock().unwrap();
+    let protected = owner.create_isolated("Local test".into()).unwrap();
+    assert!(matches!(protected.linked_devices(), Err(LabError::Locked)));
+    owner.remove_linked_device(choice(&first)).unwrap();
+    assert!(matches!(
+        owner.remove_linked_device(choice(&second)),
+        Err(LabError::DeviceChanged)
+    ));
+    wait_for("retired credential", || {
+        first.sidebar().status == "Access revoked"
+    });
+    let page = owner
+        .open_url("".into(), "https://survivor.test/".into())
+        .unwrap();
+    wait_for("updates after removal", || {
+        second.current_visit(page.id.clone()).is_some()
+    });
+    assert!(first.current_visit(page.id.clone()).is_none());
+    drop(protected);
+    drop(owner);
+    let reopened = open("a");
+    let fresh = pair_to(&reopened, &open("d"));
+    wait_for("replay on the next device", || {
+        fresh.current_visit(page.id.clone()).is_some()
+    });
+    assert_eq!(fresh.linked_devices().unwrap().len(), 3);
+    let old_id = first.files.binding.device;
+    assert!(
+        !reopened
+            .linked_devices()
+            .unwrap()
+            .iter()
+            .any(|d| d.id == old_id.to_string())
+    );
+    no_secrets(dir.path(), &["https://survivor.test/", &setup]);
+}
