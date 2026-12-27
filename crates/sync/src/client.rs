@@ -105,15 +105,27 @@ impl Shared {
         Ok(())
     }
 
-    pub fn receive(&self, entries: &[Entry]) -> Result<()> {
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+    pub fn receive(&self, entries: &mut [Entry]) -> Result<(), Stop> {
+        let mut db = self.db.lock().map_err(|_| Stop::Invalid)?;
         let previous = db.received();
-        db.receive_batch(entries)?;
+        if let Some(account) = self.account.get() {
+            let keys = account.history();
+            let stream = self.parent.unwrap_or(db.binding().stream);
+            let mut last = db.delivery;
+            for entry in &mut *entries {
+                let revision = keys.unwrap_delivery(stream, &mut entry.envelope, last)?;
+                if entry.seq <= previous && revision != last {
+                    return Err(Stop::Rollback);
+                }
+                last = revision;
+            }
+            db.receive_delivered(entries, last)
+                .map_err(|_| Stop::Invalid)?;
+        } else {
+            db.receive_batch(entries).map_err(|_| Stop::Invalid)?;
+        }
         if previous != db.received() {
-            self.publish(&db)?;
+            self.publish(&db).map_err(|_| Stop::Invalid)?;
         }
         Ok(())
     }

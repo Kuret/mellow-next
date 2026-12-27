@@ -1,6 +1,8 @@
+mod transit;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
+use mellow_wire::devices::Revision;
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,7 @@ pub struct Replica {
     db: Connection,
     binding: Binding,
     received: Seq,
+    pub(crate) delivery: Revision,
     applied: Seq,
     counter: u64,
     state: Option<Unlocked>,
@@ -151,6 +154,7 @@ impl Replica {
             "The local journal is incomplete."
         );
         Ok(Self {
+            delivery: transit::latest(&db)?,
             db,
             binding,
             received,
@@ -533,6 +537,19 @@ impl Replica {
     /// command and persist the entire consecutive prefix before exposing any of it.
     /// A gap or a bad last envelope rolls back the full group.
     pub(crate) fn receive_batch(&mut self, entries: &[Entry]) -> Result<()> {
+        self.receive_delivered(entries, Revision::default())
+    }
+
+    pub(crate) fn receive_delivered(
+        &mut self,
+        entries: &[Entry],
+        revision: Revision,
+    ) -> Result<()> {
+        ensure!(
+            revision == self.delivery
+                || (revision.valid() && revision.number > self.delivery.number),
+            "Delivery version moved backwards."
+        );
         let tx = self.db.transaction()?;
         let mut received = self.received;
         let mut commands = Vec::with_capacity(entries.len());
@@ -573,7 +590,11 @@ impl Replica {
             received = seq;
         }
         if received == self.received {
+            ensure!(revision == self.delivery, "Changed delivery version.");
             return Ok(());
+        }
+        if revision != self.delivery {
+            transit::record(&tx, revision)?;
         }
         let applied = if let Some(state) = &self.state {
             recovery::save_live(
@@ -601,6 +622,7 @@ impl Replica {
         );
         tx.commit()?;
         self.received = received;
+        self.delivery = revision;
         self.applied = applied;
         if let Some(state) = &mut self.state {
             // Acknowledging an authenticated prefix of our own pending edits

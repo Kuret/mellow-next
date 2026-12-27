@@ -2,6 +2,7 @@
 //! account key, protected Space keys and encrypted local journal never rotate
 //! through this interface. The old log remains readable by a new trusted device.
 mod account;
+mod envelope;
 mod handoff;
 mod management;
 pub(crate) use account::Account;

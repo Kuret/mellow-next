@@ -113,7 +113,7 @@ pub(super) fn recipient(key: &Key, binding: Binding, card: &str) -> Result<(Plat
 }
 
 impl KeyHistory {
-    pub(super) fn next(&self) -> Result<Self> {
+    pub(crate) fn next(&self) -> Result<Self> {
         if self.0.len() >= GENERATIONS {
             return Err(Error::Busy);
         }

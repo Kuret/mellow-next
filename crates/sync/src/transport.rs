@@ -48,10 +48,14 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                 wait = 100;
                 continue;
             }
-            outcome = connected(&shared, &profile) => outcome,
+            outcome = cycle(&shared, &profile) => outcome,
         };
         match outcome {
-            Ok(reason) => {
+            Ok(None) => {
+                wait = 100;
+                continue;
+            }
+            Ok(Some(reason)) => {
                 shared.status(Connection::Paused(reason));
                 if online.changed().await.is_err() {
                     return;
@@ -89,11 +93,16 @@ async fn pump(
     if in_flight.len() >= 32 {
         return Ok(());
     }
-    let pending = shared
-        .db
-        .lock()
-        .unwrap()
-        .pending_after(*sent, (32 - in_flight.len()) as i64)?;
+    let history = shared.account.get().map(|account| account.history());
+    let pending = {
+        let mut db = shared.db.lock().unwrap();
+        let stream = shared.parent.unwrap_or(db.binding().stream);
+        db.for_delivery(
+            *sent,
+            (32 - in_flight.len()) as i64,
+            history.as_deref().map(|keys| (stream, keys)),
+        )?
+    };
     for envelope in pending {
         *sent = envelope.header.counter;
         in_flight.insert(envelope.header.op);
@@ -134,7 +143,30 @@ pub(super) async fn connect(
     }
 }
 
-async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
+async fn cycle(shared: &Shared, profile: &Profile) -> Result<Option<Stop>> {
+    use crate::devices::DeviceError;
+    let known = shared.account.get().map(|a| a.history().revision());
+    let reason = connected(shared, profile, known).await?;
+    if reason != Stop::Rekey {
+        return Ok(Some(reason));
+    }
+    let Some((account, known)) = shared.account.get().zip(known) else {
+        return Ok(Some(Stop::Unsupported));
+    };
+    shared.status(Connection::Connecting);
+    match account.refresh_after(known).await {
+        Ok(_) => Ok(None),
+        Err(DeviceError::Closed) => Ok(Some(Stop::Access)),
+        Err(DeviceError::Offline) => bail!("Device relay unavailable."),
+        Err(_) => Ok(Some(Stop::Invalid)),
+    }
+}
+
+async fn connected(
+    shared: &Shared,
+    profile: &Profile,
+    known: Option<mellow_wire::devices::Revision>,
+) -> Result<Stop> {
     let mut request = profile.endpoint.as_str().into_client_request()?;
     let mut auth = format!("Bearer {}", profile.token)
         .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
@@ -150,19 +182,31 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
     let stream = profile.binding.stream;
-    let follow = match shared.parent {
-        Some(parent) => Request::FollowSpace {
+    let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
+        Request::FollowLinked {
             version: VERSION,
-            parent,
+            parent: shared.parent,
             stream,
             cursor: cursor.saturating_sub(1),
-            create: cursor == 0,
-        },
-        None => Request::Follow {
-            version: VERSION,
-            stream,
-            cursor: cursor.saturating_sub(1),
-        },
+            create: shared.parent.is_some() && cursor == 0,
+            revision,
+            card: account.card().to_owned(),
+        }
+    } else {
+        match shared.parent {
+            Some(parent) => Request::FollowSpace {
+                version: VERSION,
+                parent,
+                stream,
+                cursor: cursor.saturating_sub(1),
+                create: cursor == 0,
+            },
+            None => Request::Follow {
+                version: VERSION,
+                stream,
+                cursor: cursor.saturating_sub(1),
+            },
+        }
     };
     send(&mut socket, follow).await?;
     let mut ready = false;
@@ -216,8 +260,13 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
                 }
                 Reply::Entry(entry) => {
                     if verify_tip {
-                        if entry.seq != cursor || shared.receive(&[entry]).is_err() {
+                        if entry.seq != cursor {
                             return Ok(Stop::Rollback);
+                        }
+                        match shared.receive(&mut [entry]) {
+                            Ok(()) => (),
+                            Err(Stop::Rekey) => return Ok(Stop::Rekey),
+                            Err(_) => return Ok(Stop::Rollback),
                         }
                         verify_tip = false;
                         continue;
@@ -236,8 +285,8 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
                         ensure!(entry.seq <= through + 1, "Missing entry.");
                         through = through.max(entry.seq);
                     }
-                    if shared.receive(&group).is_err() {
-                        return Ok(Stop::Invalid);
+                    if let Err(reason) = shared.receive(&mut group) {
+                        return Ok(reason);
                     }
                     // A missing receipt must not stall the rest of the outbox.
                     for entry in group {
