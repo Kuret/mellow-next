@@ -152,7 +152,13 @@ Android handles incoming web links in a private GeckoView session. **Keep origin
 3. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. If the sidebar changed during review, start a fresh review.
 4. **Settings → Sidebar before import** shows a read-only local copy from the last successful import. Reopen an address or delete the copy there. It never rolls other devices back.
 
-The importer preserves eligible Spaces, Essentials, folder order and supported split layouts. Pins become regular tabs. It skips locked Spaces, containers, private tabs, form submissions and unsupported addresses. It leaves out history, sign-ins and session data. Repeating the import skips existing IDs and deliberately closed items. The browser never writes to Zen or subscribes to Zen sync.
+An import into an ordinary Space skips containers and locked Zen Spaces. The sample includes **Container 4** and a locked **Field itinerary** Space. You can try both without a Zen profile.
+
+- **To import one container**, open or create an isolated Space first. Choose **Settings → Import from Zen**, choose the snapshot, then select the container. Each source Space becomes a folder in the destination.
+- **To import a locked Space**, start the review in an ordinary Space. Choose **Review in a protected Space** (**Ctrl+P** on Windows or Linux, **⌘P** on Mac). Unlock or create a protected Space. Mellow Next reads the snapshot again after you enter that Space’s password. Select one container or locked Space and confirm. The snapshot must contain readable tab records for that source.
+- **To keep containers separate**, choose a different destination for each one. Check the source and destination before confirming. Repeated imports into the same Space skip entries already imported or deliberately closed there. Each destination keeps its own recovery copy.
+
+The importer preserves eligible Essentials, folder order and supported split layouts. Pins become regular tabs. It skips private tabs, form submissions and unsupported addresses. It leaves out history, sign-ins and session data. The browser never writes to Zen or subscribes to Zen sync.
 
 ## Keep browsing separate without a password
 

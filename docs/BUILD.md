@@ -17,7 +17,7 @@ The relay upgrades schema versions 1 through 5 to version 6 on open. Stop older 
 
 The [profile store](../crates/session/src/storage.rs) seals ordinary credentials under a separate random key for each profile. The platform protects that key with [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata), [Android Keystore](https://developer.android.com/privacy-and-security/keystore), [Apple Keychain](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web) or [Secret Service](https://specifications.freedesktop.org/secret-service/latest/). iOS uses device-only access while unlocked. The ad hoc macOS app uses the login keychain. If the key is missing, the browser leaves the unreadable file in place. The standalone lab and explicit profile files stay in plain text.
 
-The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 MiB after decompression. It maps IDs to the destination stream. The [session review](../crates/session/src/import.rs) binds a one-use ticket to the reviewed model. On confirmation, the recovery copy, local commands and outbox commit together. Never test this with an existing user profile.
+The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 MiB after decompression. It maps IDs to the destination stream. The [session review](../crates/session/src/import.rs) binds a one-use ticket to the reviewed model. When the destination is an isolated Space, selecting a container replaces the chooser ticket with a new ticket for that source alone. A locked Zen Space appears only after the user unlocks or creates a protected Space. On confirmation, the recovery copy, local commands and outbox commit together. Never test this with an existing user profile.
 
 ### Package the personal relay
 
@@ -167,7 +167,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in history offline switcher cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
+for mode in history offline switcher cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
