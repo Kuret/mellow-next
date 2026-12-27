@@ -16,3 +16,5 @@ image = { version = "0.25", default-features = false }
 rustix = { version = "1", features = ["time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+[build-dependencies]
+embed-resource = "3"
