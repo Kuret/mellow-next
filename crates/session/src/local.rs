@@ -124,10 +124,7 @@ impl Session {
 
     pub fn clear_history(&self) -> Result<(), LabError> {
         self.client
-            .update_local(HISTORY, |history: &mut Vec<Recent>| history.clear())
-            .map_err(|_| LabError::Save)?;
-        self.client
-            .update_local(CLOSED, |tabs: &mut Vec<Closed>| tabs.clear())
+            .forget_local(HISTORY..=crate::icons::LAST_SLOT)
             .map_err(|_| LabError::Save)
     }
 

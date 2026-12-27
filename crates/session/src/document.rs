@@ -17,6 +17,7 @@ pub struct Document {
     pub dirty: bool,
     pub private_result: bool,
     record: bool,
+    may_cache_icon: bool,
 }
 
 impl Document {
@@ -28,6 +29,7 @@ impl Document {
             dirty: false,
             private_result: false,
             record: false,
+            may_cache_icon: false,
         }
     }
     pub fn detached(&self) -> bool {
@@ -53,6 +55,7 @@ impl Document {
     pub fn detach(&mut self) {
         self.visit = None;
         self.record = false;
+        self.may_cache_icon = false;
     }
     /// The browser reports the final main-frame address, including redirects.
     /// No session history, POST destination or private title crosses this boundary.
@@ -69,6 +72,7 @@ impl Document {
         }
         self.private_result = !share;
         self.record = false;
+        self.may_cache_icon = false;
         if !share {
             return;
         }
@@ -77,7 +81,30 @@ impl Document {
         {
             self.visit = Some(next);
             self.record = true;
+            self.may_cache_icon = true;
         }
+    }
+
+    /// Cache at most one icon per committed navigation. A changing favicon
+    /// should never turn into a stream of encrypted disk writes.
+    pub fn remember_icon(
+        &mut self,
+        core: &Session,
+        url: &str,
+        width: u32,
+        height: u32,
+        bgra: Vec<u8>,
+    ) -> bool {
+        if self.may_cache_icon
+            && self.url == url
+            && let Some(v) = &self.visit
+            && v.url == url
+            && core.store_icon(v, width, height, bgra)
+        {
+            self.may_cache_icon = false;
+            return true;
+        }
+        false
     }
 
     pub fn title_changed(&mut self, core: &Session, url: &str, title: String) {
@@ -125,6 +152,19 @@ impl LiveDocument {
     }
     pub fn title(&self, session: &Session, url: String, title: String) {
         self.0.lock().unwrap().title_changed(session, &url, title);
+    }
+    pub fn remember_icon(
+        &self,
+        session: &Session,
+        url: String,
+        width: u32,
+        height: u32,
+        bgra: Vec<u8>,
+    ) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .remember_icon(session, &url, width, height, bgra)
     }
     pub fn finish(&self, session: &Session, success: bool) {
         self.0.lock().unwrap().loaded(session, success);
