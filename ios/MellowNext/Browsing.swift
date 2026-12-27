@@ -1,0 +1,397 @@
+import Foundation
+import Observation
+
+enum Panel: Hashable, Identifiable {
+  case newTab, location, newFolder, createSpace, renameSpace
+  case rename(String)
+  case settings, history, find, keep, sync
+  case split(String)
+  case move(String)
+  case close(String)
+  var id: Panel { self }
+}
+
+@MainActor
+protocol PageDriver: AnyObject {
+  func load(_ address: String)
+  func back()
+  func forward()
+  func reload()
+  func stop()
+  func find(_ text: String, reverse: Bool)
+  func active(_ visible: Bool)
+  func destroy()
+}
+
+@MainActor @Observable
+final class BrowserPage {
+  let key = UUID()
+  let document: LiveDocument?
+  let tab: String
+  let preview: Bool
+  var url: String
+  var title: String
+  var committed = false
+  var loading = true
+  var back = false
+  var forward = false
+  var progress: Double = 0
+  var edited = false
+  var failure: String?
+  var local = false
+  var closed = false
+  var lastUse: UInt64 = 0
+  @ObservationIgnored var driver: PageDriver?
+
+  init(row: Row) {
+    tab = row.id
+    url = row.url
+    title = row.title
+    preview = false
+    document = LiveDocument(
+      visit: Visit(id: row.id, navigationId: row.navigationId, url: row.url), title: row.title)
+  }
+
+  init(preview link: Address) {
+    tab = ""
+    url = link.url
+    title = link.host
+    preview = true
+    document = nil
+  }
+
+  func input() {
+    guard !closed else { return }
+    edited = true
+    document?.userInput()
+  }
+
+  func close() {
+    guard !closed else { return }
+    closed = true
+    driver?.destroy()
+    driver = nil
+  }
+}
+
+extension Sidebar {
+  func item(_ id: String) -> Row? {
+    essentials.first { $0.id == id } ?? rows.first { $0.id == id }
+  }
+  func visible(_ folded: Set<String>) -> [Row] {
+    var skip: UInt32?
+    return rows.filter { row in
+      if let depth = skip, row.depth > depth { return false }
+      skip = row.folder && folded.contains(row.id) ? row.depth : nil
+      return true
+    }
+  }
+}
+
+extension Layout {
+  func project(_ focused: String, wide: Bool) -> [String] {
+    let ids = panes.map(\.tab)
+    guard wide, ids.count > 1, let index = ids.firstIndex(of: focused) else {
+      return focused.isEmpty ? [] : [focused]
+    }
+    let start = min(index / 2 * 2, ids.count - 2)
+    return Array(ids[start..<(start + 2)])
+  }
+}
+
+/// One serial write stream for user commands and callbacks. The shell can
+/// continue presenting frames while SQLite commits or a new page starts.
+@MainActor @Observable
+final class Browsing {
+  let session: Session
+  private(set) var side: Sidebar
+  private(set) var selected: String
+  private(set) var layout: Layout?
+  private(set) var prefs: Preferences
+  private(set) var pages: [String: BrowserPage] = [:]
+  private(set) var recovered: [String] = []
+  var folded = Set<String>()
+  var reveal = false
+  var wide = false
+  var sheet: Panel?
+  var message: String?
+  var preview: BrowserPage?
+  var offered: Address?
+  var offline = false
+  @ObservationIgnored private var currentRevision: UInt64
+  @ObservationIgnored private var previous: Task<Void, Never>?
+  @ObservationIgnored private var pending = 0
+  @ObservationIgnored private var counter: UInt64 = 0
+  @ObservationIgnored private var selections: [String: String] = [:]
+  @ObservationIgnored private var live = true
+
+  init(session: Session) {
+    self.session = session
+    let prefs = session.preferences()
+    self.prefs = prefs
+    currentRevision = session.revision()
+    let side = session.workspace(space: prefs.spaceId)
+    self.side = side
+    selected = side.item(prefs.selectedTab)?.folder == false ? prefs.selectedTab : ""
+    layout = session.layout(tab: selected)
+  }
+
+  var row: Row? { side.item(selected) }
+  var active: BrowserPage? { pages[selected] }
+  var panes: [String] {
+    if selected.isEmpty { return [] }
+    return layout?.project(selected, wide: wide) ?? [selected]
+  }
+  var docked: Bool { wide && !prefs.compact }
+
+  func write<T: Sendable>(
+    _ command: @escaping @Sendable (Session) throws -> T, after: @escaping (T) -> Void = { _ in }
+  ) {
+    guard live else { return }
+    let previous = self.previous
+    let session = self.session
+    pending += 1
+    self.previous = Task { [weak self] in
+      await previous?.value
+      guard let self, self.live else { return }
+      let result = await Task.detached(priority: .userInitiated) { Result { try command(session) } }
+        .value
+      guard live else { return }
+      pending -= 1
+      switch result {
+      case .success(let value): after(value)
+      case .failure: message = "Couldn’t save this change. Check the tab and try again."
+      }
+      refresh()
+    }
+  }
+
+  func drain() async {
+    while live && pending > 0 { await previous?.value }
+    refresh()
+  }
+
+  func refresh() {
+    guard live, pending == 0 else { return }
+    let revision = session.revision()
+    guard revision != currentRevision else { return }
+    currentRevision = revision
+    for (id, page) in pages where !page.local {
+      switch page.document?.change(session: session) {
+      case .retire: drop(id)
+      case .preserve:
+        pages[id] = nil
+        let key = page.key.uuidString
+        page.local = true
+        pages[key] = page
+        recovered.append(key)
+        if selected == id { selected = key }
+        message = "This tab changed elsewhere. Your edits are in Recovered on this device."
+      default: break
+      }
+    }
+    update()
+    if side.locked { clear() }
+  }
+
+  private func update() {
+    side = session.workspace(space: side.spaceId)
+    if side.item(selected) == nil && !recovered.contains(selected) { selected = "" }
+    layout = session.layout(tab: selected)
+  }
+
+  func edit(_ action: Action, _ id: String, _ value: String = "") {
+    write { try $0.perform(action: action, selected: id, value: value) }
+  }
+
+  private func persist() {
+    prefs.spaceId = side.spaceId
+    prefs.selectedTab = recovered.contains(selected) ? "" : selected
+    let value = prefs
+    write { try $0.savePreferences(prefs: value) }
+  }
+
+  func settings(_ change: (inout Preferences) -> Void) {
+    change(&prefs)
+    persist()
+  }
+
+  func home() {
+    reveal = false
+    sheet = nil
+    selected = ""
+    layout = nil
+    persist()
+  }
+
+  func choose(_ space: String) {
+    guard space != side.spaceId else { return }
+    selections[side.spaceId] = selected
+    side = session.workspace(space: space)
+    let id = selections[side.spaceId] ?? ""
+    selected = side.item(id)?.folder == false ? id : ""
+    layout = session.layout(tab: selected)
+    persist()
+  }
+
+  func select(_ id: String) {
+    guard side.item(id)?.folder == false || recovered.contains(id) else { return }
+    reveal = false
+    sheet = nil
+    selected = id
+    layout = session.layout(tab: id)
+    for key in panes {
+      if pages[key] == nil, let row = side.item(key), !row.folder, webAddress(url: row.url) != nil {
+        pages[key] = BrowserPage(row: row)
+      }
+      counter &+= 1
+      pages[key]?.lastUse = counter
+    }
+    trim(8)
+    persist()
+  }
+
+  func submit(_ input: String, replace: Bool = false) {
+    guard let dest = address(input: input, provider: prefs.search) else {
+      message = "Enter a web address or search term."
+      return
+    }
+    sheet = nil
+    reveal = false
+    let space = side.spaceId
+    let row = replace ? self.row : nil
+    if row != nil, let page = active, page.failure == nil, let driver = page.driver {
+      driver.load(dest.url)
+      return
+    }
+    write({ core in
+      if let row {
+        return try core.navigate(tab: row.id, expected: row.navigationId, url: dest.url)
+      }
+      return try core.openUrl(space: space, url: dest.url)
+    }) { [weak self] visit in
+      guard let self else { return }
+      if let row { drop(row.id) }
+      show(visit, in: space)
+    }
+  }
+
+  private func show(_ visit: Visit, in space: String) {
+    update()
+    if space == side.spaceId { select(visit.id) }
+  }
+
+  func restore() {
+    let space = side.spaceId
+    write({ try $0.reopen(space: space) }) { [weak self] visit in self?.show(visit, in: space) }
+  }
+
+  func newSpace(_ title: String) {
+    write({ try $0.createSpace(title: title) }) { [weak self] space in self?.choose(space) }
+  }
+
+  func commit(_ page: BrowserPage, url: String, share: Bool) {
+    guard !page.closed, let dest = webAddress(url: url) else { return }
+    if page.url.split(separator: "#").first != dest.url.split(separator: "#").first {
+      page.edited = false
+    }
+    page.url = dest.url
+    page.committed = true
+    guard !page.local, let document = page.document else { return }
+    write { document.commit(session: $0, url: dest.url, share: share) }
+  }
+
+  func finished(_ page: BrowserPage, title: String?, success: Bool) {
+    guard !page.closed else { return }
+    page.loading = false
+    if let title, !title.isEmpty { page.title = title }
+    guard !page.local, page.committed, let document = page.document else { return }
+    let url = page.url
+    write { core in
+      if success, let title { document.title(session: core, url: url, title: title) }
+      document.finish(session: core, success: success)
+    }
+  }
+
+  func close(_ id: String, confirmed: Bool = false) {
+    if !confirmed, pages[id]?.edited == true {
+      sheet = .close(id)
+      return
+    }
+    if recovered.contains(id) {
+      drop(id)
+      if selected == id { home() }
+    } else {
+      write({ try $0.closeTab(tab: id) }) { [weak self] in self?.drop(id) }
+    }
+  }
+
+  private func drop(_ id: String) {
+    pages.removeValue(forKey: id)?.close()
+    recovered.removeAll { $0 == id }
+  }
+
+  func trim(_ limit: Int) {
+    let idle = pages.filter { !panes.contains($0.key) && !$0.value.edited && !$0.value.local }
+      .sorted { $0.value.lastUse < $1.value.lastUse }
+    for (key, _) in idle.prefix(max(pages.count - limit, 0)) { drop(key) }
+  }
+
+  func incoming(_ url: String) {
+    guard live, !side.locked, let link = webAddress(url: url) else { return }
+    sheet = nil
+    offered = nil
+    preview?.close()
+    preview = BrowserPage(preview: link)
+  }
+
+  func dismissPreview(keep: Bool = false) {
+    guard let page = preview else { return }
+    preview = nil
+    page.close()
+    if keep && page.committed, let link = webAddress(url: page.url) {
+      offered = link
+      sheet = .keep
+    }
+  }
+
+  func keep(space: String, folder: String) {
+    guard let url = offered?.url else { return }
+    offered = nil
+    sheet = nil
+    write({ try $0.openInFolder(space: space, folder: folder, url: url) }) { [weak self] visit in
+      guard let self else { return }
+      choose(space)
+      show(visit, in: space)
+    }
+  }
+
+  private func clear() {
+    sheet = nil
+    reveal = false
+    dismissPreview()
+    offered = nil
+    for page in pages.values { page.close() }
+    pages = [:]
+    recovered = []
+    selected = ""
+    layout = nil
+    message = nil
+    selections = [:]
+    folded = []
+  }
+
+  func hide() {
+    clear()
+    write { try $0.lock() }
+  }
+
+  func resume() {
+    write { try $0.unlock() }
+  }
+
+  func dispose() {
+    live = false
+    clear()
+  }
+}

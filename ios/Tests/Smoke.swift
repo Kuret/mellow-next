@@ -33,7 +33,7 @@ struct BindingSmoke {
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
   }
 
-  static func main() throws {
+  static func main() async throws {
     if CommandLine.arguments.count == 3 {
       try join(directory: CommandLine.arguments[1], profile: CommandLine.arguments[2])
       return
@@ -100,5 +100,6 @@ struct BindingSmoke {
     try session.relocate(item: restored.id, placement: .essentials, anchor: "")
     precondition(session.workspace(space: studio).essentials.first?.id == restored.id)
     print("Swift session checks passed")
+    try await exerciseBrowser()
   }
 }
