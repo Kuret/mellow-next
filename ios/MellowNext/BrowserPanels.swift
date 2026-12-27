@@ -316,8 +316,12 @@ struct BrowserPanels: View {
           Button("Keep in this Space", systemImage: "arrow.up.right") {
             place(source, in: space.id, folder: "")
           }
+          let exclude =
+            source.flatMap { browser.side.item($0) }.map {
+              TabPickup($0, in: browser.side.spaceId).excludes(in: browser.side)
+            } ?? []
           let available = browser.session.workspace(space: space.id).rows.filter {
-            $0.folder && $0.id != source
+            $0.folder && !exclude.contains($0.id)
           }
           ForEach(available, id: \.id) { folder in
             Button(folder.title, systemImage: "folder") {
@@ -328,6 +332,13 @@ struct BrowserPanels: View {
         }
         Button("All Spaces", systemImage: "chevron.left") { chosen = "" }
       } else {
+        if let source, let row = browser.side.item(source) {
+          NavigationLink {
+            TabPositionView(browser: browser, pickup: TabPickup(row, in: browser.side.spaceId))
+          } label: {
+            Label("Choose position…", systemImage: "arrow.up.arrow.down")
+          }
+        }
         ForEach(browser.side.spaces, id: \.id) { space in
           Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
         }
