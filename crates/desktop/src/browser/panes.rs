@@ -187,6 +187,16 @@ impl Browser {
             ));
         };
         if let Some(message) = &page.failure {
+            if page.crashed() && page.document.detached() {
+                return card.child(self.panel_message(
+                    &id,
+                    "This recovered page stopped. You can still copy its address.",
+                    "copy",
+                    "Copy address",
+                    Op::Copy(page.document.url.clone()),
+                    cx,
+                ));
+            }
             return card.child(self.panel_message(
                 &id,
                 message,

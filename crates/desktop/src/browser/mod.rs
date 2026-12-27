@@ -360,7 +360,9 @@ impl Browser {
         }
     }
     fn select(&mut self, id: String, cx: &mut Cx) {
-        if self.row(&id).is_some_and(|r| r.folder || r.url.is_empty()) {
+        if !self.pages.contains_key(&id)
+            && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty())
+        {
             return;
         }
         self.active = id;
