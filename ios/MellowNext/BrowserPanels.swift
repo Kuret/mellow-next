@@ -220,7 +220,10 @@ private struct PreferencesView: View {
         Label("Tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
         Button("Clear history", role: .destructive) { question = true }
-          .confirmationDialog("Clear recent visits on this device?", isPresented: $question) {
+          .confirmationDialog(
+            "Clear visits, recently closed tabs and offline addresses on this device?",
+            isPresented: $question
+          ) {
             Button("Clear history", role: .destructive) { browser.write { try $0.clearHistory() } }
           }
       }
@@ -236,7 +239,7 @@ private struct PreferencesView: View {
         }
       }
       Section("Experimental build") {
-        Text("Use test pages and synthetic data. Site permissions and downloads are unavailable.")
+        Text("Use test pages and synthetic data. Avoid personal accounts.")
         if !browser.separate {
           Button("Open engine tests") {
             browser.sheet = nil
@@ -273,6 +276,11 @@ struct BrowserPanels: View {
         LabeledContent("Status", value: browser.side.status)
         LabeledContent("Pending", value: String(browser.side.pending))
         LabeledContent("Conflicts", value: String(browser.side.conflicts))
+        if browser.side.conflicts > 0
+          && browser.session.savedTabs(space: browser.side.spaceId).contains(where: { $0.offline })
+        {
+          Button("Review offline addresses") { browser.sheet = .history }
+        }
         if browser.protectedSpace {
           Text("Lock this Space to manage sync.")
         } else if browser.isolatedID != nil {
@@ -403,6 +411,19 @@ struct BrowserPanels: View {
     }
   }
 
+  private func savedButtons(_ tabs: [SavedTab]) -> some View {
+    ForEach(tabs, id: \.token) { tab in
+      Button {
+        browser.restore(token: tab.token)
+      } label: {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(tab.title).font(.body).lineLimit(1)
+          Text(tab.url).font(.caption).foregroundStyle(look.sub).lineLimit(2)
+        }
+      }
+    }
+  }
+
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
@@ -441,7 +462,26 @@ struct BrowserPanels: View {
       }
     case .history:
       let visits = browser.session.recent()
+      let saved = browser.session.savedTabs(space: browser.side.spaceId)
+      let offline = saved.filter { $0.offline }
+      let closed = saved.filter { !$0.offline }
       List {
+        if !offline.isEmpty {
+          Section {
+            savedButtons(offline)
+          } header: {
+            Text("Offline addresses")
+          } footer: {
+            Text("Another device changed the same tab. Choose an address to open it in a new tab.")
+          }
+        }
+        if !closed.isEmpty {
+          NavigationLink {
+            List { savedButtons(closed) }.navigationTitle("Recently closed")
+          } label: {
+            Label("Recently closed", systemImage: "arrow.uturn.backward")
+          }
+        }
         if visits.isEmpty { Text("No recent visits on this device.") }
         ForEach(visits, id: \.url) { visit in
           Button {

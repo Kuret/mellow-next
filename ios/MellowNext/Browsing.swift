@@ -369,9 +369,12 @@ final class Browsing {
     }
   }
 
-  func restore() {
+  func restore(token: String? = nil) {
     let space = side.spaceId
-    write({ try $0.reopen(space: space) }) { [weak self] visit in self?.show(visit, in: space) }
+    write({ core in
+      if let token { return try core.restoreTab(space: space, token: token) }
+      return try core.reopen(space: space)
+    }) { [weak self] visit in self?.show(visit, in: space) }
   }
 
   func newSpace(_ title: String) {

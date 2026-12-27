@@ -266,6 +266,16 @@ private func exercisePreviousPage() async throws {
   browser.select(tab.id)
   browser.trim(1)
   precondition(page.closed && browser.previousPage(tab.id) == nil)
+  browser.close(tab.id)
+  await browser.drain()
+  let key = session.savedTabs(space: browser.side.spaceId).first!.token
+  let another = try session.openUrl(space: browser.side.spaceId, url: start)
+  try session.closeTab(tab: another.id)
+  browser.refresh()
+  browser.restore(token: key)
+  await browser.drain()
+  precondition(browser.row?.url == next && browser.selected != tab.id)
+  precondition(session.savedTabs(space: browser.side.spaceId).first?.url == start)
 }
 
 @MainActor
