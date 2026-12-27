@@ -58,9 +58,11 @@ impl Partition {
     }
 
     pub(super) fn has_drafts(&self) -> bool {
-        self.pages
-            .values()
-            .any(|p| p.needs_recovery() || p.document.detached() || p.download.is_some())
+        self.files.pending()
+            || self
+                .pages
+                .values()
+                .any(|p| !p.can_evict() || p.document.detached())
     }
 
     // Drain in-flight callbacks against the *original* session. A hidden

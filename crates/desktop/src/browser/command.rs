@@ -18,6 +18,7 @@ pub(super) enum Panel {
     Appearance,
     Provider,
     Sync,
+    SwitchProfile,
     Spaces,
     History,
     SavedTabs(bool),
@@ -90,6 +91,7 @@ pub(super) enum Op {
     ToggleFolder(String),
     Pair,
     LinkDevice,
+    ChangeProfile,
     Isolated(String),
     ReturnToSpaces,
     Protected(Option<mellow_session::ProtectedEntry>),
@@ -154,11 +156,12 @@ impl Entry {
 
 impl Browser {
     pub(super) fn has_local_edits(&self) -> bool {
-        self.parked.values().any(isolated::Partition::has_drafts)
+        self.files.pending()
+            || self.parked.values().any(isolated::Partition::has_drafts)
             || self
                 .pages
                 .values()
-                .any(|page| page.needs_recovery() || page.document.detached())
+                .any(|page| !page.can_evict() || page.document.detached())
     }
 
     pub(super) fn install_profile(&mut self, core: Arc<Session>, cx: &mut Cx) {
@@ -174,11 +177,46 @@ impl Browser {
         self.tell("Device connected.");
     }
 
-    fn pair(&mut self, cx: &mut Cx) {
-        if self.importing || self.sidebar.locked || self.sidebar.paired {
+    fn change_profile(&mut self, cx: &mut Cx) {
+        if self.importing || !self.core.can_switch_profile() || self.has_local_edits() {
             return;
         }
         self.dismiss();
+        self.importing = true;
+        let core = self.core.clone();
+        let worker = cx.background_executor().clone();
+        cx.spawn(async move |this,cx| {
+            let result = worker.spawn(async move {core.switch_profile()}).await;
+            let _ = this.update(cx,|this,cx| {
+                this.importing = false;
+                match result {
+                    Ok(_) if this.has_local_edits() => this.tell("Save your changes and restart to finish switching profiles."),
+                    Ok(next) => {
+                        this.install_profile(next,cx);
+                        this.tell(if this.sidebar.paired { "Using synced tabs." } else { "Using local tabs. Sync is paused." });
+                    }
+                    Err(_) => this.tell("Couldn’t open the other profile. Close any other window using it and try again."),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn pair(&mut self, cx: &mut Cx) {
+        if self.importing
+            || self.sidebar.locked
+            || self.sidebar.paired
+            || self.core.can_switch_profile()
+        {
+            return;
+        }
+        self.dismiss();
+        if self.has_local_edits() {
+            self.tell(
+                "Finish downloads, save your edits and close recovery copies before connecting.",
+            );
+            return;
+        }
         self.importing = true;
         let trial = self.core.has_trial();
         let selection = (!trial).then(|| {
@@ -209,6 +247,9 @@ impl Browser {
             let _ = this.update(cx, |this, cx| {
                 this.importing = false;
                 match result {
+                    Ok(Some(_)) if this.has_local_edits() => {
+                        this.tell("Device connected. Save your changes and restart to open sync.")
+                    }
                     Ok(Some(core)) => {
                         this.install_profile(core, cx);
                     }
@@ -251,6 +292,7 @@ impl Browser {
                 | Op::Online(_)
                 | Op::Pair
                 | Op::LinkDevice
+                | Op::ChangeProfile
                 | Op::Protected(_)
                 | Op::ImportZen
                 | Op::BeforeImport => return,
@@ -507,6 +549,7 @@ impl Browser {
             }
             Op::Pair => self.pair(cx),
             Op::LinkDevice => self.prompt_link(cx),
+            Op::ChangeProfile => self.change_profile(cx),
             Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),
             Op::ReturnToSpaces => self.return_to_main(cx),
             Op::Protected(entry) => self.prompt(entry, cx),

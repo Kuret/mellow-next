@@ -825,12 +825,54 @@ def exercise_link(root, mixed):
         assert visits == {"/lake": 2}, visits
         key("w")
         left.title(EMPTY)
+        # A local navigation must stay on the original device, even after a
+        # restart and another round trip through the linked profile.
+        selection = root / "db-2" / "active-profile"
+
+        def switch(target):
+            key("l", value=f">switch to {target} tabs")
+            checked("wtype", "-s", "180", "-k", "Down", "-s", "120", "-k", "Return")
+            marker = "local" if target == "local" else "linked"
+            wait(
+                "switch to " + target,
+                lambda: selection.is_file() and selection.read_text() == marker,
+            )
+            time.sleep(0.35)
+
+        right.focus()
+        switch("local")
+        key("t", value=base + "/ridge")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        key("q")
+        assert clients[1].wait(timeout=8) == 0
+        start("keymap-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        clients[1] = launch(2)
+        right = Window(clients[1])
+        time.sleep(0.35)
+        assert visits["/ridge"] == 1, visits
+        right.focus()
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        switch("synced")
+        right.title(EMPTY)
+        right.focus()
+        key("1")
+        time.sleep(0.24)
+        right.title(EMPTY)
+        left.focus()
+        key("1")
+        time.sleep(0.24)
+        left.title(EMPTY)
+        assert visits == {"/lake": 2, "/ridge": 2}, visits
         for peer, client in zip([right, left], reversed(clients), strict=True):
             peer.focus()
             key("q")
             assert client.wait(timeout=8) == 0
         print(
-            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close."
+            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close, local profile restart."
         )
 
 

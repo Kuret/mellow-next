@@ -66,11 +66,12 @@ impl Browser {
                         Op::Menu(Panel::Move(row.id.clone())),
                     )
                 }))
-                .chain(
-                    self.items(&Panel::Sync)
-                        .into_iter()
-                        .filter(|entry| matches!(entry.op, Op::Online(_) | Op::LinkDevice)),
-                )
+                .chain(self.items(&Panel::Sync).into_iter().filter(|entry| {
+                    matches!(
+                        entry.op,
+                        Op::Online(_) | Op::LinkDevice | Op::Menu(Panel::SwitchProfile)
+                    )
+                }))
                 .chain(self.saved_menus())
                 .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))

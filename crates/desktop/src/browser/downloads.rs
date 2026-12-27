@@ -19,6 +19,10 @@ struct Receipt {
 }
 
 impl Files {
+    pub(super) fn pending(&self) -> bool {
+        !self.saving.is_empty()
+    }
+
     pub(super) fn saving(&mut self, job: Publication) {
         self.saving.push(job);
     }

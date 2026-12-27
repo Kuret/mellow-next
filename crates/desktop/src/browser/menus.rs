@@ -588,6 +588,7 @@ impl Browser {
                 );
             }
             Sync => {
+                let can_switch = !self.importing && self.core.can_switch_profile();
                 if s.paired {
                     if s.conflicts > 0 {
                         v.extend(
@@ -606,7 +607,7 @@ impl Browser {
                         },
                         Op::Online(offline),
                     ));
-                } else if !self.importing {
+                } else if !self.importing && !can_switch {
                     v.push(Item::new(
                         "cloud-sync",
                         if self.core.has_trial() {
@@ -633,7 +634,32 @@ impl Browser {
                         Op::LinkDevice,
                     ));
                 }
+                if can_switch {
+                    v.push(Item::new(
+                        if s.paired { "hard-drive" } else { "cloud" },
+                        if s.paired {
+                            "Switch to local tabs…"
+                        } else {
+                            "Switch to synced tabs…"
+                        },
+                        Menu(SwitchProfile),
+                    ));
+                }
                 v.push(Item::new("eye-off", "Hide this session…", Menu(Hide)));
+            }
+            SwitchProfile => {
+                v.push(Item::new("corner-left-up", "Cancel", Op::Disabled));
+                if !self.has_local_edits() && self.core.can_switch_profile() {
+                    v.push(Item::new(
+                        if s.paired { "hard-drive" } else { "cloud" },
+                        if s.paired {
+                            "Use local tabs"
+                        } else {
+                            "Use synced tabs"
+                        },
+                        Op::ChangeProfile,
+                    ));
+                }
             }
             Hide => {
                 v.push(Item::new("corner-left-up", "Cancel", Op::Disabled));
@@ -882,6 +908,22 @@ impl Browser {
                 "Hide this session?",
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
             ),
+            SwitchProfile if self.has_local_edits() => (
+                "Before switching profiles",
+                "Finish downloads, save your edits and close recovery copies in every Space first.",
+            ),
+            SwitchProfile if s.paired => (
+                "Switch to local tabs?",
+                "This closes open pages and pauses sync. Pending changes will sync when you switch back. Local tabs stay on this device.",
+            ),
+            SwitchProfile => (
+                "Switch to synced tabs?",
+                "This closes open pages and resumes sync. Your local tabs stay in their own profile.",
+            ),
+            Sync if !s.paired && self.core.can_switch_profile() => (
+                "Local tabs",
+                "Sync is paused. These tabs, Spaces and site data stay on this device.",
+            ),
             Sync if !s.paired && self.has_local_edits() => (
                 "Switch profiles?",
                 "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device.",
@@ -1050,7 +1092,9 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About | Interrupted | Downloads | Sites | ConfirmSites(_) => 346.,
+            History | About | Interrupted | Downloads | Sites | ConfirmSites(_) | SwitchProfile => {
+                346.
+            }
             SavedTabs(_) => 396.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
