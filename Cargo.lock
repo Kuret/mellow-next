@@ -3641,6 +3641,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-sites"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "mellow-surface"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,292 @@
+//! The browser owns a separate folder per opted-in storage partition.
+//! The durable record is a random ID, never a path supplied by a tab,
+//! imported profile, or network peer.
+use anyhow::{Context, Result, ensure};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+pub struct Store {
+    sites: PathBuf,
+    owner: Uuid,
+    id: Uuid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Chromium,
+    Gecko,
+}
+
+impl Engine {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Chromium => "chromium",
+            Self::Gecko => "gecko",
+        }
+    }
+}
+
+/// A shared generation lock excludes erasure. Each engine also has exactly
+/// one writer. Both locks are released by the OS after a browser crash.
+pub struct Lease {
+    path: PathBuf,
+    _writer: File,
+    _generation: File,
+}
+impl Lease {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Store {
+    pub fn reserve(data: &Path, owner: Uuid) -> Result<Self> {
+        let store = Self::recorded(data, owner, Uuid::new_v4())?;
+        create_private(&store.sites)?;
+        let marker = store.marker();
+        let mut file = File::options().create_new(true).write(true).open(&marker)?;
+        let mut prepare = || -> Result<()> {
+            file.write_all(store.contents().as_bytes())?;
+            file.sync_all()?;
+            private_builder().create(store.root())?;
+            Ok(())
+        };
+        if let Err(e) = prepare() {
+            drop(file);
+            let _ = fs::remove_file(marker);
+            return Err(e);
+        }
+        Ok(store)
+    }
+
+    pub fn recorded(data: &Path, owner: Uuid, id: Uuid) -> Result<Self> {
+        ensure!(
+            !id.is_nil() && !owner.is_nil(),
+            "Invalid site storage record."
+        );
+        let sites = std::path::absolute(data)?.join("sites");
+        Ok(Self { sites, owner, id })
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    fn root(&self) -> PathBuf {
+        self.sites.join(self.id.simple().to_string())
+    }
+    fn marker(&self) -> PathBuf {
+        self.sites.join(format!("{}.owner", self.id.simple()))
+    }
+    fn contents(&self) -> String {
+        format!("Mellow sites v1\n{}\n{}\n", self.owner, self.id)
+    }
+
+    fn lock(&self, exclusive: bool) -> Result<File> {
+        ensure!(
+            directory(&self.sites)?,
+            "The site data directory is missing."
+        );
+        let marker = self.marker();
+        let mut guard = open_control(&marker, false)?;
+        if exclusive {
+            guard.try_lock()
+        } else {
+            guard.try_lock_shared()
+        }
+        .context("Site data is still in use.")?;
+        let mut contents = String::new();
+        (&mut guard).take(128).read_to_string(&mut contents)?;
+        ensure!(
+            contents == self.contents(),
+            "The site data belongs to another profile."
+        );
+        Ok(guard)
+    }
+
+    pub fn claim(&self, engine: Engine) -> Result<Lease> {
+        let generation = self.lock(false)?;
+        let base = self.root();
+        ensure!(directory(&base)?, "The saved browser profile is missing.");
+        let name = engine.directory();
+        let writer = open_control(&base.join(format!("{name}.lock")), true)?;
+        writer
+            .try_lock()
+            .context("This engine profile is already open.")?;
+        let path = base.join(name);
+        create_private(&path)?;
+        Ok(Lease {
+            path,
+            _writer: writer,
+            _generation: generation,
+        })
+    }
+
+    /// The marker lives outside the folder. After a partial recursive delete,
+    /// the device journal can safely retry exactly the same generation.
+    pub fn erase(&self) -> Result<()> {
+        if !directory(&self.sites)? {
+            return Ok(());
+        }
+        let root = self.root();
+        if !directory(&root)? && !self.marker().try_exists()? {
+            return Ok(());
+        }
+        let guard = self.lock(true)?;
+        if directory(&root)? {
+            fs::remove_dir_all(&root)?;
+        }
+        drop(guard);
+        fs::remove_file(self.marker())?;
+        Ok(())
+    }
+}
+
+fn private_builder() -> fs::DirBuilder {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    }
+    #[cfg(not(unix))]
+    {
+        fs::DirBuilder::new()
+    }
+}
+
+fn plain(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }
+    #[cfg(not(windows))]
+    {
+        !meta.is_symlink()
+    }
+}
+
+fn directory(path: &Path) -> Result<bool> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(
+        meta.is_dir() && plain(&meta),
+        "Invalid site data directory."
+    );
+    Ok(true)
+}
+
+fn create_private(path: &Path) -> Result<()> {
+    match private_builder().create(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && directory(path)? => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn open_control(path: &Path, create: bool) -> Result<File> {
+    if create {
+        match File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(file) => return Ok(file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.is_file() && plain(&meta),
+        "Invalid site storage marker."
+    );
+    Ok(File::options().read(true).write(true).open(path)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_writer_per_engine_excludes_deletion() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let owner = Uuid::new_v4();
+        let store = Store::reserve(dir.path(), owner)?;
+        let read = Store::recorded(dir.path(), owner, store.id())?;
+        let cef = store.claim(Engine::Chromium)?;
+        let gecko = read.claim(Engine::Gecko)?;
+        assert_ne!(cef.path(), gecko.path());
+        assert!(read.claim(Engine::Chromium).is_err());
+        assert!(store.claim(Engine::Gecko).is_err());
+        fs::write(gecko.path().join("entry"), b"value")?;
+        assert!(read.erase().is_err());
+        drop(gecko);
+        assert!(store.erase().is_err());
+        let again = store.claim(Engine::Gecko)?;
+        assert_eq!(fs::read(again.path().join("entry"))?, b"value");
+        drop((again, cef));
+        read.erase()?;
+        assert!(!store.root().exists());
+        assert!(!store.marker().exists());
+        store.erase()?;
+        assert!(store.claim(Engine::Gecko).is_err());
+        Ok(())
+    }
+    #[test]
+    fn erasure_requires_both_the_record_and_matching_owner() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let owner = Uuid::new_v4();
+        let store = Store::reserve(dir.path(), owner)?;
+        let stale = Store::recorded(dir.path(), Uuid::new_v4(), store.id())?;
+        let keep = store.root().join("entry");
+        fs::write(&keep, b"value")?;
+        assert!(stale.claim(Engine::Chromium).is_err());
+        assert!(stale.erase().is_err());
+        fs::remove_file(store.marker())?;
+        assert!(store.erase().is_err());
+        assert_eq!(fs::read(&keep)?, b"value");
+        Ok(())
+    }
+    #[test]
+    fn resume_after_removing_the_generation_before_the_marker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        fs::remove_dir(store.root())?;
+        store.erase()?;
+        assert!(!store.marker().exists());
+        Ok(())
+    }
+    #[cfg(unix)]
+    #[test]
+    fn substituted_directories_never_redirect_writes_or_cleanup() -> Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let base = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        fs::write(elsewhere.path().join("other"), b"keep")?;
+        let store = Store::reserve(base.path(), Uuid::new_v4())?;
+        assert_eq!(
+            fs::metadata(store.root())?.permissions().mode() & 0o777,
+            0o700
+        );
+        symlink(elsewhere.path(), store.root().join("gecko"))?;
+        assert!(store.claim(Engine::Gecko).is_err());
+        store.erase()?;
+        let other = Store::reserve(base.path(), Uuid::new_v4())?;
+        fs::remove_dir(other.root())?;
+        symlink(elsewhere.path(), other.root())?;
+        assert!(other.claim(Engine::Chromium).is_err());
+        assert!(other.erase().is_err());
+        assert_eq!(fs::read(elsewhere.path().join("other"))?, b"keep");
+        Ok(())
+    }
+}
