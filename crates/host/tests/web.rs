@@ -728,7 +728,7 @@ fn gecko_picker() -> Result<()> {
         }
         ensure!(
             start.elapsed() < Duration::from_secs(5),
-            "No picker highlight"
+            "The picker did not highlight the target."
         );
     }
     tab.click_at(116., 110., Button::Left);

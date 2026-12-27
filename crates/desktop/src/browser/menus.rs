@@ -791,7 +791,7 @@ impl Browser {
                 };
                 return (
                     "uBlock Origin".into(),
-                    format!("{status}. Extension settings apply only for this tab’s session."),
+                    format!("{status}. Extension settings apply only during this tab’s session."),
                 );
             }
             Protection => {
