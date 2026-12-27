@@ -23,6 +23,28 @@ impl Process {
     #[cfg(unix)]
     pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
+        #[cfg(target_os = "linux")]
+        {
+            // The thread launching this helper is its supervisor until exit.
+            // If Mellow dies mid-write or the helper cannot read EOF, stop
+            // the broker before another session reclaims its profile.
+            let parent = rustix::process::getpid();
+            // SAFETY: Only Linux prctl/getppid syscalls and by-value errno
+            // conversions are used between fork and exec. No allocation,
+            // logging, environment lookups or locks.
+            unsafe {
+                command.pre_exec(move || {
+                    rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
+                    // A parent already gone when prctl ran sends no signal.
+                    if rustix::process::getppid() != Some(parent) {
+                        return Err(io::Error::from_raw_os_error(
+                            rustix::io::Errno::SRCH.raw_os_error(),
+                        ));
+                    }
+                    Ok(())
+                });
+            }
+        }
         let child = command.process_group(0).spawn()?;
         Ok(Self {
             group: Some(Pid::from_child(&child)),
@@ -134,6 +156,55 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn crashing_browser_retires_a_helper_that_ignores_eof() -> io::Result<()> {
+        const MODE: &str = "MELLOW_PROCESS_EXIT_TEST";
+        fn command(mode: &str) -> io::Result<Command> {
+            let mut cmd = Command::new(std::env::current_exe()?);
+            cmd.args([
+                "--nocapture",
+                "--exact",
+                "pipe::process::tests::crashing_browser_retires_a_helper_that_ignores_eof",
+            ])
+            .env(MODE, mode);
+            Ok(cmd)
+        }
+        let limit = Duration::from_secs(5);
+        match std::env::var(MODE).as_deref() {
+            Ok("helper") => {
+                println!("ready");
+                io::stdout().flush()?;
+                thread::sleep(limit * 3);
+            }
+            Ok("browser") => {
+                let mut helper = Process::spawn(&mut command("helper")?)?;
+                helper.child.wait()?;
+            }
+            _ => {
+                let mut browser = command("browser")?.stdout(Stdio::piped()).spawn()?;
+                let pipe = browser.stdout.take().unwrap();
+                let (send, receive) = mpsc::channel();
+                let reader = thread::spawn(move || {
+                    for line in BufReader::new(pipe).lines() {
+                        if line.unwrap().trim_end().ends_with("ready") {
+                            send.send(()).unwrap();
+                        }
+                    }
+                });
+                receive.recv_timeout(limit).unwrap();
+                browser.kill()?;
+                browser.wait()?;
+                assert_eq!(
+                    receive.recv_timeout(limit),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                );
+                reader.join().unwrap();
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn terminate_the_full_tree_even_after_the_leader_exits() {
