@@ -429,6 +429,29 @@ def exercise(root, mixed):
             print(
                 "An unavailable renderer keeps the draft open without publishing a new address."
             )
+        left.focus()
+        key("t", value="> recovered")
+        left.pixel(GREEN)
+        before = visits.copy()
+        key("t", value="> reopen address")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE)
+        time.sleep(0.35)
+        assert visits == before + Counter({"/lake": 1}), visits
+        key("t", value="> recovered")
+        left.pixel(GREEN)
+        checked("wtype", "-s", "90", "x")
+        left.pixel("ffdddd")
+        key("n", shift=True, value="New space")
+        left.title(EMPTY)
+        # Recovered commands are scoped to this Space. An unmatched local
+        # command stays in Finder instead of starting a search.
+        key("t", value="> recovered")
+        time.sleep(0.25)
+        checked("wtype", "-k", "Escape")
+        assert left.get()["name"] == EMPTY
+        assert visits == before + Counter({"/lake": 1}), visits
+        print("Reopening an address leaves the draft editable in the original Space.")
         for window in (right, left):
             window.focus()
             key("q")
