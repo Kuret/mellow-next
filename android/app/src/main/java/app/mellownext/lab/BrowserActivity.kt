@@ -226,7 +226,12 @@ class BrowserActivity : ComponentActivity() {
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
                             if (!state.separate) addon?.let { BlockerPopup(it) }
-                            if (awake && !busy && !state.imports.showing)
+                            if (
+                                awake &&
+                                    !busy &&
+                                    !state.imports.showing &&
+                                    state.downloads.active == null
+                            )
                                 app.offered.link?.let { offer ->
                                     KeepDialog(state, offer, app.offered::clear)
                                 }

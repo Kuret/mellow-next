@@ -142,7 +142,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         }
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-            runCatching { response.body?.close() }
+            val files = page.downloads
+            if (session.valid() && files != null) files.offer(page, response)
+            else runCatching { response.body?.close() }
         }
 
         override fun onCrash(session: GeckoSession) = stopped()

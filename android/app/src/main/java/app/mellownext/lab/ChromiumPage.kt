@@ -128,7 +128,9 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
         workers.serviceWorkerWebSettings.allowFileAccess = false
         workers.serviceWorkerWebSettings.allowContentAccess = false
         workers.setServiceWorkerClient(WorkerFilter)
-        view.setDownloadListener { _, _, _, _, _ -> }
+        // Android exposes no response body here. Reissuing the URL could
+        // replay a signed request or lose this profile’s authentication.
+        view.setDownloadListener { _, _, _, _, _ -> if (!closed) page.downloads?.unavailable(page) }
         view.webViewClient = Navigation()
         view.webChromeClient = Chrome()
         return view

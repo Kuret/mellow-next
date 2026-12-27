@@ -71,7 +71,12 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
     val showing = state.foreground && !state.side.locked
     val candidate = state.replacement === page
     val focused =
-        showing && !candidate && id == state.selected && state.sheet == null && !state.revealing
+        showing &&
+            !candidate &&
+            id == state.selected &&
+            state.sheet == null &&
+            !state.revealing &&
+            (state.downloads.active == null || state.downloads.active?.phase == SavePhase.Writing)
     val driver = page.driver
     if (driver == null) {
         LaunchedEffect(page) {

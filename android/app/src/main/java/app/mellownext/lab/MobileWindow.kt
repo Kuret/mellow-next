@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 private val slide = spring<Float>(dampingRatio = .92f, stiffness = 680f)
 
 @Composable
-private fun Backdrop(alpha: Float, hide: () -> Unit) {
+internal fun Backdrop(alpha: Float, hide: () -> Unit) {
     Box(
         Modifier.fillMaxSize()
             .background(Color(0xff0f1422).copy(alpha = alpha))
@@ -158,7 +158,10 @@ internal fun MobileWindow(
         SideEffect { state.wide = wide }
         val docked = wide && !state.prefs.compact
         LaunchedEffect(docked) { if (docked) state.revealing = false }
-        val hidden = sheet != null || (!docked && state.revealing)
+        val hidden =
+            sheet != null ||
+                (!docked && state.revealing) ||
+                state.downloads.active?.phase == SavePhase.Review
         val edge = if (right) Alignment.CenterEnd else Alignment.CenterStart
         val margin = if (docked) 8.dp else 0.dp
         Box(
@@ -216,7 +219,8 @@ internal fun MobileWindow(
                     }
                 }
             }
-        if (message != null) {
+        state.downloads.active?.let { file -> key(file) { DownloadPanel(state, file) } }
+        if (message != null && state.downloads.active == null) {
             Surface(
                 Modifier.align(Alignment.BottomCenter).padding(20.dp).widthIn(max = 430.dp),
                 color = Color(0xff242735),

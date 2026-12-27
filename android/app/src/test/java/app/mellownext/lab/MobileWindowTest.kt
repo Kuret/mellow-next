@@ -85,6 +85,71 @@ class MobileWindowTest {
     }
 
     @Test
+    fun filePickerReceivesOnlyAReviewedName() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val source = core.openUrl("", "https://water.example")
+            val state = BrowserState(core)
+            val activity = screen.get()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val bytes = "mountain weather observations".byteInputStream()
+            try {
+                state.select(source.id)
+                runBlocking { state.drain() }
+                val actions = MobileActions(factory = { Surface() })
+                activity.setContent {
+                    MellowTheme("Dusk") {
+                        MobileWindow(state, actions, Modifier.fillMaxSize())
+                    }
+                }
+                compose.waitForIdle()
+                compose.runOnIdle {
+                    val response =
+                        org.mozilla.geckoview.WebResponse.Builder(
+                                "https://water.example/file?secret=redacted"
+                            )
+                            .statusCode(200)
+                            .header(
+                                "Content-Disposition",
+                                "attachment; filename=\"Weather notes.txt\"",
+                            )
+                            .header("Content-Length", bytes.available().toString())
+                            .body(bytes)
+                            .build()
+                    state.downloads.offer(state.current!!, response)
+                }
+                compose.onNodeWithText("Weather notes.txt").assertIsDisplayed()
+                compose.onNodeWithText("https://water.example").assertIsDisplayed()
+                compose.onRoot().saveScreen("download")
+                assertNull(shadow.nextStartedActivityForResult)
+                compose.onNodeWithText("Choose location…").performClick()
+                val intent = shadow.nextStartedActivityForResult.intent
+                assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, intent.action)
+                assertEquals(
+                    "Weather notes.txt",
+                    intent.getStringExtra(android.content.Intent.EXTRA_TITLE),
+                )
+                assertNull(intent.data)
+                assertNull(intent.clipData)
+                compose.runOnIdle {
+                    shadow.receiveResult(
+                        intent,
+                        android.app.Activity.RESULT_CANCELED,
+                        android.content.Intent(),
+                    )
+                }
+                compose.waitForIdle()
+                assertNull(state.downloads.active)
+                assertEquals(29, bytes.available())
+                assertEquals(source, core.currentVisit(source.id))
+            } finally {
+                screen.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
     fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
         window(factory = { Surface() }) {
             compose.runOnIdle {
