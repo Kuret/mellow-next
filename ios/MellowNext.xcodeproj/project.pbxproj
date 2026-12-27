@@ -16,15 +16,19 @@
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
 		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
+		EB14FFB64CBA7B86A30869FD /* stillwater.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 11C7266CD73A6915591E3C89 /* stillwater.jpg */; };
 		F9D9C0FE69EB20E900DE3673 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */; };
+		FDAE04A7EE8A5FA62EA83C6C /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA873D9B59317B380988ADAA /* Appearance.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0F1C3A41CFAA0718D8087882 /* adaway.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = adaway.txt; path = ../../crates/address/data/adaway.txt; sourceTree = "<group>"; };
+		11C7266CD73A6915591E3C89 /* stillwater.jpg */ = {isa = PBXFileReference; includeInIndex = 1; name = stillwater.jpg; path = ../../artwork/stillwater.jpg; sourceTree = "<group>"; };
 		15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MellowNextApp.swift; sourceTree = "<group>"; };
 		243A6A51C5DB17A37ED18646 /* LoadedPane.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoadedPane.swift; sourceTree = "<group>"; };
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A9C6C903BED3C91C29A2DB11 /* EngineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngineView.swift; sourceTree = "<group>"; };
+		AA873D9B59317B380988ADAA /* Appearance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		B187ED38FB4896AC84067B72 /* MellowNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MellowNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		D48A2F022326BAFE785118AC /* MellowCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MellowCore.swift; path = ../target/generated/ios/MellowCore.swift; sourceTree = "<group>"; };
@@ -92,6 +96,8 @@
 				DA00E121C650F08ED136874A /* WebPolicy.swift */,
 				0F1C3A41CFAA0718D8087882 /* adaway.txt */,
 				FF19DC2BE381F7DC305F262E /* WebSurface.swift */,
+				AA873D9B59317B380988ADAA /* Appearance.swift */,
+				11C7266CD73A6915591E3C89 /* stillwater.jpg */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -154,6 +160,7 @@
 			files = (
 				F9D9C0FE69EB20E900DE3673 /* Assets.xcassets in Resources */,
 				A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */,
+				EB14FFB64CBA7B86A30869FD /* stillwater.jpg in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -197,6 +204,7 @@
 				B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */,
 				263576B460937D1F07216B74 /* WebPolicy.swift in Sources */,
 				69F111AD4182E46F858AE0C6 /* WebSurface.swift in Sources */,
+				FDAE04A7EE8A5FA62EA83C6C /* Appearance.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
