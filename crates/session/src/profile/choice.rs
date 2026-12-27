@@ -80,6 +80,12 @@ impl Session {
             return Err(LabError::Locked);
         }
         remember(dir, next.paired).map_err(|_| LabError::Save)?;
+        // Drop the dormant sidebar immediately even when a native view
+        // still holds the old session during its transition.
+        self.local_copy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         Ok(Arc::new(next))
     }
 }

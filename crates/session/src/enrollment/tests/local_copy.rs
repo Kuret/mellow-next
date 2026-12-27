@@ -209,6 +209,7 @@ fn consent_expires_after_cancel_lock_profile_switch_or_concurrent_edit() {
     let stale = review(&linked, 0);
     let local = linked.switch_profile().unwrap();
     assert!(!local.can_copy_local_tabs());
+    assert!(linked.local_copy.lock().unwrap().is_none());
     assert!(linked.confirm_local_tabs(stale.ticket).is_err());
     assert_eq!(linked.sidebar().spaces.len(), 1);
     drop(local);
