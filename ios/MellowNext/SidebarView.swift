@@ -256,23 +256,29 @@ struct SidebarView: View {
   }
 
   private var locations: some View {
-    HStack(spacing: 6) {
+    let url = browser.active?.url ?? browser.row?.url
+    let host = url.flatMap { webAddress(url: $0)?.host }
+    let insecure = url?.hasPrefix("http://") == true
+    return HStack(spacing: 6) {
       Button {
         browser.sheet = browser.row == nil ? .newTab : .location
       } label: {
         HStack(spacing: 9) {
-          Image(systemName: browser.row == nil ? "magnifyingglass" : "shield")
-          Text(
-            browser.active.flatMap { webAddress(url: $0.url)?.host } ?? browser.row?.host
-              ?? "Search or enter an address"
-          )
-          .font(.system(size: 14)).lineLimit(1)
+          if insecure {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+              .accessibilityLabel("HTTP")
+          } else {
+            Image(systemName: host == nil ? "magnifyingglass" : "shield")
+          }
+          Text(host ?? "Search or enter an address")
+            .font(.system(size: 14)).lineLimit(1).truncationMode(host == nil ? .tail : .head)
           Spacer(minLength: 0)
         }.padding(.horizontal, 13).frame(minHeight: 44)
           .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .overlay(RoundedRectangle(cornerRadius: 12).stroke(look.edge, lineWidth: 0.6))
       }
       .buttonStyle(.plain).accessibilityLabel("Address and search")
+      .accessibilityValue((insecure ? "HTTP " : "") + (host ?? ""))
       SymbolButton("New tab", "plus") { browser.sheet = .newTab }
         .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .keyboardShortcut("t")
