@@ -55,3 +55,15 @@ To stop the test from the project root, run the command below. It removes the te
 ```sh
 kill -- -"$(cat .lab/browser-preview/server.pid)"
 ```
+## Offer personal builds
+
+To use local tabs or [your own relay](PERSONAL-SYNC.md), choose **Personal builds** on the private download page. The Windows ZIP contains `mellow-desktop.exe`. Android uses a separate application ID from the trial. Neither build joins the two-device test.
+
+The link appears only when the host has all four personal packages. To add them, build the regular Windows ZIP and Android APK without `MELLOW_TRIAL`, plus the [Linux desktop and relay archives](BUILD.md). Keep the personal Windows ZIP separate from the trial ZIP. With `aapt2`, `apksigner` and Python 3 on `PATH`, run this before starting the trial server.
+
+```sh
+scripts/prepare-personal.sh "$root" target/dist/Mellow-Next-Windows.zip \
+    android/app/build/outputs/apk/debug/app-debug.apk target/dist
+```
+
+The script checks the packages and publishes the files with SHA-256 checksums in `files/personal`. Repeat the command to replace all four downloads together. Replacement uses GNU `mv --exchange` on the same filesystem.
