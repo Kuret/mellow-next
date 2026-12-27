@@ -312,6 +312,16 @@ impl Client {
             .read_local(slot)
     }
 
+    /// Replace a complete device-only record without cloning its secrets.
+    /// Callers that merge existing values must use update_local instead.
+    pub fn replace_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
+        self.shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .write_local(slot, value)
+    }
+
     /// The update runs under the replica's write lock. It must not call back
     /// into the client or perform IO. No subscription or network wakeup.
     pub fn update_local<T: serde::de::DeserializeOwned + Default + Serialize>(
