@@ -49,6 +49,7 @@ internal class MobileTab(
     private val newTab: (MobileTab, String) -> Unit,
     val privateContext: String? = null,
     val partition: MobilePartition? = null,
+    val downloads: MobileDownloads? = null,
     private val interaction: () -> Unit = {},
 ) {
     val id = row.id
@@ -175,6 +176,7 @@ internal class MobileTab(
         if (!alive || recovered) Change.UNCHANGED else document.change(session)
 
     fun recover() {
+        downloads?.release(this)
         document.detach()
         recovered = true
     }
@@ -200,6 +202,7 @@ internal class MobileTab(
     fun destroy() {
         if (!alive) return
         alive = false
+        downloads?.release(this)
         driver?.close()
         driver = null
         document.close()

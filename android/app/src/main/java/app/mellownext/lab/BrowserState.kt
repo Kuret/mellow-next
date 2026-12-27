@@ -135,6 +135,7 @@ internal class BrowserState(
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
     private var active = true
+    val downloads = MobileDownloads(this, io)
     val imports = MobileImports(this, io, ::queue)
     val transfers = MobileTransfers(this, io, ::queue)
     val current
@@ -268,6 +269,7 @@ internal class BrowserState(
         tabs.entries
             .filter { (id, tab) ->
                 (id !in panes || parked) &&
+                    downloads.active?.page !== tab &&
                     !tab.edited &&
                     !tab.localResult &&
                     !tab.recovered &&
@@ -286,6 +288,7 @@ internal class BrowserState(
         savedIcons = emptyMap()
         copies.clear()
         imports.clear()
+        downloads.cancel()
         transfers.clear()
         sheet = null
         selected = ""
@@ -293,6 +296,7 @@ internal class BrowserState(
     }
 
     fun park() {
+        downloads.cancel()
         foreground = false
         unobstruct()
         tabs.values.toList().forEach { it.lifecycle(false, false) }
@@ -363,6 +367,7 @@ internal class BrowserState(
                 },
                 { source, url -> if (foreground && source === current) open(url) },
                 partition = partition,
+                downloads = if (protectedSpace) null else downloads,
                 privateContext =
                     when {
                         protectedSpace -> "protected-" + java.util.UUID.randomUUID()
