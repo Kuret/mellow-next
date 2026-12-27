@@ -153,6 +153,11 @@ impl Session {
         folder: String,
         url: String,
     ) -> Result<Visit, LabError> {
+        // A delayed Keep callback can run before the first watchdog tick
+        // after resume. Recheck access without extending the idle deadline.
+        if self.is_protected() && !self.protected_active() {
+            return Err(LabError::Locked);
+        }
         let space = space_id(&space)?;
         let snap = self.client.snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;

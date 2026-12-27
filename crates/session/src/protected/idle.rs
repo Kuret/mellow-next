@@ -97,6 +97,25 @@ impl Session {
 mod tests {
     use super::*;
     #[test]
+    fn keeping_a_url_rechecks_the_grant_before_the_next_watchdog_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        let result = child.open_in_folder(
+            child.sidebar().space_id,
+            String::new(),
+            "https://private.test/link".into(),
+        );
+        assert!(matches!(result, Err(crate::LabError::Locked)));
+        assert!(child.sidebar().locked);
+        assert!(root.sidebar().rows.is_empty());
+    }
+
+    #[test]
     fn a_timed_lock_discards_the_zen_chooser() {
         let dir = tempfile::tempdir().unwrap();
         let root = Session::desktop(dir.path(), None).unwrap();
