@@ -119,6 +119,9 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Space -> "Spaces"
         Card.Tab -> side.item(sheet.id)?.title ?: tabs[sheet.id]?.title ?: "Tab"
         Card.Move -> "Move to"
+        Card.ConfirmMove ->
+            if (sheet.move?.receipt != null) "Finish this move?" else "Move only the address?"
+        Card.Unfinished -> "Unfinished moves"
         Card.Split -> "Split with"
         Card.Sync -> "Sync"
         Card.SpaceEngine -> "Engine for " + side.spaceName
@@ -163,6 +166,10 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_house, "Start page") { state.home() }
                     Option(R.drawable.ic_history, "History") { state.show(Card.History) }
                     Option(R.drawable.ic_undo_2, "Reopen closed tab") { state.restore() }
+                    if (state.transfers.pending.isNotEmpty())
+                        Option(R.drawable.ic_folder_input, "Unfinished moves") {
+                            state.show(Card.Unfinished)
+                        }
                     if (state.current != null)
                         Option(R.drawable.ic_search, "Find in page") {
                             state.revealing = false
@@ -348,7 +355,59 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 state.mutate { relocate(id, DropTarget.SPACE, space.id) }
                             }
                     }
+                    if (item?.folder == false && !state.protectedSpace) {
+                        val targets = remember(side, sheet) { state.core.addressTargets() }
+                        if (targets.isNotEmpty()) {
+                            Note(
+                                if (state.partition == null) "Move address to an isolated Space"
+                                else "Move address to an ordinary Space"
+                            )
+                            for (target in targets) {
+                                Option(
+                                    if (target.isolated) R.drawable.ic_box
+                                    else R.drawable.ic_layers,
+                                    target.label,
+                                ) {
+                                    state.transfers.review(id, target.id)
+                                }
+                            }
+                        }
+                    }
                 }
+                Card.Unfinished -> {
+                    for (request in state.transfers.pending) {
+                        Option(
+                            R.drawable.ic_folder_input,
+                            request.target.label,
+                            webAddress(request.url)?.host.orEmpty(),
+                        ) {
+                            state.transfers.review(request.tab, request.target.id)
+                        }
+                    }
+                }
+                Card.ConfirmMove ->
+                    sheet.move?.let { request ->
+                        val kind = if (request.target.isolated) "isolated" else "ordinary"
+                        Note(
+                            "A new tab in the $kind Space “${request.target.label}” gets the full address, including any query."
+                        )
+                        Note(request.url)
+                        Note(
+                            "Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved."
+                        )
+                        Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                        Option(
+                            R.drawable.ic_folder_input,
+                            if (request.receipt == null) "Move address" else "Finish move",
+                        ) {
+                            state.transfers.confirm(request)
+                        }
+                        if (request.receipt != null) {
+                            Divider()
+                            Note("Stopping keeps the original tab and any copy already saved.")
+                            Option(R.drawable.ic_x, "Stop move") { state.transfers.stop(request) }
+                        }
+                    }
                 Card.Split -> {
                     val candidates = side.rows.filter { !it.folder && !it.split && it.id != id }
                     if (candidates.isEmpty())

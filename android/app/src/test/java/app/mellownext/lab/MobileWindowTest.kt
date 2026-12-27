@@ -152,6 +152,31 @@ class MobileWindowTest {
     }
 
     @Test
+    fun aLongPressTransfersTheAddressAfterExplicitReviewWithoutLoadingTheSite() =
+        window("Dusk") {
+            core.createIsolated("Workshop").use { workshop ->
+                val original = side.rows.single { it.title == "Firefox Source Docs" }
+                compose.onNodeWithContentDescription("Show sidebar").performClick()
+                compose.onNodeWithText(original.title).performTouchInput { longClick() }
+                compose.onNodeWithText("Move to…").performScrollTo().performClick()
+                compose.onNodeWithText("Workshop").performScrollTo().performClick()
+                compose.runOnIdle { runBlocking { drain() } }
+
+                compose.onNodeWithText("Move only the address?").assertIsDisplayed()
+                compose.onNodeWithText(original.url).assertIsDisplayed()
+                compose.onRoot().saveScreen("move")
+                assertTrue(workshop.sidebar().rows.isEmpty())
+                compose.onNodeWithText("Move address").performScrollTo().performClick()
+                compose.runOnIdle {
+                    runBlocking { drain() }
+                    assertNull(side.item(original.id))
+                    assertEquals(original.url, workshop.sidebar().rows.single().url)
+                    assertFalse(tabs.containsKey(original.id))
+                }
+            }
+        }
+
+    @Test
     fun reviewPinSelectionAndInspectTheSavedSidebar() =
         window("Dusk") {
             compose.runOnIdle { runBlocking { imports.review { zenSource.byteInputStream() } } }

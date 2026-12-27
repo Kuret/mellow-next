@@ -30,6 +30,8 @@ internal enum class Card {
     Sync,
     Split,
     Move,
+    ConfirmMove,
+    Unfinished,
     Shield,
     Info,
     Close,
@@ -43,6 +45,7 @@ internal data class Sheet(
     val id: String = "",
     val hint: String = "",
     val switch: EngineRequest? = null,
+    val move: AddressMove? = null,
 )
 
 internal data class EngineRequest(
@@ -133,6 +136,7 @@ internal class BrowserState(
     private var generation = 0L
     private var active = true
     val imports = MobileImports(this, io, ::queue)
+    val transfers = MobileTransfers(this, io, ::queue)
     val current
         get() = tabs[selected]
 
@@ -165,7 +169,10 @@ internal class BrowserState(
     }
 
     init {
-        if (!side.locked) restoreIcons()
+        if (!side.locked) {
+            restoreIcons()
+            transfers.refresh()
+        }
     }
 
     fun savedIcon(item: Row) =
@@ -228,6 +235,7 @@ internal class BrowserState(
         val hidden = side.locked
         update()
         if (hidden && !side.locked) restoreIcons()
+        if (!side.locked && (hidden || transfers.pending.isNotEmpty())) transfers.refresh()
         replacement?.let { candidate ->
             if (candidate.id != selected || row?.requested?.let(::localEngine) != candidate.engine)
                 cancelSwitch()
@@ -278,6 +286,7 @@ internal class BrowserState(
         savedIcons = emptyMap()
         copies.clear()
         imports.clear()
+        transfers.clear()
         sheet = null
         selected = ""
         layout = null
