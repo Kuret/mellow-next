@@ -10,11 +10,12 @@ const LIMIT: usize = 32;
 #[derive(Default)]
 pub struct SiteData {
     chromium: Option<Pool>,
+    draining: Vec<Pool>,
 }
 
 impl SiteData {
     pub fn in_use(&self) -> bool {
-        self.chromium.is_some()
+        self.chromium.is_some() || !self.draining.is_empty()
     }
 
     pub fn chromium(
@@ -26,7 +27,11 @@ impl SiteData {
     ) -> Result<Box<dyn Host>> {
         ensure!(web_url(&url), "This web address cannot open here.");
         let inspector = desktop_available();
+        self.draining.retain(Pool::running);
         if self.chromium.as_ref().is_none_or(Pool::stopped) {
+            if let Some(old) = self.chromium.take() {
+                self.draining.push(old);
+            }
             self.chromium = Some(Pool::start(
                 binary,
                 Backend::Chromium {
@@ -47,12 +52,42 @@ struct Route {
 }
 
 #[derive(Default)]
-struct Hub {
+pub(super) struct Hub {
     stop: AtomicBool,
+    retired: AtomicBool,
+    last_heartbeat: Mutex<Option<Instant>>,
     routes: Mutex<BTreeMap<ViewId, Route>>,
 }
 
 impl Hub {
+    pub(super) fn restart_stalled(&self) -> bool {
+        if self.retired.load(Ordering::Acquire) {
+            return true;
+        }
+        if self
+            .last_heartbeat
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return false;
+        }
+        // Never kill a sibling's draft on a restart. A suspended process
+        // can still resume serving its original views until they retire.
+        self.retired.store(true, Ordering::Release);
+        true
+    }
+
+    fn drained(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
+            && self
+                .routes
+                .lock()
+                .unwrap()
+                .values()
+                .all(|route| route.state.stop.load(Ordering::Acquire))
+    }
+
     // At most one command for each tab on each pass. Never hold a lock
     // over a pipe or socket write. Opening IDs must be sent in order.
     fn next(&self) -> Vec<ProfileCommand> {
@@ -98,7 +133,10 @@ impl Hub {
     fn receive(&self, input: impl Read, wake: SyncSender<()>) -> Result<()> {
         let mut reader = BufReader::new(input);
         while !self.stop.load(Ordering::Acquire) {
-            let ProfileReply { id, packet } = ProfileReply::read(&mut reader)?;
+            let Some(ProfileReply { id, packet }) = ProfileReply::read(&mut reader)? else {
+                *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
+                continue;
+            };
             let target = {
                 let mut routes = self.routes.lock().unwrap();
                 if packet.is_none() {
@@ -191,9 +229,14 @@ impl Pool {
         })
     }
 
+    fn running(&self) -> bool {
+        self.worker.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
     fn stopped(&self) -> bool {
         self.hub.stop.load(Ordering::Acquire)
-            || self.worker.as_ref().is_none_or(|t| t.is_finished())
+            || self.hub.retired.load(Ordering::Acquire)
+            || !self.running()
     }
 
     fn open(&mut self, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
@@ -229,6 +272,7 @@ impl Pool {
             control,
             wake: self.wake.clone(),
             worker: None,
+            profile: Some(Arc::downgrade(&self.hub)),
             size,
             web: true,
             inspectable: self.inspectable,
@@ -264,6 +308,7 @@ fn supervise(
         command(binary, dir.0.path(), None, true, backend.inspectable()).env("MELLOW_PROFILE", "1"),
     )?;
     let target = hub.clone();
+    let retire = wake.clone();
     let frames = thread::Builder::new()
         .name(format!("{label}-profiles-in"))
         .spawn(move || target.receive(output, wake))?;
@@ -272,6 +317,11 @@ fn supervise(
         .name(format!("{label}-profiles-out"))
         .spawn(move || target.send(reader, input))?;
     while !hub.stop.load(Ordering::Acquire) {
+        if hub.drained() {
+            hub.stop.store(true, Ordering::Release);
+            let _ = retire.try_send(());
+            break;
+        }
         if let Some(status) = child.try_wait()? {
             bail!("{label} stopped ({status}).")
         }
@@ -385,6 +435,22 @@ mod tests {
         assert_eq!(one.events.lock().unwrap().len(), 512);
         assert!(!two.stop.load(Ordering::Acquire));
         assert_eq!(*two.events.lock().unwrap(), vec![WebEvent::Blocked]);
+    }
+
+    #[test]
+    fn only_a_stalled_browser_retires_the_profile_after_the_last_client_leaves() {
+        let hub = Hub::default();
+        let (first, _) = insert(&hub, ViewId::MIN);
+        let (sibling, _) = insert(&hub, ViewId::MAX);
+        *hub.last_heartbeat.lock().unwrap() = Some(Instant::now());
+        assert!(!hub.restart_stalled());
+        *hub.last_heartbeat.lock().unwrap() = Some(Instant::now() - Duration::from_secs(8));
+        assert!(hub.restart_stalled());
+        assert!(!hub.drained());
+        first.stop.store(true, Ordering::Release);
+        assert!(!hub.drained());
+        sibling.stop.store(true, Ordering::Release);
+        assert!(hub.drained());
     }
 
     #[test]

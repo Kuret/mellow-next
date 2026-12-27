@@ -55,18 +55,25 @@ pub struct ProfileReply {
 }
 
 impl ProfileReply {
-    pub fn read(from: &mut impl Read) -> Result<Self> {
+    // A reply from the helper's UI thread is independent of the JS
+    // renderer. A paused or busy document need not cost a login session.
+    pub fn heartbeat(out: &mut impl Write) -> Result<()> {
+        out.write_all(&[0; 8])?;
+        out.flush()?;
+        Ok(())
+    }
+
+    pub fn read(from: &mut impl Read) -> Result<Option<Self>> {
         let mut bytes = [0; 4];
         from.read_exact(&mut bytes)?;
         if let Some(id) = ViewId::new(u32::from_le_bytes(bytes)) {
-            return Ok(Self {
+            return Ok(Some(Self {
                 id,
                 packet: Some(Packet::read(from)?),
-            });
+            }));
         }
         from.read_exact(&mut bytes)?;
-        let id = ViewId::try_from(u32::from_le_bytes(bytes))?;
-        Ok(Self { id, packet: None })
+        Ok(ViewId::new(u32::from_le_bytes(bytes)).map(|id| Self { id, packet: None }))
     }
 
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
@@ -144,17 +151,24 @@ mod tests {
             ProfileReply { id, packet }.write(&mut out).unwrap();
         }
         let mut input = Cursor::new(out);
-        let first = ProfileReply::read(&mut input).unwrap();
+        let first = ProfileReply::read(&mut input).unwrap().unwrap();
         assert_eq!(first.id, a);
         assert!(matches!(first.packet,Some(Packet::Pixels(f)) if f.pixels==pixels));
-        let next = ProfileReply::read(&mut input).unwrap();
+        let next = ProfileReply::read(&mut input).unwrap().unwrap();
         assert_eq!(next.id, b);
         assert!(matches!(next.packet, Some(Packet::Event(WebEvent::Edited))));
         for id in [a, b] {
-            let close = ProfileReply::read(&mut input).unwrap();
+            let close = ProfileReply::read(&mut input).unwrap().unwrap();
             assert!(close.packet.is_none() && close.id == id);
         }
         assert!(ProfileReply::read(&mut input).is_err());
-        assert!(ProfileReply::read(&mut [0_u8; 8].as_slice()).is_err());
+        let mut heartbeat = vec![];
+        ProfileReply::heartbeat(&mut heartbeat).unwrap();
+        assert!(
+            ProfileReply::read(&mut heartbeat.as_slice())
+                .unwrap()
+                .is_none()
+        );
+        assert!(ProfileReply::read(&mut heartbeat[..7].as_ref()).is_err());
     }
 }

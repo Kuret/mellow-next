@@ -28,6 +28,11 @@ pub trait Host: Send {
     fn error(&self) -> Option<String>;
     fn frozen(&self) -> bool;
     fn freeze(&self, frozen: bool);
+    /// Called only on a confirmed restart. Return true when the restart
+    /// will use a new temporary profile because the entire helper hung.
+    fn restart_stalled(&self) -> bool {
+        false
+    }
     fn stop(&self);
 }
 

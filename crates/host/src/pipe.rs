@@ -161,6 +161,7 @@ pub struct PipeHost {
     control: Arc<Pending>,
     wake: SyncSender<()>,
     worker: Option<JoinHandle<()>>,
+    profile: Option<std::sync::Weak<profile::Hub>>,
     size: Size,
     web: bool,
     inspectable: bool,
@@ -215,6 +216,7 @@ impl PipeHost {
             control,
             wake,
             worker: Some(worker),
+            profile: None,
             size,
             web,
             inspectable: backend.inspectable(),
@@ -312,6 +314,12 @@ impl Host for PipeHost {
     }
     fn frozen(&self) -> bool {
         self.state.frozen.load(Ordering::Acquire)
+    }
+    fn restart_stalled(&self) -> bool {
+        self.profile
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|hub| hub.restart_stalled())
     }
     fn stop(&self) {
         if !self.state.stop.swap(true, Ordering::AcqRel) {

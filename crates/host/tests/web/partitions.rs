@@ -69,6 +69,10 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     let mut first = open(&mut main, "write-state")?;
     first.title("Ready guest local page index cache")?;
     first.painted([0xd0, 0x70, 0x14, 0xff])?;
+    let pulse = std::num::NonZeroU32::new(89).unwrap();
+    first.host.pulse(pulse, true);
+    first.wait(|e| *e == E::Pulse(pulse))?;
+    assert!(!first.host.restart_stalled());
     first.host.freeze(true);
     let mut sibling = open(&mut main, "read-state")?;
     sibling.title("Ready cookie local - index cache")?;

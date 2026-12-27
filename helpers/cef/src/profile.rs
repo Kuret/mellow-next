@@ -63,6 +63,9 @@ pub(super) fn run() -> Result<()> {
                 }
             }
             Ok(ProfileCommand::Send { id, command }) => {
+                if matches!(command, Control::Pulse { .. }) {
+                    writer.heartbeat();
+                }
                 if let Some(view) = views.get_mut(&id) {
                     view.dispatch(command);
                 }

@@ -23,6 +23,7 @@ impl Pending {
 enum Ready {
     Data(Arc<Output>),
     Closed(ViewId),
+    Heartbeat,
 }
 
 pub(super) struct Writer(mpsc::Sender<Ready>);
@@ -33,6 +34,12 @@ impl Writer {
             let mut writer = BufWriter::new(io::stdout().lock());
             for ready in receive {
                 let reply = match ready {
+                    Ready::Heartbeat => {
+                        if ProfileReply::heartbeat(&mut writer).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     Ready::Closed(id) => ProfileReply { id, packet: None },
                     Ready::Data(output) => {
                         let Some(packet) = output.next() else {
@@ -64,6 +71,10 @@ impl Writer {
             id,
             ready: self.0.clone(),
         })
+    }
+
+    pub fn heartbeat(&self) {
+        let _ = self.0.send(Ready::Heartbeat);
     }
 
     pub fn closed(&self, id: ViewId) {
