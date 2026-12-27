@@ -398,7 +398,7 @@ impl Replica {
     }
 
     pub fn local(&mut self, command: Command) -> Result<Envelope> {
-        self.local_transaction([command], None)
+        self.local_transaction([(Id::new_v4(), command)], None)
     }
 
     pub fn local_with<T: Serialize + serde::de::DeserializeOwned + Default>(
@@ -409,7 +409,7 @@ impl Replica {
         let mut record: T = self.read_local(slot)?;
         let command = prepare(self.view().context("Locked.")?, &mut record)?;
         self.local_transaction(
-            [command],
+            [(Id::new_v4(), command)],
             Some((slot, self.records()?.seal(slot, &record)?)),
         )
     }
@@ -423,12 +423,28 @@ impl Replica {
         prepare: impl FnOnce(&Model) -> Result<(Vec<Command>, T)>,
     ) -> Result<Envelope> {
         let (commands, record) = prepare(self.view().context("Locked.")?)?;
-        self.local_transaction(commands, Some((slot, self.records()?.seal(slot, &record)?)))
+        self.local_transaction(
+            commands.into_iter().map(|command| (Id::new_v4(), command)),
+            Some((slot, self.records()?.seal(slot, &record)?)),
+        )
+    }
+
+    pub(crate) fn local_batch(
+        &mut self,
+        prepare: impl FnOnce(&Model, &mut dyn FnMut(Command) -> Id) -> Result<()>,
+    ) -> Result<Envelope> {
+        let mut edits = Vec::new();
+        prepare(self.view().context("Locked.")?, &mut |command| {
+            let op = Id::new_v4();
+            edits.push((op, command));
+            op
+        })?;
+        self.local_transaction(edits, None)
     }
 
     fn local_transaction(
         &mut self,
-        commands: impl IntoIterator<Item = Command>,
+        commands: impl IntoIterator<Item = (Id, Command)>,
         record: Option<(u32, String)>,
     ) -> Result<Envelope> {
         let state = self.state.as_mut().context("Locked.")?;
@@ -443,8 +459,7 @@ impl Replica {
         {
             let mut insert =
                 tx.prepare_cached("INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)")?;
-            for command in commands {
-                let op = Id::new_v4();
+            for (op, command) in commands {
                 view.apply(op, &command)?;
                 counter = counter
                     .checked_add(1)
@@ -927,6 +942,51 @@ mod tests {
         assert_eq!(a.pending_count().unwrap(), 0);
         assert_eq!(visible.as_ref(), a.view().unwrap());
         assert_eq!(snapshot.space_order, [1, 2, 3].map(Id::from_u128));
+    }
+
+    #[test]
+    fn references_within_a_local_batch_survive_replay_without_partial_writes() {
+        use mellow_model::{Engine, Target};
+        let binding = binding();
+        let key = Key::generate().encode();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("batch.sqlite");
+        let open = || Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+        let id = Id::new_v4();
+        let create = || Command::CreateSpace {
+            id,
+            name: "Field work".into(),
+        };
+        let engine = |prior| Command::Engine {
+            target: Target::Space(id),
+            requested: Some(Engine::Gecko),
+            prior,
+        };
+        let mut source = open();
+        assert!(
+            source
+                .local_batch(|_, push| {
+                    push(create());
+                    push(engine(Id::new_v4()));
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(source.pending_count().unwrap(), 0);
+        assert!(source.view().unwrap().space_order.is_empty());
+        let last = source
+            .local_batch(|_, push| {
+                let revision = push(create());
+                push(engine(revision));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(last.header.counter, 2);
+        drop(source);
+        let reopened = open();
+        let value = &reopened.view().unwrap().spaces[&id].engine;
+        assert_eq!(value.revision, last.header.op);
+        assert_eq!(value.value, Some(Engine::Gecko));
     }
 
     #[test]

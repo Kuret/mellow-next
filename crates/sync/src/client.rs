@@ -257,6 +257,16 @@ impl Client {
         self.commit(|db| db.local_with(slot, prepare))
     }
 
+    /// Queue dependent edits in a single transaction. Each push returns
+    /// the actual operation ID for a later edit's revision check. The
+    /// client still assigns every ID and sends ordinary protocol messages.
+    pub fn edit_batch(
+        &self,
+        prepare: impl FnOnce(&Model, &mut dyn FnMut(Command) -> Id) -> Result<()>,
+    ) -> Result<Id> {
+        self.commit(|db| db.local_batch(prepare))
+    }
+
     /// Publish once, after all commands and the local record are durable.
     pub fn edit_group_with<T: Serialize>(
         &self,
