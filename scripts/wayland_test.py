@@ -187,10 +187,11 @@ def headless_display(directory, width, height=760, *, keyring=False):
 
 
 @contextmanager
-def private_display(directory, count, width, height=760, *, keyring=False):
+def private_display(directory, count, width, height=760, *, keyring=False, rtt_ms=None):
     with headless_display(directory, count * width, height, keyring=keyring) as start:
         db = directory / "profiles"
-        start("relay", BIN / "mellow-lab", "local", db, str(count))
+        link = [] if rtt_ms is None else [str(rtt_ms)]
+        start("relay", BIN / "mellow-lab", "local", db, str(count), *link)
         wait_for(
             lambda: (
                 (db / f"peer-{count}.mellow.json").is_file()

@@ -6,15 +6,37 @@ use mellow_relay::{Log, router};
 use std::{env, path::Path};
 use tokio::{net::TcpListener, process::Command, task::JoinSet};
 
-async fn prepare(profiles: &Path, count: usize) -> Result<(TcpListener, Log)> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
-    super::setup(profiles, &endpoint, count)?;
-    let log = Log::open(&profiles.join("relay.sqlite"))?;
-    Ok((listener, log))
+struct Local {
+    listener: TcpListener,
+    log: Log,
+    _link: Option<super::network::Link>,
 }
 
-async fn serve((listener, log): (TcpListener, Log)) -> std::io::Result<()> {
+async fn prepare(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<Local> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server = listener.local_addr()?;
+    let link = match rtt {
+        Some(ms) => Some(super::network::Link::start(server, ms).await?),
+        None => None,
+    };
+    let address = link.as_ref().map_or(server, |link| link.address);
+    let endpoint = format!("ws://{address}/v1/live");
+    super::setup(profiles, &endpoint, count)?;
+    let log = Log::open(&profiles.join("relay.sqlite"))?;
+    Ok(Local {
+        listener,
+        log,
+        _link: link,
+    })
+}
+
+async fn serve(
+    Local {
+        listener,
+        log,
+        _link,
+    }: Local,
+) -> std::io::Result<()> {
     axum::serve(
         listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
@@ -24,8 +46,8 @@ async fn serve((listener, log): (TcpListener, Log)) -> std::io::Result<()> {
     .await
 }
 
-pub async fn local(profiles: &Path, count: usize) -> Result<()> {
-    serve(prepare(profiles, count).await?).await?;
+pub async fn local(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<()> {
+    serve(prepare(profiles, count, rtt).await?).await?;
     Ok(())
 }
 
@@ -39,7 +61,7 @@ pub async fn run(count: usize) -> Result<()> {
     );
     let root = tempfile::Builder::new().prefix("mellow-demo-").tempdir()?;
     let profiles = root.path().join("profiles");
-    let server = serve(prepare(&profiles, count).await?);
+    let server = serve(prepare(&profiles, count, None).await?);
     println!("This demo is temporary. Closing all windows deletes the test profiles.");
     let mut windows = JoinSet::new();
     for index in 1..=count {

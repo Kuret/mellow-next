@@ -67,7 +67,10 @@ async fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         [cmd, root] if cmd == "trial" => trial::run(Path::new(root)).await,
         [cmd, count] if cmd == "demo" => demo::run(count.parse()?).await,
-        [cmd, dir, count] if cmd == "local" => demo::local(Path::new(dir), count.parse()?).await,
+        [cmd, dir, count, arguments @ ..] if cmd == "local" && arguments.len() <= 1 => {
+            let rtt = arguments.first().map(|arg| arg.parse()).transpose()?;
+            demo::local(Path::new(dir), count.parse()?, rtt).await
+        }
         [cmd, dir, endpoint, count] if cmd == "init" => {
             setup(Path::new(dir), endpoint, count.parse()?)
         }
@@ -91,7 +94,7 @@ async fn main() -> Result<()> {
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab demo PEERS, local DIRECTORY PEERS, init DIRECTORY ENDPOINT PEERS, {}bench PEERS ACTIONS TRACE.jsonl, burst PEERS TABS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS.",
+            "Use mellow-lab demo PEERS, local DIRECTORY PEERS [RTT_MS], init DIRECTORY ENDPOINT PEERS, {}bench PEERS ACTIONS TRACE.jsonl, burst PEERS TABS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS.",
             if cfg!(target_os = "linux") {
                 "trial DIRECTORY, "
             } else {
