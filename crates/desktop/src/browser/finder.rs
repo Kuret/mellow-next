@@ -313,7 +313,7 @@ impl Browser {
             );
         if matches!(kind, Sheet::NewIsolated) {
             panel = panel.child(div().px(px(18.)).pb(px(16.)).text_size(px(12.)).text_color(p.sub)
-                .child("Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password."));
+                .child("Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password."));
         }
         if !entries.is_empty() {
             let mut rows = vbox()

@@ -800,8 +800,12 @@ impl Browser {
                 };
                 return ("Rendering engine".into(), details);
             }
-            Engine(..) => (
+            Engine(Edit::GlobalEngine, _) => (
                 "Default engine",
+                "This sets the default for all Spaces on every device. Tab and Space overrides still take priority.",
+            ),
+            Engine(..) => (
+                "Space engine",
                 "Applies to new sessions on devices with this engine. Pages already open keep running.",
             ),
             Appearance => ("Appearance", ""),

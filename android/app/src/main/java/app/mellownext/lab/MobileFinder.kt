@@ -309,7 +309,7 @@ internal fun MobileFinder(
         if (find) return@Column
         if (kind == Card.NewIsolated)
             Text(
-                "Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password.",
+                "Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password.",
                 fontSize = 13.sp,
                 color = p.sub,
                 modifier = Modifier.padding(12.dp),

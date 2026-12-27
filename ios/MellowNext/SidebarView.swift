@@ -20,7 +20,11 @@ struct EngineChoice: View {
           if name == value { Label(label, systemImage: "checkmark") } else { Text(label) }
         }
       }
-      Text("This device uses WebKit. Your choice syncs across devices.")
+      if action == .globalEngine {
+        Text("This sets the default for all Spaces. This device uses WebKit.")
+      } else {
+        Text("This device uses WebKit. Your choice syncs across devices.")
+      }
     } label: {
       Label(
         action == .tabEngine

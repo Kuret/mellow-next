@@ -170,7 +170,7 @@ private struct EditName: View {
     Form {
       if panel == .createIsolated {
         Text(
-          "Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password."
+          "Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password."
         )
       }
       TextField("Name", text: $name).focused($focus).onSubmit(submit)

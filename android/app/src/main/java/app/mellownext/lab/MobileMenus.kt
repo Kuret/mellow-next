@@ -598,13 +598,17 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
                 if (state.side.essentials.any { it.id == sheet.id }) "Use global default"
                 else "Use Space default"
         }
+    if (action == Action.GLOBAL_ENGINE)
+        Note(
+            "This sets the default for all Spaces on every device. Tab and Space overrides still take priority."
+        )
     if (state.protectedSpace)
         Note(
             "This device uses private GeckoView tabs in protected Spaces. Your engine choice still applies on other devices."
         )
     else if (!state.canUseChromium)
         Note(
-            "WebView can’t separate site data on this device. This Space uses private GeckoView tabs here."
+            "WebView can’t separate site data on this device. This Space uses private GeckoView tabs."
         )
     for (engine in listOf("Inherit", "Gecko", "Chromium", "WebKit")) {
         Option(
@@ -646,7 +650,7 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     val tab = state.current
     if (state.partition != null) {
         Note(
-            "Gecko uses private storage and tracking protection here. Extensions stay outside this Space. Gecko sign-ins last until you hide or close this session."
+            "GeckoView uses private storage and tracking protection in this Space. Extensions stay out. Sign-ins last for this browser session."
         )
         if (state.canUseChromium)
             Note(
