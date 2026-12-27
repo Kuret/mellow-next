@@ -45,6 +45,12 @@ Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-
 
 Type spaces, shifted punctuation, an AltGr character and a dead-key accent into the address field and a test form in both engines. Inspect a heading, leave the page open for several minutes and switch tabs. Launch Mellow again with an HTTP or HTTPS link. Preview should open in the existing window.
 
+## Check the site and tab sound
+
+Use two controlled pages with separate audio controls. Open **Page protections** on each one. Check the origin and engine. Where **Copy origin** is available, check that the clipboard omits the path, query and fragment. Choose **Mute tab** on one page and confirm the other can still play. On iPhone and iPad, check that **Suspend media** also pauses video. Switch tabs twice and check that the first page is still muted or paused on this device. The peer should have its own sound setting.
+
+Test website permissions only with a [simulated camera and microphone](BUILD.md).
+
 ## Check file downloads
 
 From an ordinary tab on the private test page, click the **sample snapshot**. Check the displayed origin before saving. Cancel once, then save twice to the same folder and verify that the first copy is unchanged. Check that the peer never opened the file. On Windows, try **Downloads** and a custom folder. Confirm that Windows applies its local attachment policy and refuses an unsafe save. On Android, use Gecko, cancel from the system picker, then try the same file again. On iOS, try **Save to Files…** and cancel during the transfer. Recheck in Preview and in a protected Space, where saving must be unavailable.

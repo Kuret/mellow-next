@@ -24,12 +24,14 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+W or Ctrl+Shift+T | Close or reopen a tab |
 | Ctrl+H | Open recent history on this device |
 | Ctrl+J | Review a pending download or see this session’s files |
+| Ctrl+M | Mute or unmute this tab |
+| Ctrl+Shift+M | Review camera and microphone access in Chromium on Windows and Linux |
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+L | Leave an isolated Space or lock a protected one |
 | Ctrl+, | Open Settings |
 | F11 | Toggle full screen |
 
-Use Command on macOS, except for Ctrl+Tab and Ctrl+Shift+Tab. To switch in sidebar order without Page Up and Page Down, use `Ctrl+Shift+[` or `Ctrl+Shift+]` (`Command+Shift+[` or `Command+Shift+]` on macOS). In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
+Use Command on macOS, except for Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+M. To switch in sidebar order without Page Up and Page Down, use `Ctrl+Shift+[` or `Ctrl+Shift+]` (`Command+Shift+[` or `Command+Shift+]` on macOS). In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
 
 ## Work with tabs
 
@@ -78,6 +80,22 @@ On desktop, ordinary Spaces share one profile per engine. A site you sign in to 
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+
+## Check the site and control sound
+
+Open **Page protections** from the shield in the sidebar. On a loaded page, check the engine and the full origin, including the protocol and any non-default port. **Copy origin** leaves out the path, query and fragment. For example, `https://dev.test:9000/app?step=3` becomes `https://dev.test:9000`.
+
+Use **Mute tab** in Page protections or the tab menu. Android shows this option when the current engine supports it. On iPhone and iPad, **Suspend media** pauses playback, including video. Sound choices apply only on this device for the current session. Muting a tab doesn’t stop a microphone.
+
+## Review a camera or microphone request
+
+On Windows and Linux, Chromium blocks requests until you choose to review one. Use an ordinary Space and an HTTPS page or a local development page on loopback. Keep personal calls out of this preview.
+
+1. Open **Page protections → Camera and microphone** or press **Ctrl+Shift+M**. Check the origin and choose **Review the next request**.
+2. Within a minute, click the site’s camera or microphone button. Requests from embedded frames stay blocked. Click **Review** on the indicator, or press **Ctrl+Shift+M** again.
+3. Check the origin and the devices. Choose **Block** or **Allow once**. Switching tabs before you approve, leaving the page or waiting 30 seconds cancels the request.
+
+Access can continue when you switch tabs. The indicator stays in the sidebar or floats over the page in compact mode. End camera or microphone use on the site to keep the page open. **Stop access and unload page** discards unsaved changes on that page and cancels its downloads. The shared tab stays in the sidebar. If the helper fails to confirm shutdown within three seconds, Mellow Next stops the local Chromium session. That can interrupt other tabs in the same profile.
 
 ## Site data on this device
 
@@ -178,7 +196,7 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers deny camera, microphone, location and notification requests. They also block links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). Signed updates are still pending.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Camera and microphone access is limited to the one-time Chromium flow above. Desktop helpers block screen sharing, location, notifications and links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). Signed updates are still pending.
 
 ## Interface references
 
