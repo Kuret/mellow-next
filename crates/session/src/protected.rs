@@ -50,16 +50,6 @@ impl Drop for Directory {
     }
 }
 
-/// A protected receiver uses the parent's membership, never its vault key.
-pub(super) fn credential(profile: &Profile) -> Profile {
-    Profile {
-        binding: profile.binding,
-        token: profile.token.clone(),
-        endpoint: profile.endpoint.clone(),
-        key: String::new(),
-    }
-}
-
 impl Session {
     fn directory(&self) -> Result<MutexGuard<'_, Directory>, LabError> {
         let Access::Ordinary(mutex) = &self.access else {
@@ -148,7 +138,7 @@ impl Session {
         for entry in &model.protected {
             let files = self.child_files(entry);
             if files.database().is_file()
-                && let Ok(child) = self.make_child(files, credential(account), None)
+                && let Ok(child) = self.make_child(files, account.credential(), None)
             {
                 dir.children.insert(entry.id, Arc::new(child));
             }

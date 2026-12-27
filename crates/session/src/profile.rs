@@ -125,7 +125,7 @@ impl Session {
             .enable_all()
             .thread_name("mellow-network")
             .build()?;
-        let credential = paired.then(|| protected::credential(&profile));
+        let credential = paired.then(|| profile.credential());
         let session = Self::with_client(files, paired, Arc::new(runtime), |db| {
             Client::start_with_network(db, profile, paired)
         })?;

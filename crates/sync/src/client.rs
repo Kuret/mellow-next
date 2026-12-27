@@ -19,6 +19,19 @@ pub struct Profile {
     pub key: String,
 }
 
+impl Profile {
+    /// Network authentication only. A child stream never receives the
+    /// parent's vault key.
+    pub fn credential(&self) -> Self {
+        Self {
+            binding: self.binding,
+            endpoint: self.endpoint.clone(),
+            token: self.token.clone(),
+            key: String::new(),
+        }
+    }
+}
+
 impl Drop for Profile {
     fn drop(&mut self) {
         self.token.zeroize();
@@ -119,8 +132,12 @@ impl Client {
     }
 
     pub fn start_with_network(path: &Path, profile: Profile, enabled: bool) -> Result<Self> {
+        Self::start_borrowed(path, &profile, enabled)
+    }
+
+    pub fn start_borrowed(path: &Path, profile: &Profile, enabled: bool) -> Result<Self> {
         let key = Key::decode(&profile.key)?;
-        Self::connect(path, profile, enabled, None, Some(key))
+        Self::connect(path, profile.credential(), enabled, None, Some(key))
     }
 
     /// Keep a distinct cursor, outbox, AEAD key and connection for the child.
