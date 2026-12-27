@@ -9,6 +9,15 @@ val repository = rootDir.parentFile
 val trial = providers.environmentVariable("MELLOW_TRIAL").orNull
 val generated = repository.resolve(if (trial == null) "target/generated/android" else "target/generated/android-pair")
 if (trial != null) layout.buildDirectory.set(file("build/pair"))
+val art = generated.resolve("art")
+val buildArtwork = tasks.register<Exec>("buildArtwork") {
+    workingDir = repository
+    commandLine("python3", "scripts/android-artwork.py", art.absolutePath)
+    inputs.files(fileTree(repository.resolve("artwork/lucide")),
+        repository.resolve("scripts/android-artwork.py"), repository.resolve("artwork/stillwater.jpg"),
+        repository.resolve("crates/address/data/adaway.txt"))
+    outputs.dir(art)
+}
 val buildCore = tasks.register<Exec>("buildCore") {
     workingDir = repository
     commandLine("bash", "scripts/android-core.sh")
@@ -17,7 +26,7 @@ val buildCore = tasks.register<Exec>("buildCore") {
         repository.resolve("scripts/android-core.sh"))
     inputs.property("trial", trial.orEmpty())
     if (trial != null) environment("MELLOW_TRIAL", trial)
-    outputs.dir(generated)
+    outputs.dirs(generated.resolve("jniLibs"), generated.resolve("kotlin"))
 }
 
 android {
@@ -37,13 +46,15 @@ android {
     }
     buildFeatures { compose = true }
     sourceSets["main"].apply {
+        res.directories.add(art.resolve("res").absolutePath)
+        assets.directories.add(art.resolve("assets").absolutePath)
         kotlin.directories.add(generated.resolve("kotlin").absolutePath)
         jniLibs.directories.add(generated.resolve("jniLibs").absolutePath)
     }
     packaging.jniLibs.keepDebugSymbols += "**/libjnidispatch.so"
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/{AL2.0,LGPL2.1}")
 }
-tasks.named("preBuild").configure { dependsOn(buildCore) }
+tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
