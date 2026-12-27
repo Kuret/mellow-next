@@ -40,6 +40,21 @@ A WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% s
 
 With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers, laptops on battery and Windows graphics still need testing.
 
+## Browser sidebar timing
+
+The clock started just before sending Enter to open a tab, or a middle click in another window to close that tab. The finish time includes the first screen capture that showed the change on the slowest other window. The test checked that only the opening device requested each article. All windows and the relay ran on one Linux host. The delayed runs added 50–75 ms in each direction per client connection. They do not measure Wi-Fi, cellular, Tailscale relays or physical displays.
+
+| Browser windows | Engine | Added round trip per client | Actions | p95 | p99 | Slowest |
+|---|---|---|---:|---:|---:|---:|
+| 2 | Chromium | None | 200 | 43.86 ms | 45.02 ms | 46.74 ms |
+| 2 | Gecko | None | 60 | 63.92 ms | 70.52 ms | 70.52 ms |
+| 5 | Gecko | None | 60 | 62.96 ms | 73.23 ms | 73.23 ms |
+| 2 | Chromium | 100–150 ms | 100 | 184.82 ms | 186.81 ms | 187.49 ms |
+| 5 | Chromium | 100–150 ms | 200 | 193.91 ms | 207.45 ms | 213.74 ms |
+| 5 | Gecko | 100–150 ms | 40 | 206.78 ms | 214.06 ms | 214.06 ms |
+
+**Resume after 200 missed edits** · One browser paused sync while a separate client made 199 edits in a second Space and one final visible change. The timer ran from Enter on **Resume sync** through capture of that last change. In 100 trials with two windows, p95 was 58.00 ms and the slowest took 61.38 ms. In 100 trials with five windows and a simulated 100–150 ms round trip per client, p95 was 399.21 ms and the slowest took 432.27 ms. All windows stayed awake.
+
 ## Original sync lab timing
 
 Every percentile uses the slowest other peer for each edit, with nearest-rank percentiles across those edits. The resume row times the returning client. All times are in milliseconds. Use the rows separately because the clocks stop at different points.

@@ -160,6 +160,23 @@ The `--downloads` runs create private home directories and exercise confirmation
 
 The [browser smoke test](../scripts/browser-smoke.py) starts two real windows, a relay and local web pages. It measures page requests, reads the displayed colors and enters text through the compositor. With `--mixed` it also switches engines and forces one replacement helper to fail. The additional runs exercise both engines’ developer tools, incoming links and cookie separation, a synthetic Zen import, keyboard navigation through 10,000 tabs and locked cross-device replay. The `--isolated` test has a peer close an isolated tab while the first device is in another Space, then checks that the draft is still editable. It also moves an address in both directions. The [transfer tests](../crates/session/src/protected/transfer/tests.rs) interrupt the move before and after the destination write, run retries in parallel and replay an offline round trip. The `--storage` test verifies that each engine shares sign-ins across ordinary Spaces and keeps a separate session for each isolated Space. It checks that restarting the browser clears those sign-ins by default. With `--persistent`, the test opts in for both ordinary and isolated Spaces. After a restart it checks for unsolicited page loads, then clears ordinary site data while the isolated Space stays signed in. The [storage tests](../crates/host/tests/web/partitions.rs) also check IndexedDB, local storage, the Cache API, service workers, tab-specific session storage and uBlock Origin rules. The `--stall` test uses Linux process handles to suspend a single helper. The protected Space test plays a muted video from a local canvas, suspends its helper, then locks the Space. Set `MELLOW_BIN` to an extracted package directory and `MELLOW_CEF_OSR` to its `cef/mellowcef` executable to run the Python checks directly against the package. Unset `MELLOW_GECKO` so the shell resolves its sibling Gecko build. The optional `browser_native_tools` test opens a native Chromium DevTools window. Run it on a separate test desktop with `MELLOW_TEST_NATIVE_INSPECTOR=1`. The [trace test](../scripts/wayland-timing.py) uses the separate instrumented lab view.
 
+### Time the browser sidebar
+
+The [browser timing test](../scripts/browser-timing.py) starts two or five independent windows on a private Sway display. The test presses Enter to open a local article, then middle-clicks the tab in another window to close it. Each trace records the first capture in which every window shows the changed row and the **New tab** label. The test checks which engine requested the article and fails on duplicate loads.
+
+```sh
+cargo build --locked -p mellow-wayland --example smoke-pointer
+cargo build --locked --release -p mellow-desktop -p mellow-lab
+out=$(mktemp -d)
+scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --pairs 5000 --trace "$out/browser.jsonl"
+scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 2 --pairs 50 --engine Gecko --rtt-ms 150 --trace "$out/gecko.jsonl"
+scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --resume 100 --rtt-ms 150 --trace "$out/resume.jsonl"
+```
+
+`--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
+
+### Time the original sync lab
+
 Use new trace paths for each run. These commands create disposable directories for their databases. The JSONL files contain one record per edit or resume trial. `network` adds jitter and delay to the WebSocket byte streams on loopback. `burst` starts all writers together against one folder. `faults` uses a seeded delivery schedule.
 
 ```sh
