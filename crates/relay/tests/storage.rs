@@ -132,3 +132,52 @@ fn an_expired_prefix_is_reported_instead_of_skipping_to_the_next_edit() {
     assert_eq!(log.read(a, stream, 0, 3).unwrap(), Err(Stop::Expired));
     assert_eq!(log.read(a, stream, 1, 3).unwrap().unwrap().len(), 2);
 }
+#[test]
+fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("v1.sqlite");
+    let server = Id::new_v4();
+    let stream = Stream {
+        server,
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    let device = Id::new_v4();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+        db.execute("INSERT INTO server VALUES(1,?)", [server.to_string()])
+            .unwrap();
+        db.execute(
+            "INSERT INTO streams VALUES(?,?,0)",
+            [stream.scope.to_string(), stream.epoch.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO devices VALUES(?,zeroblob(32),0)",
+            [device.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO members VALUES(?,?)",
+            [device.to_string(), stream.scope.to_string()],
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        let log = Log::open(&path).unwrap();
+        assert_eq!(log.server, server);
+        assert_eq!(log.follow(device, stream, 0).unwrap(), Ok(0));
+    }
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM scopes", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+}
