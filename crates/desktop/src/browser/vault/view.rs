@@ -59,7 +59,7 @@ impl Gate {
             (
                 format!("Unlock {}", entry.label),
                 if self.incoming.is_some() {
-                    "Unlocking closes Preview. Choose a folder in the protected window to keep the address. Switching away locks the Space."
+                    "Unlocking closes Preview. Choose the Space or a folder in the protected window to keep the address. Switching away locks the Space."
                 } else {
                     "Switching away or staying idle for five minutes locks the Space and discards unsaved edits."
                 },

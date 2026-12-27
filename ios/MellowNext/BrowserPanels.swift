@@ -311,7 +311,7 @@ private struct KeepDestinationList: View {
       Section {
         Text(verbatim: offer.link.url).textSelection(.enabled)
       } footer: {
-        Text("Open a new tab in the selected Space. The preview’s sign-ins stay separate.")
+        Text("Keep opens a new tab. Preview sign-ins stay separate.")
       }
       if offer.failed { Text("Couldn’t open this Space.").foregroundStyle(.secondary) }
       if offer.busy {
@@ -349,7 +349,7 @@ private struct KeepDestinationList: View {
         }
         let protected = main.protectedSpaces()
         if !protected.isEmpty {
-          Section("Unlock to choose a folder") {
+          Section("Unlock to choose a Space or folder") {
             ForEach(protected, id: \.id) { entry in
               Button(entry.label, systemImage: "lock") { offer.unlock(entry.id) }
             }

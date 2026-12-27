@@ -2688,7 +2688,7 @@ def exercise_incoming(root, mixed):
         right.pixel(PLUM)
         assert visits["/article"] == 8 and requests["cookie"] == 4, requests
         print(
-            "Cancelling keeps Preview open. Only the chosen isolated folder receives the address. Both devices start without the Preview cookie."
+            "Cancelling keeps Preview open. Only the chosen isolated folder receives the address. Neither device received the Preview cookie."
         )
 
         left.focus()
@@ -2704,7 +2704,7 @@ def exercise_incoming(root, mixed):
         right.title("Loose stone · Mellow Next")
         assert visits["/ridge"] == 2, visits
         print(
-            "An incoming link can also go from the isolated window straight to the ordinary sidebar."
+            "From an isolated Space, Keep can still send an incoming address to an ordinary Space."
         )
 
         left.focus()
@@ -2791,7 +2791,7 @@ def exercise_incoming(root, mixed):
         key("l", shift=True)
         wait("close protected peer", lambda: len(windows(APP_ID)) == 2)
         print(
-            "Unlocking and cancelling never create a tab. Keeping it opens a clean page in the protected folder. The peer loads it only after selection."
+            "Unlocking and cancelling never create a tab. Keep opens a clean page in the protected folder. The peer loads it only after selection."
         )
         for window in (right, left):
             window.focus()
