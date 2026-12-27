@@ -68,13 +68,19 @@ Choose the name of the current Space in the sidebar, then **New protected Space*
 
 **Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. Five minutes without input also locks the Space. A suspended process or clock change can lock it sooner.
 
-- Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. After the first unlock in a running browser, a locked Space can keep receiving encrypted edits. Ordinary tabs sync independently. After a cold start, unlock to reconnect that Space.
+- Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
 - Desktop helpers use temporary profiles. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
-- The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. These builds still store ordinary sync credentials in plain text. Device lock, capture protection and process cleanup need checks on each operating system.
+- The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
+
+## Saved device credentials
+
+The browser encrypts each saved profile with a separate key protected by Windows DPAPI, Android Keystore, Apple Keychain or Secret Service on Linux. On Linux, unlock the Secret Service keyring before launch. The browser checks that the saved key works before replacing a previous unencrypted profile. If you lose that key, the browser can’t reopen the profile. **Hide session** only covers the screen.
+
+The file you import, explicit `--profile` files, lab data and the two-device host’s test credentials stay unencrypted. Anyone with those test keys can read ordinary synced tabs. Protected Spaces still require their own passwords.
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers restrict downloads, file pickers, permissions and external protocols. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. There is no production key store or signed update channel.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers restrict downloads, file pickers, permissions and external protocols. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
 
 ## Interface references
 

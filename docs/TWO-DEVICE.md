@@ -1,6 +1,6 @@
 # Test sync on Windows and Android
 
-You need a Windows x64 PC and an ARM64 Android phone. You can manage the Linux host entirely over SSH. It serves the downloads and runs the relay. Use synthetic data only. Both apps save their ordinary test keys in local files.
+You need a Windows x64 PC and an ARM64 Android phone. You can manage the Linux host entirely over SSH. It serves the downloads and runs the relay. Use synthetic data only. The apps use [device storage](BROWSER.md#saved-device-credentials) to protect saved credentials. The host still holds the ordinary test keys.
 
 ## Join a running test
 

@@ -2,7 +2,7 @@
 
 Open a page on one device. The tab appears in the other sidebars without taking focus or making a request to the site. Select it to load it locally. On a device with two engines, try the same address in Chromium and Gecko side by side.
 
-**Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep personal browsing, real credentials and existing profiles out of this build. Test profiles store the ordinary sync key in plain text. **Hide session** only covers the screen. [Protected Spaces](docs/BROWSER.md#test-a-protected-space) have their own passwords and separate encrypted data.
+**Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep personal browsing, real credentials and existing profiles out of this build. The browser uses the [device key store](docs/BROWSER.md#saved-device-credentials). Disposable lab profiles and the test host still hold ordinary sync credentials in plain text. **Hide session** only covers the screen. [Protected Spaces](docs/BROWSER.md#test-a-protected-space) have their own passwords and separate encrypted data.
 
 [Try Windows and Android](docs/TWO-DEVICE.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
 
