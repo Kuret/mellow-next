@@ -13,6 +13,7 @@ pub(super) struct Partition {
     tab_list: sidebar::TabList,
     pages: HashMap<String, Page>,
     storage: mellow_host::SiteData,
+    files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
 }
 
@@ -39,6 +40,7 @@ impl Partition {
             tab_list: Default::default(),
             pages: Default::default(),
             storage: Default::default(),
+            files: Default::default(),
             icons: Default::default(),
         }
     }
@@ -56,17 +58,20 @@ impl Partition {
     pub(super) fn has_drafts(&self) -> bool {
         self.pages
             .values()
-            .any(|p| p.needs_recovery() || p.document.detached())
+            .any(|p| p.needs_recovery() || p.document.detached() || p.download.is_some())
     }
 
     // Drain in-flight callbacks against the *original* session. A hidden
     // renderer can finish a navigation but cannot open a tab or show a menu.
     pub(super) fn poll(&mut self, cx: &mut App) {
+        let _ = self.files.poll();
         for (id, page) in &mut self.pages {
             let mut queue = Vec::new();
             page.poll(&self.core, &mut queue, cx);
             for signal in queue {
-                if let Signal::Icon(revision, image) = signal
+                if let Signal::Saving(job) = signal {
+                    self.files.saving(job);
+                } else if let Signal::Icon(revision, image) = signal
                     && let Some((_, old)) = self.icons.insert(id.clone(), (revision, image))
                 {
                     cx.drop_image(old, None);
@@ -109,6 +114,7 @@ impl Browser {
         swap(&mut self.prefs, &mut other.prefs);
         swap(&mut self.pages, &mut other.pages);
         swap(&mut self.storage, &mut other.storage);
+        swap(&mut self.files, &mut other.files);
         swap(&mut self.icons, &mut other.icons);
         swap(&mut self.history, &mut other.history);
         swap(&mut self.closed, &mut other.closed);
@@ -172,7 +178,9 @@ impl Browser {
             .parked
             .iter()
             .flat_map(|(id, p)| p.pages.iter().map(move |(key, page)| (id, key, page)))
-            .filter(|(_, _, page)| !page.needs_recovery() && !page.document.detached())
+            .filter(|(_, _, page)| {
+                !page.needs_recovery() && !page.document.detached() && page.download.is_none()
+            })
             .min_by_key(|(_, _, page)| page.touched)
             .map(|(id, key, _)| (id.clone(), key.clone()))
         else {

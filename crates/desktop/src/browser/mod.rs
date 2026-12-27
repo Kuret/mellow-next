@@ -2,6 +2,7 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod address_move;
 mod command;
+mod downloads;
 mod drag;
 mod engine;
 mod finder;
@@ -57,6 +58,7 @@ pub struct Browser {
     closed: HashSet<String>,
     pages: HashMap<String, Page>,
     storage: mellow_host::SiteData,
+    files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
     icon_generation: u64,
     wallpaper: Arc<Image>,
@@ -152,6 +154,7 @@ impl Browser {
             closed: HashSet::new(),
             pages: HashMap::new(),
             storage: Default::default(),
+            files: Default::default(),
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
             full: false,
@@ -316,6 +319,9 @@ impl Browser {
     }
     fn retire(&mut self, id: &str, cx: &mut Cx) {
         if let Some(mut page) = self.pages.remove(id) {
+            if page.download.as_ref().is_some_and(|f| !f.offered()) && self.preview.is_none() {
+                self.tell("Closing the tab cancelled its download.");
+            }
             page.retire(cx);
         }
         if let Some((_, icon)) = self.icons.remove(id) {
@@ -373,6 +379,7 @@ impl Browser {
         self.forget_icons(cx);
         self.transfer = None;
         self.interrupted.clear();
+        self.files = Default::default();
         self.history.clear();
         self.closed.clear();
         self.tab_list = Default::default();
@@ -477,9 +484,22 @@ impl Browser {
                 Signal::InspectorFailed => {
                     self.tell("Couldn’t open Developer Tools for this page.")
                 }
-                Signal::Refused => self.tell(
-                    "This preview blocks file transfers, permission requests and external apps.",
-                ),
+                Signal::DownloadOffered => {
+                    if self.preview.is_none() && (self.prefs.compact || self.full) {
+                        self.tell(if cfg!(target_os = "macos") {
+                            "Download available · ⌘J"
+                        } else {
+                            "Download available · Ctrl+J"
+                        });
+                    }
+                }
+                Signal::Saving(job) => self.files.saving(job),
+                Signal::DownloadFailed(why) => {
+                    if self.preview.is_none() {
+                        self.tell(why);
+                    }
+                }
+                Signal::Refused => self.tell("Mellow Next blocked this page’s request."),
                 Signal::Context {
                     link,
                     x,
@@ -507,6 +527,13 @@ impl Browser {
         if self.core.revision() != self.revision {
             self.update_side(cx);
         }
+        if let Some(message) = self.files.poll()
+            && self.preview.is_none()
+            && self.gate.is_none()
+        {
+            self.tell(message);
+            change = true;
+        }
         if change {
             cx.notify();
         }
@@ -527,6 +554,7 @@ impl Browser {
                 .iter()
                 .filter(|(id, p)| {
                     !p.visible
+                        && p.download.is_none()
                         && !p.needs_recovery()
                         && !p.document.detached()
                         && **id != self.active

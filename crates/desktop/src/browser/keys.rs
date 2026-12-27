@@ -292,6 +292,7 @@ impl Browser {
                 "b" => Some(Op::Compact),
                 "f" if !self.active.is_empty() => Some(Op::Sheet(Sheet::Find)),
                 "h" => Some(Op::Menu(Panel::History)),
+                "j" if !self.core.is_protected() => Some(Op::Menu(self.download_panel())),
                 "e" if self.row(&self.active).is_some() => Some(Op::Menu(Panel::Engine(
                     Edit::TabEngine,
                     self.active.clone(),

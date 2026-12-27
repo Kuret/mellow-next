@@ -1,4 +1,6 @@
+mod download;
 mod health;
+pub use download::{Download, Publication};
 mod inspector;
 mod switching;
 use crate::document::Document;
@@ -13,6 +15,7 @@ use std::{
 
 pub struct Page {
     pub document: Document,
+    pub download: Option<Download>,
     pub image: Option<Arc<RenderImage>>,
     pub failure: Option<String>,
     pub cursor: CursorStyle,
@@ -55,6 +58,9 @@ pub enum Signal {
     },
     Refused,
     InspectorFailed,
+    DownloadOffered,
+    Saving(Publication),
+    DownloadFailed(&'static str),
     SwitchFailed(&'static str),
     Preserve(Box<Page>),
 }
@@ -199,6 +205,7 @@ impl Page {
         };
         Self {
             preview: document.detached(),
+            download: None,
             document,
             image: None,
             failure,
@@ -264,6 +271,9 @@ impl Page {
         }
         if !visible || self.document.detached() {
             self.close_inspector();
+            if self.download.as_ref().is_some_and(Download::offered) {
+                self.drop_download();
+            }
         }
         let Some(host) = &mut self.host else { return };
         if visible {
@@ -362,6 +372,7 @@ impl Page {
     }
     pub fn retire(&mut self, cx: &mut App) {
         self.cancel_switch(cx);
+        self.drop_download();
         self.close_inspector();
         self.clear(cx);
         if let Some(host) = self.host.take() {
@@ -380,6 +391,11 @@ impl Page {
                 && self.started.elapsed() > Duration::from_secs(30))
             .then(|| format!("{} didn’t start. Try opening the page again.", self.engine))
         }) {
+            if self.download.is_some() {
+                out.push(Signal::DownloadFailed(
+                    "The browser engine stopped during the download.",
+                ));
+            }
             self.retire(cx);
             self.loading = false;
             self.failure = Some(error);
@@ -427,6 +443,9 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
+                WebEvent::Download(event) => {
+                    self.receive_download(event, core.is_protected(), out, cx)
+                }
                 WebEvent::Version(v) => self.version = v,
                 WebEvent::Pulse(_) => {}
                 WebEvent::Inspector(id, event) => {

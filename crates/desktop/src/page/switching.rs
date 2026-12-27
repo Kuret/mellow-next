@@ -28,7 +28,9 @@ impl FirstPaint {
     ) -> Result<bool, ()> {
         for event in events {
             match &event {
-                WebEvent::Failure { .. } | WebEvent::Address { share: false, .. } => return Err(()),
+                WebEvent::Download(_)
+                | WebEvent::Failure { .. }
+                | WebEvent::Address { share: false, .. } => return Err(()),
                 WebEvent::Version(_) => self.version = true,
                 WebEvent::Address { share: true, .. } => {
                     self.committed = true;
@@ -112,6 +114,7 @@ impl Page {
     ) {
         self.cancel_switch(cx);
         if self.document.detached()
+            || self.download.is_some()
             || !self.visible
             || self.engine == Adapters::installed().resolve(&row.requested)
         {

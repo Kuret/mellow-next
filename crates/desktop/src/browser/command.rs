@@ -20,6 +20,8 @@ pub(super) enum Panel {
     Sync,
     Spaces,
     History,
+    Downloads,
+    File(u64),
     Tab(String),
     Move(String),
     ConfirmMove(Box<mellow_session::AddressMove>),
@@ -70,6 +72,7 @@ pub(super) enum Op {
     Search(String),
     Remember,
     Clear,
+    Download(downloads::Action),
     Space(String),
     DeleteSpace(String),
     ToggleFolder(String),
@@ -420,10 +423,12 @@ impl Browser {
                 self.prefs.remember_history = !self.prefs.remember_history;
                 self.saved();
             }
+            Op::Download(action) => self.download_action(action, cx),
             Op::Clear => match self.core.clear_history() {
                 Ok(()) => {
                     self.forget_icons(cx);
-                    self.tell("Cleared recent pages, recently closed tabs and saved site icons on this device.")
+                    self.files.forget();
+                    self.tell("Cleared local history, site icons and the download list.")
                 }
                 Err(e) => self.tell(e.to_string()),
             },

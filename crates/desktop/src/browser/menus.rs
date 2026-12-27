@@ -87,6 +87,9 @@ impl Browser {
                         .gap()
                         .hint("Ctrl H"),
                 );
+                if !self.core.is_protected() {
+                    v.push(Item::new("download", "Downloads", Menu(Downloads)).hint("Ctrl J"));
+                }
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
                 if !active.is_empty() {
                     v.push(
@@ -585,7 +588,12 @@ impl Browser {
                 v.push(Item::new("corner-left-up", "Cancel", Op::Disabled));
                 v.push(Item::new("eye-off", "Hide session", Op::Lock).danger());
             }
+            Downloads => return self.file_menu(),
+            File(ticket) => return self.file_actions(*ticket),
             History => {
+                if !self.core.is_protected() {
+                    v.push(Item::new("download", "Downloads", Menu(Downloads)).hint("Ctrl J"));
+                }
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
                 let recent = self.core.recent();
                 if !recent.is_empty() {
@@ -868,10 +876,12 @@ impl Browser {
             ),
             Appearance => ("Appearance", ""),
             Provider => ("Search engine", ""),
+            Downloads => return self.files_header(),
+            File(ticket) => return self.file_header(*ticket),
             History => ("Recent pages", ""),
             ClearHistory => (
                 "Clear history?",
-                "Recent pages and recently closed tabs will be erased on this device.",
+                "This clears recent pages, recently closed tabs, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
             ),
             Move(_) => ("Move to", ""),
             Interrupted => (
@@ -936,7 +946,9 @@ impl Browser {
                 };
                 return (
                     "uBlock Origin".into(),
-                    format!("{status}. Extension settings apply only during this tab’s session."),
+                    format!(
+                        "{status}. Tabs that share this Gecko session use the same extension settings."
+                    ),
                 );
             }
             Protection => {
@@ -946,7 +958,7 @@ impl Browser {
             }
             About => (
                 "Mellow Next",
-                "Experimental browser\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Saved profiles use the device key store. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Ordinary tabs share a temporary session per engine. Downloads require confirmation. Permission requests and external apps are blocked. Saved profiles use the device key store. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };
@@ -963,7 +975,8 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About | Interrupted => 346.,
+            History | About | Interrupted | Downloads => 346.,
+            File(_) => 374.,
             ConfirmMove(_) => 370.,
             Protection => 316.,
             _ => 278.,

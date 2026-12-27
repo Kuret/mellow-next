@@ -908,6 +908,9 @@ impl Browser {
         let url = self.address(cx).id("essentials-target");
         rail = rail.child(self.destination(url, DropTarget::Essentials, String::new(), cx));
         rail = rail.child(self.scrolling_tabs(cx));
+        if let Some(card) = self.download_card(cx) {
+            rail = rail.child(card);
+        }
         if self.core.has_trial() {
             rail = rail.child(
                 hbox()

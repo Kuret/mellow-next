@@ -65,6 +65,12 @@ impl Browser {
 
     pub(super) fn change_engine(&mut self, id: String, change: EngineChange, at: Pos, cx: &mut Cx) {
         let Some(row) = self.row(&id) else { return };
+        if self.pages.get(&id).is_some_and(|page| {
+            page.download.is_some() && page.engine != self.target_engine(row, &change)
+        }) {
+            self.tell("Finish or cancel the download before switching engines.");
+            return;
+        }
         let request = SwitchRequest {
             revision: row.navigation_id.clone(),
             engine: self.target_engine(row, &change),
