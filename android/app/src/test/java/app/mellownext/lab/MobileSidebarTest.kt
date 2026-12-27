@@ -4,8 +4,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mellownext.core.*
 import kotlinx.coroutines.runBlocking
@@ -60,6 +63,39 @@ internal fun Session.collection(): BrowserState {
 class MobileSidebarTest {
     @get:Rule val compose = createEmptyComposeRule()
     @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun narrowAddressKeepsTheHostSuffixAndPortVisible() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val host = "a-very-long-subdomain.with-many-labels.example.test:8443"
+            val page = core.openUrl(core.sidebar().spaceId, "https://$host/path")
+            core.describe(page.id, page.navigationId, "Long address")
+            val state = BrowserState(core)
+            try {
+                state.select(page.id)
+                runBlocking { state.drain() }
+                activity.get().setContent {
+                    MellowTheme(state.prefs.appearance) {
+                        MobileSidebar(state, Modifier.width(268.dp).fillMaxHeight())
+                    }
+                }
+                val results = mutableListOf<TextLayoutResult>()
+                compose
+                    .onNodeWithText(host, useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                val line = results.single()
+                assertEquals(1, line.lineCount)
+                assertEquals(TextOverflow.StartEllipsis, line.layoutInput.overflow)
+                assertTrue(line.isLineEllipsized(0))
+                compose.onRoot().saveScreen("narrow-address")
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
 
     @Test
     fun actionsAreReachableInFoldedAndDockedWidths() {

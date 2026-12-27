@@ -301,7 +301,7 @@ private fun Address(state: BrowserState) {
                 host ?: "Search or enter an address",
                 fontSize = 14.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = if (host == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
                 color = if (host == null) p.quiet else p.ink,
             )
         }

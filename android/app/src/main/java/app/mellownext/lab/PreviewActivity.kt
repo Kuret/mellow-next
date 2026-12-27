@@ -96,6 +96,7 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
     val p = LocalShades.current
     val current = page.location
     val offer = page.offer
+    val address = current ?: page.start
     Column(Modifier.fillMaxSize().background(p.wash).safeDrawingPadding().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(end = 6.dp),
@@ -104,12 +105,16 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
             Tool(R.drawable.ic_x, "Dismiss Preview", click = dismiss)
             if (page.back) Tool(R.drawable.ic_arrow_left, "Back") { page.previous() }
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                Text("Preview", fontSize = 12.sp, color = p.sub)
                 Text(
-                    (current ?: page.start).host,
+                    if (address.url.startsWith("http://")) "Preview · HTTP" else "Preview",
+                    fontSize = 12.sp,
+                    color = p.sub,
+                )
+                Text(
+                    address.host,
                     color = p.ink,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.StartEllipsis,
                 )
             }
             TextButton(onClick = { offer?.let(keep) }, enabled = offer != null) {
