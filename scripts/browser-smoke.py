@@ -18,7 +18,7 @@ from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from types import SimpleNamespace
 
 from wayland_test import (
@@ -164,7 +164,7 @@ def site_icon():
 
 
 @contextmanager
-def site():
+def site(*, leave_page=None):
     visits = Counter()
     requests = Counter()
 
@@ -183,6 +183,10 @@ def site():
 
         def do_GET(self):
             requests[self.path] += 1
+            if self.path == "/wait-for-review" and leave_page is not None:
+                self.send_response(204 if leave_page.wait(timeout=12) else 408)
+                self.end_headers()
+                return
             if self.path == "/report":
                 if self.headers.get("Cookie") != "trail=lake":
                     self.send_error(403)
@@ -237,6 +241,11 @@ def site():
                 "/files": f"""<!doctype html><title>Trail map</title>
                     <body bgcolor='#{BLUE}'><a href="/report" autofocus>Download</a>""",
                 "/entry": ENTRY,
+                "/changing": f"""<!doctype html><title>Field notes</title><body bgcolor='#{BLUE}'>
+                    <script>fetch("/wait-for-review").then(r => {{
+                        if (r.ok) location.replace("/detour")
+                    }})</script>""",
+                "/detour": f"<!doctype html><title>Later address</title><body bgcolor='#{GREEN}'>",
                 "/stay": ENTRY.replace("SameSite=Lax", "SameSite=Lax; Max-Age=86400"),
                 "/article": ARTICLE,
                 "/notes": WIZARD,
@@ -2505,8 +2514,9 @@ def exercise_tools(root, mixed):
 
 
 def exercise_incoming(root, mixed):
+    leave_page = Event()
     with (
-        site() as (base, visits, requests),
+        site(leave_page=leave_page) as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
 
@@ -2705,6 +2715,31 @@ def exercise_incoming(root, mixed):
         key("n", value="Summits")
         key("l", shift=True)
         wait("lock protected destination", lambda: len(windows(APP_ID)) == 2)
+
+        left.focus()
+        checked(*command(1), "--preview", base + "/changing")
+        left.title(preview_title)
+        left.pixel(GECKO if mixed else BLUE)
+        wait(
+            "page waiting for password review",
+            lambda: requests["/wait-for-review"] == 1,
+        )
+        time.sleep(0.25)
+        choose_space(2)
+        leave_page.set()
+        wait("new Preview address", lambda: visits["/detour"] == 1)
+        time.sleep(0.3)
+        type_password()
+        left.pixel(GREEN)
+        time.sleep(0.3)
+        left.title(preview_title)
+        assert len(windows(APP_ID)) == 2
+        checked("wtype", "-k", "Escape")
+        left.title("Marble Ridge · Mellow Next")
+        assert visits["/changing"] == visits["/detour"] == 1
+        print(
+            "A redirect during the password prompt cancels the handoff. Neither address is saved."
+        )
 
         for keep in (False, True):
             left.focus()
