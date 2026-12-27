@@ -785,7 +785,7 @@ impl Browser {
             Destination(_, _) => ("Keep this address", "Choose this Space or a folder."),
             ConfirmRestart(..) => (
                 "Restart this page?",
-                "Mellow will reopen the tab’s saved address. Unsaved changes on this page will be lost.",
+                "Mellow Next will reopen the tab’s saved address. Unsaved changes on this page will be lost.",
             ),
             Discard(_) if self.preview.is_some() => (
                 "Dismiss Preview?",

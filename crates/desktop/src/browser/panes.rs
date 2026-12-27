@@ -200,7 +200,7 @@ impl Browser {
             };
             return card.child(self.panel_message(
                 &id,
-                "This page isn’t responding. Mellow will keep waiting.",
+                "This page isn’t responding. Mellow Next will keep waiting.",
                 glyph,
                 action,
                 op,

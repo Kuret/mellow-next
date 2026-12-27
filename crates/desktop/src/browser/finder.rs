@@ -153,7 +153,7 @@ impl Browser {
                 self.dismiss();
                 if self.preview.is_some() {
                     if self.page().is_some_and(|p| p.stalled().is_some()) {
-                        self.tell("This page isn’t responding. Mellow will keep waiting.");
+                        self.tell("This page isn’t responding. Mellow Next will keep waiting.");
                     } else if self.page().is_some_and(|p| p.crashed()) {
                         self.preview_reload(dest.url, cx);
                     } else {

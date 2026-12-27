@@ -43,7 +43,7 @@ impl Browser {
             } else if self.preview.is_none() && !page.document.detached() {
                 self.popup(Panel::ConfirmRestart(id, stall), at);
             } else {
-                self.tell("This page isn’t responding. Mellow will keep waiting.");
+                self.tell("This page isn’t responding. Mellow Next will keep waiting.");
             }
             return;
         }
