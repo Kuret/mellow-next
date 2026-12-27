@@ -74,41 +74,45 @@ impl Offer {
     }
 
     pub(super) fn address_row(&self, theme: Theme) -> Div {
-        // Separate the origin from the path so even a long query cannot
-        // obscure which site would open. A wrapped suffix can scroll.
-        let origin = mellow_session::site_origin(self.url.clone()).unwrap_or_default();
-        let rest = self.url.strip_prefix(&origin).unwrap_or(&self.url);
-        let mut row = vbox()
-            .flex_none()
-            .mx(px(6.))
-            .mb(px(8.))
-            .p(px(9.))
-            .rounded(px(9.))
-            .bg(theme.field)
-            .text_size(px(12.))
-            .line_height(px(17.))
-            .text_color(theme.ink);
-        if !origin.is_empty() {
-            row = row.child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::MEDIUM)
-                    .w_full()
-                    .child(origin.clone()),
-            );
-        }
-        if !rest.is_empty() && rest != "/" {
-            row = row.child(
-                vbox()
-                    .id("incoming-address")
-                    .overflow_y_scroll()
-                    .max_h(px(68.))
-                    .text_color(theme.sub)
-                    .child(div().flex_none().w_full().child(rest.to_owned())),
-            );
-        }
-        row
+        address_row("incoming-address", &self.url, theme)
     }
+}
+
+pub(super) fn address_row(id: &'static str, url: &str, theme: Theme) -> Div {
+    // Separate the origin from the path so even a long query cannot
+    // obscure which site would open. A wrapped suffix can scroll.
+    let origin = mellow_session::site_origin(url.to_owned()).unwrap_or_default();
+    let rest = url.strip_prefix(&origin).unwrap_or(url);
+    let mut row = vbox()
+        .flex_none()
+        .mx(px(6.))
+        .mb(px(8.))
+        .p(px(9.))
+        .rounded(px(9.))
+        .bg(theme.field)
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(theme.ink);
+    if !origin.is_empty() {
+        row = row.child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .w_full()
+                .child(origin.clone()),
+        );
+    }
+    if !rest.is_empty() && rest != "/" {
+        row = row.child(
+            vbox()
+                .id(id)
+                .overflow_y_scroll()
+                .max_h(px(68.))
+                .text_color(theme.sub)
+                .child(div().flex_none().w_full().child(rest.to_owned())),
+        );
+    }
+    row
 }
 
 impl Browser {
