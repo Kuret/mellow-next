@@ -7,12 +7,17 @@ use display::{Connection, Scene};
 pub use mellow_model::Engine;
 use mellow_surface::validate;
 pub use mellow_surface::{Frame, Input, Size};
+use nix::{
+    errno::Errno,
+    poll::{PollFd, PollFlags, PollTimeout, poll},
+    sys::eventfd::{EfdFlags, EventFd},
+};
 use smithay::{
     backend::renderer::pixman::PixmanRenderer,
     reexports::wayland_server::{Display, ListeningSocket},
 };
 use std::{
-    os::unix::fs::PermissionsExt,
+    os::{fd::AsFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -23,8 +28,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Default)]
 struct Mailbox {
+    input: EventFd,
+    host: Option<thread::Thread>,
     frame: Mutex<Option<Frame>>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
@@ -49,37 +55,56 @@ impl Host {
         );
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose an engine executable.");
-        Self::start(size, format!("pane-{engine:?}"), move |state, receiver| {
-            let dir = tempfile::Builder::new()
-                .prefix("mellow-pane-")
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir()?;
-            let socket = ListeningSocket::bind_absolute(dir.path().join("wayland-0"))?;
-            let child = process::Browser::spawn(engine, &binary, &url, dir.path())?;
-            run(socket, size, state, receiver, Some((engine, child)))
-        })
+        Self::start(
+            size,
+            format!("pane-{engine:?}"),
+            None,
+            move |state, receiver| {
+                let dir = tempfile::Builder::new()
+                    .prefix("mellow-pane-")
+                    .permissions(std::fs::Permissions::from_mode(0o700))
+                    .tempdir()?;
+                let socket = ListeningSocket::bind_absolute(dir.path().join("wayland-0"))?;
+                let child = process::Browser::spawn(engine, &binary, &url, dir.path())?;
+                run(socket, size, state, receiver, Some((engine, child)))
+            },
+        )
     }
 
     /// Bind before starting the renderer. The caller owns the temporary
     /// directory, process, control connection and all browser-level policy.
     pub fn attach(directory: &Path, size: Size) -> Result<Self> {
         let socket = ListeningSocket::bind_absolute(directory.join("wayland-0"))?;
-        Self::start(size, "pane-wayland".into(), move |state, receiver| {
-            run(socket, size, state, receiver, None)
-        })
+        Self::start(
+            size,
+            "pane-wayland".into(),
+            Some(thread::current()),
+            move |state, receiver| run(socket, size, state, receiver, None),
+        )
     }
 
     fn start(
         size: Size,
         label: String,
+        host: Option<thread::Thread>,
         worker: impl FnOnce(&Mailbox, Receiver<Input>) -> Result<()> + Send + 'static,
     ) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(256);
-        let state = Arc::new(Mailbox::default());
+        let state = Arc::new(Mailbox {
+            input: EventFd::from_flags(EfdFlags::EFD_CLOEXEC | EfdFlags::EFD_NONBLOCK)?,
+            host,
+            frame: Mutex::new(None),
+            error: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            frozen: AtomicBool::new(false),
+        });
         let target = Arc::clone(&state);
         let worker = thread::Builder::new().name(label).spawn(move || {
             if let Err(e) = worker(&target, receiver) {
                 *target.error.lock().unwrap() = Some(e.to_string());
+                if let Some(host) = &target.host {
+                    host.unpark();
+                }
             }
         })?;
         Ok(Self {
@@ -104,10 +129,17 @@ impl Host {
         if let Err(TrySendError::Full(_)) = self.sender.try_send(input) {
             *self.state.error.lock().unwrap() = Some("The engine stopped accepting input.".into());
             self.stop();
+        } else {
+            self.notify();
         }
     }
+    fn notify(&self) {
+        // Eventfd coalesces bursts. EAGAIN means the fd is already readable.
+        while self.state.input.write(1) == Err(Errno::EINTR) {}
+    }
     pub fn freeze(&self, frozen: bool) {
-        self.state.frozen.store(frozen, Ordering::Release)
+        self.state.frozen.store(frozen, Ordering::Release);
+        self.notify();
     }
     pub fn frozen(&self) -> bool {
         self.state.frozen.load(Ordering::Acquire)
@@ -133,6 +165,7 @@ impl Host {
     }
     pub fn stop(&self) {
         self.state.stop.store(true, Ordering::Release);
+        self.notify();
         self.state.frame.lock().unwrap().take();
     }
 }
@@ -188,14 +221,63 @@ fn run(
             next = Instant::now() + Duration::from_micros(16_667);
             if let Some(frame) = scene.draw(&mut renderer, time)? {
                 *target.frame.lock().unwrap() = Some(frame);
+                if let Some(host) = &target.host {
+                    host.unpark();
+                }
             }
         }
         display.flush_clients()?;
-        match events.recv_timeout(Duration::from_millis(4)) {
-            Ok(input) => scene.input(input, time),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+
+        // Sleep until a client connects or commits, a frame is due, or the
+        // host changes state. Only a child we own here needs a periodic
+        // process check. The attached Gecko backend has its own supervisor.
+        let timeout = if scene.dirty && !frozen {
+            let micros = next.saturating_duration_since(Instant::now()).as_micros();
+            PollTimeout::from(micros.div_ceil(1000).min(17) as u16)
+        } else if process.is_some() {
+            PollTimeout::from(200_u16)
+        } else {
+            PollTimeout::NONE
+        };
+        let mut fds = [
+            PollFd::new(target.input.as_fd(), PollFlags::POLLIN),
+            PollFd::new(socket.as_fd(), PollFlags::POLLIN),
+            PollFd::new(display.as_fd(), PollFlags::POLLIN),
+        ];
+        match poll(&mut fds, timeout) {
+            Err(Errno::EINTR) => continue,
+            Err(e) => return Err(e.into()),
+            Ok(_) if fds[0].any().unwrap_or(false) => {
+                while target.input.read() == Err(Errno::EINTR) {}
+            }
+            Ok(_) => {}
         }
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_private_display_wakes_to_stop_without_a_client() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let path = home.path().to_owned();
+        let (done, completion) = mpsc::channel();
+        let thread = thread::spawn(move || -> Result<()> {
+            let mut display = Host::attach(&path, Size::new(700, 500))?;
+            display.freeze(true);
+            display.send(Input::Resize(Size::new(320, 480)));
+            display.freeze(false);
+            thread::sleep(Duration::from_millis(40));
+            ensure!(display.error().is_none());
+            drop(display);
+            done.send(())?;
+            Ok(())
+        });
+        completion.recv_timeout(Duration::from_secs(3))?;
+        thread.join().unwrap()?;
+        ensure!(!home.path().join("wayland-0").exists());
+        Ok(())
+    }
 }
