@@ -1127,7 +1127,7 @@ def exercise_links(left, right, send, base, visits, change, mixed):
         left.title("Walks near the lake · Mellow Next")
         left.pixel(color, x=800)
         print(
-            "The explicit engine choice followed the new tab. The source kept its original engine."
+            "The explicit engine choice applied to the new tab. The source tab kept its original engine."
         )
     before = visits["/lake"]
     menu()
@@ -1145,7 +1145,7 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     assert visits["/lake"] == before + 1, visits
     key("w")
     left.title("Walks near the lake · Mellow Next")
-    print("Copy link wrote just the destination. Middle-click created an unloaded tab.")
+    print("Copy link copied only the destination address. Middle-click created an unloaded tab.")
     key("l", value=base + "/moving-links")
     left.pixel(color, x=800)
     wait("moving links", lambda: visits["/moving-links"] == 1)
