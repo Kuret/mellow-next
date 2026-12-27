@@ -1,7 +1,6 @@
 package app.mellownext.lab
 
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -40,7 +39,8 @@ internal fun copyLink(context: Context, raw: String) {
     val clip = ClipData.newPlainText("Mellow Next", raw)
     clip.description.extras =
         PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            // ClipDescription.EXTRA_IS_SENSITIVE, including on Android 12 and earlier.
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
         }
     context.clipboard().setPrimaryClip(clip)
 }
@@ -60,6 +60,7 @@ internal fun DeviceLinkDialog(
     val input = remember(page.id, step) { TextFieldState() }
     DisposableEffect(input) { onDispose { input.clearText() } }
     var notice by remember(page.id, step) { mutableStateOf<String?>(null) }
+    var scanning by remember(page.id, step) { mutableStateOf(false) }
     val command =
         when (step) {
             LinkStep.ENTER -> LinkCommand.REVIEW
@@ -132,29 +133,56 @@ internal fun DeviceLinkDialog(
                     }
                 }
                 Text(page.detail, color = p.sub, fontSize = 15.sp, lineHeight = 21.sp)
-                if (editable) {
-                    LinkInput(input, step == LinkStep.APPROVE, busy, ::submit)
-                    TextButton(
-                        onClick = {
-                            val text = runCatching {
-                                context
-                                    .clipboard()
-                                    .primaryClip
-                                    ?.getItemAt(0)
-                                    ?.text
-                                    ?.toString()
-                                    ?.trim()
-                            }.getOrNull()
-                            if (text.isNullOrEmpty() || text.length > 768)
-                                notice = "Copy the code first."
-                            else {
-                                input.setTextAndPlaceCursorAtEnd(text)
-                                notice = null
-                            }
+                if (scanning) {
+                    LinkScanner(
+                        onCode = { raw ->
+                            scanning = false
+                            input.clearText()
+                            if (!busy) send(LinkCommand.REVIEW, raw)
                         },
-                        enabled = !busy,
-                    ) {
-                        Text("Paste code")
+                        onStop = { scanning = false },
+                        unavailable = {
+                            scanning = false
+                            notice = "Camera unavailable. Paste the code instead."
+                        },
+                    )
+                } else if (editable) {
+                    LinkInput(input, step == LinkStep.APPROVE, busy, ::submit)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (step == LinkStep.ENTER)
+                            ScanLinkButton(
+                                enabled = !busy,
+                                start = {
+                                    notice = null
+                                    scanning = true
+                                },
+                                denied = {
+                                    notice = "Camera access is off. You can paste the code."
+                                },
+                            )
+                        TextButton(
+                            onClick = {
+                                val text = runCatching {
+                                    context
+                                        .clipboard()
+                                        .primaryClip
+                                        ?.getItemAt(0)
+                                        ?.text
+                                        ?.toString()
+                                        ?.trim()
+                                }
+                                    .getOrNull()
+                                if (text.isNullOrEmpty() || text.length > 768)
+                                    notice = "Copy the code first."
+                                else {
+                                    input.setTextAndPlaceCursorAtEnd(text)
+                                    notice = null
+                                }
+                            },
+                            enabled = !busy,
+                        ) {
+                            Text("Paste code")
+                        }
                     }
                 }
                 if (step == LinkStep.SHARE) {
@@ -201,19 +229,20 @@ internal fun DeviceLinkDialog(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-                Button(
-                    onClick = ::submit,
-                    enabled = !busy && (!editable || input.text.isNotBlank()),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 47.dp),
-                    shape = RoundedCornerShape(13.dp),
-                ) {
-                    if (busy)
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    else Text(page.primary, fontSize = 15.sp)
-                }
+                if (!scanning)
+                    Button(
+                        onClick = ::submit,
+                        enabled = !busy && (!editable || input.text.isNotBlank()),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 47.dp),
+                        shape = RoundedCornerShape(13.dp),
+                    ) {
+                        if (busy)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        else Text(page.primary, fontSize = 15.sp)
+                    }
                 if (page.id.isNotEmpty() && step != LinkStep.INSTALL) {
                     TextButton(
                         modifier = Modifier.fillMaxWidth(),

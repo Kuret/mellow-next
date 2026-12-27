@@ -102,6 +102,26 @@ class BrowserActivityTest {
             withPersonalRelay(screen.get().cacheDir) { secret ->
                 start(false)
                 compose.onNode(isDialog()).saveScreen("link-code")
+                val activity = screen.get()
+                val shadow = org.robolectric.Shadows.shadowOf(activity)
+                assertNull(shadow.lastRequestedPermission)
+                compose.onNodeWithText("Scan code").performClick()
+                compose.runOnIdle {
+                    val request = checkNotNull(shadow.lastRequestedPermission)
+                    assertArrayEquals(
+                        arrayOf(android.Manifest.permission.CAMERA),
+                        request.requestedPermissions,
+                    )
+                    @Suppress("DEPRECATION") // Deliver the permission callback Android sends.
+                    activity.onRequestPermissionsResult(
+                        request.requestCode,
+                        request.requestedPermissions,
+                        intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED),
+                    )
+                }
+                compose
+                    .onNodeWithText("Camera access is off. You can paste the code.")
+                    .assertIsDisplayed()
                 compose.onNodeWithContentDescription("Device code").performTextInput(secret)
                 button("Review code")
                 wait(LinkStep.FIRST)
@@ -125,6 +145,7 @@ class BrowserActivityTest {
                 )
                 val code = clip.getItemAt(0).text.toString()
                 clipboard.clearPrimaryClip()
+                verifyScannable(trusted.deviceLinkQr(checkNotNull(owner.link).id), code)
                 app.mellownext.core.Session.openBrowser(temp.path, testStore()).use { second ->
                     second.changeLink("", LinkCommand.REVIEW, code)
                     val review = second.deviceLink()
