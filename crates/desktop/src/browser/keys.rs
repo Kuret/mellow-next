@@ -165,8 +165,10 @@ impl Browser {
                 self.dismiss();
             } else if let Some(page) = self.page_mut().filter(|p| p.switching().is_some()) {
                 page.cancel_switch(cx);
-            } else if self.resize.is_some() {
-                self.resize = None;
+            } else if let Some(resize) = self.resize.take() {
+                if matches!(resize, Resize::Scrollbar(_)) {
+                    self.tab_list.end_drag();
+                }
                 self.layout = self.core.layout(self.active.clone());
                 self.prefs.sidebar_width = self.core.preferences().sidebar_width;
             } else if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
