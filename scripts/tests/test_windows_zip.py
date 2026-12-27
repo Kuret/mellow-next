@@ -29,6 +29,19 @@ class WindowsZip(unittest.TestCase):
         (self.root / "mellow-desktop.exe").write_bytes(windows["WEB"])
         self.output = self.root / "app.zip"
 
+    def test_cross_build_needs_the_compiled_shaders_in_its_executable(self):
+        binary = self.root / "mellow-desktop.exe"
+        with binary.open("ab") as output:
+            for name in windows["SHADERS"]:
+                data = b"DXBC" + name.encode()
+                (self.root / name).write_bytes(data)
+                output.write(data)
+        windows["verify_shaders"](binary, self.root)
+        for invalid in [b"", b"DXBCunrelated"]:
+            (self.root / "path_tile_ps.cso").write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "path_tile_ps"):
+                windows["verify_shaders"](binary, self.root)
+
     def test_rejects_stale_lab_binaries(self):
         for name in ("mellowcef.dll", "mellow-desktop.exe"):
             file = self.root / name

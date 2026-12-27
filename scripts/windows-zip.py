@@ -34,6 +34,31 @@ RUNTIME = (
 )
 
 
+SHADERS = [
+    f"{module}_{stage}.cso"
+    for module in (
+        "quad",
+        "opaque_quad",
+        "shadow",
+        "path_tile",
+        "underline",
+        "monochrome_sprite",
+        "subpixel_sprite",
+        "polychrome_sprite",
+    )
+    for stage in ("vs", "ps")
+]
+
+
+def verify_shaders(desktop, folder):
+    """Match the pinned GPUI D3D11 renderer's eight vertex + pixel programs."""
+    executable = desktop.read_bytes()
+    for name in SHADERS:
+        code = (folder / name).read_bytes()
+        if not code.startswith(b"DXBC") or code not in executable:
+            raise ValueError(f"Missing compiled GPUI shader {name}")
+
+
 def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
@@ -111,7 +136,14 @@ if __name__ == "__main__":
         type=Path,
         help="include the staged Windows Gecko renderer with signed uBlock Origin",
     )
+    parser.add_argument(
+        "--shaders",
+        type=Path,
+        help="verify the Windows shader objects in a cross-built desktop binary",
+    )
     args = parser.parse_args()
+    if args.shaders is not None:
+        verify_shaders(args.binaries / EXECUTABLES[0], args.shaders)
     package(
         args.binaries,
         args.bundle,
