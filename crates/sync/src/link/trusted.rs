@@ -121,6 +121,7 @@ impl Inviting {
             .seal(("link-grant", context(code, peer), &peer.proof), &grant)
             .map_err(|_| Error::Invalid)?;
         Ok(Action::Approve {
+            revision: Default::default(),
             candidate: peer.clone(),
             grant,
         })

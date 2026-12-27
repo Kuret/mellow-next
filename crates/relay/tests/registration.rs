@@ -31,6 +31,7 @@ fn applicant(credential: Credential) -> Candidate {
 
 fn accept(person: &Candidate) -> Action {
     Action::Approve {
+        revision: Default::default(),
         candidate: person.clone(),
         grant: "g".repeat(200),
     }
@@ -134,6 +135,15 @@ fn approval_precedes_access_and_admission_survives_lost_replies() -> Result<()> 
     assert!(run(&mut log, t.permit, t, Action::Apply(other.clone())) == Reply::Denied);
     assert!(run(&mut log, OWNER, t, accept(&other)) == Reply::Denied);
     assert!(run(&mut log, PEER, t, accept(&peer)) == Reply::Denied);
+    let stale = Action::Approve {
+        candidate: peer.clone(),
+        revision: mellow_wire::devices::Revision {
+            number: 1,
+            id: Id::new_v4(),
+        },
+        grant: "Y".repeat(9000),
+    };
+    assert!(run(&mut log, OWNER, t, stale) == Reply::Denied);
     assert!(run(&mut log, OWNER, t, accept(&peer)) == Reply::Approved);
     assert!(
         run(
@@ -141,6 +151,7 @@ fn approval_precedes_access_and_admission_survives_lost_replies() -> Result<()> 
             OWNER,
             t,
             Action::Approve {
+                revision: Default::default(),
                 candidate: peer.clone(),
                 grant: "e".repeat(98)
             }
@@ -187,6 +198,15 @@ fn cancelled_and_expired_links_stay_closed_after_retries() -> Result<()> {
         let peer = applicant(PEER);
         assert!(run(&mut log, OWNER, t, Action::Invite) == Reply::Pending);
         assert!(run(&mut log, t.permit, t, Action::Apply(peer.clone())) == Reply::Pending);
+        let stale = Action::Approve {
+            candidate: peer.clone(),
+            revision: mellow_wire::devices::Revision {
+                number: 1,
+                id: Id::new_v4(),
+            },
+            grant: "Y".repeat(9000),
+        };
+        assert!(run(&mut log, OWNER, t, stale) == Reply::Denied);
         assert!(run(&mut log, OWNER, t, accept(&peer)) == Reply::Approved);
         match end {
             0 => assert!(run(&mut log, OWNER, t, Action::Cancel) == Reply::Cancelled),
@@ -301,6 +321,15 @@ fn operator_can_distinguish_revoked_devices_from_incomplete_requests() -> Result
     assert!(run(&mut log, OWNER, t, Action::Invite) == Reply::Pending);
     assert!(run(&mut log, t.permit, t, Action::Apply(peer.clone())) == Reply::Pending);
     assert_eq!(log.devices()?.len(), 1);
+    let stale = Action::Approve {
+        candidate: peer.clone(),
+        revision: mellow_wire::devices::Revision {
+            number: 1,
+            id: Id::new_v4(),
+        },
+        grant: "Y".repeat(9000),
+    };
+    assert!(run(&mut log, OWNER, t, stale) == Reply::Denied);
     assert!(run(&mut log, OWNER, t, accept(&peer)) == Reply::Approved);
     assert_eq!(log.devices()?.len(), 1);
     assert!(run(&mut log, PEER, t, Action::Activate(peer.device)) == Reply::Active(peer.device));

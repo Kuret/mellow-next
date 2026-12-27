@@ -6,7 +6,7 @@ use super::{Log, setup::personal};
 use anyhow::Result;
 use mellow_wire::{
     Id, Stream,
-    link::{Action, Candidate, Credential, MAX_SEALED, Reply, Request, Ticket, VERSION},
+    link::{Action, Candidate, Credential, MAX_GRANT, Reply, Request, Ticket, VERSION},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -104,8 +104,8 @@ fn already_linked(
     }))
 }
 
-fn valid_sealed(text: &str) -> bool {
-    (54..=MAX_SEALED).contains(&text.len())
+fn valid_sealed(text: &str, max: usize) -> bool {
+    (54..=max).contains(&text.len())
         && text
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
@@ -164,8 +164,13 @@ fn controller(
                 offer.applicant.map_or(Reply::Pending, Reply::Review)
             }
         }
-        Action::Approve { candidate, grant }
-            if Some(&candidate) == offer.applicant.as_ref() && valid_sealed(&grant) =>
+        Action::Approve {
+            candidate,
+            grant,
+            revision,
+        } if Some(&candidate) == offer.applicant.as_ref()
+            && valid_sealed(&grant, MAX_GRANT)
+            && revision == super::devices::latest(db)? =>
         {
             // A retry never changes an answer that may already be on the phone.
             db.execute(

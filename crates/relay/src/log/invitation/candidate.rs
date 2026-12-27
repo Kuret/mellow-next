@@ -44,7 +44,7 @@ pub(super) fn apply(
     let valid = if setup {
         person.proof.is_empty()
     } else {
-        valid_sealed(&person.proof)
+        valid_sealed(&person.proof, mellow_wire::link::MAX_SEALED)
     };
     if !valid || !available(db, &person.credential)? || !unused(db, person.device)? {
         return Ok(Reply::Denied);

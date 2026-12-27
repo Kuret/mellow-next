@@ -28,7 +28,8 @@ use crate::{Id, Stream};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u16 = 1;
-pub const MAX_FRAME: usize = 8192;
+pub const MAX_FRAME: usize = 64 * 1024;
+pub const MAX_GRANT: usize = 48 * 1024;
 pub const MAX_SEALED: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +63,12 @@ pub enum Action {
     // Existing paired device
     Invite,
     Inspect,
-    Approve { candidate: Candidate, grant: String },
+    Approve {
+        candidate: Candidate,
+        grant: String,
+        #[serde(default)]
+        revision: crate::devices::Revision,
+    },
     Cancel,
     // Out-of-band, one-time invitation
     Apply(Candidate),
