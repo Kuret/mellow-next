@@ -49,7 +49,7 @@ class PreviewActivity : ComponentActivity() {
                 key(page) {
                     BackHandler { if (!page.previous()) dismiss() }
                     PreviewFrame(page, ::dismiss) { address ->
-                        if (page === current && page.location == address) {
+                        if (page === current && page.offer == address) {
                             app.offered.offer(address)
                             dismiss()
                             startActivity(Intent(this@PreviewActivity, BrowserActivity::class.java))
@@ -95,6 +95,7 @@ class PreviewActivity : ComponentActivity() {
 private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address) -> Unit) {
     val p = LocalShades.current
     val current = page.location
+    val offer = page.offer
     Column(Modifier.fillMaxSize().background(p.wash).safeDrawingPadding().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(end = 6.dp),
@@ -111,7 +112,9 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(onClick = { current?.let(keep) }, enabled = current != null) { Text("Keep") }
+            TextButton(onClick = { offer?.let(keep) }, enabled = offer != null) {
+                Text(if (current != null && current != page.start) "Keep original link" else "Keep")
+            }
         }
         if (!page.failed && page.progress in 1..99)
             LinearProgressIndicator(

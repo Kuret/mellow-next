@@ -7,6 +7,30 @@ import app.mellownext.core.webAddress
 import java.util.UUID
 import org.mozilla.geckoview.*
 
+// Private GeckoView sessions have no navigation extension to attest the
+// HTTP method. Only the original external GET is eligible for transfer.
+internal class PreviewNavigation(private val link: Address) {
+    var location by mutableStateOf<Address?>(null)
+        private set
+
+    private var loaded by mutableStateOf(false)
+    val offer: Address?
+        get() = link.takeIf { loaded && location != null }
+
+    fun begin() {
+        loaded = false
+        location = null
+    }
+
+    fun arrive(url: String?) {
+        location = url?.let(::webAddress)
+    }
+
+    fun finish(success: Boolean) {
+        loaded = success
+    }
+}
+
 /**
  * Isolated from BrowserState and its history, cookies, navigation messages and tab callbacks. A
  * second incoming link always gets a new context, including when both links have the same URL.
@@ -18,8 +42,12 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
     private var surface: GeckoView? = null
     private var closed = false
     private var visible = false
-    var location by mutableStateOf<Address?>(null)
-        private set
+    private val navigation = PreviewNavigation(start)
+    val location
+        get() = navigation.location
+
+    val offer
+        get() = navigation.offer
 
     var failed by mutableStateOf(false)
         private set
@@ -33,7 +61,6 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
     private fun fail() {
         if (closed) return
         failed = true
-        location = null
         close()
     }
 
@@ -61,7 +88,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
             perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
             hasUserGesture: Boolean,
         ) {
-            if (!closed) location = url?.let(::webAddress)
+            if (!closed) navigation.arrive(url)
         }
 
         override fun onLoadError(
@@ -88,7 +115,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         override fun onPageStart(session: GeckoSession, url: String) {
             if (closed) return
             progress = 0
-            location = null
+            navigation.begin()
         }
 
         override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -96,7 +123,9 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
-            if (!closed) progress = 100
+            if (closed) return
+            progress = 100
+            navigation.finish(success)
         }
     }
 
@@ -179,6 +208,6 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         browser = null
         runtime?.storageController?.clearDataForSessionContext(contextId)
         runtime = null
-        location = null
+        navigation.begin()
     }
 }

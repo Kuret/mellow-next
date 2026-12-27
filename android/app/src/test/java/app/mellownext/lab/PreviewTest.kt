@@ -65,6 +65,27 @@ class PreviewTest {
     }
 
     @Test
+    fun redirectsAndFormResultsCannotReplaceTheOfferedAddress() {
+        val link = checkNotNull(webAddress("https://docs.test/first"))
+        val navigation = PreviewNavigation(link)
+        navigation.begin()
+        navigation.arrive("https://second.test/redirect")
+        assertNull(navigation.offer)
+        navigation.finish(true)
+        assertEquals("second.test", navigation.location?.host)
+        assertEquals(link, navigation.offer)
+        navigation.begin()
+        assertNull(navigation.offer)
+        navigation.arrive("https://second.test/form-receipt")
+        navigation.finish(false)
+        assertNull(navigation.offer)
+        navigation.finish(true)
+        assertEquals(link, navigation.offer)
+        navigation.arrive("about:blank")
+        assertNull(navigation.offer)
+    }
+
+    @Test
     fun dismissKeepsNoRecordAndTheSecondConfirmationTargetsTheRightSpace() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val app = screen.get().application as LabApplication
