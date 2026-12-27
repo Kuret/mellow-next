@@ -4,8 +4,9 @@ mod pipe;
 use anyhow::Result;
 pub use mellow_model::Engine;
 pub use mellow_surface::{
-    BlockerPanel, Button, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT, Pointer,
-    Size, WebAction, WebEvent,
+    BlockerPanel, Button, DOWNLOAD_LIMIT, DownloadCommand, DownloadEvent, DownloadFailure,
+    DownloadId, DownloadOffer, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT,
+    Pointer, Size, WebAction, WebEvent, download_name,
 };
 pub use pipe::SiteData;
 use pipe::{Backend, PipeHost};
@@ -16,6 +17,12 @@ pub trait Host: Send {
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false
+    }
+    fn download(&self, _command: DownloadCommand) -> bool {
+        false
+    }
+    fn take_download(&self, _id: DownloadId) -> Result<std::fs::File> {
+        anyhow::bail!("Downloads are unavailable here.")
     }
     fn can_inspect(&self) -> bool {
         false

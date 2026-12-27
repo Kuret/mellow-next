@@ -73,6 +73,7 @@ struct Route {
 
 #[derive(Default)]
 pub(super) struct Hub {
+    pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
     supervisor: std::sync::OnceLock<thread::Thread>,
@@ -237,6 +238,11 @@ impl Hub {
                     {
                         output.present.store(true, Ordering::Release);
                     }
+                    if let WebEvent::Download(message) = &event
+                        && !target.transfer.lock().unwrap().record(message)
+                    {
+                        continue;
+                    }
                     let mut events = target.events.lock().unwrap();
                     if events.len() < 512 {
                         events.push(event);
@@ -358,6 +364,7 @@ impl Pool {
             control,
             wake: self.wake.clone(),
             worker: None,
+            view: Some(id),
             profile: Some(Arc::downgrade(&self.hub)),
             size,
             web: true,
@@ -386,6 +393,9 @@ fn supervise(
 ) -> Result<()> {
     let label = backend.label();
     let dir = TemporaryHome::new(label)?;
+    let staging = dir.0.path().join("transfers");
+    std::fs::create_dir(&staging)?;
+    let _ = hub.staging.set(staging);
     let namespace = hub.native.then(gecko::token);
     #[cfg(target_os = "linux")]
     let mut display = if let Some(key) = &namespace {

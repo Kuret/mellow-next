@@ -1,3 +1,4 @@
+mod download;
 mod gecko;
 mod process;
 mod profile;
@@ -24,6 +25,7 @@ use std::{
 struct State {
     frame: Mutex<Option<Frame>>,
     events: Mutex<Vec<WebEvent>>,
+    transfer: Mutex<download::Transfer>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
@@ -182,6 +184,7 @@ pub struct PipeHost {
     wake: SyncSender<()>,
     worker: Option<JoinHandle<()>>,
     profile: Option<std::sync::Weak<profile::Hub>>,
+    view: Option<mellow_surface::ViewId>,
     size: Size,
     web: bool,
     inspectable: bool,
@@ -232,6 +235,7 @@ impl PipeHost {
             wake,
             worker: Some(worker),
             profile: None,
+            view: None,
             size,
             web,
             inspectable: backend.inspectable(),
@@ -285,6 +289,33 @@ impl Host for PipeHost {
             self.post(Control::Pulse { id, document });
         }
     }
+    fn download(&self, command: crate::DownloadCommand) -> bool {
+        if self.view.is_none()
+            || self.state.stop.load(Ordering::Acquire)
+            || self.frozen() && matches!(command, crate::DownloadCommand::Accept(_))
+            || !self.state.transfer.lock().unwrap().command(&command)
+        {
+            return false;
+        }
+        self.post(Control::Download(command));
+        !self.state.stop.load(Ordering::Acquire)
+    }
+
+    fn take_download(&self, id: crate::DownloadId) -> Result<std::fs::File> {
+        let view = self.view.context("Downloads are unavailable here.")?;
+        let root = self
+            .profile
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .context("This session has ended.")?;
+        let directory = root
+            .staging
+            .get()
+            .context("Downloads are unavailable here.")?;
+        let length = self.state.transfer.lock().unwrap().take(id)?;
+        download::take_file(directory, view, id, length)
+    }
+
     fn can_inspect(&self) -> bool {
         self.inspectable && !self.state.stop.load(Ordering::Acquire)
     }
