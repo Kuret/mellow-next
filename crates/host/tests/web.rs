@@ -206,17 +206,6 @@ fn browser_navigation() -> Result<()> {
     tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
     let blue = [208, 112, 20, 255];
     tab.painted(blue)?;
-    tab.host.web(A::Find {
-        text: "puffin".into(),
-        forward: true,
-        next: false,
-    });
-    tab.wait(|e| matches!(e, E::Matches { total: 2, .. }))?;
-    tab.host.web(A::Find {
-        text: "".into(),
-        forward: true,
-        next: false,
-    });
     tab.click(25.);
     for down in [true, false] {
         tab.host.web(A::Key {
@@ -229,6 +218,17 @@ fn browser_navigation() -> Result<()> {
     tab.title("Typed a")?;
     tab.host.web(A::Text("é🧩".into()));
     tab.title("Typed aé🧩")?;
+    tab.host.web(A::Find {
+        text: "puffin".into(),
+        forward: true,
+        next: false,
+    });
+    tab.wait(|e| matches!(e, E::Matches { total: 2, .. }))?;
+    tab.host.web(A::Find {
+        text: "".into(),
+        forward: true,
+        next: false,
+    });
     tab.press(70., Button::Right);
     tab.wait(|e| matches!(e,E::Context{link,..} if link==&format!("{}/across",a.origin)))?;
     tab.click(120.);
