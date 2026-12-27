@@ -72,6 +72,7 @@ impl Browser {
                         Op::Online(_)
                             | Op::LinkDevice
                             | Op::RecoveryCode
+                            | Op::CopyLocal
                             | Op::ManageDevices(None)
                             | Op::Menu(Panel::SwitchProfile)
                     )

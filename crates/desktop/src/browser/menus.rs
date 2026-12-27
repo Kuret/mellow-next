@@ -670,6 +670,9 @@ impl Browser {
                         );
                     }
                 }
+                if can_switch && self.core.can_copy_local_tabs() {
+                    v.push(Item::new("hard-drive", "Copy local tabs…", Op::CopyLocal));
+                }
                 if can_switch {
                     v.push(Item::new(
                         if s.paired { "hard-drive" } else { "cloud" },

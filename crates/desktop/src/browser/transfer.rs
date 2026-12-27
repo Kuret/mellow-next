@@ -1,5 +1,6 @@
-//! Review an explicitly selected session file before changing the sidebar.
+//! Review a chosen session file or the local sidebar before copying anything.
 //! Only reviewed edits enter the chosen Space’s encrypted stream.
+mod local;
 mod view;
 use super::*;
 use mellow_session::{LabError, ZenReport};
@@ -7,6 +8,7 @@ use std::{path::PathBuf, sync::Weak};
 
 pub(super) enum Transfer {
     Busy(&'static str, Arc<()>),
+    Local(local::Copy),
     Destinations {
         file: PathBuf,
         entries: Vec<mellow_session::ProtectedEntry>,
@@ -46,8 +48,10 @@ impl Browser {
     }
 
     pub(super) fn dismiss_transfer(&mut self) {
-        if let Some(Transfer::Review { report, .. }) = self.transfer.take() {
-            self.core.cancel_zen(report.ticket);
+        match self.transfer.take() {
+            Some(Transfer::Review { report, .. }) => self.core.cancel_zen(report.ticket),
+            Some(Transfer::Local(copy)) => self.core.cancel_local_tabs(copy.ticket()),
+            _ => {}
         }
     }
 
@@ -337,7 +341,7 @@ impl Browser {
     }
 
     pub(super) fn transfer_key(&mut self, key: &str, cmd: bool, cx: &mut Cx) {
-        if self.zen_picker_key(key, cx) {
+        if self.local_copy_key(key, cmd, cx) || self.zen_picker_key(key, cx) {
             return;
         }
         if cmd && key == "p" {

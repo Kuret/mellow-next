@@ -99,6 +99,7 @@ pub(super) enum Op {
     Pair,
     LinkDevice,
     RecoveryCode,
+    CopyLocal,
     ManageDevices(Option<Box<mellow_session::SyncDevice>>),
     ChangeProfile,
     Isolated(String),
@@ -309,6 +310,7 @@ impl Browser {
                 | Op::Pair
                 | Op::LinkDevice
                 | Op::RecoveryCode
+                | Op::CopyLocal
                 | Op::ManageDevices(_)
                 | Op::ChangeProfile
                 | Op::Protected(_) => return,
@@ -569,6 +571,7 @@ impl Browser {
             Op::Pair => self.pair(cx),
             Op::LinkDevice => self.prompt_link(false, cx),
             Op::RecoveryCode => self.prompt_link(true, cx),
+            Op::CopyLocal => self.copy_local(cx),
             Op::ManageDevices(remove) => self.manage_devices(remove.map(|d| *d), at, cx),
             Op::ChangeProfile => self.change_profile(cx),
             Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),

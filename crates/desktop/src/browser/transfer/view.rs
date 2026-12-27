@@ -1,6 +1,6 @@
 use super::*;
 
-fn heading(p: Theme, glyph: &'static str, title: &'static str, detail: String) -> Div {
+pub(super) fn heading(p: Theme, glyph: &'static str, title: &'static str, detail: String) -> Div {
     hbox()
         .flex_none()
         .px(px(23.))
@@ -28,7 +28,7 @@ fn heading(p: Theme, glyph: &'static str, title: &'static str, detail: String) -
         )
 }
 
-fn key(
+pub(super) fn key(
     p: Theme,
     id: &'static str,
     label: &'static str,
@@ -64,7 +64,7 @@ fn key(
         .on_click(cx.listener(move |this, _, _, cx| this.transfer_key(action, primary, cx)))
 }
 
-fn step(
+pub(super) fn step(
     p: Theme,
     action: &'static str,
     glyph: &'static str,
@@ -84,7 +84,7 @@ fn step(
         })
 }
 
-fn note(p: Theme, glyph: &'static str, label: impl Into<SharedString>) -> Div {
+pub(super) fn note(p: Theme, glyph: &'static str, label: impl Into<SharedString>) -> Div {
     hbox()
         .flex_none()
         .gap(px(10.))
@@ -101,10 +101,17 @@ fn note(p: Theme, glyph: &'static str, label: impl Into<SharedString>) -> Div {
         )
 }
 
-fn picker(
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Choices {
+    Zen,
+    Protected,
+    Local,
+}
+
+pub(super) fn picker(
     p: Theme,
     detail: String,
-    destinations: bool,
+    choice: Choices,
     rows: Vec<(String, String)>,
     index: usize,
     max: f32,
@@ -112,10 +119,11 @@ fn picker(
 ) -> Div {
     let count = rows.len();
     let page = (index / PAGE) * PAGE;
-    let (symbol, title) = if destinations {
-        ("lock", "Choose a protected Space")
-    } else {
-        ("layers", "Choose what to import")
+    let destinations = choice == Choices::Protected;
+    let (symbol, title) = match choice {
+        Choices::Protected => ("lock", "Choose a protected Space"),
+        Choices::Zen => ("layers", "Choose what to import"),
+        Choices::Local => ("hard-drive", "Copy local tabs"),
     };
     let mut list = vbox()
         .id(("zen-choices", page))
@@ -159,7 +167,13 @@ fn picker(
                 )
                 .child(icon("chevron-right", 15.).text_color(p.quiet))
                 .tooltip(hint(label))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_import(i, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if choice == Choices::Local {
+                        this.choose_local(i, cx);
+                    } else {
+                        this.choose_import(i, cx);
+                    }
+                })),
         );
     }
     popup_card(p)
@@ -188,7 +202,11 @@ fn picker(
                     p,
                     "choose-source",
                     if destinations { "Continue" } else { "Review" },
-                    "enter",
+                    if choice == Choices::Local {
+                        "choose"
+                    } else {
+                        "enter"
+                    },
                     true,
                     cx,
                 )),
@@ -215,7 +233,7 @@ fn review(
                 "Destination · {}",
                 r.destination.as_deref().unwrap_or_default()
             ),
-            false,
+            Choices::Zen,
             rows,
             index,
             max,
@@ -587,6 +605,7 @@ impl Transfer {
         let p = browser.theme;
         let max = (f32::from(w.viewport_size().height) - 188.).max(125.);
         let content = match self {
+            Self::Local(copy) => copy.view(p, max, cx),
             Self::Busy(message, _) => popup_card(p).px(px(28.)).py(px(17.)).child(*message),
             Self::Destinations { entries, index, .. } => {
                 let mut rows: Vec<_> = entries
@@ -605,7 +624,7 @@ impl Transfer {
                 picker(
                     p,
                     "Only the selected Space can receive this import.".into(),
-                    true,
+                    Choices::Protected,
                     rows,
                     *index,
                     max,
