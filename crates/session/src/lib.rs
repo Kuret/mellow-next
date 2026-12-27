@@ -136,6 +136,13 @@ struct Files {
     binding: Binding,
 }
 
+impl Files {
+    fn database(&self) -> PathBuf {
+        self.directory
+            .join(format!("{}.sqlite", self.binding.device))
+    }
+}
+
 // Synthetic lab profiles only. The key stays on disk for re-opening a test session.
 // Production key enrollment and password recovery are intentionally outside this API.
 fn local_profile(path: &Path) -> Result<()> {
@@ -261,9 +268,14 @@ impl Session {
             .enable_all()
             .thread_name("mellow-network")
             .build()?;
-        Self::with_client(files, paired, Arc::new(runtime), |db| {
+        let credential = paired.then(|| protected::credential(&profile));
+        let session = Self::with_client(files, paired, Arc::new(runtime), |db| {
             Client::start_with_network(db, profile, paired)
-        })
+        })?;
+        if let Some(credential) = credential {
+            session.resume_locked_children(&credential);
+        }
+        Ok(session)
     }
 
     fn with_client(
@@ -273,9 +285,7 @@ impl Session {
         start: impl FnOnce(&Path) -> Result<Client>,
     ) -> Result<Self> {
         let started = Instant::now();
-        let db = files
-            .directory
-            .join(format!("{}.sqlite", files.binding.device));
+        let db = files.database();
         let writer = fs::OpenOptions::new()
             .create(true)
             .truncate(false)

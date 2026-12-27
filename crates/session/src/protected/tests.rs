@@ -170,6 +170,12 @@ fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
     a.set_online(true);
     wait_for("the password prompt", || b.protected_spaces().len() == 1);
     let id = b.protected_spaces().remove(0).id;
+    let phone = dir.path().join("phone");
+    drop(b);
+    let b = Session::desktop(&phone, None).unwrap();
+    // Being listed in the directory is insufficient on a new device.
+    assert!(b.directory().unwrap().children.is_empty());
+    assert!(!phone.join("spaces").exists());
     let y = unlock(&b, &id).unwrap();
     wait_for("the encrypted page", || y.sidebar().rows.len() == 1);
     assert_eq!(y.sidebar().space_name, NAME);
@@ -192,11 +198,47 @@ fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
     drop(y);
     let restored = unlock(&b, &id).unwrap();
     assert_eq!(restored.sidebar().rows.len(), 2);
+    b.set_online(false);
+    wait_for("the phone to disconnect", || !restored.sidebar().connected);
+    restored
+        .perform(Action::NewFolder, String::new(), "Offline folder".into())
+        .unwrap();
+    let applied = restored.client.snapshot().applied;
+    assert_eq!(restored.client.snapshot().pending, 1);
     b.lock_protected_spaces().unwrap();
     assert!(!restored.protected_active() && x.protected_active());
+    drop((restored, b));
+
+    let b = Session::desktop(&phone, None).unwrap();
+    let stream = id.parse::<mellow_model::Id>().unwrap();
+    let cold = || b.directory().unwrap().children[&stream].client.snapshot();
+    assert!(cold().model.is_none());
+    x.perform(Action::NewFolder, String::new(), "While asleep".into())
+        .unwrap();
+    wait_for("cold delivery", || {
+        cold().received > applied && b.sidebar().connected
+    });
+    let snapshot = cold();
+    assert!(snapshot.model.is_none() && snapshot.applied == applied && snapshot.pending == 1);
+    assert_eq!(x.sidebar().rows.len(), 3);
+    assert!(b.find_tabs(String::new(), "private".into(), 9).is_empty());
+    let restored = unlock(&b, &id).unwrap();
+    assert_eq!(restored.sidebar().rows.len(), 4);
+    wait_for("authenticated offline replay", || {
+        x.sidebar().rows.len() == 4 && cold().pending == 0
+    });
     assert!(matches!(&x.access, Access::Protected(_)));
     assert_eq!(a.sidebar().rows.len(), 1);
+    let path = restored.files.database();
     drop((restored, x, a, b));
+    let damaged = b"unreadable child journal";
+    fs::write(&path, damaged).unwrap();
+    let b = Session::desktop(&phone, None).unwrap();
+    assert!(b.directory().unwrap().children.is_empty());
+    assert_eq!(b.sidebar().rows[0].host, "ordinary.test");
+    assert!(matches!(unlock(&b, &id), Err(LabError::Save)));
+    assert_eq!(fs::read(path).unwrap(), damaged);
+    drop(b);
     task.abort();
     drop(service);
     scan(dir.path());

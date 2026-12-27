@@ -4,7 +4,8 @@ mod idle;
 #[cfg(test)]
 mod tests;
 use crate::{
-    Binding, Client, Files, Key, LabError, Session, Stream, private_directory, read_profile,
+    Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory,
+    read_profile,
 };
 use idle::Grant;
 use mellow_model::{Command, Id, ProtectedSpace};
@@ -49,6 +50,16 @@ impl Drop for Directory {
     }
 }
 
+/// A protected receiver uses the parent's membership, never its vault key.
+pub(super) fn credential(profile: &Profile) -> Profile {
+    Profile {
+        binding: profile.binding,
+        token: profile.token.clone(),
+        endpoint: profile.endpoint.clone(),
+        key: String::new(),
+    }
+}
+
 impl Session {
     fn directory(&self) -> Result<MutexGuard<'_, Directory>, LabError> {
         let Access::Ordinary(mutex) = &self.access else {
@@ -73,10 +84,8 @@ impl Session {
         Ok(id)
     }
 
-    fn make_child(&self, entry: &ProtectedSpace, key: Key) -> anyhow::Result<Session> {
-        let profile = read_profile(&self.files.source)?;
+    fn child_files(&self, entry: &ProtectedSpace) -> Files {
         let parent = self.files.binding;
-        anyhow::ensure!(profile.binding == parent, "The device profile changed.");
         let stream = Stream {
             server: parent.stream.server,
             scope: entry.id,
@@ -88,8 +97,7 @@ impl Session {
             .join("spaces")
             .join(parent.stream.scope.to_string())
             .join(stream.scope.to_string());
-        private_directory(&directory)?;
-        let files = Files {
+        Files {
             // There is no child credentials file, including for a local-only Space.
             source: PathBuf::new(),
             directory,
@@ -97,12 +105,54 @@ impl Session {
                 stream,
                 device: parent.device,
             },
-        };
-        let mut child = Self::with_client(files, self.paired, self._runtime.clone(), |db| {
-            Client::start_space(db, profile, stream, key, false)
-        })?;
+        }
+    }
+
+    fn make_child(
+        &self,
+        files: Files,
+        profile: Profile,
+        key: Option<Key>,
+    ) -> anyhow::Result<Session> {
+        anyhow::ensure!(
+            profile.binding == self.files.binding,
+            "The device profile changed."
+        );
+        let stream = files.binding.stream;
+        if key.is_some() {
+            private_directory(&files.directory)?;
+        }
+        let mut child =
+            Self::with_client(files, self.paired, self._runtime.clone(), |db| match key {
+                Some(key) if db.try_exists()? => {
+                    let child = Client::resume_locked_space(db, profile, stream, false)?;
+                    child.unlock(key)?;
+                    Ok(child)
+                }
+                Some(key) => Client::start_space(db, profile, stream, key, false),
+                None => {
+                    Client::resume_locked_space(db, profile, stream, self.client.network_enabled())
+                }
+            })?;
         child.access = Access::Protected(Mutex::new(None));
         Ok(child)
+    }
+
+    /// A remote directory entry alone never opts a new device into a stream.
+    /// Errors in one journal must not prevent use of the ordinary browser.
+    pub(super) fn resume_locked_children(&self, account: &Profile) {
+        let snapshot = self.client.snapshot();
+        let (Some(model), Ok(mut dir)) = (snapshot.model.as_ref(), self.directory()) else {
+            return;
+        };
+        for entry in &model.protected {
+            let files = self.child_files(entry);
+            if files.database().is_file()
+                && let Ok(child) = self.make_child(files, credential(account), None)
+            {
+                dir.children.insert(entry.id, Arc::new(child));
+            }
+        }
     }
 
     /// Recheck the request after the expensive password work. A prompt
@@ -136,7 +186,11 @@ impl Session {
                 .map_err(|_| LabError::SpacePassword)?;
             Arc::clone(parked)
         } else {
-            let child = Arc::new(self.make_child(&entry, key).map_err(|_| LabError::Save)?);
+            let profile = read_profile(&self.files.source).map_err(|_| LabError::Profile)?;
+            let child = Arc::new(
+                self.make_child(self.child_files(&entry), profile, Some(key))
+                    .map_err(|_| LabError::Save)?,
+            );
             if new {
                 // Commit the local child while it is offline. Publish its
                 // reference before allowing the first encrypted page upload.
