@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod assets;
 mod view;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
@@ -94,49 +95,51 @@ fn run() -> Result<()> {
     let session = Arc::new(Session::desktop(&options.directory, options.profile)?);
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let failure = startup_error.clone();
-    gpui_platform::application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        if let Some(duration) = options.exit_after {
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(duration).await;
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        }
-        let bounds = Bounds::centered(None, size(px(1170.), px(772.)), cx);
-        let title = format!("Mellow Next · {}", options.name);
-        let result = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(860.), px(560.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    ..Default::default()
-                }),
-                app_id: Some("app.mellownext.lab".into()),
-                ..Default::default()
-            },
-            move |window, cx| {
-                cx.new(|cx| Shell::new(session, options.name, options.trace, window, cx))
-            },
-        );
-        cx.spawn(async move |cx| {
-            let opened = result.await;
-            cx.update(|cx| match opened {
-                Ok(_) => cx.activate(true),
-                Err(error) => {
-                    *failure.borrow_mut() = Some(error);
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .run(move |cx: &mut App| {
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
                     cx.quit();
                 }
-            });
-        })
-        .detach();
-    });
+            })
+            .detach();
+            if let Some(duration) = options.exit_after {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(duration).await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+            let bounds = Bounds::centered(None, size(px(1170.), px(772.)), cx);
+            let title = format!("Mellow Next · {}", options.name);
+            let result = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(860.), px(560.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some("app.mellownext.lab".into()),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    cx.new(|cx| Shell::new(session, options.name, options.trace, window, cx))
+                },
+            );
+            cx.spawn(async move |cx| {
+                let opened = result.await;
+                cx.update(|cx| match opened {
+                    Ok(_) => cx.activate(true),
+                    Err(error) => {
+                        *failure.borrow_mut() = Some(error);
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
+        });
     if let Some(error) = startup_error.take() {
         return Err(error);
     }
