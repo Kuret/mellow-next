@@ -47,6 +47,7 @@ SCRIPTS = (
     "policy.js",
     "document.js",
     "tools.js",
+    "profile.js",
     "host.js",
 )
 POLICIES = {

@@ -2,29 +2,37 @@
 // chrome process, never in the web document. The other end speaks only
 // mellow-surface, not JavaScript, WebDriver or the remote debugger.
 const env = Services.env;
-const session = /^v1:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
+const { takeView } = ChromeUtils.importESModule(
+  "chrome://browser/content/MellowParent.sys.mjs",
+);
+const attached = takeView(window);
+const manager = env.get("MELLOW_SURFACE").startsWith("v2:");
+const session = /^v[12]:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
   env.get("MELLOW_SURFACE"),
 );
 env.set("MELLOW_SURFACE", "");
 const nativeWayland =
-  env.get("MELLOW_WAYLAND") === "1" &&
-  Services.appinfo.OS === "Linux" &&
-  env.get("GDK_BACKEND") === "wayland" &&
-  env.get("WAYLAND_DISPLAY") === "wayland-0";
+  attached?.nativeWayland ??
+  (env.get("MELLOW_WAYLAND") === "1" &&
+    Services.appinfo.OS === "Linux" &&
+    env.get("GDK_BACKEND") === "wayland" &&
+    env.get("WAYLAND_DISPLAY") === "wayland-0");
 env.set("MELLOW_WAYLAND", "");
 if (
-  !session ||
+  (!attached && !session) ||
   (!nativeWayland &&
     !Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless) ||
-  Number(session[1]) > 65535
+  (!attached && Number(session[1]) > 65535)
 )
   return;
 
-const inspectable = localToolsEnabled();
+const inspectable = attached?.inspectable ?? localToolsEnabled();
 const browser = gBrowser.selectedBrowser;
-const socket = new TCPSocket("127.0.0.1", Number(session[1]), {
-  binaryType: "arraybuffer",
-});
+const socket =
+  attached?.socket ??
+  new TCPSocket("127.0.0.1", Number(session[1]), {
+    binaryType: "arraybuffer",
+  });
 const encode = new TextEncoder();
 const decode = new TextDecoder("utf-8", { fatal: true });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,9 +54,7 @@ const web = (value) => {
   }
 };
 let closed = false;
-function quit(error) {
-  if (closed) return;
-  closed = true;
+function logFailure(error) {
   if (
     error &&
     Services.prefs.getBoolPref("browser.dom.window.dump.enabled", false)
@@ -57,8 +63,31 @@ function quit(error) {
       "Mellow renderer " + String(error) + "\n" + (error.stack ?? "") + "\n",
     );
   }
+}
+
+function quit(error) {
+  if (closed) return;
+  logFailure(error);
+  closed = true;
+  if (attached) {
+    attached.quit();
+    return;
+  }
   socket.closeImmediately();
   Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+}
+
+function transmit(header, pixels) {
+  if (manager || closed || socket.readyState !== "open") return;
+  if (attached) {
+    if (!attached.live()) return;
+    const routed = new Uint8Array(4 + header.byteLength);
+    new DataView(routed.buffer).setUint32(0, attached.id, true);
+    routed.set(new Uint8Array(header), 4);
+    header = routed.buffer;
+  }
+  socket.send(header);
+  if (pixels) socket.send(pixels);
 }
 
 function emit(event) {
@@ -70,9 +99,20 @@ function emit(event) {
   header.setUint32(0, 0x4d4c4531); // MLE1
   header.setUint32(4, bytes.length, true);
   buffer.set(bytes, 8);
-  socket.send(buffer.buffer);
+  transmit(buffer.buffer);
 }
 
+if (attached) {
+  window.addEventListener(
+    "unload",
+    () => {
+      closed = true;
+    },
+    { once: true },
+  );
+  attached.ready(browser, startView(attached.blocker, attached.owners));
+  return;
+}
 socket.onerror = () => quit(new Error("Surface connection failed."));
 socket.onclose = () => quit();
 socket.onopen = async () => {
@@ -123,7 +163,9 @@ async function runBrowser() {
   });
   const owners = new Map();
   enforcePolicy(owners);
-  listenForCommands(startView(blocker, owners));
+  listenForCommands(
+    manager ? profileController(blocker, owners) : startView(blocker, owners),
+  );
 }
 
 function startView({ extension, action }, owners) {
@@ -376,7 +418,7 @@ const deferred = [];
 let queuedBytes = 0;
 socket.ondata = (event) => {
   queuedBytes += event.data.byteLength;
-  if (queuedBytes > 196608)
+  if (queuedBytes > (manager ? 1024 * 1024 : 196608))
     return quit(new Error("Browser startup queue is full."));
   deferred.push(event.data);
 };

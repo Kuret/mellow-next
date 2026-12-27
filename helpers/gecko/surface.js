@@ -76,6 +76,9 @@ function makeSurface() {
       60 / Math.max(1, Math.round(Math.fround(units / active.fullZoom)));
     zoom = target / window.devicePixelRatio;
     if (active !== browser) return true;
+    // The chrome layout can be correct while an inactive child still
+    // reports the previous viewport. Flush its dimensions before capture.
+    if (attached) document.synchronouslyUpdateRemoteBrowserDimensions(true);
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
     return (
       Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
@@ -198,8 +201,7 @@ function makeSurface() {
       header.setUint32(0, 0x4d4c5731); // MLW1
       header.setUint32(4, canvas.width, true);
       header.setUint32(8, canvas.height, true);
-      socket.send(header.buffer);
-      socket.send(data.buffer);
+      transmit(header.buffer, data.buffer);
     } catch (error) {
       if (++failures > 25) quit(error);
     } finally {

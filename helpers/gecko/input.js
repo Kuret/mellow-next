@@ -125,12 +125,16 @@ function makeInput(view, protection, tools) {
         buttons = 0;
         return;
       }
-      if (action.Focus && !tools.focused) view.active.focus();
-      else if (action.Key || action.Text) {
+      if (action.Focus && !tools.focused) {
+        if (attached) window.focus();
+        view.active.focus();
+      } else if (action.Key || action.Text) {
         if (tools.keys(action)) return;
-        const target =
-          Services.focus.focusedContentBrowsingContext ??
-          view.active.browsingContext;
+        const root = view.active.browsingContext;
+        const focused = Services.focus.focusedContentBrowsingContext;
+        // The global focus manager can still point at an earlier window
+        // on the first key after a pane switch. Never send input there.
+        const target = focused?.top === root ? focused : root;
         const url = target.currentWindowGlobal?.documentURI?.spec;
         const popup = view.active !== browser;
         const picker = !popup && target !== target.top && protection.frame(url);
@@ -160,8 +164,10 @@ function makeInput(view, protection, tools) {
         const bit = [1, 4, 2][number];
         buttons = down ? buttons | bit : buttons & ~bit;
         if (!tools.focused) {
-          if (down) view.active.focus();
-          else if (number === 2) contextUntil = performance.now() + 900;
+          if (down) {
+            if (attached) window.focus();
+            view.active.focus();
+          } else if (number === 2) contextUntil = performance.now() + 900;
           else permittedUntil = performance.now() + 900;
         } else {
           contextUntil = permittedUntil = 0;

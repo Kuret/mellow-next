@@ -27,3 +27,14 @@ export class MellowAddonParent extends JSWindowActorParent {
     popups.get(this.browsingContext.embedderElement)?.(data);
   }
 }
+// Issued by the profile coordinator for a particular newly opened chrome
+// window. Web content has no way to acquire or choose a window handle.
+const windows = new WeakMap();
+export function bindView(window, connection) {
+  windows.set(window, connection);
+}
+export function takeView(window) {
+  const view = windows.get(window);
+  windows.delete(window);
+  return view;
+}

@@ -121,7 +121,9 @@ impl Backend {
         native: bool,
     ) -> Result<Connection> {
         match self {
-            Self::Gecko { inspector } => gecko::connect(binary, home, stop, native, inspector),
+            Self::Gecko { inspector } => {
+                gecko::connect(binary, home, stop, native, inspector, false)
+            }
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => Connection::piped(
                 &mut command(binary, home, probe, filtering, self.inspectable()),
             ),

@@ -3,14 +3,16 @@
 use super::*;
 use mellow_host::SiteData;
 
-pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
+pub(super) fn page(write: bool) -> Vec<u8> {
     let template = r#"<!doctype html><meta charset="utf-8">
     <style>body{background:#1470d0}input{width:128px}</style>
     <input autofocus oninput="document.title='Typed '+this.value">
     <script>
     async function check() {
       const write = WRITE;
-      const authenticated = AUTH;
+      // A Strict cookie may be withheld on a new top-level navigation.
+      // Test a same-origin request instead of weakening the cookie.
+      const authenticated = await fetch('/signed-in').then(r=>r.text());
       const db = await new Promise((ok,fail) => {
         const open = indexedDB.open('notes',1);
         open.onupgradeneeded = () => open.result.createObjectStore('log');
@@ -47,15 +49,12 @@ pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
       db.close();
       const item = await cache.match('/entry');
       const registration = await navigator.serviceWorker.getRegistration('/scope/current');
-      document.title=['Ready',authenticated?'cookie':'guest',localStorage.getItem('sign')||'-',
+      document.title=['Ready',authenticated,localStorage.getItem('sign')||'-',
         sessionStorage.getItem('state')||'-',entry||'-',item ? await item.text() : '-',registration?.active?'worker':'-'].join(' ');
     }
     check().catch(e=>{document.title='Failed '+e.name});
     </script>"#;
-    template
-        .replace("WRITE", &write.to_string())
-        .replace("AUTH", &signed_in.to_string())
-        .into_bytes()
+    template.replace("WRITE", &write.to_string()).into_bytes()
 }
 
 #[test]
@@ -63,6 +62,13 @@ pub(super) fn page(write: bool, signed_in: bool) -> Vec<u8> {
 fn browser_partition() -> Result<()> {
     let binary = env::var("MELLOW_CEF_OSR")?;
     exercise(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+}
+
+#[test]
+#[ignore = "requires the Gecko helper"]
+fn gecko_partition() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    exercise(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
 
 fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
@@ -78,7 +84,7 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     let mut main = SiteData::default();
     let mut other = SiteData::default();
     let mut first = open(&mut main, "write-state")?;
-    first.title("Ready guest local page index cache worker")?;
+    first.title("Ready cookie local page index cache worker")?;
     first.painted([0xd0, 0x70, 0x14, 0xff])?;
     let pulse = std::num::NonZeroU32::new(89).unwrap();
     first.host.pulse(pulse, true);

@@ -47,6 +47,7 @@ pub(super) fn connect(
     stop: &AtomicBool,
     native: bool,
     inspector: bool,
+    profile_mode: bool,
 ) -> Result<Connection> {
     let profile = home.join("profile");
     fs::create_dir(&profile)?;
@@ -62,13 +63,14 @@ pub(super) fn connect(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
+    let version = if profile_mode { "v2" } else { "v1" };
     let mut command = isolated(binary, home);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
-        .env("MELLOW_SURFACE", format!("v1:{port}:{token}"))
+        .env("MELLOW_SURFACE", format!("{version}:{port}:{token}"))
         .arg("--no-remote");
     if inspector {
         command.env("MELLOW_INSPECTABLE", "1");

@@ -10,12 +10,13 @@ const LIMIT: usize = 32;
 #[derive(Default)]
 pub struct SiteData {
     chromium: Option<Pool>,
+    gecko: Option<Pool>,
     draining: Vec<Pool>,
 }
 
 impl SiteData {
     pub fn in_use(&self) -> bool {
-        self.chromium.is_some() || !self.draining.is_empty()
+        self.chromium.is_some() || self.gecko.is_some() || !self.draining.is_empty()
     }
 
     pub fn chromium(
@@ -25,23 +26,42 @@ impl SiteData {
         size: Size,
         shield: bool,
     ) -> Result<Box<dyn Host>> {
+        self.open(
+            binary,
+            url,
+            size,
+            Backend::Chromium {
+                filtering: shield,
+                inspector: desktop_available(),
+            },
+        )
+    }
+
+    pub fn gecko(&mut self, binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
+        self.open(binary, url, size, Backend::Gecko { inspector: true })
+    }
+
+    fn open(
+        &mut self,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+        backend: Backend,
+    ) -> Result<Box<dyn Host>> {
         ensure!(web_url(&url), "This web address cannot open here.");
-        let inspector = desktop_available();
         self.draining.retain(Pool::running);
-        if self.chromium.as_ref().is_none_or(Pool::stopped) {
-            if let Some(old) = self.chromium.take() {
+        let (slot, shield) = match backend {
+            Backend::Chromium { filtering, .. } => (&mut self.chromium, filtering),
+            Backend::Gecko { .. } => (&mut self.gecko, true),
+            Backend::Probe { .. } => bail!("Probe pages require separate storage."),
+        };
+        if slot.as_ref().is_none_or(Pool::stopped) {
+            if let Some(old) = slot.take() {
                 self.draining.push(old);
             }
-            self.chromium = Some(Pool::start(
-                binary,
-                Backend::Chromium {
-                    filtering: true,
-                    inspector,
-                },
-            )?);
+            *slot = Some(Pool::start(binary, backend)?);
         }
-        let profile = self.chromium.as_mut().unwrap();
-        profile.open(url, size, shield)
+        slot.as_mut().unwrap().open(url, size, shield)
     }
 }
 
@@ -304,9 +324,16 @@ fn supervise(
         mut child,
         input,
         output,
-    } = Connection::piped(
-        command(binary, dir.0.path(), None, true, backend.inspectable()).env("MELLOW_PROFILE", "1"),
-    )?;
+    } = match backend {
+        Backend::Gecko { inspector } => {
+            gecko::connect(binary, dir.0.path(), &hub.stop, false, inspector, true)?
+        }
+        Backend::Chromium { .. } => Connection::piped(
+            command(binary, dir.0.path(), None, true, backend.inspectable())
+                .env("MELLOW_PROFILE", "1"),
+        )?,
+        Backend::Probe { .. } => unreachable!(),
+    };
     let target = hub.clone();
     let retire = wake.clone();
     let frames = thread::Builder::new()

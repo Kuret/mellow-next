@@ -69,6 +69,10 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/signed-in" => {
+                            status.push_str("\r\nCache-Control: no-store");
+                            if signed_in { b"cookie".to_vec() } else { b"guest".to_vec() }
+                        }
                         "/scope/sw.js" => {
                             mime="application/javascript";
                             b"self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));".to_vec()
@@ -77,7 +81,7 @@ impl Site {
                             let create = request.starts_with("GET /write-state ");
                             status.push_str("\r\nCache-Control: no-store");
                             if create {status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Strict; Path=/");}
-                            partitions::page(create,signed_in)
+                            partitions::page(create)
                         }
                         "/edit" => br#"<!doctype html>
                           <title>Unchanged</title><style>body{margin:0;background:#1470d0}
