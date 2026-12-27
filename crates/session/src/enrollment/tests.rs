@@ -1,3 +1,4 @@
+mod local_copy;
 use super::*;
 use crate::{DeviceStorage, peers::wait_for, storage::tests::MemoryStore};
 use mellow_relay::Log;
@@ -292,11 +293,23 @@ fn returning_to_local_keeps_profiles_separate_across_restart() {
     let other_sites = linked.mobile_site_id().unwrap();
     assert_ne!(other_sites, local_sites);
     assert!(linked.can_switch_profile());
+    assert!(linked.can_copy_local_tabs());
+    assert!(!local.can_copy_local_tabs());
+    assert!(linked.read_offline_tabs().is_err());
     // An active window already owns the target writer. The choice cannot change.
     assert!(linked.switch_profile().is_err());
     assert!(!dir.join("active-profile").exists());
     drop(local);
+    {
+        let review = linked.read_offline_tabs().unwrap();
+        assert_ne!(review.scope, linked.files.binding.stream.scope);
+        assert!(review.model.nodes.contains_key(&a.id.parse().unwrap()));
+        assert!(!review.model.nodes.contains_key(&b.id.parse().unwrap()));
+        assert!(linked.switch_profile().is_err());
+    }
     linked.lock().unwrap();
+    assert!(!linked.can_copy_local_tabs());
+    assert!(linked.read_offline_tabs().is_err());
     assert!(!linked.can_switch_profile());
     assert!(linked.switch_profile().is_err());
     linked.unlock().unwrap();
