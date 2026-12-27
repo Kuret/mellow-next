@@ -192,6 +192,89 @@ mod tests {
     use super::*;
     use crate::Action;
     #[test]
+    fn undo_here_reopens_the_last_local_address_after_an_offline_peer_close() {
+        use crate::peers::{paired, wait_for};
+        let dir = tempfile::tempdir().unwrap();
+        let (_service, task, desk, phone) = paired(dir.path());
+        let initial = desk
+            .open_url(String::new(), "https://sample.test/old".into())
+            .unwrap();
+        wait_for("the phone to see the old address", || {
+            phone.current_visit(initial.id.clone()).is_some()
+        });
+        phone.set_online(false);
+        wait_for("the phone to disconnect", || !phone.sidebar().connected);
+        phone.close_tab(initial.id.clone()).unwrap();
+        let mut prefs = desk.preferences();
+        prefs.remember_history = false;
+        desk.save_preferences(prefs).unwrap();
+        let next = desk
+            .navigate(
+                initial.id.clone(),
+                initial.navigation_id,
+                "https://sample.test/new".into(),
+            )
+            .unwrap();
+        desk.perform(Action::Rename, next.id.clone(), "Notes".into())
+            .unwrap();
+        desk.perform(Action::TabEngine, next.id.clone(), "Gecko".into())
+            .unwrap();
+        wait_for("the newer edits to reach the server first", || {
+            desk.sidebar().pending == 0
+        });
+        phone.set_online(true);
+        wait_for("the old close to win", || {
+            desk.sidebar().rows.is_empty() && phone.sidebar().pending == 0
+        });
+        assert!(desk.recent().is_empty() && phone.recent().is_empty());
+        desk.lock().unwrap();
+        assert!(desk.reopen(String::new()).is_err());
+        desk.unlock().unwrap();
+        let restored = desk.reopen(String::new()).unwrap();
+        assert_ne!(restored.id, initial.id);
+        assert_eq!(restored.url, next.url);
+        assert!(desk.reopen(String::new()).is_err());
+        wait_for("only the new ID to sync", || {
+            phone.current_visit(restored.id.clone()).is_some()
+        });
+        let row = &phone.sidebar().rows[0];
+        assert_eq!(row.title, "Notes");
+        assert_eq!(row.tab_engine, "Gecko");
+        assert!(phone.current_visit(initial.id.clone()).is_none());
+        assert_eq!(phone.reopen(String::new()).unwrap().url, initial.url);
+        assert!(phone.reopen(String::new()).is_err());
+        task.abort();
+    }
+
+    #[test]
+    fn an_isolated_peer_close_only_leaves_undo_inside_that_partition() {
+        use crate::peers::{paired, wait_for};
+        let dir = tempfile::tempdir().unwrap();
+        let (_service, task, desk, phone) = paired(dir.path());
+        let origin = desk.create_isolated("Office".into()).unwrap();
+        wait_for("the directory", || phone.isolated_spaces().len() == 1);
+        let other = phone.open_isolated(origin.isolated_id().unwrap()).unwrap();
+        let visit = origin
+            .open_url(String::new(), "https://work-only.test/private".into())
+            .unwrap();
+        wait_for("the isolated tab", || {
+            other.current_visit(visit.id.clone()).is_some()
+        });
+        other.close_tab(visit.id.clone()).unwrap();
+        wait_for("the isolated close", || origin.sidebar().rows.is_empty());
+        assert!(desk.reopen(String::new()).is_err());
+        assert!(phone.reopen(String::new()).is_err());
+        let restored = origin.reopen(String::new()).unwrap();
+        assert_eq!(restored.url, visit.url);
+        assert_ne!(restored.id, visit.id);
+        wait_for("the reopened tab", || {
+            other.current_visit(restored.id.clone()).is_some()
+        });
+        assert!(desk.sidebar().rows.is_empty() && phone.sidebar().rows.is_empty());
+        task.abort();
+    }
+
+    #[test]
     fn closing_a_stale_revision_cannot_discard_a_new_address() {
         let d = tempfile::tempdir().unwrap();
         let s = Session::desktop(d.path(), None).unwrap();
