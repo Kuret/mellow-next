@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Exercise the browser and the relay with two real windows on a private display."""
+
+import os
+import signal
+import tempfile
+import time
+from collections import Counter
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from wayland_test import BIN, checked, private_display, sway, wait_for, windows
+
+WIDTH = 940
+APP_ID = "app.mellownext"
+EMPTY = "Mellow Next"
+BLUE = "4979bc"
+GREEN = "25ac82"
+PLUM = "8251ab"
+DRAFT = "four swifts"
+JOURNAL = f"""<!doctype html>
+<title>Lake journal</title>
+<style>body {{background:#{BLUE}}}</style>
+<textarea id="draft" autofocus></textarea>
+<script>draft.addEventListener("input", () => document.body.style.background =
+    draft.value === "{DRAFT}" ? "#{GREEN}" : "#ffdddd")</script>"""
+RIDGE = (
+    f"<!doctype html><title>Marble Ridge</title><body bgcolor='#{PLUM}'>Marble Ridge"
+)
+
+
+@contextmanager
+def site():
+    visits = Counter()
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = {"/lake": JOURNAL, "/ridge": RIDGE}.get(self.path)
+            if not body:
+                self.send_error(404)
+                return
+            visits[self.path] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", visits
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def wait(label, check):
+    try:
+        wait_for(check, seconds=15)
+    except TimeoutError as error:
+        raise TimeoutError(label, [w["name"] for w in windows(APP_ID)]) from error
+
+
+def key(command, shift=False, value=None):
+    args = ["wtype", "-s", "55", "-M", "ctrl"]
+    if shift:
+        args += ["-M", "shift"]
+    args += ["-k", command]
+    if shift:
+        args += ["-m", "shift"]
+    args += ["-m", "ctrl"]
+    if value is not None:
+        args += ["-s", "90", "-d", "6", value, "-s", "60", "-k", "Return"]
+    checked(*args)
+
+
+class Window:
+    def __init__(self, process):
+        self.pid = process.pid
+        wait("window launch", self.get)
+        if self.get()["rect"]["width"] != WIDTH:
+            raise RuntimeError("Unexpected window size")
+
+    def get(self):
+        return next((w for w in windows(APP_ID) if w["pid"] == self.pid), None)
+
+    def focus(self):
+        if not sway(f"[pid={self.pid}] focus")[0]["success"]:
+            raise RuntimeError("Could not focus a browser window")
+        wait("window focus", lambda: self.get()["focused"])
+
+    def title(self, expected):
+        wait(expected, lambda: self.get()["name"] == expected)
+
+    def pixel(self, shade, x=550):
+        origin = self.get()["rect"]["x"]
+        expected = bytes.fromhex(shade)
+
+        def painted():
+            ppm = checked("grim", "-g", f"{origin + x},140 1x1", "-t", "ppm", "-")
+            return all(abs(a - b) <= 2 for a, b in zip(expected, ppm[-3:], strict=True))
+
+        wait(f"page color {shade}", painted)
+
+
+def exercise(root):
+    with site() as (base, visits), private_display(root, 2, WIDTH) as (start, db):
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE)
+        time.sleep(0.3)
+        right.title(EMPTY)
+        assert visits == {"/lake": 1}, visits
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(BLUE)
+        assert visits == {"/lake": 2}, visits
+        print(
+            "A remote open leaves the other window on its start page until selection."
+        )
+
+        left.focus()
+        checked("wtype", "-s", "80", "-d", "25", DRAFT)
+        left.pixel(GREEN)
+        right.focus()
+        key("w")
+        right.title(EMPTY)
+        left.title(EMPTY)
+        left.pixel(GREEN)
+        assert visits["/lake"] == 2, visits
+        key("t", shift=True)
+        right.title("Lake journal · Mellow Next")
+        right.pixel(BLUE)
+        left.pixel(GREEN)
+        assert visits["/lake"] == 3, visits
+        print(
+            "A remote close keeps the local draft live. Reopening starts a clean document."
+        )
+
+        left.focus()
+        key("1")
+        left.pixel(BLUE)
+        right.focus()
+        key("l", value=base + "/ridge")
+        right.title("Marble Ridge · Mellow Next")
+        left.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        time.sleep(0.2)
+        assert visits["/ridge"] == 1, visits
+        left.focus()
+        key("1")
+        left.pixel(PLUM)
+        assert visits["/ridge"] == 2, visits
+        print(
+            "A committed navigation updates the peer address without a background request."
+        )
+
+        key("t", value=base + "/lake")
+        left.pixel(BLUE)
+        key("s", shift=True, value="ridge")
+        left.pixel(BLUE, x=375)
+        left.pixel(PLUM, x=775)
+        right.pixel(PLUM, x=WIDTH - 120)
+        assert visits["/lake"] == 5, visits
+        right.focus()
+        key("1")
+        right.pixel(BLUE, x=375)
+        right.pixel(PLUM, x=775)
+        assert visits["/lake"] == 6, visits
+        print("Both panes render in both windows after a deliberate local selection.")
+        for window in (right, left):
+            window.focus()
+            key("q")
+            wait("clean window close", lambda client=window: not client.get())
+
+
+def interrupt(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupt)
+    if not os.environ.get("MELLOW_CEF_OSR"):
+        raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
+    with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
+        exercise(Path(tmp))
