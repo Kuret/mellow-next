@@ -19,7 +19,7 @@ pub(super) enum Panel {
     Provider,
     Sync,
     SwitchProfile,
-    CheckingDevices(Instant, bool),
+    CheckingDevices(Instant, &'static str),
     Devices(Arc<Vec<mellow_session::SyncDevice>>),
     RemoveDevice(Box<mellow_session::SyncDevice>),
     DevicesError(String),

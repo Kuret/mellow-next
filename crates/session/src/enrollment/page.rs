@@ -108,12 +108,12 @@ impl DeviceLink {
             ),
             BeforeBackup => (
                 "Create a recovery code?",
-                "This one-use code can restore your synced tabs if you lose every device. Anyone with the code and access to your relay can use it. Protected Spaces still need their own passwords.",
+                "This one-time code can restore your synced tabs if you lose every device. Anyone with the code and access to your relay can use it. Protected Spaces still need their own passwords.",
                 "Create recovery code",
             ),
             BackupCode => (
                 "Save your recovery code",
-                "Keep a copy in a password manager or another safe place. Mellow Next won’t show it again after you choose Done. You can revoke it in Linked devices.",
+                "Keep a copy in a password manager or another safe place. Mellow Next won’t show it again after you choose Done. You can remove it in Linked devices.",
                 "Done",
             ),
             Restore => (

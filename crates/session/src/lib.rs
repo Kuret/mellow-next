@@ -107,7 +107,7 @@ pub enum LabError {
     ZenSave,
     #[error("Couldn’t read the recovery copy.")]
     ZenRecovery,
-    #[error("Check the code. Copy the whole setup code or link code.")]
+    #[error("Check the code. Copy the whole setup code, link code or recovery code.")]
     LinkInvalid,
     #[error("A link request is already in progress. Finish it or wait for it to expire.")]
     LinkBusy,
@@ -132,7 +132,7 @@ pub enum LabError {
     #[error("This relay has reached its key change limit. Set up a new relay to continue.")]
     DeviceFull,
     #[error(
-        "Remove the old recovery code in Linked devices or free a device slot before creating another code."
+        "Remove the old recovery code or another entry in Linked devices before creating another recovery code."
     )]
     RecoveryExists,
     #[error("This recovery code is invalid, was removed or has already been used.")]

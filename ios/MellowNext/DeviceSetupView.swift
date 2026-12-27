@@ -94,16 +94,18 @@ struct DeviceSetupView: View {
     if flow.acceptsCode {
       let approving = page.step == .approve
       Section {
-        SecureField(approving ? "Verification digits" : "Setup or link code", text: $value)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
-          .keyboardType(approving ? .numberPad : .asciiCapable)
-          .submitLabel(.done).onSubmit { advance() }
-          .onChange(of: value) { _, text in
-            if text.utf8.count > 768 {
-              value = ""
-              notice = "Paste the whole setup code or link code."
-            }
+        SecureField(
+          approving ? "Verification digits" : "Setup, link or recovery code", text: $value
+        )
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .keyboardType(approving ? .numberPad : .asciiCapable)
+        .submitLabel(.done).onSubmit { advance() }
+        .onChange(of: value) { _, text in
+          if text.utf8.count > 768 {
+            value = ""
+            notice = "Paste the whole setup code, link code or recovery code."
           }
+        }
         if !approving {
           Button(action: requestCamera) { Label("Scan code", systemImage: "qrcode.viewfinder") }
             .disabled(asking || scanning)

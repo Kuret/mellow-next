@@ -961,8 +961,7 @@ impl Browser {
                 "Hide this session?",
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
             ),
-            CheckingDevices(_, true) => ("Removing device…", ""),
-            CheckingDevices(_, false) => ("Checking linked devices…", ""),
+            CheckingDevices(_, title) => (*title, ""),
             Devices(_) => ("Linked devices", ""),
             RemoveDevice(peer) => {
                 return (format!("Remove {}?", peer.title), peer.confirmation.clone());

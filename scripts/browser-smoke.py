@@ -950,7 +950,7 @@ def exercise_link(root, mixed):
         assert not (root / "db-3" / "paired.mellow.json").exists()
         enter()
         wait(
-            "recovered personal account",
+            "recovered personal sync",
             lambda: (root / "db-3" / "paired.mellow.json").exists(),
         )
         time.sleep(0.55)

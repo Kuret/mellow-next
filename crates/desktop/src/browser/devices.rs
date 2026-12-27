@@ -10,9 +10,14 @@ impl Browser {
         let started = Instant::now();
         let core = self.core.clone();
         let removing = remove.is_some();
-        self.popup(Panel::CheckingDevices(started, removing), at);
         let worker = cx.background_executor().clone();
         let recovery = remove.as_ref().is_some_and(|device| device.recovery);
+        let title = match (removing, recovery) {
+            (_, true) => "Removing recovery code…",
+            (true, _) => "Removing device…",
+            _ => "Checking linked devices…",
+        };
+        self.popup(Panel::CheckingDevices(started, title), at);
         cx.spawn(async move |this, cx| {
             let session = core.clone();
             let (removed, result) = worker

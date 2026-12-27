@@ -53,7 +53,7 @@ impl LinkSheet {
 
     fn input(&self) -> Option<&'static str> {
         match self.page.step {
-            LinkStep::Enter => Some("Setup or link code"),
+            LinkStep::Enter => Some("Setup, link or recovery code"),
             LinkStep::Approve => Some("Verification digits"),
             _ => None,
         }
