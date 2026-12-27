@@ -1,6 +1,8 @@
 //! Native shells share the model and its durable edits. Only the local UI can open
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
+mod dialog;
 pub mod document;
+pub use dialog::{DialogText, page_dialog, valid_page_reply};
 mod icons;
 mod import;
 mod profile;
