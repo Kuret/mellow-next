@@ -16,9 +16,21 @@ import app.mellownext.core.Sidebar
 internal class ArrangeTab(val source: Item, val space: String) {
     var placement by mutableStateOf(DropTarget.BEFORE)
 
+    fun current(side: Sidebar) =
+        !side.locked &&
+            side.spaceId == space &&
+            side.item(source.id)?.positionId == source.positionId
+
+    fun emptyMessage(side: Sidebar, query: String) =
+        when {
+            !current(side) -> "This tab or folder moved or closed. Select it again to move it."
+            query.isNotBlank() -> "No matches"
+            placement == DropTarget.INSIDE -> "No other folders in this Space"
+            else -> "No other tabs or folders in this Space"
+        }
+
     fun choices(state: BrowserState, side: Sidebar, raw: String): List<Suggestion> {
-        if (side.spaceId != space || side.item(source.id)?.positionId != source.positionId)
-            return emptyList()
+        if (!current(side)) return emptyList()
         val excluded = side.descendants(source)
         val query = raw.trim()
         val mode = placement

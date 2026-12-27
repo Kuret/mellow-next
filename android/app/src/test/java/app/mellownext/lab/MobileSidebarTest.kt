@@ -134,7 +134,7 @@ class MobileSidebarTest {
                     state.dismiss()
                 }
                 compose.onNodeWithContentDescription("Travel").performClick()
-                compose.onNodeWithText("No tabs in this Space").assertIsDisplayed()
+                compose.onNodeWithText("No tabs or folders in the list").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Ardia").assertIsDisplayed().performClick()
                 compose.runOnIdle { assertEquals("ardia.dev", state.row?.host) }
             } finally {

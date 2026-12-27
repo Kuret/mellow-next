@@ -258,7 +258,7 @@ private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
                     ) {
                         Glyph(R.drawable.ic_layers, size = 29.dp, color = p.quiet)
                         Spacer(Modifier.height(12.dp))
-                        Text("No tabs in this Space", fontSize = 15.sp, color = p.sub)
+                        Text("No tabs or folders in the list", fontSize = 15.sp, color = p.sub)
                     }
                 }
             }

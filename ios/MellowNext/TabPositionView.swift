@@ -55,7 +55,7 @@ struct TabPositionView: View {
           }
         }
       } else {
-        Text("This item moved or closed. Choose it again to move it.")
+        Text("This tab or folder moved or closed. Select it again to move it.")
       }
     }
     .searchable(text: $query, prompt: "Search tabs and folders")

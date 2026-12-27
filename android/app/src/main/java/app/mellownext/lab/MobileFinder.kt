@@ -434,8 +434,12 @@ internal fun MobileFinder(
                 (kind == Card.History || kind == Card.Position || input.text.isNotBlank())
         ) {
             Text(
-                if (kind == Card.History && input.text.isEmpty()) "No recent visits"
-                else "No matches",
+                when {
+                    kind == Card.Position && arrange != null ->
+                        arrange.emptyMessage(state.side, query)
+                    kind == Card.History && input.text.isEmpty() -> "No recent visits"
+                    else -> "No matches"
+                },
                 Modifier.padding(14.dp),
                 fontSize = 14.sp,
                 color = p.sub,
