@@ -9,6 +9,7 @@ import app.mellownext.core.DeviceLink
 import app.mellownext.core.LabException
 import app.mellownext.core.LinkCommand
 import app.mellownext.core.LinkStep
+import app.mellownext.core.SyncDevice
 import kotlinx.coroutines.*
 
 /**
@@ -26,6 +27,15 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
 
     var welcome by mutableStateOf(false)
     var link by mutableStateOf<DeviceLink?>(null)
+        private set
+
+    var devices by mutableStateOf<List<SyncDevice>?>(null)
+        private set
+
+    var deviceError by mutableStateOf<String?>(null)
+        private set
+
+    var deviceNotice by mutableStateOf<String?>(null)
         private set
 
     var linkError by mutableStateOf<String?>(null)
@@ -86,6 +96,9 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         }
         link = null
         linkError = null
+        devices = null
+        deviceError = null
+        deviceNotice = null
         partitions = BrowserPartitions(next, viewModelScope)
         welcome = join
         old?.let(::release)
@@ -132,6 +145,43 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
             return false
         }
         return true
+    }
+
+    fun closeDevices() {
+        if (busy) return
+        devices = null
+        deviceError = null
+        deviceNotice = null
+    }
+
+    fun manageDevices(remove: SyncDevice? = null) {
+        val window = partitions ?: return
+        if (!canLink(window) || !window.root.side.paired || link != null) return
+        if (remove != null && (remove.current || devices?.contains(remove) != true)) return
+        val core = window.root.core
+        window.root.dismiss()
+        busy = true
+        devices = emptyList()
+        deviceError = null
+        deviceNotice = null
+        viewModelScope.launch {
+            try {
+                if (remove != null) {
+                    withContext(Dispatchers.IO) { core.removeLinkedDevice(remove) }
+                    deviceNotice = "Device removed. The other devices will use new sync keys."
+                }
+                val rows = withContext(Dispatchers.IO) { core.linkedDevices() }
+                if (window === partitions && !window.root.side.locked) devices = rows
+                else devices = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                deviceError =
+                    (e as? LabException)?.message ?: "Couldn’t load linked devices. Try again."
+            } finally {
+                busy = false
+            }
+        }
     }
 
     fun openLink() {

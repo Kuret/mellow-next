@@ -215,6 +215,22 @@ class BrowserActivityTest {
                         )
                         switch(false)
                         assertEquals(expected, peer.sidebar().rows.map { it.id }.toSet())
+                        compose.runOnIdle { checkNotNull(owner.partitions).root.show(Card.Sync) }
+                        button("Linked devices")
+                        waitForCore { !owner.busy && owner.devices?.size == 2 }
+                        compose.onNode(isDialog()).saveScreen("devices")
+                        compose.onNodeWithText("This device").assertIsDisplayed()
+                        button("Remove")
+                        button("Cancel")
+                        assertEquals(2, peer.linkedDevices().size)
+                        button("Remove")
+                        compose.onNode(isDialog()).saveScreen("remove-device")
+                        button("Remove device")
+                        waitForCore { !owner.busy && owner.devices?.size == 1 }
+                        assertNull(owner.deviceError)
+                        waitForCore { peer.sidebar().status == "Access revoked" }
+                        compose.onNodeWithContentDescription("Close").performClick()
+                        assertNull(owner.devices)
                         peer.lock()
                     }
                 }

@@ -91,7 +91,7 @@ class BrowserActivity : ComponentActivity() {
                 val hidden = state?.side?.locked == true
                 val cover = welcome || hidden || state == null
                 SideEffect {
-                    showingUi = !cover && !busy && owner.link == null
+                    showingUi = !cover && !busy && owner.link == null && owner.devices == null
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !cover && !p.dark
                     controller.isAppearanceLightNavigationBars = !cover && !p.dark
@@ -126,6 +126,10 @@ class BrowserActivity : ComponentActivity() {
                                         link = {
                                             addon?.dismiss()
                                             owner.openLink()
+                                        },
+                                        devices = {
+                                            addon?.dismiss()
+                                            owner.manageDevices()
                                         },
                                         switchProfile = {
                                             addon?.dismiss()
@@ -187,6 +191,16 @@ class BrowserActivity : ComponentActivity() {
                             )
                             if (!state.separate) {
                                 addon?.let { BlockerPopup(it) }
+                                owner.devices?.let { devices ->
+                                    LinkedDevicesDialog(
+                                        devices,
+                                        busy,
+                                        owner.deviceError,
+                                        owner.deviceNotice,
+                                        owner::closeDevices,
+                                        owner::manageDevices,
+                                    )
+                                }
                                 owner.link?.let { page ->
                                     DeviceLinkDialog(
                                         state.core,
@@ -203,6 +217,7 @@ class BrowserActivity : ComponentActivity() {
                                 awake &&
                                     !busy &&
                                     owner.link == null &&
+                                    owner.devices == null &&
                                     !state.imports.showing &&
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null

@@ -31,6 +31,7 @@ internal class MobileActions(
     },
     val join: () -> Unit = {},
     val link: () -> Unit = {},
+    val devices: () -> Unit = {},
     val switchProfile: () -> Unit = {},
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
@@ -283,6 +284,12 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.dismiss()
                             actions.link()
                         }
+                        if (side.paired)
+                            Option(
+                                R.drawable.ic_cloud_sync,
+                                "Linked devices",
+                                run = actions.devices,
+                            )
                     }
                     if (state.protectedSpace) {
                         Note("Lock this Space to manage sync.")
