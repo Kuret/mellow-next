@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import app.mellownext.core.webAddress
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -106,6 +107,26 @@ class ProtectedActivityTest {
             space.lock()
         }
         assertNull(root.beforeImport(""))
+    }
+
+    @Test
+    fun incomingAddressStaysBoundToOneSpaceAndOutOfImportReviews() {
+        val root = app.profiles.open()
+        root.createProtected(root.beginProtected(), phrase).use { it.lock() }
+        val id = root.protectedSpaces().single().id
+        val link = requireNotNull(webAddress("https://docs.test/report"))
+        val profiles = app.profiles
+        assertNull(profiles.offerKeep(root, "unknown", link))
+        assertNull(profiles.offerKeep(root, id, link.copy(url = "file:///test")))
+        val key = requireNotNull(profiles.offerKeep(root, id, link))
+        assertNull(profiles.takeZen(root, id, key))
+        assertNull(profiles.takeKeep(root, "second", key))
+        assertNull(profiles.takeKeep(root, id, "different"))
+        assertEquals(link, profiles.takeKeep(root, id, key))
+        assertNull(profiles.takeKeep(root, id, key))
+        val next = requireNotNull(profiles.offerKeep(root, id, link))
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31))
+        assertNull(profiles.takeKeep(root, id, next))
     }
 
     @Test

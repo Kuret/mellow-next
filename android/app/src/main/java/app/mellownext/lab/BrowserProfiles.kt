@@ -7,7 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.edit
+import app.mellownext.core.Address
 import app.mellownext.core.Session
+import app.mellownext.core.webAddress
 import java.io.File
 import java.util.UUID
 
@@ -31,39 +33,63 @@ internal class BrowserProfiles(private val context: Context, private val storage
 
     @Synchronized fun currentSession(): Session? = current
 
-    // A provider URI belongs only to the current session. Never send it to the
-    // system in an intent or keep a persistable grant. The token can be spent
-    // once to open the password prompt in a newly launched Activity.
-    private data class ZenRequest(
-        val key: String,
-        val space: String?,
-        val document: Uri,
-        val until: Long,
-    )
+    // The intent can carry a one-use key, never the incoming URL or a
+    // document URI. Bind each handoff to the profile, purpose and Space.
+    private class Review<T>(val key: String, val space: String?, val value: T, val until: Long)
 
-    private var pendingZen: ZenRequest? = null
+    private inner class Pending<T> {
+        private var offer: Review<T>? = null
+
+        fun put(space: String?, value: T): String {
+            val key = UUID.randomUUID().toString()
+            offer = Review(key, space, value, SystemClock.elapsedRealtime() + 30_000)
+            Handler(Looper.getMainLooper())
+                .postDelayed(
+                    {
+                        synchronized(this@BrowserProfiles) {
+                            if (offer?.key == key) clear()
+                        }
+                    },
+                    30_000,
+                )
+            return key
+        }
+
+        fun take(root: Session, space: String?, key: String): T? {
+            val request = offer ?: return null
+            if (key != request.key || root !== current || space != request.space) return null
+            clear()
+            return request.value.takeIf { SystemClock.elapsedRealtime() < request.until }
+        }
+
+        fun clear() {
+            offer = null
+        }
+    }
+
+    private val pendingZen = Pending<Uri>()
+    private val pendingLink = Pending<Address>()
 
     @Synchronized
     fun offerZen(root: Session, space: String?, document: Uri): String? {
         if (root !== current || document.scheme != ContentResolver.SCHEME_CONTENT) return null
-        val key = UUID.randomUUID().toString()
-        pendingZen = ZenRequest(key, space, document, SystemClock.elapsedRealtime() + 30_000)
-        Handler(Looper.getMainLooper()).postDelayed({ discardZen(key) }, 30_000)
-        return key
+        return pendingZen.put(space, document)
     }
 
     @Synchronized
-    private fun discardZen(key: String) {
-        if (pendingZen?.key == key) pendingZen = null
+    fun takeZen(root: Session, space: String?, key: String): Uri? =
+        pendingZen.take(root, space, key)
+
+    @Synchronized
+    fun offerKeep(root: Session, space: String, link: Address): String? {
+        if (root !== current || root.protectedSpaces().none { it.id == space }) return null
+        val address = webAddress(link.url)?.takeIf { it == link } ?: return null
+        return pendingLink.put(space, address)
     }
 
     @Synchronized
-    fun takeZen(root: Session, space: String?, key: String): Uri? {
-        val request = pendingZen ?: return null
-        if (key != request.key || root !== current || space != request.space) return null
-        pendingZen = null
-        return request.document.takeIf { SystemClock.elapsedRealtime() < request.until }
-    }
+    fun takeKeep(root: Session, space: String, key: String): Address? =
+        pendingLink.take(root, space, key)
 
     @Synchronized
     fun open(): Session {
@@ -91,7 +117,8 @@ internal class BrowserProfiles(private val context: Context, private val storage
     @Synchronized
     fun replace(core: Session, next: Session) {
         check(current === core)
-        pendingZen = null
+        pendingZen.clear()
+        pendingLink.clear()
         current = next
         localOnly = !next.sidebar().paired
     }
