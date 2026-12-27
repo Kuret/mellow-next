@@ -28,7 +28,7 @@ pub use organize::{DropTarget, TabMatch};
 mod navigation;
 pub use navigation::{
     Address, DownloadDetails, Visit, address, blocked_request, download_details, filter_domains,
-    search_engines, web_address,
+    same_web_origin, search_engines, web_address,
 };
 mod sidebar;
 pub use sidebar::{Action, Row, Sidebar, SpaceInfo};

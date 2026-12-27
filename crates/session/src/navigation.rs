@@ -90,6 +90,13 @@ pub fn web_address(url: String) -> Option<Address> {
     page(&url).map(Into::into)
 }
 
+/// A history entry may only inherit information from its own document.
+#[uniffi::export]
+pub fn same_web_origin(first: String, second: String) -> bool {
+    matches!((mellow_address::parse_web(&first), mellow_address::parse_web(&second)),
+        (Some(a), Some(b)) if a.origin() == b.origin())
+}
+
 pub(crate) fn space_id(space: &str) -> Result<Id, LabError> {
     if space.is_empty() {
         return Ok(HOME);

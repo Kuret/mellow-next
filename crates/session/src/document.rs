@@ -173,13 +173,40 @@ impl Document {
         let Some(dest) = mellow_address::page(&url) else {
             return;
         };
-        if self.url != url {
-            if self.url.split('#').next() != url.split('#').next() {
-                self.dirty = false;
-            }
+        if self.url != dest.url {
+            // Mobile engines can deliver method proof after the initial address.
+            // A second report of that same address must not erase intervening input.
+            self.dirty = false;
             self.title = dest.host;
-            self.url = url;
+            self.url = dest.url;
         }
+        self.publish(core, share);
+    }
+
+    /// pushState, replaceState, fragments and same-document traversals keep the
+    /// live DOM. Never upgrade an unknown or submitted document to a GET here.
+    pub fn history_changed(&mut self, core: &Session, url: String, share: bool) {
+        let Some(dest) = mellow_address::page(&url) else {
+            return;
+        };
+        let allowed = self.has_commit
+            && !self.private_result
+            && share
+            && crate::same_web_origin(self.url.clone(), dest.url.clone());
+        if self.url == dest.url && self.has_commit && allowed != self.private_result {
+            return;
+        }
+        self.url = dest.url;
+        self.publish(core, allowed);
+        // A History API call need not trigger another title notification.
+        if self.record
+            && let Some(v) = &self.visit
+        {
+            let _ = core.describe(v.id.clone(), v.navigation_id.clone(), self.title.clone());
+        }
+    }
+
+    fn publish(&mut self, core: &Session, share: bool) {
         self.has_commit = true;
         self.private_result = !share;
         self.record = false;
@@ -291,6 +318,9 @@ impl LiveDocument {
     pub fn commit(&self, session: &Session, url: String, share: bool) {
         self.0.lock().unwrap().committed(session, url, share);
     }
+    pub fn history_changed(&self, session: &Session, url: String, share: bool) {
+        self.0.lock().unwrap().history_changed(session, url, share);
+    }
     pub fn title(&self, session: &Session, url: String, title: String) {
         self.0.lock().unwrap().title_changed(session, &url, title);
     }
@@ -395,6 +425,90 @@ mod tests {
         assert_eq!(core.sidebar().rows[0].title, "Article");
         assert_eq!(core.recent()[0].title, "Article");
         assert_eq!(a.reconcile(&core), Change::Unchanged);
+    }
+
+    #[test]
+    fn in_page_navigation_keeps_the_form_even_when_the_tab_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let id = a.visit.as_ref().unwrap().id.clone();
+        a.committed(&core, a.url.clone(), true);
+        a.title_changed(&core, &a.url.clone(), "Draft".into());
+        a.dirty = true;
+        for path in ["step/2?draft=1", "step/2?draft=1#notes", "", "step/3"] {
+            let url = format!("https://first.example/{path}");
+            a.history_changed(&core, url.clone(), true);
+            a.loaded(&core, true);
+            assert!(a.dirty && !a.private_result);
+            assert_eq!(a.reconcile(&core), Change::Unchanged);
+            let revision = core.revision();
+            a.history_changed(&core, url.clone(), true);
+            assert_eq!(core.revision(), revision);
+            let row = &core.sidebar().rows[0];
+            assert_eq!((&row.url, row.title.as_str()), (&url, "Draft"));
+            assert_eq!(core.recent()[0].url, url);
+        }
+        core.close_tab(id).unwrap();
+        assert_eq!(a.reconcile(&core), Change::Preserve);
+        assert!(a.dirty && a.detached());
+        a.history_changed(&core, "https://first.example/late".into(), true);
+        a.loaded(&core, true);
+        assert!(core.sidebar().rows.is_empty());
+        assert_eq!(core.recent()[0].url, "https://first.example/step/3");
+    }
+
+    #[test]
+    fn history_never_promotes_a_post_or_an_unproven_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let initial = core.revision();
+        for (prior, next, share) in [
+            (None, "/unconfirmed", true),
+            (Some(false), "/after-post", true),
+            (Some(true), "/untrusted", false),
+            (Some(true), ":8443/changed-port", true),
+            (Some(true), ".example.org/different", true),
+        ] {
+            if let Some(get) = prior {
+                a.committed(&core, "https://first.example/".into(), get);
+            }
+            a.history_changed(&core, format!("https://first.example{next}"), share);
+            a.history_changed(&core, format!("https://first.example{next}#later"), true);
+            a.title_changed(&core, &a.url.clone(), "Private".into());
+            a.loaded(&core, true);
+            assert!(a.private_result);
+            assert_eq!(core.revision(), initial);
+            assert!(core.recent().is_empty());
+        }
+        a.dirty = true;
+        a.committed(&core, "https://first.example/replaced".into(), true);
+        assert!(!a.private_result && !a.dirty);
+        a.dirty = true;
+        a.committed(&core, a.url.clone(), true);
+        assert!(a.dirty);
+    }
+
+    #[test]
+    fn a_late_history_callback_cannot_undo_a_peer_navigation() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        a.committed(&core, a.url.clone(), true);
+        let visit = a.visit.clone().unwrap();
+        a.dirty = true;
+        core.navigate(
+            visit.id,
+            visit.navigation_id,
+            "https://peer.example/".into(),
+        )
+        .unwrap();
+        a.history_changed(&core, "https://first.example/stale".into(), true);
+        a.loaded(&core, true);
+        assert_eq!(core.sidebar().rows[0].url, "https://peer.example/");
+        assert!(core.recent().is_empty());
+        assert_eq!(a.reconcile(&core), Change::Preserve);
     }
 
     #[test]
