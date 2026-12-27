@@ -121,15 +121,21 @@ scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ig
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --test-threads 6
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in switcher cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
+for mode in history offline switcher cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
+
+The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address.
+
+The Android checks exercise the [WebView navigation callbacks](https://developer.android.com/reference/androidx/webkit/Navigation) and controlled [Activity recreation](https://developer.android.com/guide/topics/resources/runtime-changes). The iOS app checks [WebKit’s current URL](https://developer.apple.com/documentation/webkit/wkwebview/url) against the live document before sharing a change within that document. Verify the Android and iOS behavior on real devices, including a form that changes its address after a POST.
 
 The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
 

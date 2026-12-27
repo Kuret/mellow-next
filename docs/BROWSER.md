@@ -6,7 +6,7 @@ The desktop sidebar holds the navigation buttons, the current host, the renderin
 
 On a narrow sidebar, long addresses show the end of the host and any port number. **Cr** and **Ge** stand for Chromium and Gecko. To see the full origin and protocol, choose the shield. On Android, the HTTP warning replaces the shield on unencrypted pages.
 
-On a phone, swipe from the sidebar edge or tap the edge handle. The address, new tab button and navigation controls are inside the sheet, near your thumb. Tap outside to dismiss it. On a wide Fold or tablet the sidebar can stay docked. Hold a tab for its menu. Changing screen width affects the visible panes locally.
+On a phone, swipe from the sidebar edge or tap the edge handle. The address, new tab button and navigation controls are inside the sheet, near your thumb. Tap outside to dismiss it. On a wide Fold or tablet the sidebar can stay docked. Hold a tab for its menu. Changing screen width affects the visible panes locally. Android keeps ordinary pages and drafts when it recreates the window for a theme change. Unsaved drafts can still disappear if you close the app or Android stops its process.
 
 | Desktop shortcut | Action |
 |---|---|
@@ -37,7 +37,16 @@ Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press *
 
 Drag desktop rows to reorder them, nest them in folders or add a tab to Essentials. Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
-The relay orders edits. Each device saves local changes while offline and replays them when it reconnects. A close wins over an older move or rename. Reopening creates a new tab ID. A remote close or navigation can leave a live copy of an edited document under **Recovered on this device**. This depends on the renderer reporting the edit. The copy lives in memory. Treat quitting, hiding the session or a renderer crash as potential loss of unsaved text.
+## When two devices change the same tab
+
+Tabs sync when your devices reconnect. A remote change updates the address in the sidebar without asking the site for a page. Select the tab to load it.
+
+- **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
+- **The address changed** · Choose **Return to previous page** to go back to the page you were reading. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
+- **Both devices browsed offline** · The first address the relay accepts for that version of the tab wins. On the other device, select the last address you visited under **History → Offline addresses** or **History → Offline** on Android. This opens a separate tab and leaves the shared tab unchanged.
+- **You were typing** · Look under **Recovered on this device** for a live copy in the original Space. Changing the address within a document, for example between steps of a form, keeps the draft marked as edited. Recovery depends on the engine reporting the edit. Copy your work out before quitting, locking a Space or hiding the session. A crash can lose unsaved text.
+
+Ordinary Spaces share a limit of 30 closed tabs and offline addresses on each device. Each isolated or protected Space has its own limit of 30. This works even with **Remember visits** off. Clearing history removes both lists and leaves recovered pages open.
 
 Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
 
