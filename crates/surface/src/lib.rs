@@ -1,10 +1,12 @@
 //! Private per-pane IPC for the CPU rendering experiments. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
 mod inspector;
+mod profile;
 mod web;
 use anyhow::{Result, ensure};
 pub use inspector::*;
 pub use mellow_address::unsafe_text;
+pub use profile::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
 use url::Url;
@@ -126,36 +128,49 @@ pub enum Control {
     Close,
 }
 
+fn write_command(value: &impl Serialize, out: &mut impl Write) -> Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    ensure!(bytes.len() < MAX_PACKET, "Oversized host command.");
+    out.write_all(&bytes)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(())
+}
+
+fn read_command<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Result<T> {
+    let mut line = Vec::new();
+    (&mut *input)
+        .take(MAX_PACKET as u64 + 1)
+        .read_until(b'\n', &mut line)?;
+    ensure!(
+        line.len() <= MAX_PACKET && line.last() == Some(&b'\n'),
+        "Missing or oversized host command."
+    );
+    Ok(serde_json::from_slice(&line)?)
+}
+
 impl Control {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
-        let bytes = serde_json::to_vec(self)?;
-        ensure!(bytes.len() < MAX_PACKET, "Oversized host command.");
-        out.write_all(&bytes)?;
-        out.write_all(b"\n")?;
-        out.flush()?;
-        Ok(())
+        write_command(self, out)
     }
 
     pub fn read(input: &mut impl BufRead) -> Result<Self> {
-        let mut line = Vec::new();
-        (&mut *input)
-            .take(MAX_PACKET as u64 + 1)
-            .read_until(b'\n', &mut line)?;
-        ensure!(
-            line.len() <= MAX_PACKET && line.last() == Some(&b'\n'),
-            "Missing or oversized host command."
-        );
-        let message = serde_json::from_slice(&line)?;
-        if let Self::Input(Input::Resize(s)) = message {
+        let message: Self = read_command(input)?;
+        message.validate()?;
+        Ok(message)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if let Self::Input(Input::Resize(s)) = self {
             ensure!(s.valid(), "Invalid viewport.");
         }
-        if let Self::Inspector(id, ref action) = message {
-            ensure!(id != 0 && action.valid(), "Invalid inspector action.");
+        if let Self::Inspector(id, action) = self {
+            ensure!(*id != 0 && action.valid(), "Invalid inspector action.");
         }
-        if let Self::Web(ref action) = message {
+        if let Self::Web(action) = self {
             ensure!(action.valid(), "Invalid web action.");
         }
-        Ok(message)
+        Ok(())
     }
 }
 

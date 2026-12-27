@@ -1,0 +1,160 @@
+//! Local routing inside one engine partition. Handles are monotonic within
+//! the helper's lifetime and have no relationship to a synced tab ID.
+use super::{Control, Packet, Size, read_command, web_url, write_command};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Read, Write};
+use std::num::NonZeroU32;
+
+pub type ViewId = NonZeroU32;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum ProfileCommand {
+    Open {
+        id: ViewId,
+        size: Size,
+        url: String,
+        shield: bool,
+    },
+    Send {
+        id: ViewId,
+        command: Control,
+    },
+    Shutdown,
+}
+
+impl ProfileCommand {
+    fn validate(&self) -> Result<()> {
+        match self {
+            Self::Open { url, size, .. } => {
+                ensure!(size.valid() && web_url(url), "Invalid page request.");
+            }
+            Self::Send { command, .. } => command.validate()?,
+            Self::Shutdown => {}
+        }
+        Ok(())
+    }
+
+    pub fn read(from: &mut impl BufRead) -> Result<Self> {
+        let message: Self = read_command(from)?;
+        message.validate()?;
+        Ok(message)
+    }
+
+    pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        self.validate()?;
+        write_command(self, out)
+    }
+}
+
+/// Zero is reserved for a closed-view notice. An entire header and payload
+/// must be written by a single writer, even with multiple concurrent paints.
+pub struct ProfileReply {
+    pub id: ViewId,
+    pub packet: Option<Packet>,
+}
+
+impl ProfileReply {
+    pub fn read(from: &mut impl Read) -> Result<Self> {
+        let mut bytes = [0; 4];
+        from.read_exact(&mut bytes)?;
+        if let Some(id) = ViewId::new(u32::from_le_bytes(bytes)) {
+            return Ok(Self {
+                id,
+                packet: Some(Packet::read(from)?),
+            });
+        }
+        from.read_exact(&mut bytes)?;
+        let id = ViewId::try_from(u32::from_le_bytes(bytes))?;
+        Ok(Self { id, packet: None })
+    }
+
+    pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        if self.packet.is_none() {
+            out.write_all(&[0; 4])?;
+        }
+        out.write_all(&self.id.get().to_le_bytes())?;
+        if let Some(packet) = &self.packet {
+            packet.write(out)
+        } else {
+            out.flush()?;
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Frame, WebEvent};
+    use std::io::Cursor;
+
+    #[test]
+    fn only_a_valid_web_request_can_create_a_view() {
+        let mut bytes = vec![];
+        let message = ProfileCommand::Open {
+            id: ViewId::MAX,
+            size: Size::new(211, 171).scaled(1.25),
+            url: "https://site.test/a".into(),
+            shield: true,
+        };
+        message.write(&mut bytes).unwrap();
+        assert_eq!(
+            ProfileCommand::read(&mut bytes.as_slice()).unwrap(),
+            message
+        );
+        let valid = String::from_utf8(bytes).unwrap();
+        for bad in [
+            valid.replace("4294967295", "0"),
+            valid.replace("https://site.test/a", "file:///tmp/x"),
+            valid.replace("https://site.test/a", "https://user@site.test/"),
+            valid.replace("211", "90000"),
+            valid.replace("1280", "12000"),
+            valid.trim_end().to_owned(),
+        ] {
+            assert_ne!(valid, bad);
+            assert!(ProfileCommand::read(&mut bad.as_bytes()).is_err());
+        }
+        assert!(
+            ProfileCommand::read(
+                &mut br#"{"Send":{"id":1,"command":{"Inspector":[0,"Close"]}}}
+"#
+                .as_slice()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn interleaved_images_events_and_closure_keep_their_route() {
+        let a = ViewId::new(1).unwrap();
+        let b = ViewId::new(55).unwrap();
+        let mut out = vec![];
+        let pixels = vec![87; 160 * 120 * 4];
+        let image = Packet::Pixels(Frame {
+            size: Size::new(160, 120),
+            pixels: pixels.clone(),
+        });
+        for (id, packet) in [
+            (a, Some(image)),
+            (b, Some(Packet::Event(WebEvent::Edited))),
+            (a, None),
+            (b, None),
+        ] {
+            ProfileReply { id, packet }.write(&mut out).unwrap();
+        }
+        let mut input = Cursor::new(out);
+        let first = ProfileReply::read(&mut input).unwrap();
+        assert_eq!(first.id, a);
+        assert!(matches!(first.packet,Some(Packet::Pixels(f)) if f.pixels==pixels));
+        let next = ProfileReply::read(&mut input).unwrap();
+        assert_eq!(next.id, b);
+        assert!(matches!(next.packet, Some(Packet::Event(WebEvent::Edited))));
+        for id in [a, b] {
+            let close = ProfileReply::read(&mut input).unwrap();
+            assert!(close.packet.is_none() && close.id == id);
+        }
+        assert!(ProfileReply::read(&mut input).is_err());
+        assert!(ProfileReply::read(&mut [0_u8; 8].as_slice()).is_err());
+    }
+}
