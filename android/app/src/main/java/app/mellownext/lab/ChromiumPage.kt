@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.*
+import androidx.webkit.NavigationListener
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.mellownext.core.blockedResource
@@ -98,6 +99,11 @@ internal class ChromiumPage(
     @Volatile private var document = page.url
     private var browser: WebView? = null
     private val navigation = NavigationPolicy()
+    private val locations =
+        ChromiumLocation(
+            navigation,
+            WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER),
+        )
     private var committed: String? = null
     private var closed = false
     private var visible = false
@@ -142,6 +148,22 @@ internal class ChromiumPage(
         // Android exposes no response body here. Reissuing the URL could
         // replay a signed request or lose this profile’s authentication.
         view.setDownloadListener { _, _, _, _, _ -> if (!closed) page.downloads?.unavailable(page) }
+        if (locations.nativeEvents) {
+            WebViewCompat.addNavigationListener(
+                view,
+                object : NavigationListener {
+                    override fun onNavigationCompleted(navigation: androidx.webkit.Navigation) {
+                        if (!closed && navigation.didCommit()) {
+                            locations.completed(
+                                navigation.url,
+                                navigation.isSameDocument,
+                                navigation.didCommitErrorPage(),
+                            )
+                        }
+                    }
+                },
+            )
+        }
         view.webViewClient = Navigation()
         view.webChromeClient = Chrome()
         return view
@@ -157,13 +179,14 @@ internal class ChromiumPage(
             closed ||
                 page.failure != null ||
                 url == null ||
-                committed == url ||
                 view.url != url ||
                 webAddress(url) == null
         )
             return
+        val update = locations.visible(url) ?: return
         committed = url
-        page.committed(url, navigation.canShare(url))
+        document = url
+        page.committed(url, update.share, update.sameDocument)
         history(view)
     }
 
@@ -195,6 +218,7 @@ internal class ChromiumPage(
             if (closed) return
             page.started()
             document = url.orEmpty()
+            locations.started()
             committed = null
         }
 
@@ -205,21 +229,30 @@ internal class ChromiumPage(
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (closed) return
             history(view)
-            if (!page.loading && page.failure == null && url != null && url != committed) {
-                commit(view, url)
+            val previous = committed
+            commit(view, url)
+            if (
+                !page.loading &&
+                    page.failure == null &&
+                    url != null &&
+                    committed == url &&
+                    previous != url
+            ) {
                 page.named(url, view.title)
                 page.finished(true)
             }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (closed || url == null || view.url != url) return
-            commit(view, url)
-            if (page.failure == null && url == committed) {
-                page.named(url, view.title)
-                cosmeticScript(url)?.let { view.evaluateJavascript(it, null) }
+            if (closed || url == null) return
+            val visible = view.url ?: return
+            if (visible == url) commit(view, url)
+            if (!locations.belongs(url, visible)) return
+            if (page.failure == null && visible == committed) {
+                page.named(visible, view.title)
+                cosmeticScript(visible)?.let { view.evaluateJavascript(it, null) }
             }
-            page.finished(page.failure == null && url == committed)
+            page.finished(page.failure == null && visible == committed)
             history(view)
         }
 
