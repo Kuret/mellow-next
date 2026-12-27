@@ -117,8 +117,34 @@ pub enum Target {
     Tab(Id),
 }
 
+/// An ordinary directory contains an opaque reference and a password-wrapped
+/// random key. The name, tabs and every other field live in the child stream.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProtectedSpace {
+    pub id: Id,
+    pub epoch: Id,
+    pub format: u8,
+    pub salt: [u8; 16],
+    pub wrapped: String,
+}
+
+impl ProtectedSpace {
+    pub fn valid(&self) -> bool {
+        !self.id.is_nil()
+            && !self.epoch.is_nil()
+            && self.id != self.epoch
+            && self.format == 1
+            && (56..=256).contains(&self.wrapped.len())
+            && self
+                .wrapped
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    Protect(ProtectedSpace),
     NewSpace {
         id: Id,
     },
@@ -217,6 +243,8 @@ pub struct Model {
     /// never move its position in the pager.
     #[serde(default)]
     pub space_order: Vec<Id>,
+    #[serde(default)]
+    pub protected: Vec<ProtectedSpace>,
     pub nodes: BTreeMap<Id, Node>,
     pub grids: BTreeMap<Id, Grid>,
     pub closed: BTreeSet<Id>,
@@ -229,6 +257,7 @@ impl Default for Model {
             essentials: vec![],
             spaces: [(HOME, Space::new(HOME))].into(),
             space_order: vec![],
+            protected: vec![],
             nodes: BTreeMap::new(),
             grids: BTreeMap::new(),
             closed: BTreeSet::new(),
@@ -324,6 +353,7 @@ impl Model {
             || self.closed.contains(&id)
             || self.grids.contains_key(&id)
             || self.spaces.contains_key(&id)
+            || self.protected.iter().any(|entry| entry.id == id)
         {
             return Err(Conflict::Reused);
         }
@@ -442,6 +472,13 @@ impl Model {
             return Err(Conflict::Invalid);
         }
         match *command {
+            Command::Protect(ref entry) => {
+                if !entry.valid() || self.protected.len() >= 64 {
+                    return Err(Conflict::Invalid);
+                }
+                self.unused(entry.id)?;
+                self.protected.push(entry.clone());
+            }
             Command::NewSpace { id } => {
                 self.unused(id)?;
                 self.spaces.insert(id, Space::new(rev));
@@ -614,6 +651,19 @@ impl Model {
                 .any(|id| *id == HOME || !self.spaces.contains_key(id))
             || self.space_order.iter().collect::<BTreeSet<_>>().len() != self.space_order.len()
             || self.spaces.values().any(|s| !valid_space(&s.name.value))
+        {
+            return Err(Conflict::Invalid);
+        }
+        let mut refs = BTreeSet::new();
+        if self.protected.len() > 64
+            || self.protected.iter().any(|e| {
+                !e.valid()
+                    || !refs.insert(e.id)
+                    || self.nodes.contains_key(&e.id)
+                    || self.closed.contains(&e.id)
+                    || self.grids.contains_key(&e.id)
+                    || self.spaces.contains_key(&e.id)
+            })
         {
             return Err(Conflict::Invalid);
         }
