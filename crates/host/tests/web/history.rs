@@ -102,3 +102,35 @@ fn address_bar_history(open: fn(&str) -> Result<Tab>) -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_history_while_loading() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let first = format!("{}/corner", site.origin);
+    let next = format!("{}/stream-page", site.origin);
+    let mut tab = Tab::open(&first)?;
+    tab.address(&first, true)?;
+    tab.title("Corner")?;
+    tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
+    tab.host.web(A::Load(next.clone()));
+    tab.address(&next, true)?;
+    tab.title("Streaming")?;
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Loading {
+                running: true,
+                back: true,
+                forward: false
+            }
+        )
+    })?;
+    tab.seen.clear();
+    tab.host.web(A::Back);
+    tab.address(&first, true)?;
+    tab.title("Corner")?;
+    tab.host.web(A::Forward);
+    tab.address(&next, true)?;
+    tab.title("Streaming")?;
+    Ok(())
+}

@@ -231,6 +231,16 @@ impl Site {
                             mime="text/plain";
                             if signed_in { b"ticket from the current session".to_vec() } else { b"guest ticket".to_vec() }
                         }
+                        "/stream-page" => {
+                            // The address and title have committed but the network load is
+                            // deliberately unfinished. Stop as soon as the browser leaves.
+                            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 65536\r\n\r\n<!doctype html><title>Streaming</title><body>")?;
+                            stream.write_all(&[b'x';4096])?;
+                            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+                            let mut end = String::new();
+                            let _ = BufReader::new(&stream).read_line(&mut end);
+                            return Ok(());
+                        }
                         "/long-transfer" => {
                             status.push_str("\r\nContent-Disposition: attachment; filename=\"data.txt\"");
                             write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n")?;

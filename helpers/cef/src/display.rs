@@ -66,6 +66,46 @@ wrap_download_image_callback! {
     }
 }
 
+// CanGoBack() follows loading-state notifications. A committed page
+// (including a streamed response) can be usable long before the next
+// notification. Ask only for the current entry and its position.
+wrap_navigation_entry_visitor! {
+    struct History {
+        state: Arc<State>,
+        url: String,
+        running: bool,
+        cached_title: bool,
+    }
+    impl NavigationEntryVisitor {
+        fn visit(&self, entry: Option<&mut NavigationEntry>, current: i32, index: i32, total: i32) -> i32 {
+            if current != 0 && (0..total).contains(&index)
+                && let Some(entry) = entry
+                && entry.is_valid() != 0
+                && CefString::from(&entry.url()).to_string() == self.url
+            {
+                self.state.emit(WebEvent::Loading {
+                    running: self.running,
+                    back: index > 0,
+                    forward: index < total - 1,
+                });
+                // A history traversal can restore the same title without
+                // firing TitleWasSet until the response finishes loading.
+                if self.cached_title && entry.has_post_data() == 0 {
+                    report_title(&self.state, self.url.clone(), &CefString::from(&entry.title()));
+                }
+            }
+            0
+        }
+    }
+}
+
+fn report_title(state: &State, url: String, raw: &CefString) {
+    let title = short(&raw.to_string());
+    if !title.is_empty() && title != url {
+        state.emit(WebEvent::Title { url, title });
+    }
+}
+
 wrap_display_handler! {
     pub(super) struct Display {
         state: Arc<State>,
@@ -87,22 +127,24 @@ wrap_display_handler! {
             {
                 let url = url.to_string();
                 self.state.cancel_capture();
-                let no_post = browser.and_then(|b| b.host())
+                let host = browser.as_deref().and_then(|b| b.host());
+                let no_post = host.as_ref()
                     .and_then(|host| host.visible_navigation_entry())
                     .filter(|entry| entry.is_valid() != 0 && CefString::from(&entry.url()).to_string() == url)
                     .map(|entry| entry.has_post_data() == 0);
                 let (share, same_document) = self.state.navigation.lock().unwrap().address(&url, no_post);
-                self.state.emit(WebEvent::Address { url, share, same_document });
+                self.state.emit(WebEvent::Address { url: url.clone(), share, same_document });
+                if let (Some(browser), Some(host)) = (browser, host) {
+                    let mut history = History::new(self.state.clone(), url, browser.is_loading() != 0, share && !same_document);
+                    host.navigation_entries(Some(&mut history), 1);
+                }
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(url) = browser.as_deref().and_then(document)
                 && let Some(title) = title
             {
-                let title = short(&title.to_string());
-                if !title.is_empty() && title != url {
-                    self.state.emit(WebEvent::Title { url, title });
-                }
+                report_title(&self.state, url, title);
             }
         }
         fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {

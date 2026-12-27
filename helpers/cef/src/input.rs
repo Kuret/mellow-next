@@ -96,8 +96,10 @@ impl Seat {
                     frame.load_url(Some(&CefString::from(url.as_str())));
                 }
             }
-            Back if browser.can_go_back() != 0 => browser.go_back(),
-            Forward if browser.can_go_forward() != 0 => browser.go_forward(),
+            // The public can_go_* flags lag a commit until loading state
+            // changes. GoBack/GoForward check the live controller themselves.
+            Back => browser.go_back(),
+            Forward => browser.go_forward(),
             Reload { fresh: true } => browser.reload_ignore_cache(),
             Reload { fresh: false } => browser.reload(),
             Stop => browser.stop_load(),
