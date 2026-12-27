@@ -10,6 +10,7 @@ import app.mellownext.core.Row
 import app.mellownext.core.Session
 import app.mellownext.core.Visit
 import app.mellownext.core.sameWebOrigin
+import app.mellownext.core.siteOrigin
 import app.mellownext.core.webAddress
 
 internal enum class Engine {
@@ -70,6 +71,11 @@ internal class MobileTab(
         private set
 
     private var loaded by mutableStateOf(false)
+    val activeOrigin: String?
+        get() =
+            if (alive && loaded && hasCommit && !loading && failure == null) siteOrigin(url)
+            else null
+
     val canReplace: Boolean
         get() = alive && loaded && !loading && failure == null && !localResult
 

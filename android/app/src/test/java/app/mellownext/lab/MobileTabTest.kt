@@ -10,6 +10,26 @@ class MobileTabTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun siteOriginOnlyAppearsAfterARealPageCommit() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            core.openUrl("", "https://before.test/")
+            val page = createPage(core)
+            assertNull(page.activeOrigin)
+            page.started()
+            page.committed("https://BÜCHER.test:8443/private?q=secret", false)
+            assertNull(page.activeOrigin)
+            page.finished(true)
+            assertEquals("https://xn--bcher-kva.test:8443", page.activeOrigin)
+            page.started()
+            assertNull(page.activeOrigin)
+            page.committed("https://after.test/fail", true)
+            page.finished(false)
+            assertNull(page.activeOrigin)
+            page.destroy()
+        }
+    }
+
+    @Test
     fun mobileWritesUseTheDocumentThatWasActuallyDisplayed() {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://one.test")

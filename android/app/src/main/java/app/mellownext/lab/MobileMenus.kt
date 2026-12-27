@@ -766,8 +766,35 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
 
 @Composable
 private fun Protections(state: BrowserState, actions: MobileActions) {
-    (state.current?.url ?: state.row?.url)?.let(::webAddress)?.let {
-        Note(it.url.substringBefore("://") + "://" + it.host)
+    val tab = state.current
+    val origin = tab?.activeOrigin
+    if (tab != null && origin != null) {
+        val shades = LocalShades.current
+        val context = LocalContext.current
+        val encrypted = origin.startsWith("https://")
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .background(shades.field, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    if (encrypted) "HTTPS" else "Unencrypted HTTP",
+                    color = if (encrypted) shades.sub else shades.error,
+                    fontSize = 13.sp,
+                )
+                Text(tab.engine.name, color = shades.sub, fontSize = 13.sp)
+            }
+            Text(origin, color = shades.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        }
+        if (!state.protectedSpace)
+            Option(R.drawable.ic_link, "Copy origin") {
+                if (state.current === tab && tab.activeOrigin == origin) context.copyUrl(origin)
+                state.dismiss()
+            }
+        Divider()
     }
     if (state.protectedSpace) {
         Note(
@@ -775,7 +802,6 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
         )
         return
     }
-    val tab = state.current
     if (state.partition != null) {
         Note(
             "GeckoView uses private storage and tracking protection in this Space. Extensions stay out. Sign-ins last for this browser session."
