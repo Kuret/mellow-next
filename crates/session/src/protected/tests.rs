@@ -124,10 +124,15 @@ fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypa
     scan(dir.path());
 }
 
-#[test]
-fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
-    let dir = tempdir().unwrap();
-    let mut relay = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+fn paired(
+    dir: &Path,
+) -> (
+    tokio::runtime::Runtime,
+    tokio::task::JoinHandle<()>,
+    Arc<Session>,
+    Arc<Session>,
+) {
+    let mut relay = Log::create(&dir.join("relay.sqlite")).unwrap();
     let stream = relay.add_stream().unwrap();
     let key = Key::generate();
     let service = Builder::new_multi_thread()
@@ -146,7 +151,7 @@ fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
             key: key.encode(),
         };
         Session::import_profile(
-            dir.path().join(name).to_str().unwrap().into(),
+            dir.join(name).to_str().unwrap().into(),
             serde_json::to_vec(&credential).unwrap(),
         )
         .unwrap()
@@ -161,6 +166,13 @@ fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
     wait_for("the two peers", || {
         a.sidebar().connected && b.sidebar().connected
     });
+    (service, task, a, b)
+}
+
+#[test]
+fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
+    let dir = tempdir().unwrap();
+    let (service, task, a, b) = paired(dir.path());
     a.set_online(false);
     wait_for("the laptop to disconnect", || !a.sidebar().connected);
     let x = new_space(&a);
