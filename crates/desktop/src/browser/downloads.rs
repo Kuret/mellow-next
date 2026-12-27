@@ -201,7 +201,7 @@ impl Browser {
         if let Some(file) = self.downloads().find(|f| f.ticket == ticket) {
             let detail = if file.offered() {
                 if self.core.is_isolated() {
-                    "The file will be accessible outside this Space. Keep the tab open while downloading."
+                    "Saving writes the file outside this Space. Keep the tab open while downloading. Existing files won’t be replaced."
                 } else {
                     "Keep the tab open while downloading. Existing files won’t be replaced."
                 }
@@ -334,7 +334,7 @@ impl Browser {
                     if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
                         cx.reveal_path(path);
                     } else {
-                        self.tell("This file is no longer in the download folder.");
+                        self.tell("This file is no longer in the folder where it was saved.");
                     }
                 }
             }
@@ -355,7 +355,7 @@ impl Browser {
                     if file.offered() {
                         "Review download"
                     } else {
-                        "Download progress"
+                        "View download"
                     },
                     Op::Menu(Panel::File(ticket)),
                 )
@@ -364,7 +364,7 @@ impl Browser {
                     "download",
                     job.file.name.clone(),
                     "Saving to this device…".into(),
-                    "Download progress",
+                    "View download",
                     Op::Menu(Panel::File(ticket)),
                 )
             } else if let Some(file) = self.files.recent.iter().find(|f| f.ticket == ticket) {

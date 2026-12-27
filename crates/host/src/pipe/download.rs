@@ -90,7 +90,7 @@ pub(super) fn take_file(root: &Path, view: ViewId, id: DownloadId, length: u64) 
         let file = File::from(openat(dir, name.as_str(), flags, Mode::empty())?);
         ensure!(
             file.metadata()?.nlink() == 1,
-            "The downloaded file has another link."
+            "The downloaded file has an extra hard link."
         );
         file
     };
@@ -124,7 +124,7 @@ pub(super) fn take_file(root: &Path, view: ViewId, id: DownloadId, length: u64) 
         }
         ensure!(
             metadata.nNumberOfLinks == 1,
-            "The downloaded file has another link."
+            "The downloaded file has an extra hard link."
         );
         file
     };

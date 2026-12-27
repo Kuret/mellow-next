@@ -487,9 +487,9 @@ impl Browser {
                 Signal::DownloadOffered => {
                     if self.preview.is_none() && (self.prefs.compact || self.full) {
                         self.tell(if cfg!(target_os = "macos") {
-                            "Download available · ⌘J"
+                            "Download available · ⌘ J"
                         } else {
-                            "Download available · Ctrl+J"
+                            "Download available · Ctrl J"
                         });
                     }
                 }

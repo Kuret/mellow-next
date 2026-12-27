@@ -74,10 +74,15 @@ impl Browser {
 
     pub(super) fn change_engine(&mut self, id: String, change: EngineChange, at: Pos, cx: &mut Cx) {
         let Some(row) = self.row(&id) else { return };
-        if self.pages.get(&id).is_some_and(|page| {
-            page.download.is_some() && page.engine != self.target_engine(row, &change)
-        }) {
-            self.tell("Finish or cancel the download before switching engines.");
+        if let Some(page) = self.pages.get(&id)
+            && page.engine != self.target_engine(row, &change)
+            && let Some(file) = &page.download
+        {
+            if file.offered() {
+                self.popup(Panel::File(file.ticket), at);
+            } else {
+                self.tell("Finish or cancel the download before switching engines.");
+            }
             return;
         }
         let request = SwitchRequest {
