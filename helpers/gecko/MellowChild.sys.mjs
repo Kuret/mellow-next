@@ -80,6 +80,56 @@ export function keyboard(window) {
   };
 }
 
+// Wayland focus and the control socket are separate queues. A key typed
+// immediately after switching panes can arrive before keyboard.enter.
+// Wait briefly for this exact document and focused element. Never retarget
+// pending input after a navigation, focus change, timeout or actor shutdown.
+function deliverKey(actor, data) {
+  const doc = actor.document;
+  if (!doc || !actor.manager.isCurrentGlobal) return;
+  if (!actor.pending && doc.hasFocus()) {
+    actor.keys ??= keyboard(actor.contentWindow);
+    actor.keys(data);
+    return;
+  }
+  if (actor.pending) {
+    if (actor.pending.length < 64) actor.pending.push(data);
+    return;
+  }
+  const element = doc.activeElement;
+  const deadline = Date.now() + 200;
+  actor.pending = [data];
+  const retry = () => {
+    if (!actor.pending) return;
+    if (
+      Date.now() > deadline ||
+      !actor.manager.isCurrentGlobal ||
+      actor.document !== doc ||
+      doc.activeElement !== element
+    ) {
+      actor.pending = null;
+      return;
+    }
+    if (!doc.hasFocus()) {
+      actor.contentWindow.setTimeout(retry, 8);
+      return;
+    }
+    const queue = actor.pending;
+    actor.pending = null;
+    actor.keys ??= keyboard(actor.contentWindow);
+    for (const action of queue) {
+      if (
+        !doc.hasFocus() ||
+        !actor.manager.isCurrentGlobal ||
+        doc.activeElement !== element
+      )
+        break;
+      actor.keys(action);
+    }
+  };
+  actor.contentWindow.setTimeout(retry, 8);
+}
+
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
@@ -170,12 +220,12 @@ export class MellowChild extends JSWindowActorChild {
     }
   }
 
+  didDestroy() {
+    this.pending = null;
+  }
+
   receiveMessage({ name, data }) {
-    if (name === "Keyboard" && this.document?.hasFocus()) {
-      this.keys ??= keyboard(this.contentWindow);
-      this.keys(data);
-      return true;
-    }
+    if (name === "Keyboard") return deliverKey(this, data);
     if (name === "InspectTarget") {
       const element = this.document.elementFromPoint(...data);
       if (!element) return null;
@@ -226,9 +276,11 @@ export class MellowAddonChild extends JSWindowActorChild {
     );
   }
 
+  didDestroy() {
+    this.pending = null;
+  }
+
   receiveMessage({ name, data }) {
-    if (name !== "Keyboard" || !this.document?.hasFocus()) return;
-    this.keys ??= keyboard(this.contentWindow);
-    this.keys(data);
+    if (name === "Keyboard") deliverKey(this, data);
   }
 }
