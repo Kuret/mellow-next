@@ -3702,6 +3702,8 @@ dependencies = [
  "nix",
  "smithay",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

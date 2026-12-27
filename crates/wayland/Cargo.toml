@@ -11,3 +11,6 @@ nix = { version = "0.31", features = ["event", "signal", "process"] }
 smithay = { version = "0.7.1", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman"] }
 tempfile.workspace = true
 mellow-surface = {path="../surface"}
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
