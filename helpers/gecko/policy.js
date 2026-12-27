@@ -1,9 +1,17 @@
-// One browsing context, no platform downloads and no external handlers.
+// Only the registered browsing contexts belong to a page.
 // Parent-process checks also cover server redirects and navigations a
 // content event listener cannot see.
-function enforcePolicy(protection) {
+function enforcePolicy(owners) {
   const policy = Ci.nsIContentPolicy;
-  const owner = () => browser.browsingContext;
+  function owner(info) {
+    const top = info?.browsingContext?.top;
+    const host = top?.embedderElement;
+    if (host && host.browsingContext === top) return owners.get(host);
+    return null;
+  }
+  function refuse(info) {
+    owner(info)?.emit("Refused");
+  }
   function page(info) {
     const kind = info.externalContentPolicyType;
     return (
@@ -18,12 +26,13 @@ function enforcePolicy(protection) {
     if (!page(info)) return true;
     const ctx = info.browsingContext;
     if (web(uri.spec)) {
-      return !ctx || ctx.top === owner();
+      return !ctx || !!owner(info);
     }
     // Keep internal startup, extension and network error pages out of
     // the embedded web view. Firefox still needs them in its own chrome.
-    if (ctx?.top !== owner()) return true;
-    if (kind === policy.TYPE_SUBDOCUMENT && protection.frame(uri.spec))
+    const view = owner(info);
+    if (!view) return true;
+    if (kind === policy.TYPE_SUBDOCUMENT && view.protection.frame(uri.spec))
       return true;
     if (kind !== policy.TYPE_DOCUMENT && ["data", "blob"].includes(uri.scheme))
       return true;
@@ -36,8 +45,8 @@ function enforcePolicy(protection) {
   }
 
   const reject = (channel) => {
+    refuse(channel.loadInfo);
     channel.cancel(Cr.NS_BINDING_ABORTED);
-    emit("Refused");
   };
   const handler = {
     QueryInterface: ChromeUtils.generateQI([
@@ -51,7 +60,7 @@ function enforcePolicy(protection) {
     },
     shouldLoad(uri, info) {
       if (allowed(uri, info)) return policy.ACCEPT;
-      emit("Refused");
+      refuse(info);
       return policy.REJECT_POLICY;
     },
     shouldProcess() {
@@ -59,7 +68,7 @@ function enforcePolicy(protection) {
     },
     asyncOnChannelRedirect(_old, next, _flags, done) {
       if (!allowed(next.URI, next.loadInfo)) {
-        emit("Refused");
+        refuse(next.loadInfo);
         done.onRedirectVerifyCallback(Cr.NS_BINDING_ABORTED);
         return;
       }
@@ -126,7 +135,9 @@ function enforcePolicy(protection) {
   ]) {
     Services.obs.addObserver(handler, topic);
   }
+}
 
+function guardTabs(protection) {
   gBrowser.tabContainer.addEventListener("TabOpen", (event) => {
     const tab = event.target;
     if (tab.linkedBrowser === browser || protection.creating) return;

@@ -109,26 +109,35 @@ async function runBrowser() {
     messageManagerGroups: ["browsers"],
     safeForUntrustedWebProcess: true,
   });
-  emit({ Version: Services.appinfo.version });
-  const view = makeSurface();
-  const icon = siteIcon();
-  const find = findInPage(view);
-  const protection = await prepareBrowser(view);
-  const tools = developerTools(view);
-  const input = makeInput(view, protection, tools);
+  const blocker = await installBlocker();
   ChromeUtils.registerWindowActor("MellowAddon", {
     parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
     child: {
       esModuleURI: "chrome://browser/content/MellowChild.sys.mjs",
       events: { click: { capture: true } },
     },
-    matches: [protection.origin + "*"],
+    matches: [blocker.extension.getURL("") + "*"],
     allFrames: true,
     messageManagerGroups: ["browsers"],
     safeForUntrustedWebProcess: true,
   });
-  enforcePolicy(protection);
-  if (closed) return;
+  const owners = new Map();
+  enforcePolicy(owners);
+  listenForCommands(startView(blocker, owners));
+}
+
+function startView({ extension, action }, owners) {
+  emit({ Version: Services.appinfo.version });
+  const view = makeSurface();
+  const icon = siteIcon();
+  const find = findInPage(view);
+  const protection = controls(extension, action, view);
+  owners.set(browser, { protection, emit });
+  guardTabs(protection);
+  browser.focus();
+  view.wake();
+  const tools = developerTools(view);
+  const input = makeInput(view, protection, tools);
   let navigation = 0;
   let previousTitle = "";
   let current = "";
@@ -333,6 +342,10 @@ async function runBrowser() {
     }
   }
 
+  return control;
+}
+
+function listenForCommands(control) {
   let pending = "";
   function receive(data) {
     pending += decode.decode(data, { stream: true });

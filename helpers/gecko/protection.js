@@ -1,6 +1,6 @@
 // Install only the pinned, Mozilla-signed extension in this disposable
-// browser. Every renderer gets its own storage and extension process.
-async function prepareBrowser(view) {
+// profile. Every view uses the same verified extension in this partition.
+async function installBlocker() {
   const { AddonManager } = ChromeUtils.importESModule(
     "resource://gre/modules/AddonManager.sys.mjs",
   );
@@ -44,9 +44,7 @@ async function prepareBrowser(view) {
     const path = action.getIcon()?.[16];
     if (path?.endsWith("/icon_16-loading.png")) loading = true;
     else if (loading && path?.endsWith("/icon_16.png")) {
-      browser.focus();
-      view.wake();
-      return controls(extension, action, view);
+      return { extension, action };
     }
     await pause(13);
   }
