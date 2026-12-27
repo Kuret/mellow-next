@@ -18,6 +18,8 @@ use std::{
 };
 use url::Url;
 
+#[path = "dialog.rs"]
+mod dialog;
 #[path = "display.rs"]
 mod display;
 #[path = "download.rs"]
@@ -45,6 +47,7 @@ mod view;
 struct State {
     size: Mutex<Viewport>,
     popup: Mutex<popup::Popup>,
+    dialogs: Mutex<dialog::Inbox>,
     downloads: Mutex<download::Inbox>,
     output: Arc<output::Output>,
     closed: AtomicBool,
@@ -69,6 +72,7 @@ impl State {
         Self {
             size: Mutex::new(size),
             popup: Mutex::default(),
+            dialogs: Mutex::default(),
             downloads: Mutex::default(),
             output,
             web,
@@ -416,6 +420,7 @@ wrap_request_handler! {
                 return 1;
             }
             if main && self.state.web {
+                self.state.reset_dialog();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
                 if redirect == 0 || !get {
@@ -633,7 +638,7 @@ wrap_client! {
             Some(files::Files::new(self.state.clone()))
         }
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
-            Some(files::Dialogs::new())
+            Some(dialog::Dialogs::new(self.state.clone()))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(Lifecycle::new(self.state.clone()))

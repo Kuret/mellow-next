@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "web/dialogs.rs"]
+mod dialogs;
 #[path = "web/downloads.rs"]
 mod downloads;
 #[cfg(target_os = "linux")]
@@ -192,6 +194,7 @@ impl Site {
                         }
                         "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
+                        "/dialogs" => dialogs::PAGE.as_bytes().to_vec(),
                         "/files" => {
                             status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Lax; Path=/");
                             downloads::PAGE.as_bytes().to_vec()

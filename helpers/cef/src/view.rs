@@ -103,6 +103,7 @@ impl View {
             self.close();
             return;
         }
+        self.state.expire_dialog();
         self.state.expire_download();
         self.tools.tick(&self.host, &self.state);
     }
@@ -112,6 +113,7 @@ impl View {
             return;
         }
         self.closing = true;
+        self.state.hide_dialogs(true);
         self.state.abort_download(None);
         self.tools.close(&self.host, &self.state);
         if !self.closed() {
@@ -133,6 +135,24 @@ impl View {
             ..
         } = *self;
         let web = state.web;
+        match &command {
+            Control::Input(Input::Button(_, true) | Input::Key(_, true))
+            | Control::Web(
+                WebAction::Click { down: true, .. }
+                | WebAction::Key { down: true, .. }
+                | WebAction::Text(_),
+            ) => state.dialog_input(),
+            Control::Web(
+                WebAction::Load(_)
+                | WebAction::Reload { .. }
+                | WebAction::Back
+                | WebAction::Forward,
+            ) => {
+                state.reset_dialog();
+                state.dialog_input();
+            }
+            _ => {}
+        }
         match command {
             Control::Input(Input::Resize(size)) => state.resize(host, size),
             Control::Input(input) => seat.apply(input, host),
@@ -151,10 +171,11 @@ impl View {
                     state.emit(WebEvent::Pulse(id));
                 }
             }
-            Control::Dialog(_) => {}
+            Control::Dialog(reply) => state.answer_dialog(browser, reply),
             Control::Download(command) => state.answer_download(command),
             Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
+                state.hide_dialogs(frozen);
                 state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
                 host.was_hidden(frozen as i32);

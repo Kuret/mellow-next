@@ -64,36 +64,3 @@ wrap_dialog_handler! {
         }
     }
 }
-
-wrap_jsdialog_handler! {
-    pub(super) struct Dialogs;
-    impl JsdialogHandler {
-        fn on_jsdialog(
-            &self,
-            _browser: Option<&mut Browser>,
-            _origin: Option<&CefString>,
-            _kind: JsdialogType,
-            _message: Option<&CefString>,
-            _default: Option<&CefString>,
-            _callback: Option<&mut JsdialogCallback>,
-            suppress: Option<&mut i32>,
-        ) -> i32 {
-            if let Some(suppress) = suppress {
-                *suppress = 1;
-            }
-            0
-        }
-        fn on_before_unload_dialog(
-            &self,
-            _browser: Option<&mut Browser>,
-            _message: Option<&CefString>,
-            _reload: i32,
-            callback: Option<&mut JsdialogCallback>,
-        ) -> i32 {
-            if let Some(callback) = callback {
-                callback.cont(1, None);
-            }
-            1
-        }
-    }
-}
