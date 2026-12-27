@@ -487,6 +487,136 @@ def check_private_page():
     assert not tools_windows()
 
 
+def renderer_children(browser, binary):
+    result = set()
+    for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):
+        try:
+            for child in path.read_text().split():
+                if Path(f"/proc/{child}/exe").resolve(strict=True) == binary:
+                    result.add(int(child))
+        except FileNotFoundError:
+            pass
+    return result
+
+
+@contextmanager
+def suspended(browser, binary, pid):
+    # Only signal a direct child of this test window. A pidfd continues to
+    # refer to this process even if we restart it while it is suspended.
+    fd = os.pidfd_open(pid)
+    try:
+        assert pid in renderer_children(browser, binary)
+        signal.pidfd_send_signal(fd, signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def exercise_stall(root, mixed):
+    binary = Path(
+        os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")
+        if mixed
+        else os.environ["MELLOW_CEF_OSR"]
+    ).resolve()
+    # Mozilla's Linux launcher execs the adjacent application binary.
+    if mixed and binary.with_name("firefox-bin").exists():
+        binary = binary.with_name("firefox-bin")
+    with (
+        site() as (base, visits, _requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("two windows", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        key("t", value=base + "/ridge")
+        left.pixel(PLUM)
+        ridge = renderer_children(first, binary)
+        key("t", value=base + "/lake")
+        left.pixel(BLUE)
+        time.sleep(0.3)
+        if mixed:
+            choose_engine(True)
+            left.pixel(GECKO)
+        (pid,) = renderer_children(first, binary) - ridge
+        key("s", shift=True, value="ridge")
+        left.pixel(GECKO if mixed else BLUE, x=375)
+        left.pixel(PLUM, x=775)
+        key("2")
+        checked("wtype", "-s", "150", "-d", "20", DRAFT)
+        left.pixel(GREEN, x=375)
+
+        def covered():
+            x = left.get()["rect"]["x"] + 375
+            color = checked("grim", "-g", f"{x},140 1x1", "-t", "ppm", "-")[-3:]
+            return color.hex() in ("1e2029", "f8f9fc")
+
+        with suspended(first, binary, pid):
+            wait("stalled pane", covered)
+            left.pixel(PLUM, x=775)
+            key("r")
+            checked("wtype", "-s", "120", "-k", "Return", "-s", "100", "ignored")
+            right.focus()
+            key("1")
+            right.pixel(PLUM, x=775)
+            key("l", value=base + "/lake?west")
+            right.title("West shore · Mellow Next")
+            right.pixel(BLUE, x=775)
+            left.focus()
+            key("1")
+            left.title("West shore · Mellow Next")
+            left.pixel(BLUE, x=775)
+            key("2")
+            left.title("Lake journal · Mellow Next")
+            assert covered()
+            assert pid in renderer_children(first, binary)
+        left.pixel(GREEN, x=375)
+        checked("wtype", "-s", "160", "x")
+        left.pixel("ffdddd", x=375)
+        print(
+            "A stalled pane recovers its draft. Its neighbor keeps browsing and syncing."
+        )
+
+        before = visits.copy()
+        with suspended(first, binary, pid):
+            wait("second stall", covered)
+            key("r")
+            checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+            wait(
+                "stopped helper retired",
+                lambda: pid not in renderer_children(first, binary),
+            )
+            left.pixel(GECKO if mixed else BLUE, x=375)
+        left.pixel(BLUE, x=775)
+        assert visits == before + Counter({"/lake": 1}), visits
+        print("Restarting the stalled pane reloads only its saved address.")
+        for window in (right, left):
+            window.focus()
+            key("q")
+        first.wait(timeout=8)
+        second.wait(timeout=8)
+
+
 def exercise_tools(root, mixed):
     with (
         site() as (base, visits, _requests),
@@ -1061,8 +1191,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
-        "--tools", action="store_true", help="exercise developer tools"
+        "--stall", action="store_true", help="suspend a page helper on Linux"
     )
+    mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"
     )
@@ -1083,7 +1214,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_tools
+            exercise_stall
+            if args.stall
+            else exercise_tools
             if args.tools
             else exercise_protected
             if args.protected
