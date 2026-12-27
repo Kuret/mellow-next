@@ -37,7 +37,7 @@ impl View {
             #[cfg(target_os = "linux")]
             shared_texture_enabled: i32::from(
                 profile.is_some()
-                    && env::var("MELLOW_DMABUF").as_deref() == Ok("1")
+                    && matches!(env::var("MELLOW_DMABUF").as_deref(), Ok("1" | "2"))
                     && graphics::available(),
             ),
             runtime_style: RuntimeStyle::ALLOY,

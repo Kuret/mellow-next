@@ -208,8 +208,15 @@ impl State {
         if kind == PaintElementType::VIEW && !self.accepts(size.width, size.height) {
             return;
         }
-        match graphics::read(info) {
-            Ok(bytes) => self.paint(
+        // Select menus arrive as second surfaces. While one is visible
+        // use the existing clipped, premultiplied software composition path.
+        let export = kind == PaintElementType::VIEW && !self.popup.lock().unwrap().visible();
+        let extent = export.then(|| Viewport::new(size.width as u32, size.height as u32));
+        match graphics::capture(info, extent) {
+            Ok(graphics::Capture::Texture(frame)) => {
+                self.output.present(mellow_surface::Surface::Texture(frame))
+            }
+            Ok(graphics::Capture::Bytes(bytes)) => self.paint(
                 browser,
                 kind,
                 size.width,

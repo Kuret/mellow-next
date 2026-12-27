@@ -1,6 +1,6 @@
 //! Never block a CEF callback on a full pipe. Queue one wakeup per active
 //! view so video in one split cannot starve navigation in another.
-use mellow_surface::{Frame, Packet, ProfileReply, ViewId, WebEvent};
+use mellow_surface::{Frame, Packet, ProfileReply, Surface, ViewId, WebEvent};
 use std::{
     collections::VecDeque,
     io::{self, BufWriter},
@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Default)]
 struct Pending {
-    image: Option<Frame>,
+    image: Option<Surface>,
     events: VecDeque<WebEvent>,
     closed: bool,
 }
@@ -42,8 +42,10 @@ impl Writer {
                     }
                     Ready::Closed(id) => ProfileReply { id, packet: None },
                     Ready::Data(output) => {
-                        let Some(packet) = output.next() else {
-                            continue;
+                        let packet = match output.next() {
+                            Ok(Some(packet)) => packet,
+                            Ok(None) => continue,
+                            Err(_) => break,
                         };
                         let Some(id) = output.id else {
                             if packet.write(&mut writer).is_err() {
@@ -88,17 +90,34 @@ pub(super) struct Output {
     ready: mpsc::Sender<Ready>,
 }
 impl Output {
-    fn next(self: &Arc<Self>) -> Option<Packet> {
+    fn next(self: &Arc<Self>) -> anyhow::Result<Option<Packet>> {
         let mut pending = self.pending.lock().unwrap();
-        let packet = pending
-            .events
-            .pop_front()
-            .map(Packet::Event)
-            .or_else(|| pending.image.take().map(Packet::Pixels));
+        let event = pending.events.pop_front();
+        let image = if event.is_none() {
+            pending.image.take()
+        } else {
+            None
+        };
         if !pending.empty() {
             let _ = self.ready.send(Ready::Data(self.clone()));
         }
-        packet
+        // Never hold the callback lock during a potentially blocking send.
+        drop(pending);
+        if let Some(event) = event {
+            return Ok(Some(Packet::Event(event)));
+        }
+        Ok(match image {
+            None => None,
+            Some(Surface::Pixels(frame)) => Some(Packet::Pixels(frame)),
+            #[cfg(target_os = "linux")]
+            Some(Surface::Texture(frame)) => {
+                let id = self
+                    .id
+                    .ok_or_else(|| anyhow::anyhow!("No graphics route."))?;
+                frame.send(io::stdin(), id)?;
+                Some(Packet::Texture)
+            }
+        })
     }
 
     pub fn close(&self) {
@@ -109,6 +128,9 @@ impl Output {
     }
 
     pub fn frame(self: &Arc<Self>, image: Frame) {
+        self.present(Surface::Pixels(image));
+    }
+    pub fn present(self: &Arc<Self>, image: Surface) {
         let mut pending = self.pending.lock().unwrap();
         if pending.closed {
             return;
@@ -171,7 +193,7 @@ mod tests {
             let Ready::Data(view) = receive.try_recv().unwrap() else {
                 panic!()
             };
-            (view.id.unwrap(), view.next())
+            (view.id.unwrap(), view.next().unwrap())
         };
         assert!(matches!(
             next(),

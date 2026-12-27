@@ -4,10 +4,18 @@ use anyhow::{Context as _, Result, bail, ensure};
 use cef::{AcceleratedPaintInfo, ColorType};
 use glow::{HasContext as _, NativeFramebuffer, NativeTexture};
 use khronos_egl as egl;
+use mellow_surface::{Size, graphics::DmaBuffer};
+
+pub(super) enum Capture {
+    Texture(DmaBuffer),
+    Bytes(Vec<u8>),
+}
 use std::{cell::OnceCell, ffi::c_void, ptr};
 
 #[path = "graphics/egl.rs"]
 mod context;
+#[path = "graphics/export.rs"]
+mod export;
 
 const LINUX_DMA_BUF_EXT: u32 = 0x3270;
 const LINUX_DRM_FOURCC_EXT: usize = 0x3271;
@@ -34,18 +42,20 @@ pub(super) fn available() -> bool {
     })
 }
 
-pub(super) fn read(info: &AcceleratedPaintInfo) -> Result<Vec<u8>> {
+pub(super) fn capture(info: &AcceleratedPaintInfo, view: Option<Size>) -> Result<Capture> {
     DEVICE.with(|cell| {
         cell.get()
             .and_then(Option::as_ref)
             .context("Graphics context unavailable.")?
-            .read(info)
+            .capture(info, view)
     })
 }
 
 struct Device {
     gl: glow::Context,
     bind: BindImage,
+    exporter: Option<export::Exporter>,
+    sharing: std::cell::Cell<bool>,
     egl: context::Context,
 }
 
@@ -72,11 +82,23 @@ impl Device {
             )
         };
         drop(current);
-        Ok(Self { gl, bind, egl })
+        let exporter = export::Exporter::new(&egl).ok();
+        Ok(Self {
+            gl,
+            bind,
+            sharing: std::cell::Cell::new(
+                exporter.is_some() && std::env::var("MELLOW_DMABUF").as_deref() == Ok("2"),
+            ),
+            exporter,
+            egl,
+        })
     }
 
     fn import(&self, info: &AcceleratedPaintInfo) -> Result<context::Image<'_>> {
-        let attributes = attributes(info)?;
+        self.import_attributes(&attributes(info)?)
+    }
+
+    fn import_attributes(&self, attributes: &[egl::Attrib]) -> Result<context::Image<'_>> {
         // SAFETY: EGL_EXT_image_dma_buf_import explicitly requires both
         // EGL_NO_CONTEXT and a null EGLClientBuffer. CEF owns the input FDs.
         let image = unsafe {
@@ -85,13 +107,13 @@ impl Device {
                 egl::Context::from_ptr(egl::NO_CONTEXT),
                 LINUX_DMA_BUF_EXT,
                 egl::ClientBuffer::from_ptr(ptr::null_mut()),
-                &attributes,
+                attributes,
             )?
         };
         Ok(self.egl.image(image))
     }
 
-    fn read(&self, info: &AcceleratedPaintInfo) -> Result<Vec<u8>> {
+    fn capture(&self, info: &AcceleratedPaintInfo, view: Option<Size>) -> Result<Capture> {
         let _current = self.egl.enter()?;
         let image = self.import(info)?;
         let gl = &self.gl;
@@ -104,6 +126,19 @@ impl Device {
             let from = Target::new(gl)?;
             (self.bind)(glow::TEXTURE_2D, image.1.as_ptr());
             from.attach()?;
+            if self.sharing.get()
+                && let Some(size) = view
+            {
+                match self.copy(&from, size) {
+                    Ok(frame) => return Ok(Capture::Texture(frame)),
+                    Err(error) => {
+                        // Retain the live document if the driver cannot export.
+                        eprintln!("Using Chromium readback. {error}");
+                        self.sharing.set(false);
+                        from.attach()?;
+                    }
+                }
+            }
             let mut bytes = vec![0u8; (width * height * 4) as usize];
             let blue =
                 gl.get_parameter_i32(glow::IMPLEMENTATION_COLOR_READ_FORMAT) as u32 == glow::BGRA;
@@ -125,7 +160,7 @@ impl Device {
                     pixel.swap(0, 2);
                 }
             }
-            Ok(bytes)
+            Ok(Capture::Bytes(bytes))
         }
     }
 }

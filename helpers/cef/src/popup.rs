@@ -9,6 +9,11 @@ pub(super) struct Popup {
 }
 
 impl Popup {
+    #[cfg(target_os = "linux")]
+    pub fn visible(&self) -> bool {
+        !self.pixels.is_empty()
+    }
+
     pub fn place(&mut self, x: i32, y: i32, scale: f32) {
         self.origin = Some((
             (x as f32 * scale).round() as i32,
