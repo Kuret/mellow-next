@@ -98,9 +98,6 @@ impl Page {
         if let Some(host) = &self.host {
             host.web(WebAction::Mute(muted));
         }
-        if let Some(candidate) = &mut self.replacement {
-            candidate.next.mute(muted);
-        }
     }
 
     pub fn switching(&self) -> Option<&'static str> {
@@ -137,9 +134,9 @@ impl Page {
             return;
         }
         let mut next = Page::open(row, self.bounds, scale, core, storage);
-        if self.muted {
-            next.mute(true);
-        }
+        // A candidate can paint off-screen but should never play over
+        // the page that still owns this pane.
+        next.mute(true);
         next.document.viewed_in(core, space);
         self.replacement = Some(Switch {
             next: Box::new(next),
@@ -174,6 +171,9 @@ impl Page {
                 {
                     pending.next.retire(cx);
                     return true;
+                }
+                if !self.muted {
+                    pending.next.mute(false);
                 }
                 let mut previous = std::mem::replace(self, *pending.next);
                 if previous.needs_recovery() && !previous.crashed() {
