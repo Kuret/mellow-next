@@ -1,0 +1,306 @@
+//! One Windows and one Android client behind a private Tailscale Serve socket.
+//! No changes to the ordinary relay's API or trust requirements.
+mod access;
+#[cfg(test)]
+mod tests;
+use access::{Owner, Peer, Platform, one};
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Extension, Json, Router,
+    extract::{
+        Request, State,
+        ws::{Message, WebSocketUpgrade},
+    },
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+use mellow_relay::{Log, Presence, credential_digest};
+use mellow_sync::{Profile, validate_endpoint};
+use mellow_wire::Id;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::net::UnixListener;
+use tower_http::services::ServeFile;
+
+const DENIED: StatusCode = StatusCode::FORBIDDEN;
+const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+type HttpResult<T> = Result<T, StatusCode>;
+
+struct Slot {
+    profile: Profile,
+    claim: PathBuf,
+}
+
+impl Slot {
+    fn load(dir: &Path, index: usize, platform: Platform) -> Result<Self> {
+        let path = dir.join(format!("peer-{index}.mellow.json"));
+        let profile: Profile = serde_json::from_slice(&fs::read(path)?)?;
+        validate_endpoint(&profile.endpoint)?;
+        Ok(Self {
+            profile,
+            claim: dir.join(format!("{}.claim", platform.name())),
+        })
+    }
+
+    fn accepts(&self, node: &str, installation: Option<Id>) -> bool {
+        let read = || -> Option<_> {
+            let pair: (String, Id) = serde_json::from_slice(&fs::read(&self.claim).ok()?).ok()?;
+            Some(pair.0 == node && installation.is_none_or(|id| id == pair.1))
+        };
+        read().unwrap_or(false)
+    }
+
+    // An interrupted download can retry on the same local installation. A
+    // different PC, a second phone or a fresh database cannot reuse its counter.
+    fn reserve(&self, node: &str, installation: Id) -> Result<bool> {
+        let mut file = tempfile::NamedTempFile::new_in(self.claim.parent().unwrap())?;
+        file.write_all(&serde_json::to_vec(&(node, installation))?)?;
+        file.as_file().sync_all()?;
+        match file.persist_noclobber(&self.claim) {
+            Ok(_) => Ok(true),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                Ok(self.accepts(node, Some(installation)))
+            }
+            Err(error) => Err(error.error.into()),
+        }
+    }
+
+    fn state(&self, presence: &Presence) -> &'static str {
+        if presence.connected(self.profile.binding.device) {
+            "live"
+        } else if self.claim.exists() {
+            "offline"
+        } else {
+            "waiting"
+        }
+    }
+}
+
+struct Trial {
+    owner: Owner,
+    windows: Slot,
+    android: Slot,
+    db: PathBuf,
+    presence: Presence,
+}
+
+impl Trial {
+    fn slot(&self, p: Platform) -> &Slot {
+        match p {
+            Platform::Windows => &self.windows,
+            Platform::Android => &self.android,
+        }
+    }
+    fn check(&self, headers: &HeaderMap, peer: &Peer) -> bool {
+        let slot = self.slot(peer.platform);
+        let token = one(headers, "authorization").and_then(|s| s.strip_prefix("Bearer "));
+        slot.accepts(&peer.node, None)
+            && token.is_some_and(|s| credential_digest(s) == credential_digest(&slot.profile.token))
+    }
+
+    fn summary(&self) -> Result<Value> {
+        let db = Log::open(&self.db)?;
+        let b = self.windows.profile.binding;
+        let head = db
+            .follow(b.device, b.stream, 0)?
+            .ok()
+            .context("Test stream unavailable.")?;
+        let last = if head > 0 {
+            let page = db
+                .read(b.device, b.stream, head - 1, head)?
+                .ok()
+                .context("Missing edit.")?;
+            let edit = page.first().context("Missing edit.")?.envelope.header;
+            Some(json!({
+                "code":edit.op.simple().to_string()[..6].to_uppercase(),
+                "from":if edit.author==b.device {"Windows"} else {"Android"},
+            }))
+        } else {
+            None
+        };
+        Ok(json!({
+            "windows":self.windows.state(&self.presence),
+            "android":self.android.state(&self.presence),
+            "sequence":head,
+            "last":last,
+        }))
+    }
+}
+
+async fn access(
+    State(trial): State<Arc<Trial>>,
+    mut req: Request,
+    next: Next,
+) -> HttpResult<Response> {
+    let headers = req.headers();
+    let ip = trial.owner.authorize(headers).ok_or(DENIED)?;
+    if matches!(req.uri().path(), "/v1/join" | "/v1/live") {
+        if headers.contains_key(header::ORIGIN) {
+            return Err(DENIED);
+        }
+        let state = access::status().await.map_err(|_| UNAVAILABLE)?;
+        let peer = trial.owner.peer(&state, ip).ok_or(DENIED)?;
+        if req.uri().path() == "/v1/live" && !trial.check(headers, &peer) {
+            return Err(DENIED);
+        }
+        req.extensions_mut().insert(peer);
+    }
+    let download = req.uri().path().starts_with("/Mellow-Next");
+    let mut response = next.run(req).await;
+    let h = response.headers_mut();
+    h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+    h.insert("referrer-policy", "no-referrer".parse().unwrap());
+    h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    h.insert("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse().unwrap());
+    if download {
+        h.insert(header::CONTENT_DISPOSITION, "attachment".parse().unwrap());
+    }
+    Ok(response)
+}
+
+async fn join(
+    State(trial): State<Arc<Trial>>,
+    Extension(peer): Extension<Peer>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> HttpResult<Response> {
+    let id = |name| {
+        one(&headers, name)
+            .and_then(|s| s.parse::<Id>().ok())
+            .filter(|id| !id.is_nil())
+            .ok_or(DENIED)
+    };
+    let installation = id("x-mellow-installation")?;
+    let slot = trial.slot(peer.platform);
+    if one(&headers, "x-mellow-platform") != Some(peer.platform.name())
+        || id("x-mellow-test")? != slot.profile.binding.stream.scope
+    {
+        return Err(DENIED);
+    }
+    let bytes = tokio::task::spawn_blocking(move || {
+        let slot = trial.slot(peer.platform);
+        let db = Log::open(&trial.db).map_err(|_| UNAVAILABLE)?;
+        let device = db
+            .authenticate(&credential_digest(&slot.profile.token))
+            .map_err(|_| UNAVAILABLE)?;
+        if device != Some(slot.profile.binding.device)
+            || !slot
+                .reserve(&peer.node, installation)
+                .map_err(|_| UNAVAILABLE)?
+        {
+            return Err(DENIED);
+        }
+        serde_json::to_vec(&slot.profile).map_err(|_| UNAVAILABLE)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)??;
+    Ok(ws
+        .max_message_size(1024)
+        .on_upgrade(move |mut socket| async move {
+            let _ = socket.send(Message::Binary(bytes.into())).await;
+        }))
+}
+
+async fn summary(State(trial): State<Arc<Trial>>) -> HttpResult<Json<Value>> {
+    tokio::task::spawn_blocking(move || trial.summary())
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map(Json)
+        .map_err(|_| UNAVAILABLE)
+}
+
+fn asset(mime: &'static str, data: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, mime)], data).into_response()
+}
+
+fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
+    let mut app = Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("trial/index.html")) }),
+        )
+        .route(
+            "/page.css",
+            get(|| async { asset("text/css", include_str!("trial/page.css")) }),
+        )
+        .route(
+            "/page.js",
+            get(|| async { asset("text/javascript", include_str!("trial/page.js")) }),
+        )
+        .route(
+            "/mark.svg",
+            get(|| async { asset("image/svg+xml", include_str!("../../../artwork/mellow.svg")) }),
+        )
+        .route("/status", get(summary))
+        .route("/v1/join", get(join))
+        .with_state(trial.clone())
+        .merge(mellow_relay::router(db).layer(Extension(trial.presence.clone())));
+    for (name, mime) in [
+        ("Mellow-Next.exe", "application/octet-stream"),
+        ("Mellow-Next.apk", "application/vnd.android.package-archive"),
+        ("Mellow-Next-Windows.zip", "application/zip"),
+        ("SHA256SUMS", "text/plain"),
+    ] {
+        let file = files.join(name);
+        let meta = fs::symlink_metadata(&file)?;
+        ensure!(meta.is_file() && meta.len() > 0, "Missing download {name}.");
+        app = app.route_service(
+            &format!("/{name}"),
+            ServeFile::new_with_mime(file, &mime.parse()?),
+        );
+    }
+    Ok(app.layer(middleware::from_fn_with_state(trial, access)))
+}
+
+pub async fn run(root: &Path) -> Result<()> {
+    let dir = root.join("peers");
+    for folder in [root, &dir] {
+        let meta = fs::symlink_metadata(folder)?;
+        ensure!(
+            meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+            "Use a private test directory."
+        );
+    }
+    let path = dir.join("relay.sqlite");
+    let db = Log::open(&path)?;
+    let windows = Slot::load(&dir, 1, Platform::Windows)?;
+    let android = Slot::load(&dir, 2, Platform::Android)?;
+    let owner = Owner::from_status(&access::status().await?, &windows.profile.endpoint)?;
+    let w = &windows.profile;
+    let a = &android.profile;
+    ensure!(
+        w.endpoint == a.endpoint
+            && w.binding.stream == a.binding.stream
+            && w.binding.device != a.binding.device
+            && w.key == a.key,
+        "Provide two different devices in the same test."
+    );
+    for p in [w, a] {
+        ensure!(
+            db.authenticate(&credential_digest(&p.token))? == Some(p.binding.device)
+                && db.follow(p.binding.device, p.binding.stream, 0)?.is_ok(),
+            "This test profile is inactive."
+        );
+    }
+    let trial = Arc::new(Trial {
+        owner,
+        windows,
+        android,
+        db: path,
+        presence: Presence::default(),
+    });
+    let app = routes(trial, db, &root.join("files"))?;
+    let socket = root.join("relay.sock");
+    let listener = UnixListener::bind(&socket)?;
+    println!("Ready for the Windows and Android test.");
+    axum::serve(listener, app).await?;
+    Ok(())
+}

@@ -2,6 +2,8 @@ mod bench;
 mod demo;
 mod faults;
 mod network;
+#[cfg(target_os = "linux")]
+mod trial;
 use anyhow::{Result, bail, ensure};
 use mellow_relay::Log;
 use mellow_sync::{Binding, Key, Profile, validate_endpoint};
@@ -62,6 +64,8 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        #[cfg(target_os = "linux")]
+        [cmd, root] if cmd == "trial" => trial::run(Path::new(root)).await,
         [cmd, count] if cmd == "demo" => demo::run(count.parse()?).await,
         [cmd, dir, count] if cmd == "local" => demo::local(Path::new(dir), count.parse()?).await,
         [cmd, dir, endpoint, count] if cmd == "init" => {
