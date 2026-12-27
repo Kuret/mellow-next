@@ -453,6 +453,7 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
+                WebEvent::Dialog(_) => {}
                 WebEvent::Download(event) => {
                     self.receive_download(event, core.is_protected(), out, cx)
                 }

@@ -28,7 +28,8 @@ impl FirstPaint {
     ) -> Result<bool, ()> {
         for event in events {
             match &event {
-                WebEvent::Download(_)
+                WebEvent::Dialog(_)
+                | WebEvent::Download(_)
                 | WebEvent::Failure { .. }
                 | WebEvent::Address { share: false, .. } => return Err(()),
                 WebEvent::Version(_) => self.version = true,

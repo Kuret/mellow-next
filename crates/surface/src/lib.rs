@@ -1,5 +1,6 @@
 //! Private per-pane IPC for desktop rendering. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod dialog;
 mod download;
 #[cfg(target_os = "linux")]
 pub mod graphics;
@@ -7,6 +8,7 @@ mod inspector;
 mod profile;
 mod web;
 use anyhow::{Result, ensure};
+pub use dialog::*;
 pub use download::*;
 pub use inspector::*;
 pub use mellow_address::unsafe_text;
@@ -148,6 +150,7 @@ pub fn validate(url: &str) -> Result<()> {
 pub enum Control {
     Input(Input),
     Web(WebAction),
+    Dialog(DialogReply),
     Download(DownloadCommand),
     Inspector(u32, InspectorCommand),
     /// Check the document thread too, unless the debugger can be pausing it.
@@ -197,6 +200,9 @@ impl Control {
         }
         if let Self::Inspector(id, action) = self {
             ensure!(*id != 0 && action.valid(), "Invalid inspector action.");
+        }
+        if let Self::Dialog(reply) = self {
+            ensure!(reply.valid(), "Invalid page dialog reply.");
         }
         if let Self::Web(action) = self {
             ensure!(action.valid(), "Invalid web action.");

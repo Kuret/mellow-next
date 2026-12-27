@@ -151,6 +151,7 @@ impl View {
                     state.emit(WebEvent::Pulse(id));
                 }
             }
+            Control::Dialog(_) => {}
             Control::Download(command) => state.answer_download(command),
             Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {

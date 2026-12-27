@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v9";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v10";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -138,6 +138,7 @@ impl WebAction {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
+    Dialog(super::DialogEvent),
     Download(super::DownloadEvent),
     Version(String),
     Pulse(std::num::NonZeroU32),
@@ -196,6 +197,7 @@ pub enum WebEvent {
 impl WebEvent {
     pub fn valid(&self) -> bool {
         match self {
+            Self::Dialog(event) => event.valid(),
             Self::Download(event) => event.valid(),
             Self::Address { url, .. } | Self::Open { url, .. } | Self::Failure { url, .. } => {
                 web_url(url)
