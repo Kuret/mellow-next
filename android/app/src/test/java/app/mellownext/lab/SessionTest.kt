@@ -234,6 +234,15 @@ class SessionTest {
                             ),
                             state.rows.map { it.url }.toSet(),
                         )
+                        send("list")
+                        check(receive() == "ready")
+                        val here = current.linkedDevices().single { it.current }
+                        send(here.id)
+                        check(receive() == "removed")
+                        current.awaitState { s -> s.rows.any { it.url == "https://after.test/" } }
+                        assertEquals(2, current.linkedDevices().size)
+                        current.openUrl("", "https://returned.test/")
+                        check(receive() == "updated")
                     }
                 }
                 check(other.waitFor(4, TimeUnit.SECONDS) && other.exitValue() == 0)

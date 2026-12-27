@@ -915,4 +915,21 @@ func exercisePersonalLink(directory: String) async throws {
   precondition(!original.sidebar().paired && original.canSwitchProfile())
   precondition(last.sidebar().rows.count == 3)
   try send("complete")
+  guard try receive() == "list" else { fatalError("Missing linked device request") }
+  let management = LinkedDevices(session: owner)
+  await management.load()
+  let removed = last.sidebar()
+  precondition(removed.rows.count == 3)
+  precondition(management.peers.count == 3 && management.peers.first?.current == true)
+  try send("ready")
+  let survivor = try receive()
+  let lost = management.peers.first { !$0.current && $0.id != survivor }!
+  await management.load(removing: lost)
+  precondition(
+    management.peers.count == 2 && management.notice != nil && management.errorText == nil)
+  _ = try owner.openUrl(space: "", url: "https://after.test/")
+  try send("removed")
+  try await seen("https://returned.test/", on: owner)
+  precondition(last.sidebar().rows.count == 3)
+  try send("updated")
 }
