@@ -4,6 +4,8 @@
 
 The desktop sidebar holds the navigation buttons, the current host, the rendering engine, Essentials, the tab tree and the Space switcher. On Windows the minimize, maximize and close buttons sit in the sidebar. Drag the empty part of that row to move the window. Try double-click, edge resize, the Windows snap menu and Alt+Space on a real PC. There is no separate title bar above the page.
 
+On a narrow sidebar, long addresses show the end of the host and any port number. **Cr** and **Ge** stand for Chromium and Gecko. To see the full origin and protocol, choose the shield. On Android, the HTTP warning replaces the shield on unencrypted pages.
+
 On a phone, swipe from the sidebar edge or tap the edge handle. The address, new tab button and navigation controls are inside the sheet, near your thumb. Tap outside to dismiss it. On a wide Fold or tablet the sidebar can stay docked. Hold a tab for its menu. Changing screen width affects the visible panes locally.
 
 | Desktop shortcut | Action |
@@ -45,7 +47,9 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 
 **Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. **Compare with Gecko** or **Compare with Chromium** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
 
-Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origin add-on](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Its shield opens the real popup and dashboard. Changes to dashboard settings last for that tab’s session. The picker, logger and extension updates still need testing. Android installs the pinned add-on on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings last for that tab’s session. The desktop extension ships with the helper and has no automatic update path yet.
+
+Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
 ## Open an incoming link in Preview
 
