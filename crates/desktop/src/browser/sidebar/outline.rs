@@ -3,7 +3,8 @@
 use super::*;
 
 pub(in crate::browser) struct TabList {
-    state: ListState,
+    pub(super) state: ListState,
+    pub(super) last_width: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     items: Vec<LineItem>,
     height: f32,
     space: String,
@@ -105,6 +106,7 @@ impl Default for TabList {
     fn default() -> Self {
         Self {
             state: ListState::new(0, ListAlignment::Top, px(72.)),
+            last_width: Default::default(),
             items: vec![],
             height: 0.,
             space: String::new(),
@@ -259,8 +261,9 @@ impl Browser {
                     .min_h_0()
                     .w_full()
                     .max_h(px(self.tab_list.height))
-                    .overflow_hidden()
-                    .child(list(state, render).flex_1().w_full()),
+                    .relative()
+                    .child(list(state, render).flex_1().w_full())
+                    .child(self.tab_list.scrollbar(self.theme, cx)),
             )
             .child(self.new_tab_row(cx))
     }

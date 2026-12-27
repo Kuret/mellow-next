@@ -30,6 +30,7 @@ impl Browser {
         };
         if let Some(resizing) = &mut self.resize {
             match resizing {
+                Resize::Scrollbar(grab) => self.tab_list.drag_thumb(e.position.y, *grab),
                 Resize::Sidebar => {
                     let max = (f32::from(w.viewport_size().width) - 320.).clamp(210., 400.);
                     self.prefs.sidebar_width = f32::from(distance).round().clamp(210., max) as u16;
@@ -87,6 +88,7 @@ impl Browser {
         }
         if let Some(resize) = self.resize.take() {
             match resize {
+                Resize::Scrollbar(_) => self.tab_list.end_drag(),
                 Resize::Sidebar => self.saved(),
                 Resize::Divider {
                     layout,
@@ -214,7 +216,9 @@ impl Render for Browser {
             root = self.draw_pages(root, w, cx);
         }
         if self.docked() || self.peek {
-            root = root.child(self.sidebar(w, cx));
+            // The opaque rail blocks the root hitbox. Track an active drag
+            // inside it as well as over a page, including width reductions.
+            root = root.child(self.sidebar(w, cx).on_mouse_move(cx.listener(Self::motion)));
             let x = if self.prefs.right_side {
                 f32::from(size.width) - width as f32
             } else {
@@ -231,6 +235,7 @@ impl Render for Browser {
                         .w(px(6.))
                         .occlude()
                         .cursor(CursorStyle::ResizeLeftRight)
+                        .on_mouse_move(cx.listener(Self::motion))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, e: &MouseDownEvent, _, cx| {

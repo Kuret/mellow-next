@@ -1,4 +1,5 @@
 mod outline;
+mod scroll;
 use super::*;
 pub(super) use outline::{TabList, expand_path};
 

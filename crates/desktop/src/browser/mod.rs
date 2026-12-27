@@ -79,6 +79,7 @@ pub struct Browser {
 
 enum Resize {
     Sidebar,
+    Scrollbar(Pixels),
     Divider {
         layout: Layout,
         id: String,
