@@ -1,7 +1,7 @@
 mod log;
 mod presence;
 mod register;
-pub use log::{Commit, Log, credential_digest};
+pub use log::{Admission, Commit, Log, credential_digest};
 pub use presence::Presence;
 
 use anyhow::{Result, anyhow, bail};

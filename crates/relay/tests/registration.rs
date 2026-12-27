@@ -294,3 +294,36 @@ fn exactly_one_claimant_wins_across_two_relay_connections() -> Result<()> {
     assert!(run(&mut log, OWNER, t, Action::Inspect) == Reply::Denied);
     Ok(())
 }
+#[test]
+fn operator_can_distinguish_revoked_devices_from_incomplete_requests() -> Result<()> {
+    let (dir, mut log, owner, t) = owner()?;
+    let peer = applicant(PEER);
+    assert!(run(&mut log, OWNER, t, Action::Invite) == Reply::Pending);
+    assert!(run(&mut log, t.permit, t, Action::Apply(peer.clone())) == Reply::Pending);
+    assert_eq!(log.devices()?.len(), 1);
+    assert!(run(&mut log, OWNER, t, accept(&peer)) == Reply::Approved);
+    assert_eq!(log.devices()?.len(), 1);
+    assert!(run(&mut log, PEER, t, Action::Activate(peer.device)) == Reply::Active(peer.device));
+    log.revoke(peer.device)?;
+    let records = log.devices()?;
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].issuer, Some(owner));
+    assert!(records[1].revoked);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mellow-relay"))
+        .arg("devices")
+        .arg(dir.path().join("relay.sqlite"))
+        .output()?;
+    assert!(output.status.success());
+    let table = String::from_utf8(output.stdout)?;
+    let words: Vec<_> = table.split_whitespace().collect();
+    let a = owner.to_string();
+    let b = peer.device.to_string();
+    assert_eq!(
+        words,
+        [
+            "DEVICE", "ACCESS", "APPROVED", "BY", &a, "Active", "First", "device", &b, "Revoked",
+            &a
+        ]
+    );
+    Ok(())
+}

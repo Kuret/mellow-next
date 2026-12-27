@@ -14,6 +14,14 @@ pub struct Log {
     pub server: Id,
 }
 
+/// The local operator can identify credentials without exporting any of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Admission {
+    pub device: Id,
+    pub issuer: Option<Id>,
+    pub revoked: bool,
+}
+
 pub enum Commit {
     Fresh(Entry),
     Duplicate(Seq),
@@ -117,6 +125,27 @@ impl Log {
         )?;
         tx.commit()?;
         Ok((device, token))
+    }
+
+    pub fn devices(&self) -> Result<Vec<Admission>> {
+        ensure!(self.is_personal(), "Choose a personal sync database.");
+        let mut query = self.db.prepare(
+            "SELECT a.device, a.issuer, d.revoked
+             FROM admissions a JOIN devices d USING(device) ORDER BY a.rowid",
+        )?;
+        let mut rows = query.query([])?;
+        let mut devices = vec![];
+        while let Some(row) = rows.next()? {
+            devices.push(Admission {
+                device: row.get::<_, String>(0)?.parse()?,
+                issuer: row
+                    .get::<_, Option<String>>(1)?
+                    .map(|s| s.parse())
+                    .transpose()?,
+                revoked: row.get(2)?,
+            });
+        }
+        Ok(devices)
     }
 
     pub fn revoke(&self, device: Id) -> Result<()> {

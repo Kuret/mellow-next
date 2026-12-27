@@ -30,12 +30,24 @@ async fn main() -> Result<()> {
             });
             axum::serve(listener, router(log)).await?;
         }
+        [cmd, db] if cmd == "devices" => {
+            let entries = Log::open(Path::new(db))?.devices()?;
+            println!("{:<36}  {:<7}  APPROVED BY", "DEVICE", "ACCESS");
+            for entry in entries {
+                let issuer = entry
+                    .issuer
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| "First device".into());
+                let access = if entry.revoked { "Revoked" } else { "Active" };
+                println!("{}  {access:<7}  {issuer}", entry.device);
+            }
+        }
         [cmd, db, device] if cmd == "revoke" => {
             Log::open(Path::new(db))?.revoke(device.parse()?)?
         }
         [cmd, db, path] if cmd == "backup" => Log::open(Path::new(db))?.backup(Path::new(path))?,
         _ => bail!(
-            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB IP:PORT, revoke DB DEVICE or backup DB DESTINATION."
+            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB IP:PORT, devices DB, revoke DB DEVICE or backup DB DESTINATION."
         ),
     }
     Ok(())
