@@ -47,6 +47,12 @@ Type spaces, shifted punctuation, an AltGr character and a dead-key accent into 
 
 From an ordinary tab on the private test page, click the **sample snapshot**. Check the displayed origin before saving. Cancel once, then save twice to the same folder and verify that the first copy is unchanged. Check that the peer never opened the file. On Windows, try **Downloads** and a custom folder. Confirm that Windows applies its local attachment policy and refuses an unsafe save. On Android, use Gecko, cancel from the system picker, then try the same file again. On iOS, try **Save to Files…** and cancel during the transfer. Recheck in Preview and in a protected Space, where saving must be unavailable.
 
+## Check file selection
+
+Open **Stillwater Lake** in the two-device test and expand **Try the file picker**. Save the sample trail note. Use Gecko for the download on Android. Cancel once in the picker and once while reviewing the file. The page should show no selection. Share the sample and check that its name appears on this device only.
+
+Repeat with the picker open and close the tab remotely. A late selection must never reach another page. Check Preview and a protected Space. Both should block file selection on platforms where Mellow Next shows the [review](BROWSER.md#share-files-with-a-site). Record the OS version on iPhone and iPad.
+
 ## Run the handoff
 
 | Step | What to look for |

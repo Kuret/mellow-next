@@ -102,7 +102,7 @@ android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDe
 
 The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views.
 
-**iOS and iPadOS** · Use Xcode on a Mac. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
+**iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
 
 **Check both bindings on one host** · With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses two Kotlin sessions and a Swift peer against one real relay. This exercises the language bindings separately from the native views.
 
@@ -120,13 +120,19 @@ python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --test-threads 6
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
-for mode in dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
+for mode in cleanup uploads dialogs downloads tools incoming zen large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
+
+The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
+
+The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
 
 The `--dialogs` runs answer a website’s alert, confirmation and text prompt in each engine. They open Finder, switch tabs and close the tab on a second device while a dialog is on screen. The [engine tests](../crates/host/tests/web/dialogs.rs) check which page can receive a reply, including a late reply after navigation.
 

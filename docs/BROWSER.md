@@ -63,7 +63,7 @@ Android installs the pinned extension on request and manages it in GeckoView. Ch
 
 ## Site data on this device
 
-**Desktop sessions are temporary by default.** Closing a tab leaves its sign-ins available to other tabs in the same profile. Quitting clears them. Preview and protected Spaces always use temporary profiles.
+**Desktop sessions are temporary by default.** Closing a tab leaves its sign-ins available to other tabs in the same profile. Quitting clears them. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch. Preview and protected Spaces always use temporary profiles.
 
 To keep a test sign-in, choose **Settings → Site data → Keep site data after quitting** or type `> site data` in Finder. Save any edits first. Confirming starts a fresh profile. Sign in after you turn the setting on. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit.
 
@@ -80,6 +80,14 @@ On desktop, click the download in the sidebar or press **Ctrl+J**. Check the ori
 On Android, use Gecko. Tap **Choose location…** to open the [Android file picker](https://developer.android.com/training/data-storage/shared/documents-files). Select a location that supports writing a new file. Cancelling during a save may leave an empty document. Android [WebView’s download listener](https://developer.android.com/reference/android/webkit/DownloadListener) supplies a link and metadata. Mellow Next asks you to switch to Gecko and open the link again so you control the second request. On iOS, choose **Download** and then **Save to Files…** when the transfer finishes.
 
 Downloads are limited to 512 MiB. Suggested names lose directory components, and unfamiliar or executable extensions become `.bin`. Check the contents before opening a file. Preview and protected Spaces block downloads. Files you save from an isolated Space are accessible outside it. A download link opened in a new tab syncs like any other tab address. The file and save location stay local.
+
+## Share files with a site
+
+When a page you trust asks for files, check the origin in the prompt. A site embedded in the page might receive the files too. Choose one or more files, review the names and sizes, then choose **Share file** or **Share files**. Once you share, a site can keep a copy even if you close the tab.
+
+Mellow Next gives the page temporary copies and keeps the original files on your device. You can choose up to 16 files at once, with a total of 64 files and 256 MiB per open tab. The picker skips folders. Preview and protected Spaces block these requests. On Android, choose files the system picker can read on this device.
+
+The file review on iPhone and iPad requires [iOS 18.4 or later](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:runopenpanelwith:initiatedbyframe:completionhandler:)). Earlier versions use WebKit’s own picker, even in Preview and protected Spaces. On those versions, cancel the picker if you want to keep files private.
 
 ## Recover an unresponsive page
 
@@ -146,7 +154,7 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers block uploads, permission requests and external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers deny camera, microphone, location and notification requests. They also block links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
 
 ## Interface references
 
