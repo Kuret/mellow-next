@@ -1,3 +1,5 @@
+mod setup;
+
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use mellow_wire::link::credential_digest;
@@ -24,7 +26,14 @@ fn configure(db: &Connection) -> Result<()> {
 impl Log {
     /// Initialization is explicit. Never turn a missing or empty data file into a fresh relay.
     pub fn create(path: &Path) -> Result<Self> {
-        std::fs::File::create_new(path)?;
+        let mut options = std::fs::File::options();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)?;
         let mut db = Connection::open(path)?;
         configure(&db)?;
         let tx = db.transaction()?;
@@ -79,6 +88,14 @@ impl Log {
         ensure!(
             !Self::is_child(&self.db, stream.scope)?,
             "Enroll through the parent stream."
+        );
+        ensure!(
+            !self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM personal_sync WHERE scope=?)",
+                [stream.scope.to_string()],
+                |r| r.get::<_, bool>(0)
+            )?,
+            "Link this device from the browser."
         );
         let mut secret = [0; 32];
         OsRng.fill_bytes(&mut secret);
