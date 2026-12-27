@@ -199,27 +199,7 @@ fn run() -> Result<()> {
                 })
                 .detach();
             }
-            let bounds = Bounds::centered(None, size(px(1170.), px(772.)), cx);
-            let title = format!("Mellow Next · {}", options.name);
-            let opts = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(680.), px(440.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    appears_transparent: !options.lab,
-                    traffic_light_position: (!options.lab).then_some(gpui::point(px(16.), px(21.))),
-                }),
-                window_decorations: (!options.lab).then_some(gpui::WindowDecorations::Client),
-                app_id: Some(
-                    if options.lab {
-                        "app.mellownext.lab"
-                    } else {
-                        "app.mellownext"
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            };
+            let opts = window_options(cx, format!("Mellow Next · {}", options.name), options.lab);
             let result = if options.lab {
                 open(cx, opts, move |w, cx| {
                     cx.new(|cx| Shell::new(session, options.name, options.trace, w, cx))
@@ -245,6 +225,29 @@ fn run() -> Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+fn window_options(cx: &App, title: String, lab: bool) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1170.), px(772.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(680.), px(440.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: !lab,
+            traffic_light_position: (!lab).then_some(gpui::point(px(16.), px(21.))),
+        }),
+        window_decorations: (!lab).then_some(gpui::WindowDecorations::Client),
+        app_id: Some(
+            if lab {
+                "app.mellownext.lab"
+            } else {
+                "app.mellownext"
+            }
+            .into(),
+        ),
+        ..Default::default()
+    }
 }
 
 fn open<V: gpui::Render + 'static>(
