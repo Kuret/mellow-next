@@ -89,6 +89,7 @@ impl Browser {
             // Invalidate a password task even if the request outlives the window.
             let _ = this.core.lock_protected_spaces();
             this.release_gate(cx);
+            this.dismiss_transfer();
             this.leave_partitions(cx);
             for (_, mut page) in this.pages.drain() {
                 page.retire(cx);

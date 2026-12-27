@@ -423,7 +423,7 @@ impl Transfer {
         let p = browser.theme;
         let max = (f32::from(w.viewport_size().height) - 188.).max(125.);
         let content = match self {
-            Self::Busy(message) => popup_card(p).px(px(28.)).py(px(17.)).child(*message),
+            Self::Busy(message, _) => popup_card(p).px(px(28.)).py(px(17.)).child(*message),
             Self::Review {
                 report,
                 current,

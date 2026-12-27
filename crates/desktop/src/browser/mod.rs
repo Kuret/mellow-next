@@ -414,6 +414,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.dismiss_transfer();
         self.leave_partitions(cx);
         self.release_gate(cx);
         self.preview = None;
@@ -423,7 +424,6 @@ impl Browser {
         }
         isolated::clear_storage(&mut self.storage, cx);
         self.forget_icons(cx);
-        self.transfer = None;
         self.interrupted.clear();
         self.files = Default::default();
         self.history.clear();

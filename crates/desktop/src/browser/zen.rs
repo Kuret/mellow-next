@@ -3,10 +3,10 @@
 mod view;
 use super::*;
 use mellow_session::{LabError, ZenReport};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Weak};
 
 pub(super) enum Transfer {
-    Busy(&'static str),
+    Busy(&'static str, Arc<()>),
     Review {
         report: Box<ZenReport>,
         current: HashSet<String>,
@@ -22,13 +22,27 @@ pub(super) enum Transfer {
 const PAGE: usize = 6;
 
 impl Browser {
-    fn start_transfer(&mut self, message: &'static str, cx: &mut Cx) {
+    fn start_transfer(&mut self, message: &'static str, cx: &mut Cx) -> Weak<()> {
         self.dismiss();
         self.message = None;
         self.edge = None;
         self.outlet = None;
-        self.transfer = Some(Transfer::Busy(message));
+        let token = Arc::new(());
+        self.transfer = Some(Transfer::Busy(message, token.clone()));
         cx.notify();
+        Arc::downgrade(&token)
+    }
+
+    fn accepts_transfer(&self, token: &Weak<()>) -> bool {
+        matches!(&self.transfer, Some(Transfer::Busy(_, current)) if Weak::ptr_eq(&Arc::downgrade(current), token))
+            && !self.sidebar.locked
+            && (!self.core.is_protected() || self.core.protected_active())
+    }
+
+    pub(super) fn dismiss_transfer(&mut self) {
+        if let Some(Transfer::Review { report, .. }) = self.transfer.take() {
+            self.core.cancel_zen(report.ticket);
+        }
     }
 
     pub(super) fn review_zen(&mut self, source: Option<PathBuf>, cx: &mut Cx) {
@@ -39,7 +53,7 @@ impl Browser {
         {
             return;
         }
-        self.start_transfer("Reading Zen snapshot…", cx);
+        let token = self.start_transfer("Reading Zen snapshot…", cx);
         let selection = source.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -50,6 +64,8 @@ impl Browser {
         });
         let session = self.core.clone();
         let worker = cx.background_executor().clone();
+        let cleanup = session.clone();
+        let pending = token.clone();
         cx.spawn(async move |this, cx| {
             let result = async move {
                 let file = match selection {
@@ -61,26 +77,43 @@ impl Browser {
                     None => source,
                 };
                 let Some(path) = file else { return Ok(None) };
+                if pending.upgrade().is_none() {
+                    return Ok(None);
+                }
                 worker
                     .spawn(async move { session.review_zen_file(&path).map(Some) })
                     .await
             }
             .await;
-            let _ = this.update(cx, |this, cx| {
-                this.transfer = None;
-                match result {
-                    Ok(Some(report)) => {
-                        this.transfer = Some(Transfer::Review {
-                            report: Box::new(report),
-                            current: HashSet::new(),
-                            index: 0,
-                        })
+            let ticket = result
+                .as_ref()
+                .ok()
+                .and_then(|v| v.as_ref())
+                .map(|r| r.ticket.clone());
+            let accepted = this
+                .update(cx, |this, cx| {
+                    if !this.accepts_transfer(&token) {
+                        return false;
                     }
-                    Err(e) => this.tell(e.to_string()),
-                    _ => {}
-                }
-                cx.notify();
-            });
+                    this.transfer = None;
+                    match result {
+                        Ok(Some(report)) => {
+                            this.transfer = Some(Transfer::Review {
+                                report: Box::new(report),
+                                current: HashSet::new(),
+                                index: 0,
+                            })
+                        }
+                        Err(e) => this.tell(e.to_string()),
+                        _ => {}
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !accepted && let Some(ticket) = ticket {
+                cleanup.cancel_zen(ticket);
+            }
         })
         .detach();
     }
@@ -96,7 +129,7 @@ impl Browser {
             return;
         };
         let session = self.core.clone();
-        self.start_transfer("Saving your sidebar…", cx);
+        let token = self.start_transfer("Saving your sidebar…", cx);
         cx.spawn(async move |this, cx| {
             let result =
                 cx.background_executor()
@@ -105,6 +138,9 @@ impl Browser {
                     })
                     .await;
             let _ = this.update(cx, |this, cx| {
+                if !this.accepts_transfer(&token) {
+                    return;
+                }
                 this.transfer = None;
                 match result {
                     Ok(space) => {
@@ -120,7 +156,7 @@ impl Browser {
     }
 
     pub(super) fn recovery_copy(&mut self, space: String, cx: &mut Cx) {
-        self.start_transfer("Reading the recovery copy…", cx);
+        let token = self.start_transfer("Reading the recovery copy…", cx);
         let session = self.core.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -128,6 +164,9 @@ impl Browser {
                 .spawn(async move { session.before_import(space) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if !this.accepts_transfer(&token) {
+                    return;
+                }
                 this.transfer = None;
                 match result {
                     Ok(Some(saved)) => {
@@ -211,9 +250,7 @@ impl Browser {
                 }
             }
             Some(Transfer::Review { .. } | Transfer::Backup { .. }) if key == "escape" => {
-                if let Some(Transfer::Review { report, .. }) = self.transfer.take() {
-                    self.core.cancel_zen(report.ticket);
-                }
+                self.dismiss_transfer();
             }
             Some(Transfer::Review { .. }) if cmd && key == "enter" => {
                 self.import_zen(cx);
