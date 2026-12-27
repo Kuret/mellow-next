@@ -21,7 +21,7 @@ mod join;
 pub use join::join_trial;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-const IO: Duration = Duration::from_secs(10);
+pub(super) const IO: Duration = Duration::from_secs(10);
 
 pub fn validate_endpoint(endpoint: &str) -> Result<()> {
     ensure!(
@@ -102,7 +102,7 @@ async fn pump(
     Ok(())
 }
 
-async fn connect(
+pub(super) async fn connect(
     request: tokio_tungstenite::tungstenite::http::Request<()>,
 ) -> Result<Option<Socket>> {
     let config = WebSocketConfig::default()

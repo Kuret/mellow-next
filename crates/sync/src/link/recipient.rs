@@ -1,0 +1,176 @@
+use super::{
+    Check, Error, Grant, Platform, Profile, Result, binding, context, credential_digest, remote,
+    transfer_key,
+};
+use crate::Key;
+use mellow_wire::{
+    Id,
+    link::{Action, Candidate, LinkCode, Reply},
+};
+use rand::{Rng, rngs::OsRng};
+use serde::{Deserialize, Serialize};
+use zeroize::ZeroizeOnDrop;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum JoinStage {
+    Apply,
+    Waiting,
+    Activate,
+    Complete,
+    Cancelled,
+}
+
+/// Only saved inside the unpaired device's encrypted local records.
+#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
+pub struct Joining {
+    raw: String,
+    #[zeroize(skip)]
+    device: Id,
+    token: String,
+    vault: String,
+    digits: String,
+    proof: String,
+    #[zeroize(skip)]
+    stage: JoinStage,
+}
+
+impl Joining {
+    pub fn new(raw: &str) -> Result<Self> {
+        let code = LinkCode::parse(raw).ok_or(Error::Invalid)?;
+        let mut joining = Self {
+            raw: raw.trim().to_owned(),
+            device: Id::new_v4(),
+            token: Key::generate().encode(),
+            vault: String::new(),
+            digits: String::new(),
+            proof: String::new(),
+            stage: JoinStage::Apply,
+        };
+        if code.transfer_key().is_some() {
+            let check = Check {
+                digits: format!("{:08}", OsRng.gen_range(0..100_000_000u32)),
+                platform: Platform::current(),
+            };
+            joining.proof = transfer_key(&code)?
+                .seal(
+                    ("link-request", context(&code, &joining.candidate())),
+                    &check,
+                )
+                .map_err(|_| Error::Invalid)?;
+            joining.digits.clone_from(&check.digits);
+        } else {
+            // The very first browser creates the vault, never the relay.
+            joining.vault = Key::generate().encode();
+        }
+        Ok(joining)
+    }
+
+    fn code(&self) -> Result<LinkCode> {
+        LinkCode::parse(&self.raw).ok_or(Error::Invalid)
+    }
+
+    fn candidate(&self) -> Candidate {
+        Candidate {
+            device: self.device,
+            credential: credential_digest(&self.token),
+            proof: self.proof.clone(),
+        }
+    }
+
+    pub fn endpoint(&self) -> Result<String> {
+        Ok(self.code()?.endpoint)
+    }
+    pub fn stage(&self) -> JoinStage {
+        self.stage
+    }
+    pub fn digits(&self) -> Option<&str> {
+        (self.stage == JoinStage::Waiting).then_some(&self.digits)
+    }
+
+    fn receive(&mut self, code: &LinkCode, sealed: &str) -> Result<()> {
+        let candidate = self.candidate();
+        let reply: Grant = transfer_key(code)?
+            .open(
+                ("link-grant", context(code, &candidate), &candidate.proof),
+                sealed,
+            )
+            .map_err(|_| Error::Invalid)?;
+        if reply.digits != self.digits
+            || reply.vault == self.token
+            || reply.vault == code.permit()
+            || Some(reply.vault.as_str()) == code.transfer_key()
+        {
+            return Err(Error::Invalid);
+        }
+        Key::decode(&reply.vault).map_err(|_| Error::Invalid)?;
+        self.vault.clone_from(&reply.vault);
+        self.stage = JoinStage::Activate;
+        Ok(())
+    }
+
+    /// One transition per call. The caller must checkpoint Activate before
+    /// requesting membership, including after an interrupted first setup.
+    pub async fn advance(&mut self) -> Result<()> {
+        let code = self.code()?;
+        match self.stage {
+            JoinStage::Apply => {
+                let response =
+                    remote::send(&code, code.permit(), Action::Apply(self.candidate())).await?;
+                self.stage = match (code.transfer_key(), response) {
+                    (None, Reply::Approved) => JoinStage::Activate,
+                    (Some(_), Reply::Pending | Reply::Approved) => JoinStage::Waiting,
+                    _ => return Err(Error::Invalid),
+                };
+            }
+            JoinStage::Waiting => {
+                match remote::send(&code, &self.token, Action::Collect(self.device)).await? {
+                    Reply::Grant(sealed) => self.receive(&code, &sealed)?,
+                    Reply::Pending => (),
+                    _ => return Err(Error::Invalid),
+                }
+            }
+            JoinStage::Activate => {
+                Key::decode(&self.vault).map_err(|_| Error::Invalid)?;
+                if remote::send(&code, &self.token, Action::Activate(self.device)).await?
+                    != Reply::Active(self.device)
+                {
+                    return Err(Error::Invalid);
+                }
+                self.stage = JoinStage::Complete;
+            }
+            JoinStage::Complete => (),
+            JoinStage::Cancelled => return Err(Error::Closed),
+        }
+        Ok(())
+    }
+
+    pub async fn cancel(&mut self) -> Result<()> {
+        if self.stage == JoinStage::Complete {
+            return Err(Error::Changed);
+        }
+        let code = self.code()?;
+        match remote::send(&code, &self.token, Action::Withdraw(self.device)).await {
+            Ok(Reply::Cancelled) | Err(Error::Closed) => self.stage = JoinStage::Cancelled,
+            Ok(Reply::Active(id)) if id == self.device && !self.vault.is_empty() => {
+                self.stage = JoinStage::Complete
+            }
+            Ok(_) => return Err(Error::Invalid),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Result<Profile> {
+        if self.stage != JoinStage::Complete {
+            return Err(Error::Changed);
+        }
+        let code = self.code()?;
+        Key::decode(&self.vault).map_err(|_| Error::Invalid)?;
+        Ok(Profile {
+            binding: binding(&code, self.device),
+            endpoint: code.endpoint,
+            token: self.token.clone(),
+            key: self.vault.clone(),
+        })
+    }
+}

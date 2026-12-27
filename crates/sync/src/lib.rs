@@ -1,4 +1,5 @@
 mod crypto;
+pub mod link;
 mod records;
 pub mod recovery;
 mod replica;
