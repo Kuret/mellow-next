@@ -13,7 +13,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -26,7 +25,7 @@ internal fun SemanticsNodeInteraction.saveScreen(name: String) {
     }
 }
 
-@RunWith(RobolectricTestRunner::class)
+@RunWith(BrowserTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h880dp-mdpi")
 class StartPageTest {

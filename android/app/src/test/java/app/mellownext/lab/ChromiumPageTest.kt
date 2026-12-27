@@ -10,12 +10,11 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 
-@RunWith(RobolectricTestRunner::class)
+@RunWith(BrowserTestRunner::class)
 @Config(sdk = [35], shadows = [ShadowWorkers::class])
 class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()

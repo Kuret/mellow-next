@@ -15,7 +15,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -55,7 +54,7 @@ internal fun Session.collection(): BrowserState {
     }
 }
 
-@RunWith(RobolectricTestRunner::class)
+@RunWith(BrowserTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h880dp-mdpi")
 class MobileSidebarTest {
