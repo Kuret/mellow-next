@@ -83,6 +83,88 @@ function keyboard(window) {
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
+  selection() {
+    const field = this.document.activeElement;
+    if (field?.localName === "input" || field?.localName === "textarea") {
+      if (
+        field.type === "password" ||
+        field.type === "file" ||
+        field.selectionStart == null
+      )
+        return "";
+      return field.value.slice(
+        field.selectionStart,
+        Math.min(field.selectionEnd, field.selectionStart + 3072),
+      );
+    }
+    return this.contentWindow.getSelection().toString().slice(0, 3072);
+  }
+
+  handleEvent(event) {
+    if (!this.document || !event.isTrusted) return;
+    const element = event.composedTarget;
+    const anchor = element?.closest?.("a[href],area[href]");
+    const url = typeof anchor?.href === "string" ? anchor.href : "";
+    switch (event.type) {
+      case "click":
+      case "auxclick": {
+        if (
+          event.defaultPreventedByContent ||
+          event.button === 2 ||
+          (event.type === "click" && event.button === 1)
+        )
+          return;
+        const background = event.button === 1 || event.ctrlKey || event.metaKey;
+        if (
+          element?.closest?.('input[type="file"]') ||
+          anchor?.hasAttribute("download") ||
+          (anchor && !/^https?:\/\//i.test(url))
+        ) {
+          event.preventDefault();
+          this.sendAsyncMessage("Refused");
+        } else if (
+          anchor &&
+          (background || event.shiftKey || anchor.target === "_blank")
+        ) {
+          event.preventDefault();
+          if (url.length <= 8192)
+            this.sendAsyncMessage("Open", {
+              url,
+              background: background && !event.shiftKey,
+            });
+        }
+        break;
+      }
+      case "contextmenu": {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        const editable =
+          element?.isContentEditable || !!element?.closest?.("input,textarea");
+        this.sendAsyncMessage("Context", {
+          url: url.length <= 8192 ? url : "",
+          editable,
+          selection: !!this.selection(),
+        });
+        break;
+      }
+      case "mouseover": {
+        const cursor = this.contentWindow.getComputedStyle(element).cursor;
+        this.sendAsyncMessage("Hover", {
+          url: url.length <= 8192 ? url : "",
+          cursor: cursor.length < 30 ? cursor : "",
+        });
+        break;
+      }
+      case "focusin":
+      case "input":
+      case "select":
+      case "selectionchange":
+        if (this.document.hasFocus())
+          this.sendAsyncMessage("Selection", this.selection());
+        break;
+    }
+  }
+
   receiveMessage({ name, data }) {
     if (name === "Keyboard" && this.document?.hasFocus()) {
       this.keys ??= keyboard(this.contentWindow);

@@ -2,6 +2,65 @@ function makeInput(view) {
   let x = 0;
   let y = 0;
   let buttons = 0;
+  let permittedUntil = 0;
+  let contextUntil = 0;
+  let hover = "";
+  let selection = "";
+  let cursor = "Default";
+  const { listenToPage } = ChromeUtils.importESModule(
+    "chrome://browser/content/MellowParent.sys.mjs",
+  );
+  listenToPage(browser, (host, name, data) => {
+    if (closed || host !== browser || host !== gBrowser.selectedBrowser) return;
+    if (name === "Open" && performance.now() < permittedUntil) {
+      permittedUntil = 0;
+      if (web(data?.url))
+        emit({ Open: { url: data.url, background: data.background === true } });
+      else emit("Refused");
+    } else if (name === "Context" && performance.now() < contextUntil) {
+      contextUntil = 0;
+      emit({
+        Context: {
+          x: Math.round(x),
+          y: Math.round(y),
+          link: web(data?.url) ? data.url : "",
+          editable: data?.editable === true,
+          selection: data?.selection === true,
+        },
+      });
+    } else if (name === "Refused") {
+      emit("Refused");
+    } else if (
+      name === "Selection" &&
+      typeof data === "string" &&
+      data !== selection &&
+      encode.encode(data).length <= 12288
+    ) {
+      selection = data;
+      emit({ Selection: data });
+    } else if (name === "Hover") {
+      const url = web(data?.url) ? data.url : "";
+      if (url !== hover) {
+        hover = url;
+        emit({ Hover: url });
+      }
+      const next =
+        new Map([
+          ["pointer", "Hand"],
+          ["text", "Text"],
+          ["grab", "Grab"],
+          ["grabbing", "Grabbing"],
+          ["crosshair", "Cross"],
+          ["ew-resize", "Horizontal"],
+          ["ns-resize", "Vertical"],
+          ["not-allowed", "Forbidden"],
+        ]).get(data?.cursor) ?? (url ? "Hand" : "Default");
+      if (cursor !== next) {
+        cursor = next;
+        emit({ Cursor: cursor });
+      }
+    }
+  });
   function mouse(type, button = 0, clickCount = 0, modifiers = 0) {
     const rect = browser.getBoundingClientRect();
     const flags =
@@ -24,6 +83,12 @@ function makeInput(view) {
     );
   }
   return {
+    reset() {
+      selection = hover = "";
+      cursor = "Default";
+      permittedUntil = contextUntil = 0;
+      emit({ Cursor: "Default" });
+    },
     pointer(input) {
       if (input.Motion) {
         [x, y] = input.Motion;
@@ -66,6 +131,8 @@ function makeInput(view) {
         const bit = [1, 4, 2][number];
         buttons = down ? buttons | bit : buttons & ~bit;
         if (down) browser.focus();
+        else if (number === 2) contextUntil = performance.now() + 900;
+        else permittedUntil = performance.now() + 900;
         mouse(down ? "mousedown" : "mouseup", number, count, modifiers);
         if (!down && number === 2)
           mouse("contextmenu", number, count, modifiers);
@@ -79,6 +146,7 @@ function makeInput(view) {
         }[action.Edit];
         if (cmd) goDoCommand("cmd_" + cmd);
       } else if (action === "Leave") {
+        hover = "";
         x = y = -1;
         mouse("mousemove");
       }

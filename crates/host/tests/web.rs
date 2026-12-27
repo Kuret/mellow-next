@@ -489,3 +489,32 @@ fn gecko_restrictions() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_links() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let root = format!("{}/", a.origin);
+    let mut tab = Tab::gecko(&root)?;
+    tab.title("Seabirds")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.host.send(Input::Motion(30., 70.));
+    tab.wait(|e| matches!(e,E::Hover(link) if link==&format!("{}/across",a.origin)))?;
+    tab.press(70., Button::Right);
+    tab.wait(|e| matches!(e,E::Context{link,..} if link==&format!("{}/across",a.origin)))?;
+    tab.click(120.);
+    tab.wait(
+        |e| matches!(e,E::Open{url,background:false} if url==&format!("{}/another",a.origin)),
+    )?;
+    tab.press(75., Button::Middle);
+    tab.wait(|e| matches!(e,E::Open{url,background:true} if url==&format!("{}/across",a.origin)))?;
+    tab.click(225.);
+    tab.wait(|e| matches!(e, E::Refused))?;
+    tab.click(25.);
+    tab.host.web(A::Text("seabirds".into()));
+    tab.title("Typed seabirds")?;
+    tab.host.web(A::Edit(mellow_host::Edit::SelectAll));
+    tab.wait(|e| matches!(e,E::Selection(s) if s=="seabirds"))?;
+    tab.host.web(A::Text("moss".into()));
+    tab.title("Typed moss")?;
+    Ok(())
+}

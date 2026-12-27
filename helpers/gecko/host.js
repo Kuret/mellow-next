@@ -82,7 +82,19 @@ socket.onopen = async () => {
 async function runBrowser() {
   ChromeUtils.registerWindowActor("Mellow", {
     parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
-    child: { esModuleURI: "chrome://browser/content/MellowChild.sys.mjs" },
+    child: {
+      esModuleURI: "chrome://browser/content/MellowChild.sys.mjs",
+      events: {
+        click: {},
+        auxclick: {},
+        contextmenu: { capture: true },
+        mouseover: { capture: true },
+        select: { capture: true },
+        focusin: { capture: true },
+        input: { capture: true },
+        selectionchange: { capture: true },
+      },
+    },
     matches: ["http://*/*", "https://*/*"],
     allFrames: true,
     messageManagerGroups: ["browsers"],
@@ -128,6 +140,7 @@ async function runBrowser() {
     current = url;
     share = safe;
     previousTitle = "";
+    input.reset();
     emit({ Address: { url, share } });
     view.wake();
     loadStatus();
