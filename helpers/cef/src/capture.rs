@@ -83,9 +83,15 @@ fn devices(video: bool, audio: bool) -> Option<Devices> {
     }
 }
 
+fn bits(permission: MediaAccessPermissionTypes) -> u32 {
+    // The Windows bindings expose a signed C enum. The callback takes
+    // the same 32 bits as an unsigned mask on every target.
+    u32::from_ne_bytes(permission.get_raw().to_ne_bytes())
+}
+
 fn requested(mask: u32) -> Option<Devices> {
-    let video = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw();
-    let audio = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
+    let video = bits(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE);
+    let audio = bits(MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE);
     if mask & !(video | audio) != 0 {
         return None;
     }
@@ -301,9 +307,9 @@ mod tests {
     use super::*;
     #[test]
     fn screen_capture_can_never_be_authorized_by_a_device_request() {
-        let a = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
-        let v = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw();
-        let screen = MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE.get_raw();
+        let a = bits(MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE);
+        let v = bits(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE);
+        let screen = bits(MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE);
         assert_eq!(requested(a), Some(Devices::Microphone));
         assert_eq!(requested(v), Some(Devices::Camera));
         assert_eq!(requested(v | a), Some(Devices::Both));
@@ -313,7 +319,7 @@ mod tests {
             screen,
             v | a | screen,
             a | 256,
-            MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE.get_raw(),
+            bits(MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE),
         ] {
             assert_eq!(requested(mask), None);
         }
