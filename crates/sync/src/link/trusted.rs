@@ -1,7 +1,7 @@
 use super::{
     Binding, Error, Grant, Platform, Profile, Result, context, read_check, remote, transfer_key,
 };
-use crate::Key;
+use crate::{Key, devices::KeyHistory};
 use mellow_wire::link::{Action, Candidate, LinkCode, Reply};
 use serde::{Deserialize, Serialize};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -97,7 +97,13 @@ impl Inviting {
         Ok(())
     }
 
-    fn authorize(&self, profile: &Profile, code: &LinkCode, digits: &str) -> Result<Action> {
+    fn authorize(
+        &self,
+        profile: &Profile,
+        code: &LinkCode,
+        digits: &str,
+        history: &KeyHistory,
+    ) -> Result<Action> {
         if !matches!(self.stage, InviteStage::Verify(_)) {
             return Err(Error::Changed);
         }
@@ -113,7 +119,9 @@ impl Inviting {
             return Err(Error::Mismatch);
         }
         Key::decode(&profile.key).map_err(|_| Error::Invalid)?;
+        history.check()?;
         let grant = Grant {
+            history: history.clone(),
             digits: check.digits.clone(),
             vault: profile.key.clone(),
         };
@@ -121,7 +129,7 @@ impl Inviting {
             .seal(("link-grant", context(code, peer), &peer.proof), &grant)
             .map_err(|_| Error::Invalid)?;
         Ok(Action::Approve {
-            revision: Default::default(),
+            revision: history.revision(),
             candidate: peer.clone(),
             grant,
         })
@@ -130,8 +138,18 @@ impl Inviting {
     /// The digits displayed by the other device are checked locally. No
     /// code guess or vault key is sent to the relay.
     pub async fn approve(&mut self, profile: &Profile, digits: &str) -> Result<()> {
+        self.approve_with_history(profile, digits, &KeyHistory::default())
+            .await
+    }
+
+    pub async fn approve_with_history(
+        &mut self,
+        profile: &Profile,
+        digits: &str,
+        history: &KeyHistory,
+    ) -> Result<()> {
         let code = self.code(profile)?;
-        let action = self.authorize(profile, &code, digits)?;
+        let action = self.authorize(profile, &code, digits, history)?;
         self.stage = match remote::send(&code, &profile.token, action).await? {
             Reply::Approved => InviteStage::Approved,
             Reply::Active(id) if self.candidate.as_ref().is_some_and(|c| c.device == id) => {

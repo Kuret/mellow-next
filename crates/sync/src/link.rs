@@ -63,6 +63,9 @@ struct Check {
 struct Grant {
     digits: String,
     vault: String,
+    #[serde(default)]
+    #[zeroize(skip)]
+    history: crate::devices::KeyHistory,
 }
 
 fn transfer_key(code: &LinkCode) -> Result<Key> {

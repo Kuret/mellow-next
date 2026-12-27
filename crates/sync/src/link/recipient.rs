@@ -2,7 +2,7 @@ use super::{
     Check, Error, Grant, Platform, Profile, Result, binding, context, credential_digest, remote,
     transfer_key,
 };
-use crate::Key;
+use crate::{Key, devices::KeyHistory};
 use mellow_wire::{
     Id,
     link::{Action, Candidate, LinkCode, Reply},
@@ -28,6 +28,9 @@ pub struct Joining {
     device: Id,
     token: String,
     vault: String,
+    #[serde(default)]
+    #[zeroize(skip)]
+    history: KeyHistory,
     digits: String,
     proof: String,
     #[zeroize(skip)]
@@ -42,6 +45,7 @@ impl Joining {
             device: Id::new_v4(),
             token: Key::generate().encode(),
             vault: String::new(),
+            history: KeyHistory::default(),
             digits: String::new(),
             proof: String::new(),
             stage: JoinStage::Apply,
@@ -107,6 +111,8 @@ impl Joining {
             return Err(Error::Invalid);
         }
         Key::decode(&reply.vault).map_err(|_| Error::Invalid)?;
+        reply.history.check()?;
+        self.history.clone_from(&reply.history);
         self.vault.clone_from(&reply.vault);
         self.stage = JoinStage::Activate;
         Ok(())
@@ -162,6 +168,14 @@ impl Joining {
             Err(e) => return Err(e),
         }
         Ok(())
+    }
+
+    pub fn history(&self) -> Result<&KeyHistory> {
+        if self.stage != JoinStage::Complete {
+            return Err(Error::Changed);
+        }
+        self.history.check()?;
+        Ok(&self.history)
     }
 
     pub fn finish(&self) -> Result<Profile> {
