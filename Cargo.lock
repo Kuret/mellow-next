@@ -3412,10 +3412,13 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "jiff",
+ "mellow-address",
  "mellow-host",
  "mellow-model",
  "mellow-session",
  "rustix",
+ "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
 
