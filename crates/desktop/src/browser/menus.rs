@@ -533,12 +533,12 @@ impl Browser {
             ),
             Protection => {
                 let info=self.page().map(|p|format!("{} requests blocked on this page. Changing protection reloads the tab.",p.blocked))
-                    .unwrap_or_else(||"Mellow Next blocks known ad and tracker hosts by default.".into());
+                    .unwrap_or_else(||"Mellow Next blocks ad and tracker requests by default.".into());
                 return ("Page protections".into(), info);
             }
             About => (
                 "Mellow Next",
-                "Experimental browser · Chromium\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses the AdAway host list by Kicelo, Dominik Schuermann and contributors (CC BY 3.0). Icons by Lucide and Feather.",
+                "Experimental browser · Chromium\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };

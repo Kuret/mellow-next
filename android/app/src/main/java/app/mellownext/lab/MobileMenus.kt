@@ -220,6 +220,8 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Note(
                         if (side.paired)
                             "${side.status} · ${side.pending} pending · ${side.conflicts} conflicts"
+                        else if (state.tabs.values.any { it.edited || it.recovered })
+                            "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device."
                         else "Only this device has these tabs."
                     )
                     if (side.paired) {
@@ -367,10 +369,13 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         "Android uses GeckoView and Android System WebView. The browser keeps their sign-ins separate."
                     )
                     Note(
-                        "Icons by Lucide and Feather. The Chromium host list includes AdAway, licensed under CC BY 3.0."
+                        "Chromium uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather."
                     )
                     Option(R.drawable.ic_book_open, "Icon license") {
                         state.open("https://lucide.dev/license")
+                    }
+                    Option(R.drawable.ic_book_open, "EasyList and EasyPrivacy") {
+                        state.open("https://easylist.to/")
                     }
                     Option(R.drawable.ic_book_open, "AdAway sources") {
                         state.open("https://github.com/AdAway/adaway.github.io")
@@ -526,7 +531,7 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     val tab = state.current
     if (tab?.engine == Engine.Chromium) {
         Note(
-            "This Chromium tab blocks known ad and tracker hosts. uBlock Origin is available on Gecko tabs."
+            "Chromium blocks ad and tracker requests using EasyList, EasyPrivacy and AdAway. uBlock Origin is available on Gecko tabs."
         )
         Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
     } else {
