@@ -32,6 +32,8 @@ final class BrowserPage {
   var url: String
   var title: String
   var committed = false
+  var shareable = false
+  var canReopen: Bool { committed && shareable && !loading && failure == nil && !closed }
   var loading = true
   var back = false
   var forward = false
@@ -305,6 +307,7 @@ final class Browsing {
     }
     page.url = dest.url
     page.committed = true
+    page.shareable = share
     guard !page.local, let document = page.document else { return }
     write { document.commit(session: $0, url: dest.url, share: share) }
   }
@@ -312,6 +315,7 @@ final class Browsing {
   func finished(_ page: BrowserPage, title: String?, success: Bool) {
     guard !page.closed else { return }
     page.loading = false
+    page.shareable = page.shareable && success
     if let title, !title.isEmpty { page.title = title }
     guard !page.local, page.committed, let document = page.document else { return }
     let url = page.url
@@ -361,9 +365,10 @@ final class Browsing {
 
   func dismissPreview(keep: Bool = false) {
     guard let page = preview else { return }
+    let canKeep = page.canReopen
     preview = nil
     page.close()
-    if keep && page.committed, let link = webAddress(url: page.url) {
+    if keep && canKeep, let link = webAddress(url: page.url) {
       offered = link
       sheet = .keep
     }

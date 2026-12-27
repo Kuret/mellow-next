@@ -191,7 +191,7 @@ private struct IncomingPreview: View {
         }
         Spacer()
         Button("Keep") { browser.dismissPreview(keep: true) }
-          .disabled(!page.committed).padding(.trailing, 14)
+          .disabled(!page.canReopen).padding(.trailing, 14)
       }.frame(minHeight: 56)
       if let failure = page.failure {
         ContentUnavailableView(failure, systemImage: "exclamationmark.triangle")
