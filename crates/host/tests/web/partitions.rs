@@ -130,7 +130,7 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     Ok(())
 }
 #[test]
-#[ignore = "Requires Gecko with the signed extension"]
+#[ignore = "Requires a Gecko build with the signed extension"]
 fn gecko_partition_picker() -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
@@ -158,7 +158,7 @@ fn gecko_partition_picker() -> Result<()> {
     Ok(())
 }
 #[test]
-#[ignore = "Requires Gecko with the Mellow chrome module"]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_partition_sizes() -> Result<()> {
     let a = Site::new(String::new())?;
     let mut profile = SiteData::default();
@@ -202,7 +202,7 @@ fn gecko_partition_sizes() -> Result<()> {
     Ok(())
 }
 #[test]
-#[ignore = "Requires Gecko with the Mellow chrome module"]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_partition_zoom() -> Result<()> {
     let a = Site::new(String::new())?;
     let url = format!("{}/zoom", a.origin);

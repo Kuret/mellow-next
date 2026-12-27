@@ -590,7 +590,7 @@ def exercise_storage(root, mixed):
         key("t", value=base + "/article")
         left.pixel(GREEN)
         print(
-            "Two ordinary Spaces share local site data. Their peer has a separate session."
+            "Two ordinary Spaces share local site data. The peer has a separate session."
         )
 
         key("t", value="> new isolated")
@@ -628,7 +628,9 @@ def exercise_storage(root, mixed):
             default_engine(False)
             key("1")
             left.pixel(GREEN)
-            print("Gecko tabs share a separate session that stays inside their Space.")
+            print(
+                "Gecko shares sign-ins across ordinary tabs and keeps isolated tabs separate."
+            )
 
         key("q")
         first.wait(timeout=8)
@@ -644,7 +646,7 @@ def exercise_storage(root, mixed):
         left.pixel(PLUM)
         assert visits == before + Counter({"/article": 1})
         print(
-            "A restart restores the tab list without loading pages or retaining a test login."
+            "A restart restores the tab list without loading pages or retaining a test sign-in."
         )
         for window in (right, left):
             window.focus()
