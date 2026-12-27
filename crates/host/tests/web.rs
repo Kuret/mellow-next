@@ -188,7 +188,9 @@ impl Site {
                             function resize() {
                               const ratio = Math.round(devicePixelRatio * 100);
                               document.body.style.background = 'rgb(20,112,' + ratio % 251 + ')';
-                              document.title = 'zoom ' + ratio;
+                              // A second resize at the same density must not erase the
+                              // click before Gecko dispatches its title-change event.
+                              if (document.title !== 'click ' + ratio) document.title = 'zoom ' + ratio;
                             }
                             window.onresize = resize;
                             resize();
