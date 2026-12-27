@@ -528,10 +528,18 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         Some(page)
     };
     let dir = env::var("MELLOW_HOST_HOME")?;
+    // Never leave a debug log next to the executable. Chromium's fatal
+    // diagnostics and any probe messages belong to this temporary profile.
+    let log_file = std::path::Path::new(&dir).join("chromium.log");
     let settings = Settings {
+        log_file: CefString::from(log_file.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(dir.as_str()),
         windowless_rendering_enabled: 1,
-        log_severity: LogSeverity::ERROR,
+        log_severity: if probe.is_some() {
+            LogSeverity::ERROR
+        } else {
+            LogSeverity::DISABLE
+        },
         ..Default::default()
     };
     ensure!(

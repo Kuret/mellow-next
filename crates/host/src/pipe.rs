@@ -259,6 +259,24 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
     child
 }
 
+struct TemporaryHome(tempfile::TempDir);
+
+// CEF's children can still hold files briefly after Windows signals that
+// the browser process exited. Retry on the worker, never on the UI thread.
+#[cfg(target_os = "windows")]
+impl Drop for TemporaryHome {
+    fn drop(&mut self) {
+        for delay in [10, 25, 50, 100, 200, 400, 800] {
+            match std::fs::remove_dir_all(self.0.path()) {
+                Ok(()) => return,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => thread::sleep(Duration::from_millis(delay)),
+            }
+        }
+        // TempDir itself makes a final attempt.
+    }
+}
+
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -283,8 +301,8 @@ fn serve(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = builder.prefix("mellow-cef-").tempdir()?;
-    let mut child = Process(command(binary, dir.path(), probe, filtering).spawn()?);
+    let dir = TemporaryHome(builder.prefix("mellow-cef-").tempdir()?);
+    let mut child = Process(command(binary, dir.0.path(), probe, filtering).spawn()?);
     let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
     let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
     let frame_target = target.clone();
