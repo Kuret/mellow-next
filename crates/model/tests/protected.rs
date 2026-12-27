@@ -37,7 +37,10 @@ fn the_ordinary_tree_cannot_select_or_target_a_protected_reference() {
         assert!(m.apply(Id::new_v4(), &cmd).is_err());
         assert_eq!(m, unchanged);
     }
-    let b = reference();
+    let b = ProtectedSpace {
+        format: ProtectedSpace::VAULT,
+        ..reference()
+    };
     m.apply(Id::new_v4(), &Command::Protect(b.clone())).unwrap();
     assert_eq!(m.protected, [a, b]);
     assert!(m.nodes.is_empty());
@@ -49,6 +52,10 @@ fn the_ordinary_tree_cannot_select_or_target_a_protected_reference() {
 #[test]
 fn reject_unknown_formats_and_duplicate_references_before_restore() {
     for entry in [
+        ProtectedSpace {
+            format: 3,
+            ..reference()
+        },
         ProtectedSpace {
             format: 0,
             ..reference()

@@ -117,8 +117,8 @@ pub enum Target {
     Tab(Id),
 }
 
-/// An ordinary directory contains an opaque reference and a password-wrapped
-/// random key. The name, tabs and every other field live in the child stream.
+/// A child stream has an opaque directory entry and its own random key.
+/// The wrapping policy is immutable. Names and tabs live only in the child.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProtectedSpace {
     pub id: Id,
@@ -129,11 +129,16 @@ pub struct ProtectedSpace {
 }
 
 impl ProtectedSpace {
+    /// Existing password-protected spaces retain format 1 byte for byte.
+    pub const PASSWORD: u8 = 1;
+    /// A separate partition openable by the ordinary device vault.
+    pub const VAULT: u8 = 2;
+
     pub fn valid(&self) -> bool {
         !self.id.is_nil()
             && !self.epoch.is_nil()
             && self.id != self.epoch
-            && self.format == 1
+            && matches!(self.format, Self::PASSWORD | Self::VAULT)
             && (56..=256).contains(&self.wrapped.len())
             && self
                 .wrapped
