@@ -1,4 +1,4 @@
-use crate::{Key, records::LocalRecords};
+use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
 use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
@@ -198,6 +198,7 @@ impl Replica {
             None => (0, Base::default()),
         };
         let mut pending = VecDeque::new();
+        let mut catch_up = recovery::CatchUp::default();
         {
             let mut query = self.db.prepare(
                 "SELECT seq,envelope,op,local_counter FROM journal WHERE seq>? OR seq IS NULL
@@ -218,6 +219,9 @@ impl Replica {
                 let command: Command = key.open(("command", h), &envelope.sealed)?;
                 if let Some(seq) = seq {
                     ensure!(seq == cursor + 1, "Gap in the local journal.");
+                    if seq > self.applied {
+                        catch_up.observe(&base.model, self.binding.device, &h, &command);
+                    }
                     base.apply(h, command, self.binding.device);
                     cursor = seq;
                 } else {
@@ -238,7 +242,23 @@ impl Replica {
         };
         state.rebuild();
         if self.applied != cursor {
-            self.db.execute("UPDATE identity SET applied=?", [cursor])?;
+            let tx = self.db.transaction()?;
+            catch_up.save(
+                &LocalRecords {
+                    db: &tx,
+                    binding: self.binding,
+                    key: &state.key,
+                },
+                &state.pending,
+            )?;
+            ensure!(
+                tx.execute(
+                    "UPDATE identity SET applied=? WHERE applied=? AND received=?",
+                    params![cursor, self.applied, self.received]
+                )? == 1,
+                "Concurrent receiver."
+            );
+            tx.commit()?;
             self.applied = cursor;
         }
         self.state = Some(state);
@@ -544,7 +564,18 @@ impl Replica {
         if received == self.received {
             return Ok(());
         }
-        let applied = if self.state.is_some() {
+        let applied = if let Some(state) = &self.state {
+            recovery::save_closes(
+                &LocalRecords {
+                    db: &tx,
+                    binding: self.binding,
+                    key: &state.key,
+                },
+                state.view(),
+                commands
+                    .iter()
+                    .filter_map(|(h, c)| recovery::peer_close(self.binding.device, h, c)),
+            )?;
             received
         } else {
             self.applied
@@ -594,6 +625,9 @@ impl Replica {
         Ok(())
     }
 }
+#[cfg(test)]
+mod recovery_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
