@@ -80,6 +80,19 @@ fn clean_title(raw: &str) -> String {
 
 #[uniffi::export]
 impl Session {
+    /// A live engine may be parked in a different Space. Check the original
+    /// tab identity before a renderer event or a resume, even when it is hidden.
+    pub fn current_visit(&self, tab: String) -> Option<Visit> {
+        let id: Id = tab.parse().ok()?;
+        let snap = self.client.snapshot();
+        let data = snap.model.as_ref()?.tab(id)?;
+        Some(Visit {
+            id: tab,
+            navigation_id: data.url.revision.to_string(),
+            url: data.url.value.clone(),
+        })
+    }
+
     /// The shell opens an engine only in response to a local gesture. Blank targets
     /// create a new tab. An existing tab always supplies the revision it displayed.
     pub fn open_url(&self, space: String, url: String) -> Result<Visit, LabError> {
@@ -196,6 +209,10 @@ mod tests {
         let id = &start.id;
         let first = &start.navigation_id;
         assert_eq!(s.sidebar().rows[0].host, "example.test");
+        assert_eq!(s.current_visit(id.clone()).unwrap().navigation_id, *first);
+        s.lock().unwrap();
+        assert!(s.current_visit(id.clone()).is_none());
+        s.unlock().unwrap();
         let before = s.revision();
         assert_eq!(
             &s.navigate(id.clone(), first.clone(), start.url)
@@ -221,6 +238,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(s.sidebar().rows[0].title, "Today");
+        assert_eq!(s.current_visit(id.clone()).unwrap().navigation_id, second);
         assert!(
             !s.describe(id.clone(), second.clone(), "Today".into())
                 .unwrap()
