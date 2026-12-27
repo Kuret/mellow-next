@@ -38,14 +38,17 @@ pub(super) async fn upgrade(
     }
     let digest = credential_digest(secret);
     let manage = uri.path() == "/v1/devices";
-    let bound = if manage {
+    let recover = uri.path() == "/v1/recovery";
+    let bound = if manage || recover {
         mellow_wire::MAX_FRAME
     } else {
         link::MAX_FRAME
     };
     if !relay
         .with_log(move |db| {
-            if manage {
+            if recover {
+                db.recognizes_recovery(&digest)
+            } else if manage {
                 Ok(db.authenticate(&digest)?.is_some())
             } else {
                 db.recognizes_link(&digest)
@@ -67,7 +70,10 @@ pub(super) async fn upgrade(
             let changes = relay.changes.clone();
             let Ok(text) = relay
                 .with_log(move |db| {
-                    Ok(if manage {
+                    Ok(if recover {
+                        let request = serde_json::from_slice(data.as_bytes())?;
+                        serde_json::to_string(&db.recover(digest, request)?)?
+                    } else if manage {
                         let request = serde_json::from_slice::<devices::Request>(data.as_bytes())?;
                         let result = db.manage(digest, request)?;
                         if let devices::Reply::Removed(revision) = &result {

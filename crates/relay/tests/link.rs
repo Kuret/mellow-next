@@ -43,6 +43,8 @@ async fn each_role_gets_one_bounded_request() {
         .headers_mut()
         .insert("origin", "https://my.example".parse().unwrap());
     denied(cross, 403).await;
+    denied(auth(&address, "/v1/recovery", code.permit()), 401).await;
+    denied(auth(&address, "/v1/recovery?query=1", code.permit()), 403).await;
     let request = || auth(&address, "/v1/link", code.permit());
     denied(auth(&address, "/v1/live", code.permit()), 401).await;
     denied(auth(&address, "/v1/link?query=1", code.permit()), 403).await;
@@ -92,4 +94,5 @@ async fn each_role_gets_one_bounded_request() {
     let lab = server(Log::create(&dir.path().join("lab")).unwrap()).await;
     denied(auth(&lab, "/v1/link", &token), 404).await;
     denied(auth(&lab, "/v1/devices", &token), 404).await;
+    denied(auth(&lab, "/v1/recovery", &token), 404).await;
 }

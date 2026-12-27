@@ -48,7 +48,8 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
     if db.is_personal() {
         routes = routes
             .route("/v1/link", get(register::upgrade))
-            .route("/v1/devices", get(register::upgrade));
+            .route("/v1/devices", get(register::upgrade))
+            .route("/v1/recovery", get(register::upgrade));
     }
     routes.with_state(Relay {
         db: Arc::new(Mutex::new(db)),
