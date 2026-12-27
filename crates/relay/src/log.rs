@@ -1,9 +1,9 @@
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+pub use mellow_wire::link::credential_digest;
 use mellow_wire::{Entry, Envelope, Id, MAX_PAYLOAD, Seq, Stop, Stream, VERSION};
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub struct Log {
@@ -19,10 +19,6 @@ pub enum Commit {
 fn configure(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
     Ok(())
-}
-
-pub fn credential_digest(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
 }
 
 impl Log {

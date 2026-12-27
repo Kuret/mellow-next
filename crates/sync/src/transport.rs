@@ -16,7 +16,6 @@ use tokio_tungstenite::{
         protocol::WebSocketConfig,
     },
 };
-use url::Url;
 
 mod join;
 pub use join::join_trial;
@@ -25,16 +24,8 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const IO: Duration = Duration::from_secs(10);
 
 pub fn validate_endpoint(endpoint: &str) -> Result<()> {
-    let url = Url::parse(endpoint)?;
-    let local = matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(url.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback());
     ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.path() == "/v1/live"
-            && (url.scheme() == "wss" || (local && url.scheme() == "ws")),
+        mellow_wire::link::valid_endpoint(endpoint),
         "Use WSS or a numeric loopback address for local tests."
     );
     Ok(())

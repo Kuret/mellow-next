@@ -7,3 +7,5 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 uuid.workspace = true
+sha2 = "0.10"
+url.workspace = true
