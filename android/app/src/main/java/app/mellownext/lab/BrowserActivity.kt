@@ -186,6 +186,7 @@ class BrowserActivity : ComponentActivity() {
     override fun onPause() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         awake = false
+        model?.cancelSwitch()
         model?.tabs?.values?.toList()?.forEach { it.lifecycle(false, false) }
         super.onPause()
     }

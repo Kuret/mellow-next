@@ -89,6 +89,9 @@ internal class BrowserState(
     var wide by mutableStateOf(false)
     var folded by mutableStateOf(emptySet<String>())
     val tabs = mutableStateMapOf<String, MobileTab>()
+    var replacement by mutableStateOf<MobileTab?>(null)
+        private set
+
     val recovered = mutableStateListOf<String>()
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -162,6 +165,7 @@ internal class BrowserState(
     }
 
     private fun preserve(id: String, tab: MobileTab) {
+        if (replacement?.id == id) cancelSwitch()
         tabs.remove(id)
         val key = "saved-${++generation}"
         tab.recover()
@@ -172,6 +176,7 @@ internal class BrowserState(
     }
 
     private fun discard(id: String) {
+        if (replacement?.id == id) cancelSwitch()
         recovered.remove(id)
         tabs.remove(id)?.destroy()
     }
@@ -187,6 +192,7 @@ internal class BrowserState(
     }
 
     private fun clearPages() {
+        cancelSwitch()
         tabs.values.toList().forEach { it.destroy() }
         tabs.clear()
         recovered.clear()
@@ -211,6 +217,7 @@ internal class BrowserState(
     }
 
     private fun unobstruct() {
+        cancelSwitch()
         dismiss()
         revealing = false
     }
@@ -242,22 +249,80 @@ internal class BrowserState(
             row,
             engineFor(row.requested),
             { page, event ->
-                queue {
-                    if (page.alive && !page.recovered) withContext(io) { page.document.event(core) }
-                }
+                // A candidate cannot publish anything until it owns the slot.
+                if (tabs[page.id] === page)
+                    queue {
+                        if (page.alive && !page.recovered)
+                            withContext(io) { page.document.event(core) }
+                    }
             },
             { source, url -> if (source === current) open(url) },
         )
 
-    private fun stage(id: String, changeEngine: Boolean = false) {
+    private fun stage(id: String) {
         if (id in recovered) return
         val row = side.item(id)?.takeUnless { it.folder } ?: return
-        val old = tabs[id]
-        if (changeEngine && old != null && old.engine != engineFor(row.requested)) {
-            if (old.edited || old.localResult) preserve(id, old) else discard(id)
-        }
         if (id !in tabs) tabs[id] = newPage(row)
         tabs[id]?.lastUsed = ++generation
+    }
+
+    private fun changeEngine(id: String) {
+        select(id)
+        val old = tabs[id] ?: return
+        val row = side.item(id) ?: return
+        if (old.engine == engineFor(row.requested)) return
+        if (old.failure != null || (old.driver == null && !old.edited && !old.localResult)) {
+            discard(id)
+            stage(id)
+        } else {
+            replacement = newPage(row)
+        }
+    }
+
+    fun cancelSwitch() {
+        val candidate = replacement ?: return
+        replacement = null
+        candidate.destroy()
+    }
+
+    fun settleSwitch(candidate: MobileTab) {
+        queue {
+            if (replacement !== candidate) return@queue
+            val id = candidate.id
+            val original = tabs[id]
+            val visit = core.currentVisit(id)
+            if (
+                original == null ||
+                    id != selected ||
+                    visit?.navigationId != candidate.openedRevision ||
+                    row?.requested?.let(::engineFor) != candidate.engine ||
+                    !foreground
+            ) {
+                cancelSwitch()
+                return@queue
+            }
+            if (!candidate.canReplace) {
+                cancelSwitch()
+                message =
+                    "Couldn’t open this page in ${candidate.engine}. The original is still open."
+                return@queue
+            }
+            replacement = null
+            if (original.edited || original.localResult) {
+                preserve(id, original)
+                selected = id
+                message = "The original page is in Recovered on this device."
+            } else discard(id)
+            tabs[id] = candidate
+            candidate.lastUsed = ++generation
+            val url = candidate.url
+            val title = candidate.title
+            withContext(io) {
+                candidate.document.commit(core, url, true)
+                candidate.document.title(core, url, title)
+                candidate.document.finish(core, true)
+            }
+        }
     }
 
     fun select(id: String) {
@@ -273,6 +338,7 @@ internal class BrowserState(
 
     fun focus(id: String) {
         if (id == selected || id !in panes || id !in tabs) return
+        cancelSwitch()
         selected = id
         tabs[id]?.lastUsed = ++generation
         save()
@@ -283,6 +349,7 @@ internal class BrowserState(
             dismiss()
             return
         }
+        cancelSwitch()
         dismiss()
         choices[side.spaceId] = selected
         side = core.workspace(id)
@@ -380,10 +447,7 @@ internal class BrowserState(
         queue {
             withContext(io) { core.perform(action, id, value) }
             update()
-            if (action == Action.TAB_ENGINE && id == selected) {
-                stage(id, changeEngine = true)
-                select(id)
-            }
+            if (action == Action.TAB_ENGINE && id == selected) changeEngine(id)
         }
     }
 
@@ -398,6 +462,7 @@ internal class BrowserState(
     fun comparison(id: String): Engine? {
         val row = side.rows.firstOrNull { it.id == id } ?: return null
         val tab = tabs[id] ?: return null
+        if (replacement?.id == id) return null
         if (
             !tab.alive ||
                 tab.recovered ||
@@ -442,6 +507,7 @@ internal class BrowserState(
         when {
             sheet != null -> dismiss()
             revealing -> revealing = false
+            replacement != null -> cancelSwitch()
             current?.back == true -> current?.driver?.back()
             selected.isNotEmpty() -> home()
             else -> return false

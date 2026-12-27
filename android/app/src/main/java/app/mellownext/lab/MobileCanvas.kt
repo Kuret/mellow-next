@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.content.Context
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.*
@@ -14,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -25,6 +27,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.isEmpty
 import app.mellownext.core.Layout
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A WebView can move between containers as the Fold changes size. A Gecko session gets a new
@@ -49,6 +53,13 @@ private class PageContainer(context: Context) : FrameLayout(context) {
         attached = null
     }
 
+    fun pending(hide: Boolean) {
+        descendantFocusability = if (hide) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
+        importantForAccessibility =
+            if (hide) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) selectPane()
         return false
@@ -58,7 +69,9 @@ private class PageContainer(context: Context) : FrameLayout(context) {
 @Composable
 private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, actions: MobileActions) {
     val showing = state.foreground && !state.side.locked
-    val focused = showing && id == state.selected && state.sheet == null && !state.revealing
+    val candidate = state.replacement === page
+    val focused =
+        showing && !candidate && id == state.selected && state.sheet == null && !state.revealing
     val driver = page.driver
     if (driver == null) {
         LaunchedEffect(page) {
@@ -74,10 +87,18 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
     }
     key(driver) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier =
+                if (candidate) Modifier.fillMaxSize().alpha(0f).clearAndSetSemantics {}
+                else Modifier.fillMaxSize(),
             factory = { context ->
                 PageContainer(context).apply {
-                    selectPane = { state.focus(id) }
+                    pending(candidate)
+                    selectPane = {
+                        if (state.replacement !== page) {
+                            state.cancelSwitch()
+                            state.focus(id)
+                        }
+                    }
                     try {
                         connect(driver)
                     } catch (_: Exception) {
@@ -87,7 +108,10 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                     }
                 }
             },
-            update = { page.lifecycle(showing, focused) },
+            update = {
+                it.pending(candidate)
+                page.lifecycle(showing, focused)
+            },
             onRelease = { it.release() },
         )
     }
@@ -103,6 +127,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
     val shape = RoundedCornerShape(if (rounded) 13.dp else 0.dp)
     Box(modifier.clip(shape).background(p.panel)) {
         if (page == null || page.failure != null) {
+            if (state.replacement?.id == id) LaunchedEffect(id) { state.cancelSwitch() }
             Column(
                 Modifier.align(Alignment.Center).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -129,8 +154,39 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                 }
             }
         } else {
-            key(page) { LiveSurface(state, id, page, actions) }
-            if (page.loading) {
+            val candidate = state.replacement?.takeIf { it.id == id }
+            // Keep the live view interactive. The candidate must be attached
+            // to a view in order to load, but stays behind the original.
+            for (surface in listOfNotNull(candidate, page)) {
+                key(surface) { LiveSurface(state, id, surface, actions) }
+            }
+            if (candidate != null) {
+                LaunchedEffect(candidate) {
+                    withTimeoutOrNull(30_000L) {
+                        snapshotFlow { candidate.failure != null || candidate.canReplace }
+                            .first { it }
+                    }
+                    state.settleSwitch(candidate)
+                }
+                Row(
+                    Modifier.align(Alignment.TopCenter)
+                        .padding(10.dp)
+                        .background(p.panel, RoundedCornerShape(15.dp))
+                        .border(1.dp, p.edge, RoundedCornerShape(15.dp))
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Opening in ${candidate.engine}…",
+                        color = p.ink,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    TextButton(onClick = state::cancelSwitch) { Text("Cancel") }
+                }
+            } else if (page.loading) {
                 LinearProgressIndicator(
                     progress = { page.progress.coerceIn(0, 100) / 100f },
                     modifier = Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter),

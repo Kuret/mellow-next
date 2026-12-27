@@ -1,5 +1,7 @@
 package app.mellownext.lab
 
+import android.content.Context
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +31,7 @@ class MobileWindowTest {
     private fun window(
         theme: String = "Mist",
         right: Boolean = false,
+        factory: (MobileTab) -> NativePage = { error("Unexpected load") },
         test: BrowserState.() -> Unit,
     ) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -38,7 +41,7 @@ class MobileWindowTest {
                 state.home()
                 state.preferences { it.copy(appearance = theme, rightSide = right) }
                 runBlocking { state.drain() }
-                val actions = MobileActions(factory = { error("Unexpected load") })
+                val actions = MobileActions(factory = factory)
                 activity.get().setContent {
                     MellowTheme(state.prefs.appearance) {
                         MobileWindow(state, actions, Modifier.fillMaxSize())
@@ -51,6 +54,76 @@ class MobileWindowTest {
             }
         }
     }
+
+    private class Surface : NativePage {
+        var attached = 0
+        var releases = 0
+        var closed = false
+
+        override fun attach(context: Context): View = View(context).also { attached++ }
+
+        override fun release(view: View) {
+            releases++
+        }
+
+        override fun present(visible: Boolean, focused: Boolean) = Unit
+
+        override fun close() {
+            closed = true
+        }
+
+        override fun back() = Unit
+
+        override fun forward() = Unit
+
+        override fun stop() = Unit
+
+        override fun go(url: String) = Unit
+
+        override fun reload() = Unit
+
+        override fun find(text: String, backward: Boolean) = Unit
+    }
+
+    @Test
+    fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
+        window(factory = { Surface() }) {
+            compose.runOnIdle {
+                open("https://lake.test")
+                runBlocking { drain() }
+            }
+            val original = compose.runOnIdle { current!!.driver as Surface }
+            compose.runOnIdle {
+                action(Action.TAB_ENGINE, selected, "Chromium")
+                runBlocking { drain() }
+            }
+            compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+            compose.runOnIdle {
+                assertNull(replacement)
+                assertFalse(original.closed)
+                assertEquals(0, original.releases)
+                action(Action.TAB_ENGINE, selected, "Chromium")
+                runBlocking { drain() }
+            }
+            compose.onNodeWithText("Opening in Chromium…").assertIsDisplayed()
+            val candidate = compose.runOnIdle {
+                val page = requireNotNull(replacement)
+                assertFalse(page.focused)
+                assertSame(original, current!!.driver)
+                page.committed(page.url, true)
+                page.finished(true)
+                page.driver as Surface
+            }
+            compose.runOnIdle { runBlocking { drain() } }
+            compose.runOnIdle {
+                assertSame(candidate, current!!.driver)
+                assertEquals(1, candidate.attached)
+                assertEquals(0, candidate.releases)
+                assertEquals(1, original.releases)
+                assertTrue(original.closed)
+                assertTrue(current!!.focused)
+            }
+        }
 
     @Test
     fun oneHandedSidebarAndFinder() = window {

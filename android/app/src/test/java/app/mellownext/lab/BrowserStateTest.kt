@@ -198,6 +198,69 @@ class BrowserStateTest {
     }
 
     @Test
+    fun failedPrivateOrCancelledCandidateCannotReplaceAnEditedPage() = runBrowser {
+        open("editor.test")
+        drain()
+        val old = requireNotNull(current)
+        val tab = selected
+        old.userInput()
+        for (case in listOf("private", "failed", "cancelled", "timeout")) {
+            action(Action.TAB_ENGINE, tab, "Chromium")
+            drain()
+            val next = requireNotNull(replacement)
+            next.started()
+            when (case) {
+                "private" -> {
+                    next.committed("https://secret.test/post", false)
+                    next.finished(true)
+                }
+                "failed" -> {
+                    next.committed("https://failed.test", true)
+                    next.named(next.url, "Failed")
+                    next.finished(false)
+                }
+                "cancelled" -> {
+                    next.committed("https://other.test", true)
+                    next.finished(true)
+                    assertTrue(back())
+                }
+            }
+            settleSwitch(next)
+            drain()
+            assertFalse(next.alive)
+            assertSame(old, current)
+            assertTrue(old.alive && old.edited)
+            assertEquals("editor.test", row?.host)
+            assertNull(replacement)
+            assertTrue(recovered.isEmpty())
+            assertTrue(core.recent().isEmpty())
+        }
+    }
+
+    @Test
+    fun aPeerNavigationDuringEngineStartupWinsWithoutLosingADraft() = runBrowser {
+        open("editor.test")
+        drain()
+        val old = requireNotNull(current)
+        old.userInput()
+        action(Action.TAB_ENGINE, selected, "Chromium")
+        drain()
+        val next = requireNotNull(replacement)
+        next.committed("https://candidate.test", true)
+        next.finished(true)
+        val pending = requireNotNull(row)
+        core.navigate(pending.id, pending.navigationId, "https://peer.test/")
+        settleSwitch(next)
+        drain()
+        assertSame(old, current)
+        assertTrue(old.alive && old.recovered)
+        assertNull(replacement)
+        assertFalse(next.alive)
+        assertEquals("peer.test", side.rows.single().host)
+        assertTrue(core.recent().isEmpty())
+    }
+
+    @Test
     fun engineSwitchKeepsInputAndLateCallbacksCannotOverwriteTheReplacement() = runBrowser {
         open("editor.test")
         drain()
@@ -206,6 +269,17 @@ class BrowserStateTest {
         old.userInput()
         action(Action.TAB_ENGINE, tab, "Chromium")
         drain()
+        val next = requireNotNull(replacement)
+        next.committed(next.url, true)
+        next.named(next.url, "Editor")
+        next.finished(true)
+        assertSame(old, current)
+        assertTrue(core.recent().isEmpty())
+        settleSwitch(next)
+        drain()
+        assertTrue(replacement == null)
+        assertSame(next, current)
+        assertEquals("Editor", core.recent().single().title)
         assertEquals(tab, selected)
         assertEquals(Engine.Chromium, current?.engine)
         assertEquals(old, tabs[recovered.single()])

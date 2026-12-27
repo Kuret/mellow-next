@@ -49,6 +49,7 @@ internal class MobileTab(
     private val newTab: (MobileTab, String) -> Unit,
 ) {
     val id = row.id
+    val openedRevision = row.navigationId
     val document = LiveDocument(Visit(id, row.navigationId, row.url), row.title)
     var driver by mutableStateOf<NativePage?>(null)
     var url by mutableStateOf(row.url)
@@ -56,6 +57,11 @@ internal class MobileTab(
 
     var title by mutableStateOf(row.title)
         private set
+
+    private var hasCommit = false
+    private var loaded by mutableStateOf(false)
+    val canReplace: Boolean
+        get() = alive && loaded && !loading && failure == null && !localResult
 
     var loading by mutableStateOf(true)
     var progress by mutableIntStateOf(0)
@@ -95,6 +101,8 @@ internal class MobileTab(
 
     fun started() {
         if (!alive) return
+        hasCommit = false
+        loaded = false
         loading = true
         failure = null
         progress = 5
@@ -109,6 +117,7 @@ internal class MobileTab(
             title = dest.host
             url = dest.url
         }
+        hasCommit = true
         localResult = !share
         send { commit(it, dest.url, share) }
     }
@@ -123,6 +132,7 @@ internal class MobileTab(
 
     fun finished(success: Boolean) {
         if (!alive) return
+        loaded = hasCommit && success
         loading = false
         progress = 100
         send { finish(it, success) }
