@@ -1,6 +1,8 @@
 mod log;
 mod presence;
 mod register;
+#[cfg(feature = "restore")]
+pub use log::Archive;
 pub use log::{Admission, Commit, Log, Snapshot, credential_digest};
 pub use presence::Presence;
 

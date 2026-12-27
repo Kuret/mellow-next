@@ -1,3 +1,7 @@
+#[cfg(feature = "restore")]
+mod archive;
+#[cfg(feature = "restore")]
+pub use archive::Archive;
 mod devices;
 mod invitation;
 mod recovery;

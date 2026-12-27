@@ -679,3 +679,81 @@ fn recovery_permits_can_neither_follow_nor_activate_without_the_private_record()
     assert!(log.authenticate(&PEER)?.is_none());
     Ok(())
 }
+#[cfg(feature = "restore")]
+#[test]
+fn archive_only_reads_the_verified_personal_snapshot() -> Result<()> {
+    use mellow_relay::Archive;
+    use mellow_wire::{Stream, devices as d, recovery as r};
+    let (dir, mut log, issuer, ticket) = owner()?;
+    let slot = Id::new_v4();
+    let proof = [8; 32];
+    let child = Stream {
+        server: ticket.stream.server,
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    assert_eq!(
+        log.follow_space(issuer, ticket.stream, child, 0, true)?,
+        Ok(0)
+    );
+    let reserve = d::Request {
+        version: d::VERSION,
+        account: ticket.stream,
+        action: d::Action::Reserve(r::Create {
+            revision: Default::default(),
+            slot,
+            permit: ticket.permit,
+            proof,
+            card: "a".repeat(80),
+            body: "b".repeat(256),
+        }),
+    };
+    assert!(matches!(log.manage(OWNER, reserve)?, d::Reply::Reserved));
+    let backup = dir.path().join("archive.sqlite");
+    log.backup(&backup)?;
+    let bytes = std::fs::read(&backup)?;
+    assert!(
+        Archive::read(
+            &backup,
+            Ticket {
+                permit: OTHER,
+                ..ticket
+            },
+            |_| Ok(())
+        )
+        .is_err()
+    );
+    Archive::read(&backup, ticket, |db| {
+        assert_eq!(db.sealed(), "b".repeat(256));
+        assert_eq!(db.snapshot().streams, 2);
+        assert!(db.package(issuer, proof).is_err());
+        assert!(db.package(slot, OWNER).is_err());
+        assert!(db.package(slot, proof)?.is_none());
+        assert_eq!(db.visit(ticket.stream, |_| unreachable!())?, 0);
+        assert_eq!(db.visit(child, |_| unreachable!())?, 0);
+        for unknown in [
+            Stream {
+                epoch: Id::new_v4(),
+                ..child
+            },
+            Stream {
+                scope: Id::new_v4(),
+                ..child
+            },
+            Stream {
+                server: Id::new_v4(),
+                ..child
+            },
+        ] {
+            assert!(db.visit(unknown, |_| unreachable!()).is_err());
+        }
+        Ok(())
+    })?;
+    assert_eq!(bytes, std::fs::read(&backup)?);
+    Log::verify_backup(&backup)?;
+    log.revoke(slot)?;
+    let revoked = dir.path().join("revoked.sqlite");
+    log.backup(&revoked)?;
+    assert!(Archive::read(&revoked, ticket, |_| Ok(())).is_err());
+    Ok(())
+}
