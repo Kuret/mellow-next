@@ -22,6 +22,8 @@ mod downloads;
 mod graphics;
 #[path = "web/partitions.rs"]
 mod partitions;
+#[path = "web/permissions.rs"]
+mod permissions;
 
 struct Site {
     origin: String,
@@ -195,6 +197,9 @@ impl Site {
                         "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
                         "/dialogs" => dialogs::PAGE.as_bytes().to_vec(),
+                        "/permissions" => permissions::PAGE.as_bytes().to_vec(),
+                        #[cfg(target_os = "linux")]
+                        "/test-devices" => permissions::synthetic_devices(),
                         "/files" => {
                             status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Lax; Path=/");
                             downloads::PAGE.as_bytes().to_vec()
