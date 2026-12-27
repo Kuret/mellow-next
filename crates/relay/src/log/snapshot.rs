@@ -83,6 +83,15 @@ impl Log {
     /// Check a standalone snapshot without calling open(), running migrations,
     /// switching journal mode or reading adjacent WAL data.
     pub fn verify_backup(path: &Path) -> Result<Snapshot> {
+        Self::inspect_backup(path, |_, info| Ok(info))
+    }
+
+    /// Keep a read transaction open from the first check through the last
+    /// caller read, so verification and replay see the same SQLite snapshot.
+    pub(super) fn inspect_backup<T>(
+        path: &Path,
+        inspect: impl FnOnce(&Connection, Snapshot) -> Result<T>,
+    ) -> Result<T> {
         ensure!(
             fs::symlink_metadata(path)?.is_file(),
             "Choose a regular backup file."
@@ -144,7 +153,9 @@ impl Log {
             info.streams += 1;
             info.entries += head;
         }
-        Ok(info)
+        drop(rows);
+        drop(streams);
+        inspect(&tx, info)
     }
 }
 
