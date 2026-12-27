@@ -304,9 +304,8 @@ impl Browser {
                 | Op::RecoveryCode
                 | Op::ManageDevices(_)
                 | Op::ChangeProfile
-                | Op::Protected(_)
-                | Op::ImportZen
-                | Op::BeforeImport => return,
+                | Op::Protected(_) => return,
+                Op::ImportZen if self.core.is_protected() => return,
                 _ => {}
             }
         }

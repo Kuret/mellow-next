@@ -51,7 +51,9 @@ fn key(
         .child(label)
         .when(primary, |b| {
             b.child(keycap(
-                if cfg!(target_os = "macos") {
+                if id == "choose-source" {
+                    "↵"
+                } else if cfg!(target_os = "macos") {
                     "⌘ ↵"
                 } else {
                     "Ctrl ↵"
@@ -99,6 +101,100 @@ fn note(p: Theme, glyph: &'static str, label: impl Into<SharedString>) -> Div {
         )
 }
 
+fn picker(
+    p: Theme,
+    detail: String,
+    destinations: bool,
+    rows: Vec<(String, String)>,
+    index: usize,
+    max: f32,
+    cx: &mut Cx,
+) -> Div {
+    let count = rows.len();
+    let page = (index / PAGE) * PAGE;
+    let (symbol, title) = if destinations {
+        ("lock", "Choose a protected Space")
+    } else {
+        ("layers", "Choose what to import")
+    };
+    let mut list = vbox()
+        .id(("zen-choices", page))
+        .px(px(20.))
+        .gap(px(4.))
+        .pb(px(16.))
+        .max_h(px(max))
+        .overflow_y_scroll();
+    for (i, (label, sub)) in rows.into_iter().enumerate().skip(page).take(PAGE) {
+        let focused = index == i;
+        list = list.child(
+            hbox()
+                .id(("zen-source", i))
+                .w_full()
+                .h(px(53.))
+                .flex_none()
+                .rounded(px(9.))
+                .gap(px(11.))
+                .px(px(11.))
+                .cursor_pointer()
+                .when(focused, |row| row.bg(p.active))
+                .when(!focused, |row| row.hover(|s| s.bg(p.hover)))
+                .child(
+                    icon(
+                        if destinations && i + 1 == count {
+                            "plus"
+                        } else {
+                            symbol
+                        },
+                        16.,
+                    )
+                    .text_color(if focused { p.accent } else { p.quiet }),
+                )
+                .child(
+                    vbox()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(ellipsis(label.clone()).font_weight(FontWeight::MEDIUM))
+                        .child(ellipsis(sub).text_size(px(12.)).text_color(p.sub)),
+                )
+                .child(icon("chevron-right", 15.).text_color(p.quiet))
+                .tooltip(hint(label))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_import(i, cx))),
+        );
+    }
+    popup_card(p)
+        .w(px(512.))
+        .child(heading(p, symbol, title, detail))
+        .child(list)
+        .child(
+            hbox()
+                .flex_none()
+                .border_t_1()
+                .border_color(p.line)
+                .px(px(23.))
+                .py(px(14.))
+                .gap(px(8.))
+                .when(count > PAGE, |bar| {
+                    bar.child(step(p, "pageup", "chevron-up", page > 0, cx))
+                        .child(caption(
+                            format!("{}–{} / {count}", page + 1, (page + PAGE).min(count)),
+                            p.sub,
+                        ))
+                        .child(step(p, "pagedown", "chevron-down", page + PAGE < count, cx))
+                })
+                .child(div().flex_1())
+                .child(key(p, "cancel-selection", "Cancel", "escape", false, cx))
+                .child(key(
+                    p,
+                    "choose-source",
+                    if destinations { "Continue" } else { "Review" },
+                    "enter",
+                    true,
+                    cx,
+                )),
+        )
+}
+
 fn review(
     p: Theme,
     r: &ZenReport,
@@ -107,6 +203,25 @@ fn review(
     max: f32,
     cx: &mut Cx,
 ) -> Div {
+    if !r.sources.is_empty() {
+        let rows = r
+            .sources
+            .iter()
+            .map(|source| (source.label.clone(), source.detail.clone()))
+            .collect();
+        return picker(
+            p,
+            format!(
+                "Destination · {}",
+                r.destination.as_deref().unwrap_or_default()
+            ),
+            false,
+            rows,
+            index,
+            max,
+            cx,
+        );
+    }
     let time = r
         .collected_ms
         .and_then(|ms| i64::try_from(ms).ok())
@@ -120,7 +235,7 @@ fn review(
     let mut panel = popup_card(p).w(px(554.)).child(heading(
         p,
         "file-up",
-        if r.can_import {
+        if r.can_import || (r.destination.is_none() && r.protected_note.is_some()) {
             "Import from Zen"
         } else {
             "Nothing new to import"
@@ -148,6 +263,7 @@ fn review(
         ("Splits", r.splits),
     ]
     .into_iter()
+    .skip(usize::from(r.destination.is_some()))
     .enumerate()
     {
         metrics = metrics.child(
@@ -165,6 +281,19 @@ fn review(
                 .child(caption(k, p.sub)),
         );
     }
+    if let Some(target) = &r.destination {
+        if let Some(source) = &r.source {
+            body = body.child(note(p, "layers", format!("{source} → {target}")));
+        } else {
+            body = body.child(note(
+                p,
+                "layers",
+                format!(
+                    "This snapshot has no containers or locked Spaces you can import into {target}."
+                ),
+            ));
+        }
+    }
     body = body.child(metrics);
     if r.existing > 0 {
         body = body.child(note(
@@ -175,6 +304,41 @@ fn review(
     }
     if let Some(message) = &r.protected_note {
         body = body.child(note(p, "lock", message.clone()));
+        if r.destination.is_none() {
+            body = body
+                .child(note(
+                    p,
+                    "layers",
+                    "For containers, open an isolated Space and choose Import from Zen there.",
+                ))
+                .child(
+                    hbox()
+                        .id("protected-import")
+                        .w_full()
+                        .flex_none()
+                        .h(px(38.))
+                        .rounded(px(9.))
+                        .bg(p.field)
+                        .px(px(11.))
+                        .gap(px(9.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(icon("lock", 15.).text_color(p.sub))
+                        .child(
+                            ellipsis("Review in a protected Space…")
+                                .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(keycap(
+                            if cfg!(target_os = "macos") {
+                                "⌘ P"
+                            } else {
+                                "Ctrl P"
+                            },
+                            p.sub,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.protected_import(cx))),
+                );
+        }
     }
     if let Some(message) = &r.skipped_note {
         body = body.child(note(p, "circle-alert", message.clone()));
@@ -424,10 +588,35 @@ impl Transfer {
         let max = (f32::from(w.viewport_size().height) - 188.).max(125.);
         let content = match self {
             Self::Busy(message, _) => popup_card(p).px(px(28.)).py(px(17.)).child(*message),
+            Self::Destinations { entries, index, .. } => {
+                let mut rows: Vec<_> = entries
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.label.clone(),
+                            "Unlock to review the snapshot".to_string(),
+                        )
+                    })
+                    .collect();
+                rows.push((
+                    "New protected Space".into(),
+                    "Create a password before you review the snapshot".into(),
+                ));
+                picker(
+                    p,
+                    "Only the selected Space can receive this import.".into(),
+                    true,
+                    rows,
+                    *index,
+                    max,
+                    cx,
+                )
+            }
             Self::Review {
                 report,
                 current,
                 index,
+                ..
             } => review(p, report, current, *index, max, cx),
             Self::Backup {
                 saved,

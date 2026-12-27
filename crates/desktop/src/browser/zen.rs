@@ -1,5 +1,5 @@
 //! Review an explicitly selected session file before changing the sidebar.
-//! Only the regular browser model crosses the existing sync connection.
+//! Only reviewed edits enter the chosen Space’s encrypted stream.
 mod view;
 use super::*;
 use mellow_session::{LabError, ZenReport};
@@ -7,7 +7,13 @@ use std::{path::PathBuf, sync::Weak};
 
 pub(super) enum Transfer {
     Busy(&'static str, Arc<()>),
+    Destinations {
+        file: PathBuf,
+        entries: Vec<mellow_session::ProtectedEntry>,
+        index: usize,
+    },
     Review {
+        file: Option<PathBuf>,
         report: Box<ZenReport>,
         current: HashSet<String>,
         index: usize,
@@ -81,7 +87,11 @@ impl Browser {
                     return Ok(None);
                 }
                 worker
-                    .spawn(async move { session.review_zen_file(&path).map(Some) })
+                    .spawn(async move {
+                        session
+                            .review_zen_file(&path)
+                            .map(|report| Some((report, path)))
+                    })
                     .await
             }
             .await;
@@ -89,7 +99,7 @@ impl Browser {
                 .as_ref()
                 .ok()
                 .and_then(|v| v.as_ref())
-                .map(|r| r.ticket.clone());
+                .map(|(r, _)| r.ticket.clone());
             let accepted = this
                 .update(cx, |this, cx| {
                     if !this.accepts_transfer(&token) {
@@ -97,8 +107,9 @@ impl Browser {
                     }
                     this.transfer = None;
                     match result {
-                        Ok(Some(report)) => {
+                        Ok(Some((report, path))) => {
                             this.transfer = Some(Transfer::Review {
+                                file: (!this.core.is_isolated()).then_some(path),
                                 report: Box::new(report),
                                 current: HashSet::new(),
                                 index: 0,
@@ -116,6 +127,90 @@ impl Browser {
             }
         })
         .detach();
+    }
+
+    // A native picker would deactivate and close a protected window. Pick
+    // the file first. The unlocked child reads it again and issues its own
+    // review ticket. Only that ticket can authorize changes in that Space.
+    fn protected_import(&mut self, cx: &mut Cx) {
+        let Some(Transfer::Review {
+            report,
+            file: Some(path),
+            ..
+        }) = &self.transfer
+        else {
+            return;
+        };
+        if self.core.is_isolated() || (report.protected_tabs == 0 && report.protected_spaces == 0) {
+            return;
+        }
+        let file = path.clone();
+        let entries = self.core.protected_spaces();
+        self.dismiss_transfer();
+        self.transfer = Some(Transfer::Destinations {
+            file,
+            entries,
+            index: 0,
+        });
+        cx.notify();
+    }
+
+    fn choose_import(&mut self, which: usize, cx: &mut Cx) {
+        match &self.transfer {
+            Some(Transfer::Destinations { file, entries, .. }) if which <= entries.len() => {
+                let entry = entries.get(which).cloned();
+                let path = file.clone();
+                self.transfer = None;
+                self.prompt_zen(entry, path, cx);
+            }
+            Some(Transfer::Review { report, .. }) if which < report.sources.len() => {
+                match self
+                    .core
+                    .select_zen_source(report.ticket.clone(), which as u32)
+                {
+                    Ok(report) => {
+                        self.transfer = Some(Transfer::Review {
+                            report: Box::new(report),
+                            file: None,
+                            current: HashSet::new(),
+                            index: 0,
+                        })
+                    }
+                    Err(error) => {
+                        self.dismiss_transfer();
+                        self.tell(error.to_string());
+                    }
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn zen_picker_key(&mut self, key: &str, cx: &mut Cx) -> bool {
+        let (index, count) = match &mut self.transfer {
+            Some(Transfer::Destinations { index, entries, .. }) => (index, entries.len() + 1),
+            Some(Transfer::Review { index, report, .. }) if !report.sources.is_empty() => {
+                (index, report.sources.len())
+            }
+            _ => return false,
+        };
+        match key {
+            "enter" | "space" => {
+                let choice = *index;
+                self.choose_import(choice, cx);
+            }
+            "escape" => self.dismiss_transfer(),
+            "up" | "left" => *index = index.saturating_sub(1),
+            "down" | "right" => *index = (*index + 1).min(count - 1),
+            "pageup" => *index = index.saturating_sub(PAGE),
+            "pagedown" => *index = (*index + PAGE).min(count - 1),
+            "home" => *index = 0,
+            "end" => *index = count - 1,
+            _ => {}
+        }
+        cx.notify();
+        true
     }
 
     fn import_zen(&mut self, cx: &mut Cx) {
@@ -227,6 +322,7 @@ impl Browser {
             report,
             current,
             index,
+            ..
         }) = &mut self.transfer
             && let Some(p) = report.pins.get(pin)
             && *index == pin
@@ -241,6 +337,13 @@ impl Browser {
     }
 
     pub(super) fn transfer_key(&mut self, key: &str, cmd: bool, cx: &mut Cx) {
+        if self.zen_picker_key(key, cx) {
+            return;
+        }
+        if cmd && key == "p" {
+            self.protected_import(cx);
+            return;
+        }
         let next = matches!(key, "right" | "down" | "pagedown");
         let previous = matches!(key, "left" | "up" | "pageup");
         match &mut self.transfer {
@@ -259,6 +362,7 @@ impl Browser {
                 report,
                 current,
                 index,
+                ..
             }) if !report.pins.is_empty() => {
                 if next {
                     *index = (*index + 1).min(report.pins.len() - 1);

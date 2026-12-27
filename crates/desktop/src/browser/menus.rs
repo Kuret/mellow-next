@@ -257,13 +257,15 @@ impl Browser {
                         "Isolated and protected Spaces",
                         Menu(Spaces),
                     ));
-                    v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
-                    v.push(Item::new(
-                        "history",
-                        "Sidebar before import",
-                        Op::BeforeImport,
-                    ));
                 }
+                if !self.core.is_protected() {
+                    v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
+                }
+                v.push(Item::new(
+                    "history",
+                    "Sidebar before import",
+                    Op::BeforeImport,
+                ));
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
             Appearance => {

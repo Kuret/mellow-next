@@ -196,7 +196,9 @@ impl Browser {
             return;
         }
         if self.transfer.is_some() {
-            self.transfer_key(keyname, cmd, cx);
+            if !e.is_held || !matches!(keyname, "enter" | "space" | "p") {
+                self.transfer_key(keyname, cmd, cx);
+            }
             cx.stop_propagation();
             return;
         }

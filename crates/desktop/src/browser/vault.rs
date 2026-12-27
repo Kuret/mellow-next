@@ -17,6 +17,7 @@ pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 
 pub(super) struct Gate {
     entry: Option<ProtectedEntry>,
+    snapshot: Option<std::path::PathBuf>,
     link: Option<Box<link::LinkSheet>>,
     password: Entity<Password>,
     first: Option<Zeroizing<String>>,
@@ -30,6 +31,7 @@ impl Gate {
         let observer = cx.observe(&password, |_, _, cx| cx.notify());
         Self {
             entry,
+            snapshot: None,
             link: None,
             password,
             first: None,
@@ -171,6 +173,21 @@ impl Browser {
         cx.notify();
     }
 
+    pub(super) fn prompt_zen(
+        &mut self,
+        entry: Option<ProtectedEntry>,
+        path: std::path::PathBuf,
+        cx: &mut Cx,
+    ) {
+        if self.gate.is_some() || self.core.is_isolated() {
+            return;
+        }
+        self.prompt(entry, cx);
+        if let Some(gate) = &mut self.gate {
+            gate.snapshot = Some(path);
+        }
+    }
+
     pub(super) fn release_gate(&mut self, cx: &mut App) {
         if let Some(gate) = self.gate.take() {
             if let Some(link) = gate.link {
@@ -223,6 +240,7 @@ impl Browser {
             return;
         };
         let entry = gate.entry.clone();
+        let snapshot = gate.snapshot.clone();
         gate.ticket = Some(ticket.clone());
         let core = self.core.clone();
         cx.notify();
@@ -268,7 +286,7 @@ impl Browser {
                         #[cfg(windows)]
                         let guarded = windows::protect(w);
                         cx.new(|cx| {
-                            let browser = Browser::new(session, Inbox::default(), None, w, cx);
+                            let browser = Browser::new(session, Inbox::default(), snapshot, w, cx);
                             #[cfg(windows)]
                             if !guarded {
                                 let _ = browser.core.lock();
