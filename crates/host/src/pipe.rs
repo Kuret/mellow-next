@@ -1,5 +1,5 @@
 mod gecko;
-use crate::{Frame, Host, Input, Size};
+use crate::{Frame, Host, Input, InspectorCommand as Tools, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -19,6 +19,8 @@ use std::{
 #[derive(Default)]
 struct State {
     frame: Mutex<Option<Frame>>,
+    inspector: AtomicU32,
+    toolbox: Mutex<Option<(u32, Frame)>>,
     events: Mutex<Vec<WebEvent>>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
@@ -64,6 +66,10 @@ impl Pending {
                     Control::Input(Input::Resize(_)),
                     Control::Input(Input::Resize(_))
                 )
+            ) || matches!(
+                (&*last, &message),
+                (Control::Inspector(a, Tools::Input(Input::Motion(..))),Control::Inspector(b, Tools::Input(Input::Motion(..)))) |
+                (Control::Inspector(a, Tools::Input(Input::Resize(_))),Control::Inspector(b, Tools::Input(Input::Resize(_)))) if a == b
             ) {
                 *last = message;
                 return true;
@@ -132,6 +138,7 @@ pub struct PipeHost {
     worker: Option<JoinHandle<()>>,
     size: Size,
     web: bool,
+    allow_inspector: bool,
 }
 
 impl PipeHost {
@@ -185,6 +192,7 @@ impl PipeHost {
             worker: Some(worker),
             size,
             web,
+            allow_inspector: matches!(backend, Backend::Chromium { .. }),
         })
     }
     fn notify(&self) {
@@ -214,6 +222,41 @@ impl Host for PipeHost {
         if self.web && action.valid() {
             self.post(Control::Web(action));
         }
+    }
+    fn inspect(&self, id: u32, action: Tools) -> bool {
+        if !self.allow_inspector
+            || id == 0
+            || !action.valid()
+            || self.state.stop.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        let current = &self.state.inspector;
+        match action {
+            Tools::Open { .. } => {
+                current.store(id, Ordering::Release);
+                self.state.toolbox.lock().unwrap().take();
+            }
+            _ if current.load(Ordering::Acquire) != id => return false,
+            Tools::Close => {
+                current.store(0, Ordering::Release);
+                self.state.toolbox.lock().unwrap().take();
+            }
+            _ => {}
+        }
+        self.post(Control::Inspector(id, action));
+        true
+    }
+    fn take_inspector(&self, id: u32, size: Size) -> Option<Frame> {
+        if id == 0
+            || self.state.stop.load(Ordering::Acquire)
+            || self.frozen()
+            || self.state.inspector.load(Ordering::Acquire) != id
+        {
+            return None;
+        }
+        let (generation, frame) = self.state.toolbox.lock().unwrap().take()?;
+        (generation == id && size.accepts(frame.size)).then_some(frame)
     }
     fn events(&self) -> Vec<WebEvent> {
         std::mem::take(&mut *self.state.events.lock().unwrap())
@@ -429,6 +472,14 @@ fn serve(
                     {
                         *frame_target.frame.lock().unwrap() = Some(frame);
                     }
+                    Packet::Inspector(id, frame)
+                        if id == frame_target.inspector.load(Ordering::Acquire)
+                            && !frame_target.frozen.load(Ordering::Acquire) =>
+                    {
+                        *frame_target.toolbox.lock().unwrap() = Some((id, frame));
+                    }
+                    Packet::Event(WebEvent::Inspector(id, _))
+                        if id != frame_target.inspector.load(Ordering::Acquire) => {}
                     Packet::Event(event) if web => {
                         #[cfg(target_os = "linux")]
                         if let Some(output) = frame_target.output.as_ref()
@@ -513,6 +564,24 @@ mod tests {
         assert_eq!(q.pop(), Some(Control::Input(Input::Button(1, true))));
         assert_eq!(q.pop(), Some(Control::Input(Input::Motion(14999., 3.))));
         assert_eq!(q.pop(), None);
+    }
+    #[test]
+    fn toolbox_motion_preserves_page_events_and_other_generations() {
+        let q = Pending::default();
+        let pointer =
+            |generation, x| Control::Inspector(generation, Tools::Input(Input::Motion(x, 12.)));
+        for x in 0..15_000 {
+            assert!(q.push(pointer(1, x as f64)));
+        }
+        let page = Control::Input(Input::Motion(15., 54.));
+        assert!(q.push(page.clone()));
+        assert!(q.push(pointer(1, 200.)));
+        assert!(q.push(pointer(2, 220.)));
+        assert_eq!(q.pop(), Some(pointer(1, 14999.)));
+        assert_eq!(q.pop(), Some(page));
+        assert_eq!(q.pop(), Some(pointer(1, 200.)));
+        assert_eq!(q.pop(), Some(pointer(2, 220.)));
+        assert!(q.pop().is_none());
     }
     #[test]
     fn bounded_queue_always_allows_shutdown() {

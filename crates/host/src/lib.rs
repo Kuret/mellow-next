@@ -4,13 +4,20 @@ mod pipe;
 use anyhow::Result;
 pub use mellow_model::Engine;
 pub use mellow_surface::{
-    BlockerPanel, Button, Edit, Frame, Input, MAX_TEXT, Pointer, Size, WebAction, WebEvent,
+    BlockerPanel, Button, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT, Pointer,
+    Size, WebAction, WebEvent,
 };
 use pipe::{Backend, PipeHost};
 use std::path::PathBuf;
 
 pub trait Host: Send {
     fn web(&self, _action: WebAction) {}
+    fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
+        false
+    }
+    fn take_inspector(&self, _id: u32, _size: Size) -> Option<Frame> {
+        None
+    }
     fn events(&self) -> Vec<WebEvent> {
         Vec::new()
     }
