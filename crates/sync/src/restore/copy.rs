@@ -145,7 +145,7 @@ pub(super) fn restore(
     ensure!(
         directory.len() == ordinary.model.protected.len()
             && info.streams == 1 + directory.len() as u64,
-        "The Space directory is incomplete."
+        "The list of Spaces in the backup is incomplete."
     );
     ordinary.model.protected = directory;
     let mut checks = vec![Check::new(account, None, ordinary)?];

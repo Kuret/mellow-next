@@ -265,7 +265,7 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
     assert!(
         incomplete
             .to_string()
-            .contains("Space directory is incomplete")
+            .contains("list of Spaces in the backup is incomplete")
     );
     assert_eq!(fs::read(&snapshot)?, bytes);
     assert_eq!(fs::read_dir(output.path())?.count(), 0);

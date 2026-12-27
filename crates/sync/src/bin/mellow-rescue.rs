@@ -13,7 +13,7 @@ fn main() -> anyhow::Result<()> {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
         println!("{HELP}");
         println!(
-            "Keep the recovery code on this computer. Copy only the relay directory to the server."
+            "Keep recovery-code.txt on this computer. Copy only the relay directory to the new host."
         );
         return Ok(());
     }

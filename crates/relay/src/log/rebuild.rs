@@ -118,7 +118,7 @@ impl Rebuild {
                     [],
                     |row| row.get::<_, bool>(0)
                 )?,
-                "Unexpected device in restored relay."
+                "Unexpected device in the restored relay."
             );
             tx.commit()?;
         }
