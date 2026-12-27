@@ -476,7 +476,7 @@ def exercise_incoming(root, mixed):
         time.sleep(0.2)
         left.title(EMPTY)
         print(
-            "An incoming link on a closed profile opens outside sync. New windows stay in Preview. Dismissing Preview leaves nothing to reopen."
+            "The first link launches Preview. Links that open new windows stay in Preview. Dismissing it leaves nothing to reopen."
         )
 
         checked(*command(1), "--preview", base + "/form")
