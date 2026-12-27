@@ -91,7 +91,9 @@ impl Backup {
         })
     }
 
-    pub fn slot(&self) -> Id { self.slot }
+    pub fn slot(&self) -> Id {
+        self.slot
+    }
 
     pub fn code(&self) -> Option<&str> {
         self.ready.then_some(&self.raw)
