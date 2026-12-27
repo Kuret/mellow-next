@@ -4,7 +4,14 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+restore = ["dep:mellow-relay", "dep:tempfile", "dep:rpassword", "dep:rustix"]
+
 [dependencies]
+mellow-relay = { workspace = true, features = ["restore"], optional = true }
+tempfile = { workspace = true, optional = true }
+rpassword = { version = "8", optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
 age = { version = "0.13.0", default-features = false }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 hkdf = "0.13"
