@@ -5,3 +5,4 @@ pub mod graphics;
 pub mod incoming;
 pub mod layout;
 pub mod page;
+pub mod switcher;
