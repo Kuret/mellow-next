@@ -102,7 +102,7 @@ pub(super) fn take_file(root: &Path, view: ViewId, id: DownloadId, length: u64) 
         };
         use windows_sys::Win32::Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-            GetFileInformationByHandle,
+            FILE_SHARE_DELETE, GetFileInformationByHandle,
         };
         ensure!(
             root.symlink_metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
@@ -110,6 +110,9 @@ pub(super) fn take_file(root: &Path, view: ViewId, id: DownloadId, length: u64) 
         );
         let file = File::options()
             .read(true)
+            // Exclude other readers and writers for the entire copy,
+            // including while a Windows deletion is still pending.
+            .share_mode(FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
         ensure!(
@@ -203,11 +206,21 @@ mod tests {
         };
         assert!(take(4).is_err());
         let mut file = take(5)?;
-        assert!(!name.exists());
-        drop(directory);
+        // Windows may keep the name until the last handle closes. It
+        // must already refuse a second claim on the staged contents.
+        assert!(take(5).is_err());
+        #[cfg(unix)]
+        {
+            assert!(!name.exists());
+            directory.close()?;
+        }
         let mut bytes = String::new();
         file.read_to_string(&mut bytes)?;
         assert_eq!(bytes, "hello");
+        drop(file);
+        assert!(!name.exists());
+        #[cfg(windows)]
+        directory.close()?;
         Ok(())
     }
 
