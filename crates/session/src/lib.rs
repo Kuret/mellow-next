@@ -2,7 +2,9 @@
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
 pub mod document;
 mod icons;
+mod import;
 pub use icons::SiteIcon;
+pub use import::{ZenPin, ZenReport, zen_file_limit};
 mod local;
 pub use local::{Preferences, Recent};
 mod layout;
@@ -68,6 +70,18 @@ pub enum LabError {
     Destination,
     #[error("There are no recently closed tabs in this Space.")]
     NoClosed,
+    #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
+    ZenFormat,
+    #[error("Choose a Zen snapshot up to 32 MB.")]
+    ZenSize,
+    #[error("This snapshot contains too many items.")]
+    ZenLimit,
+    #[error("The sidebar changed. Review the snapshot again.")]
+    ZenChanged,
+    #[error("Couldn’t save the import and its recovery copy. Your sidebar is unchanged.")]
+    ZenSave,
+    #[error("Couldn’t read the recovery copy.")]
+    ZenRecovery,
 }
 
 #[derive(uniffi::Record)]
@@ -95,6 +109,8 @@ pub struct Evidence {
 #[derive(uniffi::Object)]
 pub struct Session {
     client: Client,
+    scope: Id,
+    zen: std::sync::Mutex<Option<import::Draft>>,
     paired: bool,
     source: PathBuf,
     probe: OnceLock<Option<Probe>>,
@@ -234,12 +250,15 @@ impl Session {
             .thread_name("mellow-network")
             .build()?;
 
+        let scope = profile.binding.stream.scope;
         let client = {
             let _guard = runtime.enter();
             Client::start_with_network(&db, profile, paired)?
         };
         Ok(Self {
             client,
+            scope,
+            zen: Default::default(),
             probe: OnceLock::new(),
             source,
             started,
@@ -364,6 +383,8 @@ impl Session {
     }
 
     pub fn lock(&self) -> Result<(), LabError> {
+        let mut review = self.zen.lock().map_err(|_| LabError::Save)?;
+        *review = None;
         self.client.lock().map_err(|_| LabError::Save)?;
         if let Some(Some(server)) = self.probe.get() {
             server.clear();

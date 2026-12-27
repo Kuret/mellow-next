@@ -16,6 +16,7 @@ mellow-model = { path = "crates/model" }
 mellow-sync = { path = "crates/sync" }
 mellow-relay = { path = "crates/relay" }
 mellow-wire = { path = "crates/wire" }
+mellow-zen = { path = "crates/zen" }
 tempfile = "3"
 anyhow = "1"
 base64 = "0.22"
