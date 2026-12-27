@@ -39,31 +39,18 @@ struct ZenPanel: View {
       } header: {
         Text(report.canImport ? "New items" : "Nothing new to import")
       }
-      if report.existing > 0 || report.protectedSpaces + report.protectedTabs > 0
-        || report.skippedSpaces + report.skippedFolders + report.skippedTabs + report.skippedSplits
-          > 0
-      {
+      if report.existing > 0 || report.protectedNote != nil || report.skippedNote != nil {
         Section("Skipped") {
           if report.existing > 0 {
             LabeledContent("Already imported or closed here", value: String(report.existing))
           }
-          if report.protectedSpaces + report.protectedTabs > 0 {
-            Text(
-              "Private, locked or container data · Spaces \(report.protectedSpaces) · Tabs \(report.protectedTabs)"
-            )
-          }
-          if report.skippedSpaces + report.skippedFolders + report.skippedTabs
-            + report.skippedSplits > 0
-          {
-            Text(
-              "Unsupported or incomplete · Spaces \(report.skippedSpaces) · Folders \(report.skippedFolders) · Tabs \(report.skippedTabs) · Splits \(report.skippedSplits)"
-            )
-          }
+          if let note = report.protectedNote { Text(note) }
+          if let note = report.skippedNote { Text(note) }
         }
       }
       if report.onlyPins {
         Text(
-          "The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
+          "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
         )
       }
       ForEach(report.pins, id: \.tab) { pin in

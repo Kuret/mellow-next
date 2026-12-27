@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub(super) enum Transfer {
     Busy(&'static str),
     Review {
-        report: ZenReport,
+        report: Box<ZenReport>,
         current: HashSet<String>,
         index: usize,
     },
@@ -71,7 +71,7 @@ impl Browser {
                 match result {
                     Ok(Some(report)) => {
                         this.transfer = Some(Transfer::Review {
-                            report,
+                            report: Box::new(report),
                             current: HashSet::new(),
                             index: 0,
                         })

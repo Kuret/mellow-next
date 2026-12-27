@@ -173,46 +173,14 @@ fn review(
             format!("Already imported or closed here · {}", r.existing),
         ));
     }
-    if r.protected_spaces + r.protected_tabs > 0 {
-        body = body.child(note(
-            p,
-            "lock",
-            format!(
-                "Skipped private, locked or container data · {} {} · {} {}",
-                r.protected_spaces,
-                if r.protected_spaces == 1 {
-                    "Space"
-                } else {
-                    "Spaces"
-                },
-                r.protected_tabs,
-                if r.protected_tabs == 1 { "tab" } else { "tabs" }
-            ),
-        ));
+    if let Some(message) = &r.protected_note {
+        body = body.child(note(p, "lock", message.clone()));
     }
-    let skipped = [
-        ("Spaces", r.skipped_spaces),
-        ("folders", r.skipped_folders),
-        ("tabs", r.skipped_tabs),
-        ("splits", r.skipped_splits),
-    ];
-    let details: Vec<_> = skipped
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(label, count)| format!("{label} {count}"))
-        .collect();
-    if !details.is_empty() {
-        body = body.child(note(
-            p,
-            "circle-alert",
-            format!(
-                "Unsupported or incomplete items skipped · {}",
-                details.join(" · ")
-            ),
-        ));
+    if let Some(message) = &r.skipped_note {
+        body = body.child(note(p, "circle-alert", message.clone()));
     }
     if r.only_pins {
-        body = body.child(note(p,"bookmark","The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."));
+        body = body.child(note(p,"bookmark","The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."));
     }
     if let Some(pin) = r.pins.get(index) {
         let n = r.pins.len();

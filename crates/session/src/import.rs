@@ -42,6 +42,17 @@ pub struct ZenReport {
     pub skipped_splits: u32,
     pub placeholders: u32,
     pub pins: Vec<ZenPin>,
+    pub protected_note: Option<String>,
+    pub skipped_note: Option<String>,
+}
+
+fn counts(reason: &str, values: &[(u32, &str)]) -> Option<String> {
+    let details: Vec<_> = values
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(n, name)| format!("{n} {name}{}", if *n == 1 { "" } else { "s" }))
+        .collect();
+    (!details.is_empty()).then(|| format!("{reason} · {}", details.join(" · ")))
 }
 
 impl Draft {
@@ -66,6 +77,19 @@ impl Draft {
             skipped_tabs: s.skipped_tabs,
             skipped_splits: s.skipped_splits,
             placeholders: s.placeholders,
+            protected_note: counts(
+                "Skipped private, locked or container data",
+                &[(s.protected_spaces, "Space"), (s.protected_tabs, "tab")],
+            ),
+            skipped_note: counts(
+                "Unsupported or incomplete items skipped",
+                &[
+                    (s.skipped_spaces, "Space"),
+                    (s.skipped_folders, "folder"),
+                    (s.skipped_tabs, "tab"),
+                    (s.skipped_splits, "split"),
+                ],
+            ),
             pins: self
                 .plan
                 .differences()

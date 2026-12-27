@@ -42,6 +42,14 @@ fn preview_requires_explicit_one_time_consent_for_the_exact_review() {
         (1, 1, 1)
     );
     assert_eq!(first.pins.len(), 1);
+    assert_eq!(
+        first.protected_note.as_deref(),
+        Some("Skipped private, locked or container data · 1 Space · 1 tab")
+    );
+    assert_eq!(
+        first.skipped_note.as_deref(),
+        Some("Unsupported or incomplete items skipped · 1 tab")
+    );
     assert_eq!(first.collected_ms, Some(1730010000111));
     assert_eq!(s.client.snapshot().pending, 0);
     assert!(s.before_import(String::new()).unwrap().is_none());

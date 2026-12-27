@@ -167,29 +167,12 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
         Spacer(Modifier.height(6.dp))
         if (r.existing > 0u)
             InfoLine(R.drawable.ic_check, "Already imported or closed here · ${r.existing}")
-        if (r.protectedSpaces + r.protectedTabs > 0u)
-            InfoLine(
-                R.drawable.ic_lock,
-                "Skipped private, locked or container data · ${r.protectedSpaces} ${if(r.protectedSpaces==1u) "Space" else "Spaces"} · ${r.protectedTabs} ${if(r.protectedTabs==1u) "tab" else "tabs"}",
-            )
-        val skipped =
-            listOf(
-                    "Spaces" to r.skippedSpaces,
-                    "folders" to r.skippedFolders,
-                    "tabs" to r.skippedTabs,
-                    "splits" to r.skippedSplits,
-                )
-                .filter { it.second > 0u }
-                .joinToString(" · ") { "${it.first} ${it.second}" }
-        if (skipped.isNotEmpty())
-            InfoLine(
-                R.drawable.ic_circle_alert,
-                "Unsupported or incomplete items skipped · $skipped",
-            )
+        r.protectedNote?.let { InfoLine(R.drawable.ic_lock, it) }
+        r.skippedNote?.let { InfoLine(R.drawable.ic_circle_alert, it) }
         if (r.onlyPins)
             InfoLine(
                 R.drawable.ic_bookmark,
-                "The only new tabs here were pinned in Zen. Zen may have saved ordinary tabs in a separate session file.",
+                "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file.",
             )
         r.pins.getOrNull(which)?.let { pin ->
             key(pin.tab) {
