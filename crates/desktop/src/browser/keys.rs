@@ -123,6 +123,11 @@ impl Browser {
         self.select(rows[i].id.clone(), cx);
     }
     pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        if self.core.is_protected() && !self.core.protected_input() {
+            self.close_protected(w, cx);
+            cx.stop_propagation();
+            return;
+        }
         let k = &e.keystroke;
         if system_key(k, cfg!(target_os = "windows")) || e.prefer_character_input {
             // Let the platform's text services handle dead keys and AltGr.
@@ -133,6 +138,14 @@ impl Browser {
         let keyname = k.key.as_str();
         if cmd && keyname == "q" {
             w.remove_window();
+            return;
+        }
+        if self.gate.is_some() {
+            self.gate_key(keyname, cmd, w, cx);
+            return;
+        }
+        if cmd && shift && keyname == "l" && self.core.is_protected() {
+            self.run(Op::Lock, w, cx);
             return;
         }
         if keyname == "f11" {
@@ -373,6 +386,7 @@ impl Browser {
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
         if !system_key(&e.keystroke, cfg!(target_os = "windows"))
+            && self.gate.is_none()
             && self.editing.is_none()
             && self.menu.is_none()
             && self.transfer.is_none()

@@ -14,6 +14,7 @@ impl Browser {
         if self.preview.is_some()
             || self.sidebar.locked
             || self.importing
+            || self.gate.is_some()
             || self.transfer.is_some()
             || self.mouse_page.is_some()
             || self.resize.is_some()

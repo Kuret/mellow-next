@@ -66,6 +66,7 @@ pub(super) enum Op {
     DeleteSpace(String),
     ToggleFolder(String),
     Pair,
+    Protected(Option<mellow_session::ProtectedEntry>),
     ImportZen,
     BeforeImport,
     Online(bool),
@@ -193,6 +194,23 @@ impl Browser {
         self.focus.focus(w, cx);
         self.menu = None;
         cx.stop_propagation();
+        if self.gate.is_some() {
+            return;
+        }
+        if self.core.is_protected() {
+            match op {
+                Op::Lock | Op::Exit => {
+                    self.close_protected(w, cx);
+                    return;
+                }
+                Op::Sheet(Sheet::NewSpace)
+                | Op::Pair
+                | Op::Protected(_)
+                | Op::ImportZen
+                | Op::BeforeImport => return,
+                _ => {}
+            }
+        }
         if self.transfer.is_some()
             && !matches!(
                 op,
@@ -372,6 +390,7 @@ impl Browser {
                 }
             }
             Op::Pair => self.pair(cx),
+            Op::Protected(entry) => self.prompt(entry, cx),
             Op::ImportZen => self.review_zen(None, cx),
             Op::BeforeImport => self.recovery_copy(String::new(), cx),
             Op::Online(online) => self.core.set_online(online),

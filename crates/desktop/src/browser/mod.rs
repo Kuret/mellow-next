@@ -12,6 +12,7 @@ mod panes;
 mod preview;
 mod sidebar;
 mod theme;
+mod vault;
 mod zen;
 
 use command::{Entry, Op, Panel, Sheet};
@@ -40,6 +41,8 @@ type Cx<'a> = Context<'a, Browser>;
 pub struct Browser {
     focus: FocusHandle,
     inbox: Inbox,
+    activated: bool,
+    gate: Option<vault::Gate>,
     core: Arc<Session>,
     preview: Option<preview::Preview>,
     sidebar: Sidebar,
@@ -125,6 +128,8 @@ impl Browser {
         let mut this = Self {
             core,
             inbox,
+            activated: window.is_window_active(),
+            gate: None,
             preview: None,
             focus,
             prefs,
@@ -161,6 +166,7 @@ impl Browser {
             clock_tick: Instant::now(),
             last_title: String::new(),
         };
+        this.guard_window(window, cx);
         if this.row(&this.active).is_none() {
             this.active.clear();
         }
@@ -344,6 +350,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.gate = None;
         self.preview = None;
         while self.inbox.receive().is_some() {}
         for (_, mut page) in self.pages.drain() {
@@ -364,6 +371,14 @@ impl Browser {
         self.prefs = Preferences::default();
     }
     fn tick(&mut self, cx: &mut Cx) -> u64 {
+        if self.core.is_protected() && !self.core.protected_active() {
+            if !self.sidebar.locked {
+                self.drop_all(cx);
+                self.sidebar = self.core.sidebar();
+                cx.notify();
+            }
+            return 250;
+        }
         if self.core.revision() != self.revision {
             self.update_side(cx);
         }
@@ -422,7 +437,7 @@ impl Browser {
                     }
                 }
                 Signal::Open(..) | Signal::Context { .. }
-                    if self.transfer.is_some() || self.importing => {}
+                    if self.gate.is_some() || self.transfer.is_some() || self.importing => {}
                 Signal::Open(url, background) => {
                     if self.preview.is_none() && self.pages.get(&id).is_some_and(|p| p.visible) {
                         self.open(url, background, cx);

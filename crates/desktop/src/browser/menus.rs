@@ -28,6 +28,24 @@ impl Browser {
             .then_some((row, other))
     }
 
+    pub(super) fn protected_entries(&self) -> Vec<Entry> {
+        if self.core.is_protected() {
+            return vec![];
+        }
+        let mut entries: Vec<_> = self
+            .core
+            .protected_spaces()
+            .into_iter()
+            .map(|entry| Item::new("lock", entry.label.clone(), Op::Protected(Some(entry))))
+            .collect();
+        entries.push(Item::new(
+            "key-round",
+            "New protected Space",
+            Op::Protected(None),
+        ));
+        entries
+    }
+
     pub(super) fn items(&self, panel: &Panel) -> Vec<Entry> {
         let active = &self.active;
         let s = &self.sidebar;
@@ -40,9 +58,14 @@ impl Browser {
                 v.push(
                     Item::new("folder-plus", "New folder", Show(Sheet::NewFolder)).hint("Ctrl N"),
                 );
-                v.push(
-                    Item::new("layers", "New Space", Show(Sheet::NewSpace)).hint("Ctrl Shift N"),
-                );
+                if self.core.is_protected() {
+                    v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
+                } else {
+                    v.push(
+                        Item::new("layers", "New Space", Show(Sheet::NewSpace))
+                            .hint("Ctrl Shift N"),
+                    );
+                }
                 v.push(Item::new("house", "Start page", Op::NewHome));
                 v.push(
                     Item::new("history", "History", Menu(History))
@@ -158,12 +181,15 @@ impl Browser {
                 );
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
-                v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
-                v.push(Item::new(
-                    "history",
-                    "Sidebar before import",
-                    Op::BeforeImport,
-                ));
+                if !self.core.is_protected() {
+                    v.push(Item::new("lock", "Protected Spaces", Menu(Spaces)));
+                    v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
+                    v.push(Item::new(
+                        "history",
+                        "Sidebar before import",
+                        Op::BeforeImport,
+                    ));
+                }
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
             Appearance => {
@@ -198,7 +224,16 @@ impl Browser {
                         Op::Space(sp.id.clone()),
                     ));
                 }
-                v.push(Item::new("plus", "New Space", Show(Sheet::NewSpace)).gap());
+                if self.core.is_protected() {
+                    v.push(
+                        Item::new("lock", "Lock Space", Op::Lock)
+                            .gap()
+                            .hint("Ctrl Shift L"),
+                    );
+                } else {
+                    v.extend(self.protected_entries());
+                    v.push(Item::new("plus", "New Space", Show(Sheet::NewSpace)).gap());
+                }
                 v.push(Item::new(
                     "settings-2",
                     "Space settings",
@@ -228,7 +263,15 @@ impl Browser {
                         &s.space_engine
                     }),
                 );
-                v.push(Item::new("layers", "Switch Space", Menu(Spaces)).gap());
+                if self.core.is_protected() {
+                    v.push(
+                        Item::new("lock", "Lock Space", Op::Lock)
+                            .gap()
+                            .hint("Ctrl Shift L"),
+                    );
+                } else {
+                    v.push(Item::new("layers", "Switch Space", Menu(Spaces)).gap());
+                }
                 if *id != mellow_model::HOME.to_string()
                     && s.spaces.iter().any(|sp| sp.id == *id && sp.empty)
                 {
@@ -409,6 +452,9 @@ impl Browser {
                         .gap(),
                     );
                 }
+            }
+            Sync if self.core.is_protected() => {
+                v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
             }
             Sync => {
                 if s.paired {
@@ -624,6 +670,15 @@ impl Browser {
         let (title, details) = match panel {
             Settings => ("Settings", ""),
             Sync if self.importing => ("Connecting…", ""),
+            Sync if self.core.is_protected() => {
+                return (
+                    s.status.clone(),
+                    format!(
+                        "{} pending · {} conflicts · Revision {}\nManage sync in the main window.",
+                        s.pending, s.conflicts, s.sequence
+                    ),
+                );
+            }
             Hide => (
                 "Hide this session?",
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",

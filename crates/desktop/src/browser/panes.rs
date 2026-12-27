@@ -265,6 +265,7 @@ impl Browser {
         if selected
             && self.editing.is_none()
             && self.menu.is_none()
+            && self.gate.is_none()
             && self.transfer.is_none()
             && !self.importing
         {
@@ -357,6 +358,7 @@ impl Browser {
                 && id == &self.active
                 && self.editing.is_none()
                 && self.menu.is_none()
+                && self.gate.is_none()
                 && self.transfer.is_none()
                 && !self.importing
                 && w.is_window_active();

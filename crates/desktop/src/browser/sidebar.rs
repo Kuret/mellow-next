@@ -672,7 +672,10 @@ impl Browser {
                 cx,
             )
         };
-        row.child(hbox().child(sync).child(menu))
+        let controls = hbox().when(self.core.is_protected(), |el| {
+            el.child(self.tool("lock-space", "lock", "Lock Space", Op::Lock, cx))
+        });
+        row.child(controls.child(sync).child(menu))
     }
     fn space_heading(&self, cx: &mut Cx) -> Div {
         let p = self.theme;
@@ -704,8 +707,15 @@ impl Browser {
                     .text_color(p.sub)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(
-                        icon(space_icon(&self.sidebar.space_name, idx), 14.)
-                            .text_color(tint(idx, p.dark)),
+                        icon(
+                            if self.core.is_protected() {
+                                "lock"
+                            } else {
+                                space_icon(&self.sidebar.space_name, idx)
+                            },
+                            14.,
+                        )
+                        .text_color(tint(idx, p.dark)),
                     )
                     .child(
                         div()

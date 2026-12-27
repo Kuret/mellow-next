@@ -59,6 +59,7 @@ impl Browser {
             return self
                 .items(&Panel::App)
                 .into_iter()
+                .chain(self.protected_entries())
                 .chain(self.items(&Panel::Settings))
                 .chain(self.recovered().into_iter().map(|(id, page)| {
                     Entry::new(
