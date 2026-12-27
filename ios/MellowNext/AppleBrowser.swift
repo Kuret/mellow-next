@@ -38,6 +38,8 @@ private final class AppleProfile {
   func load(_ source: URL? = nil) {
     guard !busy, source != nil || browser == nil else { return }
     busy = true
+    FileDownload.cleanup()
+    browser?.dismissDownload()
     browser?.sheet = nil
     let current = browser?.session
     Task {
@@ -108,7 +110,7 @@ struct AppleBrowser: View {
       }.keyboardShortcut("b")
       Button("Reload") { browser.active?.driver?.reload() }.keyboardShortcut("r")
     }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
-      .disabled(browser.preview != nil || browser.sheet != nil)
+      .disabled(browser.preview != nil || browser.sheet != nil || browser.download != nil)
   }
 
   var body: some View {

@@ -140,6 +140,7 @@ final class Browsing {
   var reveal = false
   var wide = false
   var transfer: ZenTransfer?
+  var download: FileDownload?
   var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
@@ -219,6 +220,7 @@ final class Browsing {
       switch page.document?.change(session: session) {
       case .retire: drop(id)
       case .preserve:
+        if download?.owner == page.key { dismissDownload() }
         pages[id] = nil
         let key = page.key.uuidString
         page.local = true
@@ -392,6 +394,7 @@ final class Browsing {
   }
 
   private func drop(_ id: String) {
+    if let page = pages[id], download?.owner == page.key { dismissDownload() }
     pages.removeValue(forKey: id)?.close()
     copies.removeAll { $0 == id }
   }
@@ -404,7 +407,8 @@ final class Browsing {
 
   func trim(_ limit: Int, parked: Bool = false) {
     let idle = pages.filter {
-      (parked || !panes.contains($0.key)) && !$0.value.edited && !$0.value.local
+      (parked || !panes.contains($0.key)) && download?.owner != $0.value.key && !$0.value.edited
+        && !$0.value.local
         && (!$0.value.committed || $0.value.shareable)
     }
     .sorted { $0.value.lastUse < $1.value.lastUse }
@@ -413,6 +417,7 @@ final class Browsing {
 
   func incoming(_ url: String) {
     guard live, !protectedSpace, !side.locked, let link = webAddress(url: url) else { return }
+    dismissDownload()
     sheet = nil
     offered = nil
     access?.close()
@@ -443,6 +448,7 @@ final class Browsing {
   }
 
   private func clear() {
+    dismissDownload()
     sheet = nil
     reveal = false
     dismissPreview()

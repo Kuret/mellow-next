@@ -66,6 +66,7 @@ final class SpaceAccess {
     guard parent.session === root, prompt == nil, child == nil, isolated == nil,
       !parent.side.locked, parent.preview == nil
     else { return }
+    parent.dismissDownload()
     parent.sheet = nil
     parent.reveal = false
     request = nil
@@ -91,6 +92,7 @@ final class SpaceAccess {
   }
 
   private func leave() {
+    isolated?.dismissDownload()
     isolated?.sheet = nil
     isolated?.reveal = false
     isolated?.dismissPreview()

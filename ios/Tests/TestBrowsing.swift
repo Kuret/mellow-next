@@ -224,6 +224,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseFileDownloads()
   try await exerciseAddressMoves()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
@@ -412,4 +413,78 @@ private func exerciseAddressMoves() async throws {
   precondition(ordinary.side.rows[0].url == address && ordinary.active === original)
   isolated.dispose()
   ordinary.dispose()
+}
+@MainActor
+private func exerciseFileDownloads() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: root)
+  browser.submit("https://lake.test")
+  await browser.drain()
+  guard let page = browser.active else { fatalError("Missing origin") }
+  let received = browser.side.sequence
+  var requests = [URL?]()
+  var stops = 0
+  func offered(_ url: String = "https://files.test/raw?token=redacted", _ length: Int64? = 5)
+    -> FileDownload?
+  {
+    FileDownload(
+      owner: page.key, url: url, suggested: "../notice.lnk", status: 200, expected: length,
+      start: { requests.append($0) }, stop: { stops += 1 })
+  }
+  precondition(offered("file:///private") == nil)
+  precondition(offered("https://user:pass@files.test") == nil)
+  precondition(offered("https://files.test", 536_870_913) == nil)
+  precondition(browser.acceptsFile(from: page))
+  let rejected = offered()!
+  precondition(rejected.info.name == "notice.bin" && rejected.info.origin == "https://files.test")
+  browser.download = rejected
+  precondition(!browser.acceptsFile(from: page))
+  browser.dismissDownload()
+  browser.confirmDownload(rejected)
+  rejected.close()
+  precondition(requests.count == 1 && requests[0] == nil && stops == 0)
+  let file = offered()!
+  browser.download = file
+  browser.confirmDownload(file)
+  browser.confirmDownload(file)
+  precondition(requests.count == 2 && file.phase == .receiving)
+  let path = file.url!
+  precondition(
+    path.lastPathComponent == "notice.bin" && !FileManager.default.fileExists(atPath: path.path))
+  precondition(file.progress(3) && file.progress(1) && file.received == 3)
+  precondition(!file.progress(6))
+  try Data("shore".utf8).write(to: path)
+  try file.finish()
+  precondition(file.phase == .ready && file.received == 5)
+  browser.dismissDownload(rejected)
+  precondition(file === browser.download && FileManager.default.fileExists(atPath: path.path))
+  browser.dismissDownload(file)
+  precondition(!FileManager.default.fileExists(atPath: path.deletingLastPathComponent().path))
+  precondition(stops == 0)
+  let short = offered()!
+  browser.download = short
+  browser.confirmDownload(short)
+  try Data([0, 1]).write(to: short.url!)
+  do {
+    try short.finish()
+    fatalError("Allowed a truncated export")
+  } catch {}
+  browser.dismissDownload(short)
+  let interrupted = offered("https://files.test/download", nil)!
+  browser.download = interrupted
+  browser.confirmDownload(interrupted)
+  precondition(!interrupted.progress(536_870_913))
+  let staged = interrupted.url!
+  try Data("work".utf8).write(to: staged)
+  browser.incoming("https://preview.test")
+  precondition(
+    browser.download == nil && stops == 1 && !FileManager.default.fileExists(atPath: staged.path))
+  precondition(!browser.acceptsFile(from: browser.preview!))
+  precondition(!browser.acceptsFile(from: page))
+  browser.dismissPreview()
+  browser.refresh()
+  precondition(browser.side.sequence == received)
+  browser.dispose()
 }

@@ -20,6 +20,7 @@
 		71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6F1209074308187210A50C /* AppleBrowser.swift */; };
 		81E864A2F88FE8FA97763E53 /* MellowNextApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */; };
 		86251337F2C1C3EBA1C409FB /* easylist.txt.gz in Resources */ = {isa = PBXBuildFile; fileRef = DB0FBCA6E8B83701AA1A53AE /* easylist.txt.gz */; };
+		955B69538BB56F02E2EA43CA /* FileDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE196C2C9FC55C53FAA6991F /* FileDownload.swift */; };
 		9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E968E31E1C87A716085E1B0 /* PasswordView.swift */; };
 		9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */; };
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
@@ -52,6 +53,7 @@
 		BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserWindow.swift; sourceTree = "<group>"; };
 		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpaceAccess.swift; sourceTree = "<group>"; };
+		CE196C2C9FC55C53FAA6991F /* FileDownload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FileDownload.swift; sourceTree = "<group>"; };
 		CE5C4ACB2B2504500455B582 /* SidebarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		D48A2F022326BAFE785118AC /* MellowCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MellowCore.swift; path = ../target/generated/ios/MellowCore.swift; sourceTree = "<group>"; };
 		D6FA6605D31AD44616330B7F /* MPL-2.0.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = "MPL-2.0.txt"; path = "../../crates/blocking/data/MPL-2.0.txt"; sourceTree = "<group>"; };
@@ -137,6 +139,7 @@
 				C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */,
 				9E968E31E1C87A716085E1B0 /* PasswordView.swift */,
 				E09845C3164BABC9BDD4401D /* AddressTransfers.swift */,
+				CE196C2C9FC55C53FAA6991F /* FileDownload.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -257,6 +260,7 @@
 				D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */,
 				9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */,
 				312FE6604A53BB056CE091A6 /* AddressTransfers.swift in Sources */,
+				955B69538BB56F02E2EA43CA /* FileDownload.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
