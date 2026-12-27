@@ -9,6 +9,7 @@ import app.mellownext.core.LiveDocument
 import app.mellownext.core.Row
 import app.mellownext.core.Session
 import app.mellownext.core.Visit
+import app.mellownext.core.sameWebOrigin
 import app.mellownext.core.webAddress
 
 internal enum class Engine {
@@ -125,24 +126,27 @@ internal class MobileTab(
         progress = 5
     }
 
-    fun committed(value: String, share: Boolean) {
+    fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
         if (!alive) return
         val dest = webAddress(value) ?: return
+        val allowed =
+            share && (!sameDocument || (hasCommit && !localResult && sameWebOrigin(url, dest.url)))
         if (dest.url != url) {
             uploads.reset()
             questions.cancel()
-            if (dest.url.substringBefore('#') != url.substringBefore('#')) edited = false
-            if (url.substringBefore('#') != dest.url.substringBefore('#')) {
+            if (!sameDocument) {
+                edited = false
                 icon = null
                 pixels = null
+                title = dest.host
             }
-            title = dest.host
             url = dest.url
         }
         hasCommit = true
-        localResult = !share
-        if (recovered) document.recoveredCommit(dest.url, share)
-        else send { commit(it, dest.url, share) }
+        localResult = !allowed
+        if (recovered) document.recoveredCommit(dest.url, allowed)
+        else if (sameDocument) send { historyChanged(it, dest.url, allowed) }
+        else send { commit(it, dest.url, allowed) }
     }
 
     fun receivedIcon(source: String, raster: SitePixels) {

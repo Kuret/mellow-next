@@ -13,17 +13,8 @@ class MobileTabTest {
     fun mobileWritesUseTheDocumentThatWasActuallyDisplayed() {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://one.test")
-            val row = core.sidebar().rows.single()
-            fun renderer() =
-                MobileTab(
-                    row,
-                    engineFor(row.requested),
-                    { tab, action -> tab.document.action(core) },
-                    { _, _ -> error("Unexpected popup") },
-                    sites = MobileSites(core.mobileSiteId()),
-                )
-            val page = renderer()
-            val old = renderer()
+            val page = createPage(core)
+            val old = createPage(core)
             assertEquals(Engine.Gecko, page.engine)
             assertEquals(Engine.Chromium, engineFor("Chromium"))
             old.userInput()
@@ -49,6 +40,75 @@ class MobileTabTest {
             old.destroy()
             page.finished(true)
             assertTrue(core.sidebar().rows.isEmpty())
+        }
+    }
+
+    @Test
+    fun aPeerCanCloseAnEditorAfterItsUrlChangesWithoutLosingTheDraft() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://one.test/new")
+            val page = createPage(core)
+            page.started()
+            page.committed(start.url, true)
+            page.named(start.url, "Journal")
+            page.finished(true)
+            page.userInput()
+            for (url in
+                listOf("https://one.test/draft?q=2", "https://one.test/draft#review", start.url)) {
+                page.committed(url, true, sameDocument = true)
+                page.finished(true)
+                assertEquals(url, core.currentVisit(start.id)?.url)
+                assertEquals(url, core.recent().first().url)
+                assertEquals("Journal", core.sidebar().rows.single().title)
+                assertTrue(page.edited && page.canReplace && !page.localResult)
+            }
+            core.closeTab(start.id)
+            assertEquals(Change.PRESERVE, page.reconcile(core))
+            page.recover()
+            page.committed("https://one.test/still-here", true, sameDocument = true)
+            page.finished(true)
+            assertTrue(core.sidebar().rows.isEmpty())
+            assertEquals(start.url, core.recent().first().url)
+            assertTrue(page.edited)
+            page.destroy()
+        }
+    }
+
+    private fun createPage(core: Session): MobileTab {
+        val row = core.sidebar().rows.single()
+        return MobileTab(
+            row,
+            engineFor(row.requested),
+            { tab, action -> tab.document.action(core) },
+            { _, _ -> error("Unexpected popup") },
+            sites = MobileSites(core.mobileSiteId()),
+        )
+    }
+
+    @Test
+    fun sameDocumentNeverGrantsPermissionToShare() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://one.test/form")
+            val page = createPage(core)
+            page.started()
+            page.committed("https://one.test/unproven", true, sameDocument = true)
+            assertTrue(page.localResult)
+            page.committed(start.url, false)
+            page.userInput()
+            page.committed("https://one.test/post", true, sameDocument = true)
+            page.named(page.url, "Receipt")
+            page.finished(true)
+            assertTrue(page.edited && page.localResult && !page.canReplace)
+            assertEquals(start, core.currentVisit(start.id))
+            assertTrue(core.recent().isEmpty())
+            page.started()
+            page.committed("https://two.test/new", true)
+            assertFalse(page.edited)
+            page.userInput()
+            page.committed("https://two.test:8443/not-this-site", true, sameDocument = true)
+            assertTrue(page.edited && page.localResult)
+            assertEquals("https://two.test/new", core.currentVisit(start.id)?.url)
+            page.destroy()
         }
     }
 
