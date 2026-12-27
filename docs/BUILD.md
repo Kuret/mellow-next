@@ -100,7 +100,7 @@ CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="$PWD/target/cef/sdk" cargo test --l
 node --test scripts/tests/navigation.test.js
 python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
-scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --test-threads 6
+scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document --skip browser_native_tools --skip browser_animation --test-threads 6
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent

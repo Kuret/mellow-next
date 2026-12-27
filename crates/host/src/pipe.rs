@@ -465,6 +465,10 @@ fn command(
         {
             child
                 .arg("--ozone-platform=wayland")
+                // Chromium 158's per-surface scale overrides GetScreenInfo.
+                // OSR has no native view, so it forced every screen to 1x.
+                // Let the host supply the exact scale for each pane instead.
+                .arg("--disable-features=WaylandFractionalScaleV1")
                 .env("WAYLAND_DISPLAY", display)
                 .env("XDG_SESSION_TYPE", "wayland")
                 .env("GDK_BACKEND", "wayland")

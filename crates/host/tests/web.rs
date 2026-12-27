@@ -15,6 +15,9 @@ use std::{
 
 #[path = "web/downloads.rs"]
 mod downloads;
+#[cfg(target_os = "linux")]
+#[path = "web/graphics.rs"]
+mod graphics;
 #[path = "web/partitions.rs"]
 mod partitions;
 
@@ -71,6 +74,8 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        #[cfg(target_os = "linux")]
+                        "/animation" => graphics::ANIMATION.to_vec(),
                         "/signed-in" => {
                             status.push_str("\r\nCache-Control: no-store");
                             if signed_in { b"cookie".to_vec() } else { b"guest".to_vec() }
