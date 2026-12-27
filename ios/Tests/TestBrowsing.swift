@@ -107,6 +107,61 @@ func exerciseBrowser() async throws {
   precondition(
     browser.row?.parentId == target && browser.row?.url == "https://kept.example/redirect")
   precondition(browser.side.visible([target]).count == 1)
+  let source = directory.appendingPathComponent("zen-sessions.json")
+  let bytes = Data(
+    """
+    {"spaces":[{"uuid":"s","name":"Travel journal"}],
+     "tabs":[{"zenSyncId":"p","zenEssential":true,"entries":[{"url":"https://lake.test/next"}],
+       "_zenPinnedInitialState":{"entry":{"url":"https://lake.test/"}}},
+       {"zenSyncId":"a","zenWorkspace":"s","entries":[{"url":"https://ridge.test/"}]}]}
+    """.utf8)
+  try bytes.write(to: source)
+  let count = browser.side.spaces.count
+  browser.reviewZen(source)
+  browser.sheet = nil
+  await browser.drain()
+  precondition(browser.transfer == nil && browser.side.spaces.count == count)
+  browser.reviewZen(source)
+  await browser.drain()
+  guard case .review(let report) = browser.transfer else { fatalError("Missing import review") }
+  precondition(report.pins.count == 1 && report.tabs == 1 && report.essentials == 1)
+  browser.sheet = nil
+  do {
+    _ = try session.confirmZen(ticket: report.ticket, useCurrent: [])
+    fatalError("A cancelled review was accepted.")
+  } catch let error as LabError { precondition(error.userMessage.contains("Review")) }
+  let pages = browser.pages.count
+  browser.reviewZen(source)
+  await browser.drain()
+  browser.importZen([report.pins.first!.tab])
+  await browser.drain()
+  precondition(browser.pages.count == pages && browser.selected.isEmpty && browser.sheet == nil)
+  precondition(browser.side.spaceName == "Travel journal" && browser.reveal)
+  precondition(browser.side.essentials.first?.url == "https://lake.test/next")
+  precondition(browser.side.rows.first?.url == "https://ridge.test/")
+  browser.showBeforeImport(reading)
+  await browser.drain()
+  guard case .previous(let saved) = browser.transfer else { fatalError("Missing recovery copy") }
+  precondition(saved.rows.first?.id == target && saved.spaces.count == count)
+  browser.deleteBeforeImport()
+  await browser.drain()
+  let backup = try session.beforeImport(space: reading)
+  let final = try Data(contentsOf: source)
+  precondition(backup == nil && final == bytes && browser.side.spaces.count == count + 1)
+  browser.reviewZen(source)
+  await browser.drain()
+  guard case .review(let same) = browser.transfer else { fatalError("Missing repeated review") }
+  precondition(!same.canImport && same.existing == 3)
+  browser.sheet = nil
+  let large = directory.appendingPathComponent("oversize")
+  try Data().write(to: large)
+  let file = try FileHandle(forWritingTo: large)
+  try file.truncate(atOffset: UInt64(zenFileLimit()) + 1)
+  try file.close()
+  browser.reviewZen(large)
+  await browser.drain()
+  guard case .problem(let message) = browser.transfer else { fatalError("Oversized file accepted") }
+  precondition(message.contains("32 MB"))
   browser.settings { $0.appearance = "Dusk" }
   browser.hide()
   await browser.drain()

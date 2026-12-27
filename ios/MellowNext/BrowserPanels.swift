@@ -15,6 +15,8 @@ extension Panel {
     case .find: "Find on page"
     case .keep: "Keep in a Space"
     case .sync: "Sync"
+    case .importZen: "Import from Zen"
+    case .beforeImport: "Sidebar before import"
     case .move: "Move to"
     case .split: "Split with"
     case .close: "Unsaved changes"
@@ -179,6 +181,7 @@ private struct PreferencesView: View {
   let browser: Browsing
   let lab: () -> Void
   @State private var question = false
+  @State private var chooseZen = false
 
   private func value<T>(_ key: WritableKeyPath<Preferences, T>) -> Binding<T> {
     Binding(
@@ -214,12 +217,24 @@ private struct PreferencesView: View {
         Button("Sync") { browser.sheet = .sync }
         Button("Hide session") { browser.hide() }
       }
+      Section("Import") {
+        Button("Import from Zen…") { chooseZen = true }
+        Button("Sidebar before import") { browser.showBeforeImport() }
+      }
       Section("Experimental build") {
         Text("Use test pages and synthetic data. Site permissions and downloads are unavailable.")
         Button("Open engine tests") {
           browser.sheet = nil
           lab()
         }
+      }
+    }
+    .fileImporter(isPresented: $chooseZen, allowedContentTypes: [.data]) { result in
+      switch result {
+      case .success(let file): browser.reviewZen(file)
+      case .failure:
+        browser.sheet = nil
+        browser.message = "Couldn’t open the selected snapshot."
       }
     }
   }
@@ -331,6 +346,7 @@ struct BrowserPanels: View {
     case .newFolder, .createSpace, .renameSpace, .rename: EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
+    case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let id): destinations(id)
     case .keep: destinations(nil)
     case .split(let id): split(id)

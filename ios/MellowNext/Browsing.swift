@@ -4,7 +4,7 @@ import Observation
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, renameSpace
   case rename(String)
-  case settings, history, find, keep, sync
+  case settings, history, find, keep, sync, importZen, beforeImport
   case split(String)
   case move(String)
   case close(String)
@@ -113,7 +113,14 @@ final class Browsing {
   var folded = Set<String>()
   var reveal = false
   var wide = false
-  var sheet: Panel?
+  var transfer: ZenTransfer?
+  var sheet: Panel? {
+    didSet {
+      if oldValue != sheet && (oldValue == .importZen || oldValue == .beforeImport) {
+        cancelTransfer()
+      }
+    }
+  }
   var message: String?
   var preview: BrowserPage?
   var offered: Address?
@@ -160,6 +167,7 @@ final class Browsing {
       pending -= 1
       switch result {
       case .success(let value): after(value)
+      case .failure(let error as LabError): message = error.userMessage
       case .failure: message = "Couldn’t save this change. Try again."
       }
       refresh()
