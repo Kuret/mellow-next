@@ -501,14 +501,14 @@ fn supervise(
     };
     let label = backend.label();
     let dir = TemporaryHome::new(label)?;
-    let staging = dir.0.path().join("transfers");
+    let staging = dir.path().join("transfers");
     std::fs::create_dir(&staging)?;
     let _ = hub.staging.set(staging);
     let namespace = hub.native.then(gecko::token);
     #[cfg(target_os = "linux")]
     let mut display = if let Some(key) = &namespace {
         let _ = hub.supervisor.set(thread::current());
-        Some(mellow_wayland::Profile::attach(dir.0.path(), key.clone())?)
+        Some(mellow_wayland::Profile::attach(dir.path(), key.clone())?)
     } else {
         None
     };
@@ -519,7 +519,7 @@ fn supervise(
     } = match backend {
         Backend::Gecko { inspector } => gecko::connect(
             binary,
-            dir.0.path(),
+            dir.path(),
             &hub.stop,
             inspector,
             gecko::Mode::Profile {
@@ -528,7 +528,7 @@ fn supervise(
             },
         )?,
         Backend::Chromium { .. } => {
-            let mut process = command(binary, dir.0.path(), None, true, backend.inspectable());
+            let mut process = command(binary, dir.path(), None, true, backend.inspectable());
             process.env("MELLOW_PROFILE", "1");
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());

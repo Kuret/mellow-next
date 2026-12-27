@@ -3,6 +3,7 @@ mod download;
 mod gecko;
 mod process;
 mod profile;
+mod temporary;
 mod upload;
 use crate::{Frame, Host, Input, InspectorCommand, Size, Surface};
 use anyhow::{Context, Result, bail, ensure};
@@ -22,6 +23,8 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use temporary::TemporaryHome;
+pub use temporary::cleanup_temporary_profiles;
 pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]
@@ -558,40 +561,6 @@ fn isolated(binary: &Path, home: &Path) -> Command {
     child
 }
 
-struct TemporaryHome(tempfile::TempDir);
-
-// Renderer children can still hold files briefly after Windows signals that
-// the browser process exited. Retry on the worker, never on the UI thread.
-#[cfg(target_os = "windows")]
-impl Drop for TemporaryHome {
-    fn drop(&mut self) {
-        for delay in [10, 25, 50, 100, 200, 400, 800] {
-            match std::fs::remove_dir_all(self.0.path()) {
-                Ok(()) => return,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-                Err(_) => thread::sleep(Duration::from_millis(delay)),
-            }
-        }
-        // TempDir itself makes a final attempt.
-    }
-}
-
-impl TemporaryHome {
-    fn new(label: &str) -> Result<Self> {
-        let mut builder = tempfile::Builder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o700));
-        }
-        Ok(Self(
-            builder
-                .prefix(&format!("mellow-{}-", label.to_ascii_lowercase()))
-                .tempdir()?,
-        ))
-    }
-}
-
 fn serve(
     target: &Arc<State>,
     pending: Arc<Pending>,
@@ -608,7 +577,7 @@ fn serve(
         .as_ref()
         .map(|output| {
             let size = *output.viewport.lock().unwrap();
-            mellow_wayland::Host::attach(dir.0.path(), size)
+            mellow_wayland::Host::attach(dir.path(), size)
         })
         .transpose()?;
     #[cfg(target_os = "linux")]
@@ -619,7 +588,7 @@ fn serve(
         mut child,
         input,
         output,
-    } = backend.connect(binary, dir.0.path(), probe, &target.stop, native)?;
+    } = backend.connect(binary, dir.path(), probe, &target.stop, native)?;
     let frame_target = target.clone();
     #[cfg(target_os = "linux")]
     let supervisor = thread::current();
