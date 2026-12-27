@@ -331,6 +331,12 @@ final class Browsing {
     recovered.removeAll { $0 == id }
   }
 
+  func retry(_ id: String) {
+    guard let page = pages[id], !page.local, page.failure != nil else { return }
+    drop(id)
+    select(id)
+  }
+
   func trim(_ limit: Int) {
     let idle = pages.filter { !panes.contains($0.key) && !$0.value.edited && !$0.value.local }
       .sorted { $0.value.lastUse < $1.value.lastUse }
