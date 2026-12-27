@@ -11,4 +11,4 @@ url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs", "net"] }
+rustix = { version = "1", features = ["fs", "net", "mm"] }

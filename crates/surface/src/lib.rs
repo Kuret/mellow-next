@@ -92,6 +92,32 @@ pub struct Frame {
     pub size: Size,
     pub pixels: Vec<u8>,
 }
+/// An image delivered by a local engine. The GPU path is negotiated on a
+/// private Unix socket, never on a sync connection.
+pub enum Surface {
+    Pixels(Frame),
+    #[cfg(target_os = "linux")]
+    Texture(graphics::DmaBuffer),
+}
+
+impl Surface {
+    pub fn size(&self) -> Size {
+        match self {
+            Self::Pixels(f) => f.size,
+            #[cfg(target_os = "linux")]
+            Self::Texture(f) => f.layout().size,
+        }
+    }
+
+    pub fn into_frame(self) -> Result<Frame> {
+        match self {
+            Self::Pixels(f) => Ok(f),
+            #[cfg(target_os = "linux")]
+            Self::Texture(f) => f.readback(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Input {
     Motion(f64, f64),

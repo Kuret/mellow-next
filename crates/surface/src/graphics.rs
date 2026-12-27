@@ -103,6 +103,8 @@ pub struct DmaBuffer {
     fd: OwnedFd,
 }
 
+mod readback;
+
 impl DmaBuffer {
     pub fn new(layout: Layout, fd: OwnedFd) -> Result<Self> {
         let end = layout.validate()?;
