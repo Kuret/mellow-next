@@ -411,3 +411,123 @@ async fn removing_a_recovery_code_during_redemption_revokes_the_pending_claim() 
     assert!(draft.can_cancel() && draft.finish().is_err());
     assert_eq!(owner.client.devices().await.unwrap().devices.len(), 1);
 }
+// This consumes the one-time setup file created by scripts/test-personal-sync.sh.
+// All accounts, codes, browser data and relay storage are disposable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "Requires a fresh test relay. Run scripts/test-personal-sync.sh."]
+async fn personal_https_round_trip() {
+    use mellow_model::Parent;
+    use mellow_sync::devices::{Backup, Recovering};
+    use std::time::Instant;
+
+    let path = std::env::var_os("MELLOW_DISPOSABLE_SETUP").expect("Use the test launcher");
+    let code = zeroize::Zeroizing::new(std::fs::read_to_string(path).unwrap());
+    assert!(
+        mellow_wire::link::LinkCode::parse(&code)
+            .unwrap()
+            .endpoint
+            .starts_with("wss://")
+    );
+    let mut setup = Joining::new(&code).unwrap();
+    setup.advance().await.unwrap();
+    setup.advance().await.unwrap();
+    let dir = tempdir().unwrap();
+    let owner = Peer::start(&dir, &setup).await;
+    assert_eq!(owner.client.snapshot().applied, 0);
+    let mut peers = vec![owner];
+    for i in 0..4 {
+        let peer = peers[i].add(&dir).await;
+        peers.push(peer);
+    }
+    let a = &peers[0].client;
+    assert_eq!(a.devices().await.unwrap().devices.len(), 5);
+    let mut backup = Backup::new(a).unwrap();
+    backup.reserve(a, &peers[0].profile).await.unwrap();
+    let folder = Id::new_v4();
+    let mut seq = 0;
+    let mut timings = vec![];
+    let mut edit = async |command| {
+        let start = Instant::now();
+        let op = peers[seq as usize % 5].client.edit(command).unwrap();
+        seq += 1;
+        for peer in &peers {
+            until(&peer.client, |s| s.applied == seq && s.pending == 0).await;
+        }
+        timings.push(start.elapsed());
+        let target = a.snapshot().model.clone();
+        for peer in &peers {
+            let snapshot = peer.client.snapshot();
+            assert_eq!(snapshot.model, target);
+            assert_eq!(snapshot.conflicts, 0);
+        }
+        op
+    };
+    edit(Command::Folder {
+        id: folder,
+        title: "Trial folder".into(),
+        at: Placement::end(HOME),
+    })
+    .await;
+    for _ in 0..25 {
+        let id = Id::new_v4();
+        let prior = edit(Command::Open {
+            id,
+            title: "Trial tab".into(),
+            url: "https://control.test/".into(),
+            at: Placement::end(HOME),
+        })
+        .await;
+        edit(Command::Navigate {
+            id,
+            prior,
+            url: "https://control.test/next".into(),
+        })
+        .await;
+        edit(Command::Move {
+            id,
+            prior,
+            at: Placement {
+                parent: Parent::Folder(folder),
+                ..Placement::end(HOME)
+            },
+        })
+        .await;
+        edit(Command::Close { id }).await;
+    }
+    timings.sort();
+    println!(
+        "Five clients on one host. {} edits from local command through all models. Median {:?}, p95 {:?}, worst {:?}.",
+        timings.len(),
+        timings[50],
+        timings[95],
+        timings[100]
+    );
+    let victim = &peers[4];
+    a.remove_device(victim.id(), Revision::default())
+        .await
+        .unwrap();
+    until(&victim.client, |s| {
+        s.connection == Connection::Paused(Stop::Access)
+    })
+    .await;
+    a.edit(page()).unwrap();
+    until(&peers[1].client, |s| s.applied == seq + 1).await;
+
+    let mut claim = Recovering::review(backup.code().unwrap()).unwrap();
+    for _ in 0..3 {
+        if claim.complete() {
+            break;
+        }
+        claim.advance().await.unwrap();
+    }
+    let (fresh, keys) = claim.finish().unwrap();
+    let restored = Client::start_borrowed(&dir.path().join("fresh"), &fresh, false).unwrap();
+    restored.enable_personal(&fresh, Some(keys)).unwrap();
+    restored.set_online(true);
+    until(&restored, |s| s.applied == seq + 1).await;
+    assert_eq!(restored.snapshot().model, a.snapshot().model);
+    assert_eq!(victim.client.snapshot().applied, seq);
+    restored.edit(page()).unwrap();
+    until(a, |s| s.applied == seq + 2).await;
+    assert_eq!(a.snapshot().model, restored.snapshot().model);
+}
