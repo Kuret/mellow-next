@@ -8,6 +8,32 @@ func exerciseBrowser() async throws {
   let browser = Browsing(session: session)
   let home = browser.side.spaceId
 
+  let tracker = try NSRegularExpression(pattern: WebRules.pattern(for: "doubleclick.net"))
+  for url in [
+    "https://ads.doubleclick.net/banner", "http://foo.bar.doubleclick.net.:8080/track",
+    "https://doubleclick.net/", "https://example.test/doubleclick.net/",
+    "https://doubleclick.net.example/", "https://notdoubleclick.net/",
+    "https://doubleclick.net@example.com/",
+  ] {
+    let matched = tracker.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
+    precondition(matched == blockedRequest(url: url))
+  }
+  let rules = try WebRules.encoded(filterDomains())
+  let encoded = try JSONSerialization.jsonObject(with: Data(rules.utf8)) as! [[String: Any]]
+  precondition(encoded.count == filterDomains().count && encoded.count > 5000)
+
+  var policy = WebNavigation()
+  precondition(!policy.request(url: "about:blank", method: "GET", hasBody: false))
+  precondition(policy.request(url: "https://site.test", method: "GET", hasBody: false))
+  precondition(policy.response(url: "https://site.test/next"))
+  precondition(policy.commit(url: "https://site.test/next#section"))
+  precondition(!policy.commit(url: "https://site.test/next"))
+  precondition(policy.request(url: "https://site.test", method: "POST", hasBody: true))
+  precondition(policy.response(url: "https://site.test/form"))
+  precondition(!policy.commit(url: "https://site.test/form"))
+  precondition(policy.request(url: "https://site.test", method: "GET", hasBody: false))
+  precondition(!policy.commit(url: "https://unrelated.test/"))
+
   let remote = try session.openUrl(space: home, url: "https://first.example/test")
   browser.refresh()
   precondition(browser.pages.isEmpty && browser.selected.isEmpty)

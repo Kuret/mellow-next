@@ -8,15 +8,18 @@
 
 /* Begin PBXBuildFile section */
 		2606A98D8454ABEC34BF005A /* LoadedPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 243A6A51C5DB17A37ED18646 /* LoadedPane.swift */; };
+		263576B460937D1F07216B74 /* WebPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA00E121C650F08ED136874A /* WebPolicy.swift */; };
 		6C6FB339A21874949D8FC749 /* EngineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9C6C903BED3C91C29A2DB11 /* EngineView.swift */; };
 		81E864A2F88FE8FA97763E53 /* MellowNextApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */; };
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
+		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
 		F9D9C0FE69EB20E900DE3673 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0F1C3A41CFAA0718D8087882 /* adaway.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = adaway.txt; path = ../../crates/address/data/adaway.txt; sourceTree = "<group>"; };
 		15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MellowNextApp.swift; sourceTree = "<group>"; };
 		243A6A51C5DB17A37ED18646 /* LoadedPane.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoadedPane.swift; sourceTree = "<group>"; };
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -24,6 +27,7 @@
 		B187ED38FB4896AC84067B72 /* MellowNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MellowNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		D48A2F022326BAFE785118AC /* MellowCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MellowCore.swift; path = ../target/generated/ios/MellowCore.swift; sourceTree = "<group>"; };
+		DA00E121C650F08ED136874A /* WebPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebPolicy.swift; sourceTree = "<group>"; };
 		DABC77EAC8E05BCA9464BFDB /* Browsing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Browsing.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -83,6 +87,8 @@
 				57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */,
 				E785B2066A9DD76E9207A0A6 /* Info.plist */,
 				DABC77EAC8E05BCA9464BFDB /* Browsing.swift */,
+				DA00E121C650F08ED136874A /* WebPolicy.swift */,
+				0F1C3A41CFAA0718D8087882 /* adaway.txt */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -144,6 +150,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F9D9C0FE69EB20E900DE3673 /* Assets.xcassets in Resources */,
+				A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -185,6 +192,7 @@
 				2606A98D8454ABEC34BF005A /* LoadedPane.swift in Sources */,
 				9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */,
 				B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */,
+				263576B460937D1F07216B74 /* WebPolicy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
