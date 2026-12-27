@@ -22,6 +22,49 @@ class BrowserStateTest {
     }
 
     @Test
+    fun aPeerCloseDuringAPendingEditKeepsOnlyTheLiveLocalCopy() = runBrowser {
+        val link = core.openUrl("", "https://sample.test")
+        observe()
+        select(link.id)
+        val old = requireNotNull(current)
+        old.committed(link.url, true)
+        old.finished(true)
+        drain()
+        old.userInput()
+        old.committed("https://sample.test/notes", true, sameDocument = true)
+        core.closeTab(link.id)
+        observe()
+        assertTrue(old.alive && old.recovered && old.edited)
+        assertSame(old, current)
+        drain()
+        assertTrue(core.sidebar().rows.isEmpty())
+        assertEquals(link.url, core.recent().single().url)
+        reopenAddress(recovered.single())
+        drain()
+        assertEquals("https://sample.test/notes", core.sidebar().rows.single().url)
+    }
+
+    @Test
+    fun aPeerCloseDuringAPendingPostRevokesThePreviousGet() = runBrowser {
+        val link = core.openUrl("", "https://sample.test")
+        observe()
+        select(link.id)
+        val old = requireNotNull(current)
+        old.committed(link.url, true)
+        old.finished(true)
+        drain()
+        old.committed(link.url, false)
+        core.closeTab(link.id)
+        observe()
+        drain()
+        assertTrue(old.alive && old.recovered && old.localResult)
+        assertTrue(
+            runCatching { old.document.reopenAddress(core, side.spaceId, link.url) }.isFailure
+        )
+        assertTrue(core.sidebar().rows.isEmpty())
+    }
+
+    @Test
     fun remoteEditsStayDormantWhileLocalFormInputSurvives() = runBrowser {
         val link = core.openUrl("", "https://sample.test")
         observe()

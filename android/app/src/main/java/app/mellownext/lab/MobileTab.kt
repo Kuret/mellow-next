@@ -190,14 +190,20 @@ internal class MobileTab(
         if (alive && visible && !recovered) webAddress(link)?.let { newTab(this, it.url) }
     }
 
-    fun reconcile(session: Session): Change =
-        if (!alive || recovered) Change.UNCHANGED else document.change(session)
+    fun reconcile(session: Session): Change {
+        if (!alive || recovered) return Change.UNCHANGED
+        val change = document.change(session)
+        // The renderer updates the screen before the serialized writer catches
+        // up. A peer can close the tab while a trusted input or POST is queued.
+        return if (change == Change.RETIRE && (edited || localResult)) Change.PRESERVE else change
+    }
 
     fun recover() {
         uploads.reset()
         questions.cancel()
         downloads?.release(this)
         document.detach()
+        document.recoveredCommit(url, hasCommit && !localResult)
         recovered = true
     }
 
