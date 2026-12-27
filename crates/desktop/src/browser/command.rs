@@ -71,6 +71,7 @@ pub(super) enum Op {
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
     KeepIsolated(String, String),
+    KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
     Move(String, DropTarget, String),
     Place {
@@ -347,6 +348,7 @@ impl Browser {
             self.dismiss();
         }
         match op {
+            Op::KeepProtected(url, entry) => self.prompt_keep(url, entry, cx),
             Op::KeepIsolated(url, id) => self.choose_isolated(url, id, at, cx),
             Op::Keep(offer, folder) => self.keep_preview(offer, folder, cx),
             Op::Retry(_) | Op::Web(Web::Reload { .. })

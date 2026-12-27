@@ -91,6 +91,7 @@ impl Browser {
                 Panel::Keep(_) | Panel::Destination(_) | Panel::Protection | Panel::Page(..),
             )
             | Op::KeepIsolated(..)
+            | Op::KeepProtected(..)
             | Op::Keep(..)
             | Op::Sheet(Sheet::Go | Sheet::Find)
             | Op::Web(_)

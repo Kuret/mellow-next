@@ -18,6 +18,7 @@ pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 pub(super) struct Gate {
     entry: Option<ProtectedEntry>,
     snapshot: Option<std::path::PathBuf>,
+    incoming: Option<(Arc<Session>, String)>,
     link: Option<Box<link::LinkSheet>>,
     password: Entity<Password>,
     first: Option<Zeroizing<String>>,
@@ -32,6 +33,7 @@ impl Gate {
         Self {
             entry,
             snapshot: None,
+            incoming: None,
             link: None,
             password,
             first: None,
@@ -173,6 +175,22 @@ impl Browser {
         cx.notify();
     }
 
+    pub(super) fn prompt_keep(&mut self, url: String, entry: ProtectedEntry, cx: &mut Cx) {
+        if self.preview_address() != Some(&url) {
+            self.tell("The page changed. Choose Keep again for its current address.");
+            return;
+        }
+        let Some(main) = self.ordinary_core().cloned() else {
+            return;
+        };
+        self.dismiss();
+        self.message = None;
+        let mut gate = Gate::new(Some(entry), cx);
+        gate.incoming = Some((main, url));
+        self.gate = Some(gate);
+        cx.notify();
+    }
+
     pub(super) fn prompt_zen(
         &mut self,
         entry: Option<ProtectedEntry>,
@@ -193,7 +211,12 @@ impl Browser {
             if let Some(link) = gate.link {
                 link.release(cx);
             } else if gate.ticket.is_some() {
-                let _ = self.core.lock_protected_spaces();
+                let root = gate
+                    .incoming
+                    .as_ref()
+                    .map(|(main, _)| main)
+                    .unwrap_or(&self.core);
+                let _ = root.lock_protected_spaces();
             }
         }
     }
@@ -235,14 +258,24 @@ impl Browser {
         let Some(mut value) = gate.take(cx) else {
             return;
         };
-        let Ok(ticket) = self.core.begin_protected() else {
+        let core = gate
+            .incoming
+            .as_ref()
+            .map(|(main, _)| main)
+            .unwrap_or(&self.core)
+            .clone();
+        let Ok(ticket) = core.begin_protected() else {
             self.cancel_gate(cx);
             return;
         };
         let entry = gate.entry.clone();
         let snapshot = gate.snapshot.clone();
+        let incoming = gate
+            .incoming
+            .as_ref()
+            .zip(entry.as_ref())
+            .map(|((_, url), entry)| (entry.label.clone(), url.clone()));
         gate.ticket = Some(ticket.clone());
-        let core = self.core.clone();
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
             let attempt = ticket.clone();
@@ -268,7 +301,21 @@ impl Browser {
                         gate.error(e.to_string(), cx);
                         return false;
                     }
+                    let original = gate.incoming.take();
                     this.gate = None;
+                    if let Some((main, url)) = original {
+                        // Reject a redirect or POST while the password prompt was up.
+                        if this.preview_address() != Some(&url)
+                            || !this.ordinary_core().is_some_and(|s| Arc::ptr_eq(s, &main))
+                        {
+                            this.tell(
+                                "The page changed. Choose Keep again for its current address.",
+                            );
+                            cx.notify();
+                            return false;
+                        }
+                        this.end_preview(cx);
+                    }
                     this.update_side(cx);
                     cx.notify();
                     true
@@ -286,10 +333,14 @@ impl Browser {
                         #[cfg(windows)]
                         let guarded = windows::protect(w);
                         cx.new(|cx| {
-                            let browser = Browser::new(session, Inbox::default(), snapshot, w, cx);
+                            let mut browser =
+                                Browser::new(session, Inbox::default(), snapshot, w, cx);
                             #[cfg(windows)]
                             if !guarded {
                                 let _ = browser.core.lock();
+                            }
+                            if let Some((label, url)) = incoming {
+                                browser.review_protected_link(label, url);
                             }
                             browser
                         })

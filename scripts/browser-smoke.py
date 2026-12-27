@@ -2696,6 +2696,68 @@ def exercise_incoming(root, mixed):
         print(
             "An incoming link can also go from the isolated window straight to the ordinary sidebar."
         )
+
+        left.focus()
+        key("t", value="> new protected")
+        type_password()
+        type_password()
+        child = PrivateWindow(left)
+        key("n", value="Summits")
+        key("l", shift=True)
+        wait("lock protected destination", lambda: len(windows(APP_ID)) == 2)
+
+        for keep in (False, True):
+            left.focus()
+            checked(*command(1), "--preview", base + "/entry")
+            left.title(preview_title)
+            left.pixel(GECKO if mixed else BLUE)
+            checked("wtype", "-s", "180", "-k", "Return")
+            left.pixel(GREEN)
+            time.sleep(0.25)
+            before = visits.copy()
+            choose_space(2)
+            if not keep:
+                type_password("deliberately different test phrase")
+                time.sleep(0.5)
+                left.title(preview_title)
+                assert len(windows(APP_ID)) == 2
+                checked("wtype", "-k", "Escape")
+                left.pixel(GREEN)
+                assert visits == before
+                choose_space(2)
+            type_password()
+            child = PrivateWindow(left)
+            child.title(PROTECTED_TITLE)
+            left.title("Marble Ridge · Mellow Next")
+            assert visits == before, visits
+            if keep:
+                checked("wtype", "-k", "Down", "-s", "80", "-k", "Return")
+                child.pixel(PLUM, x=420)
+                assert visits["/article"] == before["/article"] + 1
+            else:
+                checked("wtype", "-k", "Escape")
+                key("1")
+                time.sleep(0.3)
+                assert visits == before, visits
+            key("l", shift=True)
+            wait("lock after review", lambda: len(windows(APP_ID)) == 2)
+
+        right.focus()
+        before = visits.copy()
+        key("t", value="> protected space 1")
+        type_password()
+        other = PrivateWindow(right)
+        time.sleep(0.35)
+        assert visits == before, visits
+        key("1")
+        other.pixel(PLUM, x=420)
+        assert visits["/article"] == before["/article"] + 1
+        assert requests["cookie"] == 6, requests
+        key("l", shift=True)
+        wait("close protected peer", lambda: len(windows(APP_ID)) == 2)
+        print(
+            "Unlocking and cancelling never create a tab. Keeping it opens a clean page in the protected folder. The peer loads it only after selection."
+        )
         for window in (right, left):
             window.focus()
             key("q")

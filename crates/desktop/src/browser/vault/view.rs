@@ -58,7 +58,11 @@ impl Gate {
         let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {
             (
                 format!("Unlock {}", entry.label),
-                "Switching away or staying idle for five minutes locks the Space and discards unsaved edits.",
+                if self.incoming.is_some() {
+                    "Unlocking closes Preview. Choose a folder in the protected window to keep the address. Switching away locks the Space."
+                } else {
+                    "Switching away or staying idle for five minutes locks the Space and discards unsaved edits."
+                },
                 "Password",
                 "Unlock",
             )

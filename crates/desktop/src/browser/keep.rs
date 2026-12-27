@@ -2,9 +2,16 @@
 //! Space with the same model ID. Never resolve a folder in a different stream.
 use super::*;
 
+enum Source {
+    Preview(Arc<Session>),
+    // After unlock, the password window owns the final review. It has no
+    // reference to the parent window, Preview session or previous tab.
+    Unlocked(String),
+}
+
 pub(super) struct Offer {
     url: String,
-    root: Arc<Session>,
+    source: Source,
     destination: Arc<Session>,
     space: String,
 }
@@ -22,7 +29,10 @@ impl Offer {
         if !sidebar.locked && sidebar.space_id == self.space {
             entries.push(Entry::new(
                 "plus",
-                format!("Keep in {}", sidebar.space_name),
+                match &self.source {
+                    Source::Preview(_) => format!("Keep in {}", sidebar.space_name),
+                    Source::Unlocked(label) => format!("Keep in {label}"),
+                },
                 Op::Keep(self.clone(), String::new()),
             ));
             for folder in sidebar.rows.into_iter().filter(|row| row.folder) {
@@ -39,11 +49,14 @@ impl Offer {
             }
         }
         entries.push(
-            Entry::new(
-                "arrow-left",
-                "Choose another Space",
-                Op::Menu(Panel::Keep(self.url.clone())),
-            )
+            match &self.source {
+                Source::Preview(_) => Entry::new(
+                    "arrow-left",
+                    "Choose another Space",
+                    Op::Menu(Panel::Keep(self.url.clone())),
+                ),
+                Source::Unlocked(_) => Entry::new("x", "Cancel", Op::Disabled),
+            }
             .gap(),
         );
         entries
@@ -51,15 +64,14 @@ impl Offer {
 
     pub(super) fn header(&self) -> (String, String) {
         let origin = mellow_session::site_origin(self.url.clone()).unwrap_or_default();
-        let kind = if self.destination.is_isolated() {
-            "an isolated"
+        let note = if self.destination.is_protected() {
+            "Only the address opens in this protected Space."
+        } else if self.destination.is_isolated() {
+            "Only the address opens in this isolated Space."
         } else {
-            "an ordinary"
+            "Choose this Space or a folder."
         };
-        (
-            "Keep this address".into(),
-            format!("Choose {kind} Space or a folder.\n{origin}"),
-        )
+        ("Keep this address".into(), format!("{note}\n{origin}"))
     }
 }
 
@@ -76,7 +88,7 @@ impl Browser {
             .map(|space| {
                 let offer = Offer {
                     url: url.into(),
-                    root: main.clone(),
+                    source: Source::Preview(main.clone()),
                     destination: main.clone(),
                     space: space.id,
                 };
@@ -98,7 +110,31 @@ impl Browser {
                 entries.push(item);
             }
         }
+        entries.extend(main.protected_spaces().into_iter().map(|entry| {
+            Entry::new(
+                "lock",
+                entry.label.clone(),
+                Op::KeepProtected(url.into(), entry),
+            )
+            .hint("Unlock  ›")
+        }));
         entries
+    }
+
+    // Only the protected window may read the destination's folder list.
+    pub(super) fn review_protected_link(&mut self, label: String, url: String) {
+        if self.core.is_protected() && self.core.protected_active() {
+            let offer = Offer {
+                url,
+                destination: self.core.clone(),
+                source: Source::Unlocked(label),
+                space: self.sidebar.space_id.clone(),
+            };
+            self.popup(
+                Panel::Destination(Arc::new(offer)),
+                point(px(16.), px(104.)),
+            );
+        }
     }
 
     pub(super) fn choose_isolated(&mut self, url: String, id: String, at: Pos, cx: &mut Cx) {
@@ -141,7 +177,7 @@ impl Browser {
                         this.popup(
                             Panel::Destination(Arc::new(Offer {
                                 url,
-                                root,
+                                source: Source::Preview(root),
                                 destination,
                                 space,
                             })),
@@ -157,14 +193,22 @@ impl Browser {
 
     pub(super) fn keep_preview(&mut self, offer: Arc<Offer>, folder: String, cx: &mut Cx) {
         // A redirect, POST or remote move can arrive with the menu open.
-        if self.preview_address() != Some(&offer.url)
-            || !self
-                .ordinary_core()
-                .is_some_and(|s| Arc::ptr_eq(s, &offer.root))
-            || self
-                .kept_session(&offer.destination.isolated_id())
-                .is_some_and(|known| !Arc::ptr_eq(known, &offer.destination))
-        {
+        let valid = match &offer.source {
+            Source::Unlocked(_) => {
+                self.preview.is_none()
+                    && Arc::ptr_eq(&offer.destination, &self.core)
+                    && self.core.is_protected()
+                    && self.core.protected_active()
+            }
+            Source::Preview(root) => {
+                self.preview_address() == Some(&offer.url)
+                    && self.ordinary_core().is_some_and(|s| Arc::ptr_eq(s, root))
+                    && self
+                        .kept_session(&offer.destination.isolated_id())
+                        .is_none_or(|known| Arc::ptr_eq(known, &offer.destination))
+            }
+        };
+        if !valid {
             self.tell("The page changed. Choose Keep again for its current address.");
             return;
         }
@@ -173,8 +217,14 @@ impl Browser {
             .open_in_folder(offer.space.clone(), folder, offer.url.clone())
         {
             Ok(visit) => {
-                self.end_preview(cx);
-                self.enter_kept_partition(&offer.destination, cx);
+                if matches!(offer.source, Source::Unlocked(_)) {
+                    // This window never hosted Preview. Refresh its sidebar
+                    // before selecting the new tab by ID.
+                    self.update_side(cx);
+                } else {
+                    self.end_preview(cx);
+                    self.enter_kept_partition(&offer.destination, cx);
+                }
                 if self.sidebar.space_id != offer.space {
                     self.switch_space(offer.space.clone(), cx);
                 }
