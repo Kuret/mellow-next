@@ -5,6 +5,7 @@ mod devices;
 pub use devices::SyncDevice;
 mod page;
 mod qr;
+mod recovery;
 use crate::{LabError, Session, profile::PAIRED, storage::Storage};
 use mellow_sync::devices::{DeviceError, KeyHistory};
 use mellow_sync::link::{self, InviteStage, Inviting, JoinStage, Joining};
@@ -26,12 +27,15 @@ pub enum LinkCommand {
     Next,
     Approve,
     Cancel,
+    Backup,
 }
 
 #[derive(Serialize, Deserialize)]
 enum Role {
     New(Joining),
     Trusted(Inviting),
+    Backup(Box<mellow_sync::devices::Backup>),
+    Recovering(Box<mellow_sync::devices::Recovering>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -136,7 +140,15 @@ impl Session {
 
     fn begin_link(&self, command: LinkCommand, value: &str) -> Result<Pending> {
         let role = match command {
-            LinkCommand::Review if !self.paired => Role::New(Joining::new(value)?),
+            LinkCommand::Review if !self.paired => {
+                match mellow_sync::devices::Recovering::review(value) {
+                    Some(restore) => Role::Recovering(Box::new(restore)),
+                    None => Role::New(Joining::new(value)?),
+                }
+            }
+            LinkCommand::Backup if self.paired => {
+                Role::Backup(Box::new(mellow_sync::devices::Backup::new(&self.client)?))
+            }
             LinkCommand::Invite if self.paired => Role::Trusted(Inviting::new(
                 &self.device_profile().map_err(|_| LabError::Profile)?,
             )?),
@@ -160,6 +172,12 @@ impl Session {
         if command == LinkCommand::Cancel && !pending.submitted {
             self.clear_link()?;
             return Ok(None);
+        }
+        if self.paired && matches!(pending.role, Role::Backup(_)) {
+            return self.advance_backup(pending, command);
+        }
+        if !self.paired && matches!(pending.role, Role::Recovering(_)) {
+            return self.advance_recovery(pending, command);
         }
         if self.paired && !self.client.network_enabled() {
             return Err(LabError::LinkOffline);
@@ -218,17 +236,7 @@ impl Session {
             }
             if joining.stage() == JoinStage::Complete {
                 let profile = joining.finish()?;
-                let session = Self::install(
-                    &self.files.directory,
-                    self.files.storage.clone(),
-                    &profile,
-                    Some(joining.history()?),
-                )
-                .map_err(|_| LabError::Save)?;
-                // paired.mellow.json now owns the credential. Never discard an
-                // installed profile if a later cleanup is interrupted.
-                let _ = self.clear_link();
-                return Ok(Some(Arc::new(session)));
+                return self.finish_link(&profile, joining.history()?);
             }
             match command {
                 LinkCommand::Next => self._runtime.block_on(joining.advance())?,
@@ -270,6 +278,7 @@ impl Session {
             .ok_or(LabError::LinkChanged)?;
         match &pending.role {
             Role::Trusted(offer) if self.paired => offer.share(),
+            Role::Backup(backup) if self.paired => backup.code(),
             Role::New(pair) if !self.paired => pair.digits(),
             _ => None,
         }
@@ -300,7 +309,7 @@ impl Session {
             }
             None if id.is_empty() => {
                 let pending = self.begin_link(command, &value)?;
-                if command == LinkCommand::Review {
+                if matches!(command, LinkCommand::Review | LinkCommand::Backup) {
                     Ok(None)
                 } else {
                     self.advance_link(pending, command, &value)

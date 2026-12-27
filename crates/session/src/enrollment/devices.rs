@@ -8,6 +8,7 @@ pub struct SyncDevice {
     pub title: String,
     pub detail: String,
     pub current: bool,
+    pub recovery: bool,
     pub confirmation: String,
     pub revision: String,
 }
@@ -24,6 +25,7 @@ impl SyncDevice {
             Some(Platform::Windows) => "Windows",
             Some(Platform::Linux) => "Linux",
             Some(Platform::Mac) => "Mac",
+            Some(Platform::Recovery) => "Recovery code",
             _ => "Device",
         };
         let title = format!("{kind} · {}", short(peer.id));
@@ -31,6 +33,8 @@ impl SyncDevice {
             "This device".into()
         } else if peer.revoked {
             "Access revoked · Remove to change keys".into()
+        } else if peer.platform == Some(Platform::Recovery) {
+            "For one-time recovery".into()
         } else if peer.platform.is_none() {
             "Waiting to connect".into()
         } else if let Some(issuer) = peer.issuer {
@@ -43,8 +47,11 @@ impl SyncDevice {
             title,
             detail,
             current: peer.here,
+            recovery: peer.platform == Some(Platform::Recovery),
             confirmation: if peer.here {
                 String::new()
+            } else if peer.platform == Some(Platform::Recovery) {
+                "You won’t be able to use this code again. Pending link codes will expire.".into()
             } else {
                 "The removed device will lose access to future changes. Anything already saved on it stays there. Pending link codes will expire.".into()
             },
@@ -92,7 +99,11 @@ impl Session {
             .block_on(self.client.remove_device(id, known))?;
         // All pending approvals expired in the same commit, including ours.
         // Locking during the round-trip can postpone local cleanup to Cancel.
-        let _ = self.clear_link();
+        if let Ok(Some(pending)) = self.enrollment()
+            && !matches!(pending.role,super::Role::Backup(kit) if kit.slot()!=id)
+        {
+            let _ = self.clear_link();
+        }
         Ok(())
     }
 }

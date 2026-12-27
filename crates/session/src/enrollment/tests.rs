@@ -418,3 +418,128 @@ fn removal_is_bound_to_the_reviewed_device_and_fresh_keys_survive_reopening() {
     );
     no_secrets(dir.path(), &["https://survivor.test/", &setup]);
 }
+#[test]
+fn one_time_recovery_survives_failed_storage_without_unlocking_a_protected_space() {
+    use LinkCommand::*;
+    let root = tempdir().unwrap();
+    let (_service, setup) = server(root.path());
+    let first = Arc::new(Store::default());
+    let managed = || Session::managed(&root.path().join("first"), first.clone()).unwrap();
+    let owner = start(&managed(), &setup);
+    wait_for("the first installation", || owner.sidebar().connected);
+    choose(&owner, Backup, "").unwrap();
+    step(&owner, LinkStep::BeforeBackup);
+    choose(&owner, Cancel, "").unwrap();
+    assert_eq!(owner.linked_devices().unwrap().len(), 1);
+    choose(&owner, Backup, "").unwrap();
+    let request = step(&owner, LinkStep::BeforeBackup);
+    choose(&owner, Next, "").unwrap();
+    assert!(matches!(
+        owner.change_link(request.id, Next, String::new()),
+        Err(LabError::LinkChanged)
+    ));
+    let saved = step(&owner, LinkStep::BackupCode).id;
+    let code = Zeroizing::new(owner.device_link_text(saved.clone()).unwrap());
+    assert!(
+        owner
+            .device_link_qr(saved.clone())
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    assert!(code.starts_with("mellow-recovery-v1:"));
+    drop(owner);
+    let owner = managed();
+    assert!(owner.device_link_text(saved.clone()).unwrap() == *code);
+    choose(&owner, Next, "").unwrap();
+    step(&owner, LinkStep::Linked);
+    assert!(owner.device_link_text(saved).is_err());
+    let list = owner.linked_devices().unwrap();
+    assert!(list.len() == 2 && list[1].recovery && !list[1].current);
+    choose(&owner, Backup, "").unwrap();
+    assert!(matches!(
+        choose(&owner, Next, ""),
+        Err(LabError::RecoveryExists)
+    ));
+    choose(&owner, Cancel, "").unwrap();
+    let ordinary = owner
+        .open_url("".into(), "https://ordinary.test/".into())
+        .unwrap();
+    let isolated = owner.create_isolated("Journal".into()).unwrap();
+    let work = isolated
+        .open_url("".into(), "https://separate.test/".into())
+        .unwrap();
+    let password = "only the protected Space uses this sample";
+    let safe = owner
+        .create_protected(owner.begin_protected().unwrap(), password.into())
+        .unwrap();
+    let private = safe
+        .open_url("".into(), "https://protected.test/".into())
+        .unwrap();
+    wait_for("three saved histories", || {
+        [&owner, &isolated, &safe]
+            .iter()
+            .all(|s| s.sidebar().pending == 0 && s.sidebar().connected)
+    });
+    drop((owner, safe, isolated));
+    let vault = Arc::new(Store::default());
+    let open = || Session::managed(&root.path().join("replacement"), vault.clone()).unwrap();
+    let replacement = open();
+    choose(&replacement, Review, &code).unwrap();
+    step(&replacement, LinkStep::Restore);
+    vault.fail.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        choose(&replacement, Next, ""),
+        Err(LabError::Save)
+    ));
+    drop(replacement);
+    vault.fail.store(false, Ordering::SeqCst);
+    let replacement = open();
+    step(&replacement, LinkStep::Install);
+    let recovered = choose(&replacement, Next, "").unwrap().unwrap();
+    wait_for("the restored directory", || {
+        recovered.current_visit(ordinary.id.clone()).is_some()
+            && recovered.protected_spaces().len() == 1
+            && recovered.isolated_spaces().len() == 1
+    });
+    let separate = recovered
+        .open_isolated(recovered.isolated_spaces()[0].id.clone())
+        .unwrap();
+    wait_for("the isolated tab", || {
+        separate.current_visit(work.id.clone()).is_some()
+    });
+    let sid = recovered.protected_spaces()[0].id.clone();
+    assert!(recovered.current_visit(private.id.clone()).is_none());
+    assert!(matches!(
+        recovered.open_protected(
+            recovered.begin_protected().unwrap(),
+            sid.clone(),
+            code.to_string()
+        ),
+        Err(LabError::SpacePassword)
+    ));
+    let private_account = recovered
+        .open_protected(recovered.begin_protected().unwrap(), sid, password.into())
+        .unwrap();
+    wait_for("the protected tab", || {
+        private_account.current_visit(private.id.clone()).is_some()
+    });
+    let local = Session::managed(&root.path().join("another"), Arc::new(Store::default())).unwrap();
+    choose(&local, Review, &code).unwrap();
+    assert!(matches!(
+        choose(&local, Next, ""),
+        Err(LabError::RecoveryClosed)
+    ));
+    choose(&local, Cancel, "").unwrap();
+    assert!(!local.sidebar().paired);
+    no_secrets(
+        root.path(),
+        &[
+            &setup,
+            &code,
+            password,
+            "https://protected.test/",
+            "https://separate.test/",
+            "https://ordinary.test/",
+        ],
+    );
+}

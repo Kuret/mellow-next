@@ -14,6 +14,9 @@ pub enum LinkStep {
     Share,
     Approve,
     Sent,
+    BeforeBackup,
+    BackupCode,
+    Restore,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -62,6 +65,21 @@ impl DeviceLink {
                     JoinStage::Cancelled => return Err(LabError::LinkChanged),
                 }
             }
+            Some(Role::Backup(backup)) if paired => {
+                if backup.code().is_some() {
+                    BackupCode
+                } else {
+                    BeforeBackup
+                }
+            }
+            Some(Role::Recovering(recovery)) if !paired => {
+                endpoint = recovery.endpoint()?;
+                if recovery.can_cancel() {
+                    Restore
+                } else {
+                    Install
+                }
+            }
             Some(Role::Trusted(offer)) if paired => match offer.stage() {
                 InviteStage::Offer => Creating,
                 InviteStage::Waiting => Share,
@@ -80,13 +98,28 @@ impl DeviceLink {
             Unavailable => return Ok(Self::unavailable()),
             Enter => (
                 "Link this device",
-                "Enter a setup code from your own relay or a link code from a device you already use.",
+                "Enter a setup code from your relay, a link code from another device or a recovery code.",
                 "Review code",
             ),
             Linked => (
                 "Add a device",
                 "Create a private code to link another device to your personal relay.",
                 "Create link code",
+            ),
+            BeforeBackup => (
+                "Create a recovery code?",
+                "This one-use code can restore your synced tabs if you lose every device. Anyone with the code and access to your relay can use it. Protected Spaces still need their own passwords.",
+                "Create recovery code",
+            ),
+            BackupCode => (
+                "Save your recovery code",
+                "Keep a copy in a password manager or another safe place. Mellow Next won’t show it again after you choose Done. You can revoke it in Linked devices.",
+                "Done",
+            ),
+            Restore => (
+                "Recover personal sync?",
+                "Check your relay address. This will use the code once and restore synced tabs, including isolated Spaces. Protected Spaces still need their passwords. Local tabs stay separate.",
+                "Use recovery code",
             ),
             First => (
                 "Start personal sync",
