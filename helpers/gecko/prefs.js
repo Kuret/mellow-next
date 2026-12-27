@@ -1,4 +1,5 @@
-// Preferences for an individual disposable Gecko renderer profile.
+// Preferences for each disposable Gecko profile.
+user_pref("sidebar.revamp", false);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");

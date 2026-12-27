@@ -278,6 +278,7 @@ function startView({ extension, action }, owners) {
   gBrowser.addTabsProgressListener(progress);
   gBrowser.tabContainer.addEventListener("TabAttrModified", reportTitle);
   setInterval(() => {
+    if (closed || Services.startup.shuttingDown) return;
     reportTitle();
     protection.check();
   }, 250);
