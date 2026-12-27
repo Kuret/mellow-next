@@ -122,7 +122,8 @@ pub struct Evidence {
 
 #[derive(uniffi::Object)]
 pub struct Session {
-    client: Client,
+    client: Arc<Client>,
+    vault: Option<std::sync::Weak<Client>>,
     files: Files,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
@@ -150,6 +151,17 @@ impl Files {
 }
 
 impl Session {
+    fn inherited_engine(&self) -> Option<mellow_model::Engine> {
+        self.vault
+            .as_ref()?
+            .upgrade()?
+            .snapshot()
+            .model
+            .as_ref()?
+            .global
+            .value
+    }
+
     fn test_server(&self) -> Result<&Probe, LabError> {
         if self.is_isolated() {
             return Err(LabError::Locked);
@@ -164,11 +176,21 @@ impl Session {
 #[uniffi::export]
 impl Session {
     pub fn revision(&self) -> u64 {
-        self.client
-            .snapshot()
-            .changed_at
-            .duration_since(self.started)
-            .as_nanos() as u64
+        use mellow_model::Engine;
+        let snapshot = self.client.snapshot();
+        let change = snapshot.changed_at.duration_since(self.started).as_nanos() as u64;
+        if self.vault.is_none() || snapshot.model.is_none() {
+            return change;
+        }
+        // A change token, not a cursor. Invalidate the child only on a
+        // change to this preference, never on unrelated vault activity.
+        let engine = match self.inherited_engine() {
+            None => 0,
+            Some(Engine::Gecko) => 1,
+            Some(Engine::Chromium) => 2,
+            Some(Engine::WebKit) => 3,
+        };
+        (change << 2) | engine
     }
 
     pub fn sidebar(&self) -> Sidebar {
@@ -176,11 +198,13 @@ impl Session {
     }
 
     pub fn workspace(&self, space: String) -> Sidebar {
-        sidebar::sidebar(
-            &self.client.snapshot(),
-            self.paired,
-            space.parse().unwrap_or(mellow_model::HOME),
-        )
+        let selected = space.parse().unwrap_or(mellow_model::HOME);
+        let snap = self.client.snapshot();
+        if self.vault.is_some() {
+            sidebar::with_default(&snap, self.paired, selected, self.inherited_engine())
+        } else {
+            sidebar::sidebar(&snap, self.paired, selected)
+        }
     }
 
     pub fn perform(
@@ -191,6 +215,18 @@ impl Session {
     ) -> Result<String, LabError> {
         let snap = self.client.snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
+        // A global setting is always written to the ordinary stream. Pass
+        // neither the selected tab nor the private Space identifier to it.
+        if matches!(action, Action::GlobalEngine)
+            && let Some(parent) = &self.vault
+        {
+            let client = parent.upgrade().ok_or(LabError::Locked)?;
+            let parent = client.snapshot();
+            let global = parent.model.as_ref().ok_or(LabError::Locked)?;
+            let (id, command) = sidebar::build(global, action, "", value)?;
+            client.edit(command).map_err(|_| LabError::Save)?;
+            return Ok(id.to_string());
+        }
         let (id, command) = sidebar::build(m, action, &selected, value)?;
         self.client.edit(command).map_err(|_| LabError::Save)?;
         Ok(id.to_string())

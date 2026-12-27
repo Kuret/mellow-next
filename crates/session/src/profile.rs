@@ -202,7 +202,8 @@ impl Session {
             start(&db)?
         };
         Ok(Self {
-            client,
+            client: Arc::new(client),
+            vault: None,
             files,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),

@@ -136,6 +136,7 @@ impl Session {
                     Client::resume_locked_space(db, profile, stream, self.client.network_enabled())
                 }
             })?;
+        child.vault = Some(Arc::downgrade(&self.client));
         child.access = match entry.format {
             ProtectedSpace::PASSWORD => Access::Protected(Mutex::new(None)),
             ProtectedSpace::VAULT => Access::Isolated,

@@ -352,6 +352,37 @@ fn isolated_replicas_sync_without_a_password_or_an_ordinary_copy() {
     wait_for("isolated tab", || y.sidebar().rows.len() == 1);
     assert_eq!(b.isolated_spaces()[0].label, NAME);
     assert_eq!(y.sidebar().rows[0].url, LINK);
+    let tab = y.sidebar().rows[0].id.clone();
+    let before = y.revision();
+    a.perform(Action::GlobalEngine, "".into(), "Chromium".into())
+        .unwrap();
+    wait_for("the vault default in the isolated Space", || {
+        y.sidebar().rows[0].requested == "Chromium"
+    });
+    assert_ne!(before, y.revision());
+    y.perform(Action::SpaceEngine, "".into(), "Gecko".into())
+        .unwrap();
+    y.perform(Action::GlobalEngine, tab.clone(), "WebKit".into())
+        .unwrap();
+    wait_for("the global edit to reach the other device", || {
+        x.sidebar().rows[0].requested == "Gecko" && a.sidebar().global_engine == "WebKit"
+    });
+    assert_eq!(x.sidebar().global_engine, "WebKit");
+    assert!(
+        x.client
+            .snapshot()
+            .model
+            .as_ref()
+            .unwrap()
+            .global
+            .value
+            .is_none()
+    );
+    x.perform(Action::TabEngine, tab.clone(), "Chromium".into())
+        .unwrap();
+    wait_for("a tab override to outrank both defaults", || {
+        y.sidebar().rows[0].requested == "Chromium"
+    });
     b.set_online(false);
     wait_for("the phone to disconnect", || !y.sidebar().connected);
     y.rename_space(String::new(), "Second office".into())

@@ -61,7 +61,7 @@ pub fn name(engine: Option<Engine>) -> String {
     .into()
 }
 
-fn flatten(model: &Model, space: Id) -> (Vec<Row>, Vec<Row>) {
+fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<Row>) {
     let mut result = Vec::new();
     let mut positions = BTreeMap::new();
     for (&id, grid) in &model.grids {
@@ -109,7 +109,7 @@ fn flatten(model: &Model, space: Id) -> (Vec<Row>, Vec<Row>) {
             title: model.label(id).unwrap_or_default().into(),
             folder,
             depth,
-            requested: name(model.requested(id)),
+            requested: name(model.requested_with_default(id, global)),
             tab_engine: name(model.tab(id).and_then(|t| t.engine.value)),
             split: positions.contains_key(&id),
             grid_id: positions
@@ -147,6 +147,15 @@ fn flatten(model: &Model, space: Id) -> (Vec<Row>, Vec<Row>) {
 }
 
 pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
+    with_default(
+        s,
+        paired,
+        selected,
+        s.model.as_ref().and_then(|m| m.global.value),
+    )
+}
+
+pub fn with_default(s: &Snapshot, paired: bool, selected: Id, global: Option<Engine>) -> Sidebar {
     let model = s.model.as_deref();
     let space = model
         .filter(|m| m.spaces.contains_key(&selected))
@@ -165,7 +174,7 @@ pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
             empty: s.roots.is_empty() && s.recovered.is_empty(),
         })
         .collect();
-    let (essentials, rows) = model.map(|m| flatten(m, space)).unwrap_or_default();
+    let (essentials, rows) = model.map(|m| flatten(m, space, global)).unwrap_or_default();
     let status = if !paired {
         "Local only"
     } else {
@@ -187,7 +196,7 @@ pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
         space_name: model
             .map(|m| m.spaces[&space].name.value.clone())
             .unwrap_or_default(),
-        global_engine: name(model.and_then(|m| m.global.value)),
+        global_engine: name(model.and(global)),
         space_engine: name(model.and_then(|m| m.spaces[&space].engine.value)),
         connected: s.connection == Connection::Connected,
         status: status.into(),
@@ -381,7 +390,7 @@ pub fn build(
                     tree: None,
                 }
             } else {
-                let other = flatten(m, space)
+                let other = flatten(m, space, m.global.value)
                     .1
                     .into_iter()
                     .filter(|row| !row.folder && !row.split)
