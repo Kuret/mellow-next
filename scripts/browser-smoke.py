@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from wayland_test import BIN, checked, private_display, sway, wait_for, windows
+from wayland_test import BIN, ROOT, checked, private_display, sway, wait_for, windows
 
 WIDTH = 940
 APP_ID = "app.mellownext"
@@ -573,6 +573,97 @@ def exercise_incoming(root, mixed):
             wait("clean window close", lambda client=window: not client.get())
 
 
+def exercise_zen(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        source = (ROOT / "crates/lab/src/trial/zen.json").read_text()
+        data = source.replace("@ORIGIN@", base)
+        snapshot = root / "example.json"
+        snapshot.write_text(data)
+
+        def launch(i, review=False):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+                *(["--import-zen", snapshot] if review else []),
+            )
+
+        first = launch(1, True)
+        wait("import window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        left.title(EMPTY)
+        right.title(EMPTY)
+        time.sleep(0.45)
+        left.focus()
+        # Enter by itself and a browser shortcut must not accept the review
+        # or reach the underlying page. Neither peer may load a site.
+        checked("wtype", "-s", "75", "-k", "Return", "-s", "200")
+        key("1")
+        right.focus()
+        key("1")
+        time.sleep(0.25)
+        assert not requests, requests
+        left.focus()
+        checked("wtype", "-s", "80", "-k", "space", "-s", "120")
+        key("Return")
+        time.sleep(0.6)
+        assert not requests, requests
+        assert snapshot.read_text() == data
+        left.title(EMPTY)
+        right.title(EMPTY)
+        right.focus()
+        key("1")
+        right.title("West shore · Mellow Next")
+        right.pixel(BLUE)
+        time.sleep(0.25)
+        assert visits == {"/lake?west": 1}, visits
+        left.focus()
+        key("2")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE, x=385)
+        left.pixel(PLUM, x=785)
+        assert visits == {"/lake?west": 1, "/lake": 1, "/ridge": 1}, visits
+        if mixed:
+            choose_engine(True)
+            left.pixel(GECKO, x=385)
+            left.pixel(PLUM, x=785)
+            assert visits["/lake"] == 2, visits
+        print(
+            "A reviewed snapshot adds the selected pin and nested split without fetching either site. The peer loads only the tab it selects."
+        )
+        right.focus()
+        key("q")
+        second.wait(timeout=8)
+        history = requests.copy()
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        restored = Window(launch(2, True))
+        restored.focus()
+        time.sleep(0.6)
+        key("Return")
+        checked("wtype", "-s", "120", "-k", "Escape", "-s", "130")
+        assert requests == history, (requests, history)
+        key("1")
+        restored.pixel(BLUE)
+        assert visits["/lake?west"] == 2, visits
+        assert snapshot.read_text() == data
+        print(
+            "Reviewing the same snapshot on the second device preserves the chosen URL and leaves the source untouched."
+        )
+        for window in (restored, left):
+            window.focus()
+            key("q")
+            wait("clean window close", lambda client=window: not client.get())
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -582,7 +673,9 @@ if __name__ == "__main__":
     cli.add_argument(
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
-    cli.add_argument(
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--zen", action="store_true", help="exercise one-way Zen import")
+    mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
@@ -594,5 +687,11 @@ if __name__ == "__main__":
     if not os.environ.get("MELLOW_CEF_OSR"):
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
-        run = exercise_incoming if args.incoming else exercise
+        run = (
+            exercise_zen
+            if args.zen
+            else exercise_incoming
+            if args.incoming
+            else exercise
+        )
         run(Path(tmp), args.mixed)
