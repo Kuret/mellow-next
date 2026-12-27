@@ -282,6 +282,16 @@ impl Replica {
         Ok((entry.clone(), key))
     }
 
+    // The delivery record is intentionally available for receipt while the
+    // browser is locked. Its key cannot open the model, outbox or vault.
+    pub(crate) fn delivery_records<'a>(&'a self, key: &'a Key) -> LocalRecords<'a> {
+        LocalRecords {
+            db: &self.db,
+            binding: self.binding,
+            key,
+        }
+    }
+
     fn records(&self) -> Result<LocalRecords<'_>> {
         Ok(LocalRecords {
             db: &self.db,

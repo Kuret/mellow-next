@@ -32,6 +32,16 @@ impl Key {
         URL_SAFE_NO_PAD.encode(self.0)
     }
 
+    /// Transport can authenticate handoffs while the vault is locked.
+    /// No browser record is encrypted with this subkey.
+    pub(crate) fn management(&self, stream: mellow_wire::Stream) -> Result<Self> {
+        let mut key = Self([0; 32]);
+        let kdf = hkdf::Hkdf::<sha2::Sha256>::new(Some(stream.server.as_bytes()), &self.0);
+        kdf.expand(b"Mellow Next / personal device management / 1", &mut key.0)
+            .map_err(|_| anyhow!("Could not prepare device keys."))?;
+        Ok(key)
+    }
+
     /// A separate, randomly generated device key protects exactly one
     /// profile. The platform stores or wraps that key for the current user.
     pub fn seal_device(

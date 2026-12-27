@@ -1,6 +1,12 @@
 //! Additional transport keys for personal profiles. The browser's original
 //! account key, protected Space keys and encrypted local journal never rotate
 //! through this interface. The old log remains readable by a new trusted device.
+mod account;
+mod handoff;
+mod management;
+pub(crate) use account::Account;
+pub use management::{DeviceError, DeviceList, LinkedDevice};
+
 use crate::{Key, link::Error};
 use mellow_wire::{
     Id,

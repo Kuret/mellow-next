@@ -5,7 +5,7 @@ use mellow_wire::{Entry, Seq, Stop, Stream};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
 use tokio::{sync::watch, task::JoinHandle};
@@ -77,6 +77,7 @@ impl Snapshot {
 
 pub(crate) struct Shared {
     pub parent: Option<Stream>,
+    pub account: OnceLock<Arc<crate::devices::Account>>,
     pub db: Mutex<Replica>,
     pub view: watch::Sender<Arc<Snapshot>>,
     pub outgoing: watch::Sender<u64>,
@@ -121,7 +122,7 @@ impl Shared {
 /// Keeps one connection alive while the shell is active. The owner calls local writes
 /// on a worker thread. Observers never acquire the database lock to draw a frame.
 pub struct Client {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     online: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -203,6 +204,7 @@ impl Client {
         )?);
         let shared = Arc::new(Shared {
             parent,
+            account: OnceLock::new(),
             db: Mutex::new(db),
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
