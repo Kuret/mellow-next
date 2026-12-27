@@ -450,7 +450,32 @@ impl Browser {
                 v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
             }
             Protection => {
-                if let Some(page) = self.page().filter(|p| p.engine != "Gecko") {
+                if let Some(page) = self.page().filter(|p| p.engine == "Gecko") {
+                    if page.panel != BlockerPanel::Closed {
+                        v.push(
+                            Item::new(
+                                "corner-left-up",
+                                "Return to page",
+                                Op::Web(Web::Blocker(BlockerPanel::Closed)),
+                            )
+                            .hint("Esc"),
+                        );
+                    }
+                    if page.panel != BlockerPanel::Controls {
+                        v.push(Item::new(
+                            "shield",
+                            "Open uBlock Origin",
+                            Op::Web(Web::Blocker(BlockerPanel::Controls)),
+                        ));
+                    }
+                    if page.panel != BlockerPanel::Dashboard {
+                        v.push(Item::new(
+                            "settings",
+                            "Extension dashboard",
+                            Op::Web(Web::Blocker(BlockerPanel::Dashboard)),
+                        ));
+                    }
+                } else if let Some(page) = self.page() {
                     v.push(Item::new(
                         "shield",
                         if page.shield {
@@ -565,10 +590,22 @@ impl Browser {
                 "Remove this folder?",
                 "Its contents will move to the recovered section of this Space.",
             ),
-            Protection if self.page().is_some_and(|p| p.engine == "Gecko") => (
-                "uBlock Origin",
-                "This Gecko tab uses the full signed extension. Its settings last for this session.",
-            ),
+            Protection
+                if let Some(page) = self.page()
+                    && page.engine == "Gecko" =>
+            {
+                let status = if !page.shield {
+                    "Off for this site".into()
+                } else if page.badge.is_empty() {
+                    "On for this site".into()
+                } else {
+                    format!("{} blocked on this page", page.badge)
+                };
+                return (
+                    "uBlock Origin".into(),
+                    format!("{status}. Extension settings last for this tab’s session."),
+                );
+            }
             Protection => {
                 let info=self.page().map(|p|format!("{} requests blocked on this page. Changing protection reloads the tab.",p.blocked))
                     .unwrap_or_else(||"Mellow Next blocks ad and tracker requests by default.".into());

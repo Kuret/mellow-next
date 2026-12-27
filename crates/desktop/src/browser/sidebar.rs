@@ -173,6 +173,47 @@ impl Browser {
     fn address(&self, cx: &mut Cx) -> Div {
         let p = self.theme;
         let url = self.url();
+        if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
+            return hbox()
+                .w_full()
+                .h(px(35.))
+                .rounded(px(9.))
+                .flex_none()
+                .bg(p.field)
+                .border_1()
+                .border_color(p.border)
+                .px(px(4.))
+                .gap(px(4.))
+                .child(
+                    self.tool(
+                        "protect",
+                        "shield",
+                        "Extension controls",
+                        Op::Menu(Panel::Protection),
+                        cx,
+                    )
+                    .size(px(23.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.5))
+                        .truncate()
+                        .text_color(p.ink)
+                        .child("uBlock Origin"),
+                )
+                .child(
+                    self.tool(
+                        "back-to-page",
+                        "x",
+                        "Return to page",
+                        Op::Web(Web::Blocker(BlockerPanel::Closed)),
+                        cx,
+                    )
+                    .size(px(23.)),
+                );
+        }
         let host = mellow_address::page(&url).map(|d| d.host);
         let label = host
             .as_deref()
@@ -198,7 +239,11 @@ impl Browser {
                     } else {
                         "shield-off"
                     },
-                    "Page protections",
+                    if self.page().is_some_and(|p| p.engine == "Gecko") {
+                        "uBlock Origin"
+                    } else {
+                        "Page protections"
+                    },
                     Op::Menu(Panel::Protection),
                     cx,
                 )

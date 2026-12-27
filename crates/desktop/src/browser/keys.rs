@@ -162,6 +162,8 @@ impl Browser {
                 self.resize = None;
                 self.layout = self.core.layout(self.active.clone());
                 self.prefs.sidebar_width = self.core.preferences().sidebar_width;
+            } else if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
+                self.web(Web::Blocker(BlockerPanel::Closed));
             } else if self.peek {
                 self.peek = false;
             } else if self.full {
@@ -214,7 +216,11 @@ impl Browser {
                         cx.stop_propagation();
                         return;
                     }
-                    Some(Op::Close(self.active.clone()))
+                    if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
+                        Some(Op::Web(Web::Blocker(BlockerPanel::Closed)))
+                    } else {
+                        Some(Op::Close(self.active.clone()))
+                    }
                 }
                 "n" if shift => Some(Op::Sheet(Sheet::NewSpace)),
                 "n" => Some(Op::Sheet(Sheet::NewFolder)),

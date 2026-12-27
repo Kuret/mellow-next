@@ -19,7 +19,7 @@ use mellow_desktop::{
     layout::{self, Pos, Rect, rect},
     page::{Adapters, Page, Signal},
 };
-use mellow_host::{Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
+use mellow_host::{BlockerPanel, Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{
     Action as Edit, DropTarget, Layout, Preferences, Row, Session, Sidebar, Visit,
 };

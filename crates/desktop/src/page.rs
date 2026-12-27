@@ -1,7 +1,7 @@
 use crate::document::Document;
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};
-use mellow_host::{Host, Input, Pointer, Size, WebAction, WebEvent};
+use mellow_host::{BlockerPanel, Host, Input, Pointer, Size, WebAction, WebEvent};
 use mellow_session::{Row, Session, Visit};
 use std::{
     sync::Arc,
@@ -18,6 +18,8 @@ pub struct Page {
     pub back: bool,
     pub forward: bool,
     pub shield: bool,
+    pub panel: BlockerPanel,
+    pub badge: String,
     pub blocked: u32,
     pub matches: (u32, u32),
     pub touched: Instant,
@@ -151,6 +153,8 @@ impl Page {
             back: false,
             forward: false,
             shield: true,
+            panel: BlockerPanel::Closed,
+            badge: String::new(),
             blocked: 0,
             matches: (0, 0),
             touched: Instant::now(),
@@ -195,6 +199,7 @@ impl Page {
     }
     pub fn action(&mut self, action: WebAction) {
         match &action {
+            _ if self.panel != BlockerPanel::Closed => {}
             WebAction::Zoom(n) => self.zoom = *n,
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
             WebAction::Key {
@@ -317,6 +322,21 @@ impl Page {
                     selection,
                 }),
                 WebEvent::Selection(text) => self.selection = text,
+                WebEvent::Edited => self.document.dirty = true,
+                WebEvent::Protection {
+                    enabled,
+                    panel,
+                    badge,
+                } => {
+                    self.shield = enabled;
+                    self.badge = badge;
+                    if panel != self.panel {
+                        self.selection.clear();
+                        self.hover.clear();
+                        self.cursor = CursorStyle::Arrow;
+                        self.panel = panel;
+                    }
+                }
                 WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
                 WebEvent::Refused if self.visible => out.push(Signal::Refused),
                 _ => {}
