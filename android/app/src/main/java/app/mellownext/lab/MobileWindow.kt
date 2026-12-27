@@ -233,11 +233,15 @@ internal fun MobileWindow(
         }
         state.downloads.active?.let { file -> key(file) { DownloadPanel(state, file) } }
         if (message != null && state.downloads.active == null) {
-            Surface(
-                Modifier.align(Alignment.BottomCenter).padding(20.dp).widthIn(max = 430.dp),
-                color = Color(0xff242735),
-                shape = RoundedCornerShape(16.dp),
-                shadowElevation = 7.dp,
+            // A Material Surface consumes taps even without an onClick.
+            // Keep a status update clear of the active menu's actions.
+            val above = sheet != null && sheet.card !in entryCards && sheet.card != Card.Find
+            Box(
+                Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter)
+                    .padding(20.dp)
+                    .widthIn(max = 430.dp)
+                    .shadow(7.dp, RoundedCornerShape(16.dp))
+                    .background(Color(0xff242735))
             ) {
                 Text(
                     message,
