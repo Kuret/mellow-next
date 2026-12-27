@@ -27,9 +27,12 @@ RUNTIME = (
 )
 
 
-def package(binaries, bundle, sdk, destination):
+def package(binaries, bundle, sdk, destination, *, trial=False):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
-    files = {name: binaries / name for name in EXECUTABLES}
+    if trial:
+        files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
+    else:
+        files = {name: binaries / name for name in EXECUTABLES}
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
     files.update({f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")})
     files.update({f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")})
@@ -49,10 +52,11 @@ def package(binaries, bundle, sdk, destination):
         with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=4) as output:
             for name, path in sorted(files.items()):
                 output.write(path, name)
-            output.writestr(
-                "Demo.cmd",
-                b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n',
-            )
+            if not trial:
+                output.writestr(
+                    "Demo.cmd",
+                    b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n',
+                )
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
@@ -63,9 +67,14 @@ def package(binaries, bundle, sdk, destination):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binaries", type=Path, help="directory with the three release executables")
+    parser.add_argument(
+        "--trial",
+        action="store_true",
+        help="package Mellow-Next.exe with CEF for the two-device test",
+    )
+    parser.add_argument("binaries", type=Path, help="directory with the release executables")
     parser.add_argument("bundle", type=Path, help="directory produced by bundle-cef-app")
     parser.add_argument("sdk", type=Path, help="matching CEF distribution with third-party notices")
     parser.add_argument("destination", type=Path, help="output ZIP file")
     args = parser.parse_args()
-    package(args.binaries, args.bundle, args.sdk, args.destination)
+    package(args.binaries, args.bundle, args.sdk, args.destination, trial=args.trial)
