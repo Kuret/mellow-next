@@ -43,6 +43,10 @@ Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-
 
 Type spaces, shifted punctuation, an AltGr character and a dead-key accent into the address field and a test form in both engines. Inspect a heading, leave the page open for several minutes and switch tabs. Launch Mellow again with an HTTP or HTTPS link. Preview should open in the existing window.
 
+## Check file downloads
+
+From an ordinary tab on the private test page, click the **sample snapshot**. Check the displayed origin before saving. Cancel once, then save twice to the same folder and verify that the first copy is unchanged. Check that the peer never opened the file. On Windows, try **Downloads** and a custom folder. Confirm that Windows applies its local attachment policy and refuses an unsafe save. On Android, use Gecko, cancel from the system picker, then try the same file again. On iOS, try **Save to Files…** and cancel during the transfer. Recheck in Preview and in a protected Space, where saving must be unavailable.
+
 ## Run the handoff
 
 | Step | What to look for |

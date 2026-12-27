@@ -20,6 +20,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | F2 | Rename the selected tab |
 | Ctrl+W or Ctrl+Shift+T | Close or reopen a tab |
 | Ctrl+H | Open recent history on this device |
+| Ctrl+J | Review a pending download or see this session’s files |
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+L | Leave an isolated Space or lock a protected one |
 | Ctrl+, | Open Settings |
@@ -53,6 +54,14 @@ On desktop, ordinary Spaces share one temporary profile per engine. A site you s
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile until you quit. The desktop extension ships with the helper and has no automatic update path yet.
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+
+## Save a file
+
+On desktop, click the download in the sidebar or press **Ctrl+J**. Check the origin, suggested name and size before choosing **Save to Downloads** or **Choose folder…**. Keep the tab open until the transfer finishes. Mellow Next adds a number if the name is taken. **Show in folder** selects the file without opening it. Clearing the list leaves your files in place. The list is local to this session and separate for each isolated Space.
+
+On Android, use Gecko. Tap **Choose location…** to open the [Android file picker](https://developer.android.com/training/data-storage/shared/documents-files). Select a location that supports writing a new file. Cancelling during a save may leave an empty document. Android [WebView’s download listener](https://developer.android.com/reference/android/webkit/DownloadListener) supplies a link and metadata. Mellow Next asks you to switch to Gecko and open the link again so you control the second request. On iOS, choose **Download** and then **Save to Files…** when the transfer finishes.
+
+Downloads are limited to 512 MiB. Suggested names lose directory components, and unfamiliar or executable extensions become `.bin`. Check the contents before opening a file. Preview and protected Spaces block downloads. Files you save from an isolated Space are accessible outside it. A download link opened in a new tab syncs like any other tab address. The file and save location stay local.
 
 ## Recover an unresponsive page
 
@@ -119,7 +128,7 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers restrict downloads, file pickers, permissions and external protocols. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Desktop helpers block uploads, permission requests and external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. Device key recovery and signed updates are still pending.
 
 ## Interface references
 
