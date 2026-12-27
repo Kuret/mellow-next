@@ -33,6 +33,9 @@ user_pref("dom.allow_scripts_to_close_windows", false);
 user_pref("browser.link.open_newwindow", 3);
 user_pref("browser.link.open_newwindow.restriction", 0);
 user_pref("browser.tabs.closeWindowWithLastTab", false);
+// The first native panel otherwise opens despite alwaysOpenPanel=false.
+// It can intercept a click above the page after the transfer is canceled.
+user_pref("browser.download.panel.shown", true);
 user_pref("browser.download.alwaysOpenPanel", false);
 user_pref("browser.download.start_downloads_in_tmp_dir", true);
 user_pref("dom.webserial.enabled", false);
