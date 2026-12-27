@@ -1,6 +1,8 @@
-//! Password grants are local to one shell. A locked child retains its own
-//! encrypted journal and network cursor but has no unwrapped key or model.
+//! Child Spaces own their encrypted journal, credentials boundary and network
+//! cursor. A password grant is local to one shell. Losing that grant removes
+//! the model and key without interrupting other browsing partitions.
 mod idle;
+mod isolated;
 #[cfg(test)]
 mod tests;
 use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};
@@ -17,8 +19,15 @@ pub struct ProtectedEntry {
     pub label: String,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct IsolatedEntry {
+    pub id: String,
+    pub label: String,
+}
+
 pub(crate) enum Access {
     Ordinary(Mutex<Directory>),
+    Isolated,
     Protected(Mutex<Option<Grant>>),
 }
 
@@ -29,10 +38,13 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
-    fn close(&mut self) -> Result<(), LabError> {
+    fn close(&mut self, all: bool) -> Result<(), LabError> {
         self.pending = None;
         let mut result = Ok(());
         for child in self.children.values() {
+            if !all && !child.is_protected() {
+                continue;
+            }
             if let Err(e) = child.lock() {
                 result = Err(e);
             }
@@ -43,7 +55,7 @@ impl Directory {
 
 impl Drop for Directory {
     fn drop(&mut self) {
-        let _ = self.close();
+        let _ = self.close(true);
     }
 }
 
@@ -101,6 +113,7 @@ impl Session {
         files: Files,
         profile: Profile,
         key: Option<Key>,
+        entry: &ProtectedSpace,
     ) -> anyhow::Result<Session> {
         anyhow::ensure!(
             profile.binding == self.files.binding,
@@ -122,22 +135,39 @@ impl Session {
                     Client::resume_locked_space(db, profile, stream, self.client.network_enabled())
                 }
             })?;
-        child.access = Access::Protected(Mutex::new(None));
+        child.access = match entry.format {
+            ProtectedSpace::PASSWORD => Access::Protected(Mutex::new(None)),
+            ProtectedSpace::VAULT => Access::Isolated,
+            _ => anyhow::bail!("Unknown Space format."),
+        };
         Ok(child)
     }
 
     /// A remote directory entry alone never opts a new device into a stream.
     /// Errors in one journal must not prevent use of the ordinary browser.
-    pub(super) fn resume_locked_children(&self, account: &Profile) {
+    pub(super) fn resume_children(&self, account: &Profile) {
         let snapshot = self.client.snapshot();
         let (Some(model), Ok(mut dir)) = (snapshot.model.as_ref(), self.directory()) else {
             return;
         };
         for entry in &model.protected {
             let files = self.child_files(entry);
-            if files.database().is_file()
-                && let Ok(child) = self.make_child(files, account.credential(), None)
-            {
+            if !files.database().is_file() {
+                continue;
+            }
+            // Passwords remain unavailable after restart. An already visited
+            // isolated partition can use the current unlocked vault.
+            let key = match entry.format {
+                ProtectedSpace::PASSWORD if self.paired => None,
+                ProtectedSpace::VAULT => {
+                    let Ok((_, key)) = self.client.isolated_space_key(Some(entry.id)) else {
+                        continue;
+                    };
+                    Some(key)
+                }
+                _ => continue,
+            };
+            if let Ok(child) = self.make_child(files, account.credential(), key, entry) {
                 dir.children.insert(entry.id, Arc::new(child));
             }
         }
@@ -150,7 +180,7 @@ impl Session {
         attempt: Id,
         entry: ProtectedSpace,
         key: Key,
-        new: bool,
+        name: Option<String>,
     ) -> Result<Arc<Self>, LabError> {
         let mut dir = self.directory()?;
         if dir.pending != Some(attempt) {
@@ -159,30 +189,45 @@ impl Session {
         dir.pending = None;
         let snapshot = self.client.snapshot();
         let model = snapshot.model.as_ref().ok_or(LabError::Locked)?;
-        if !new && !model.protected.contains(&entry) {
+        if name.is_none() && !model.protected.contains(&entry) {
             return Err(LabError::Space);
         }
         let id = entry.id;
         let child = if let Some(parked) = dir.children.get(&id) {
             // A lease must never revive a callback owned by the previous UI.
-            if new || Arc::strong_count(parked) != 1 || parked.client.snapshot().model.is_some() {
+            if name.is_some() || Arc::strong_count(parked) != 1 {
                 return Err(LabError::SpaceBusy);
             }
-            parked
-                .client
-                .unlock(key)
-                .map_err(|_| LabError::SpacePassword)?;
+            if parked.is_protected() != (entry.format == ProtectedSpace::PASSWORD) {
+                return Err(LabError::Space);
+            }
+            if parked.client.snapshot().model.is_none() {
+                parked.client.unlock(key).map_err(|_| {
+                    if parked.is_protected() {
+                        LabError::SpacePassword
+                    } else {
+                        LabError::Save
+                    }
+                })?;
+            } else if parked.is_protected() {
+                return Err(LabError::SpaceBusy);
+            }
             Arc::clone(parked)
         } else {
             let profile = self.device_profile().map_err(|_| LabError::Profile)?;
             let child = Arc::new(
-                self.make_child(self.child_files(&entry), profile, Some(key))
-                    .map_err(|_| LabError::Save)?,
+                self.make_child(
+                    self.child_files(&entry),
+                    profile.credential(),
+                    Some(key),
+                    &entry,
+                )
+                .map_err(|_| LabError::Save)?,
             );
-            if new {
+            if let Some(name) = name {
                 // Commit the local child while it is offline. Publish its
                 // reference before allowing the first encrypted page upload.
-                child.rename_space(String::new(), "Protected Space".into())?;
+                child.rename_space(String::new(), name)?;
                 self.client
                     .edit(Command::Protect(entry))
                     .map_err(|_| LabError::Save)?;
@@ -190,7 +235,9 @@ impl Session {
             dir.children.insert(id, child.clone());
             child
         };
-        if let Err(e) = Self::arm(&child) {
+        if child.is_protected()
+            && let Err(e) = Self::arm(&child)
+        {
             child.lock()?;
             return Err(e);
         }
@@ -207,8 +254,13 @@ impl Session {
         matches!(self.access, Access::Protected(_))
     }
 
+    /// Password-protected Spaces also require an isolated engine partition.
+    pub fn is_isolated(&self) -> bool {
+        !matches!(self.access, Access::Ordinary(_))
+    }
+
     pub fn protected_spaces(&self) -> Vec<ProtectedEntry> {
-        if self.is_protected() {
+        if self.is_isolated() {
             return vec![];
         }
         let snapshot = self.client.snapshot();
@@ -218,6 +270,7 @@ impl Session {
         model
             .protected
             .iter()
+            .filter(|entry| entry.format == ProtectedSpace::PASSWORD)
             .enumerate()
             .map(|(index, entry)| ProtectedEntry {
                 id: entry.id.to_string(),
@@ -228,24 +281,39 @@ impl Session {
 
     /// Call on the foreground thread before dispatching the password work.
     pub fn begin_protected(&self) -> Result<String, LabError> {
+        Ok(self.begin_child()?.to_string())
+    }
+
+    pub fn lock_protected_spaces(&self) -> Result<(), LabError> {
+        self.revoke_access(false)
+    }
+}
+
+impl Session {
+    fn begin_child(&self) -> Result<Id, LabError> {
         let mut dir = self.directory()?;
         if self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         let id = Id::new_v4();
         dir.pending = Some(id);
-        Ok(id.to_string())
+        Ok(id)
     }
 
-    pub fn lock_protected_spaces(&self) -> Result<(), LabError> {
-        if let Access::Protected(grant) = &self.access {
-            *grant.lock().map_err(|_| LabError::Save)? = None;
-            self.client.lock().map_err(|_| LabError::Save)
-        } else {
-            self.directory()?.close()
+    pub(super) fn revoke_access(&self, all: bool) -> Result<(), LabError> {
+        match &self.access {
+            Access::Protected(grant) => {
+                *grant.lock().map_err(|_| LabError::Save)? = None;
+                self.client.lock().map_err(|_| LabError::Save)
+            }
+            Access::Ordinary(_) => self.directory()?.close(all),
+            Access::Isolated => Ok(()),
         }
     }
+}
 
+#[uniffi::export]
+impl Session {
     pub fn create_protected(
         &self,
         ticket: String,
@@ -258,7 +326,7 @@ impl Session {
         }
         let (entry, key) =
             Key::protect_space(self.files.binding.stream, &password).map_err(|_| LabError::Save)?;
-        self.admit(id, entry, key, true)
+        self.admit(id, entry, key, Some("Protected Space".into()))
     }
 
     pub fn open_protected(
@@ -275,12 +343,17 @@ impl Session {
             .snapshot()
             .model
             .as_ref()
-            .and_then(|model| model.protected.iter().find(|e| e.id == id))
+            .and_then(|model| {
+                model
+                    .protected
+                    .iter()
+                    .find(|e| e.id == id && e.format == ProtectedSpace::PASSWORD)
+            })
             .cloned()
             .ok_or(LabError::Space)?;
         let key = Key::open_space(self.files.binding.stream, &entry, &password)
             .map_err(|_| LabError::SpacePassword)?;
-        self.admit(attempt, entry, key, false)
+        self.admit(attempt, entry, key, None)
     }
 
     /// Only actual local input events in this Space may renew the grant.

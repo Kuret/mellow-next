@@ -124,7 +124,7 @@ impl Session {
     }
 
     pub(super) fn device_profile(&self) -> Result<Profile> {
-        ensure!(!self.is_protected(), "Choose an ordinary profile.");
+        ensure!(!self.is_isolated(), "Choose an ordinary profile.");
         let profile = self
             .files
             .storage
@@ -176,9 +176,7 @@ impl Session {
         let session = Self::with_client(files, paired, Arc::new(runtime), |db| {
             Client::start_borrowed(db, profile, false)
         })?;
-        if paired {
-            session.resume_locked_children(&profile.credential());
-        }
+        session.resume_children(&profile.credential());
         Ok(session)
     }
 
@@ -251,7 +249,7 @@ impl Session {
     /// An installed browser pairs exactly once, through its current store.
     pub fn pair_profile(&self, data: Vec<u8>) -> Result<Arc<Self>, LabError> {
         let data = Zeroizing::new(data);
-        if self.is_protected() || self.paired || self.client.snapshot().model.is_none() {
+        if self.is_isolated() || self.paired || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         Self::import(&self.files.directory, self.files.storage.clone(), data)
@@ -261,7 +259,7 @@ impl Session {
 
     /// Only builds explicitly made for a test offer network enrollment.
     pub fn has_trial(&self) -> bool {
-        !self.is_protected() && !self.paired && option_env!("MELLOW_TRIAL").is_some()
+        !self.is_isolated() && !self.paired && option_env!("MELLOW_TRIAL").is_some()
     }
 
     /// The local profile's UUID survives a dropped enrollment response.
@@ -283,7 +281,7 @@ impl Session {
     }
 
     pub fn unlock(&self) -> Result<(), LabError> {
-        if self.is_protected() {
+        if self.is_isolated() {
             return Err(LabError::Locked);
         }
         let profile = self.device_profile().map_err(|_| LabError::Profile)?;

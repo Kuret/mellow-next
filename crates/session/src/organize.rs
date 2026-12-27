@@ -22,7 +22,7 @@ pub struct TabMatch {
     pub essential: bool,
 }
 
-fn name(raw: &str) -> Result<String, LabError> {
+pub(super) fn name(raw: &str) -> Result<String, LabError> {
     let name = raw.trim();
     if name.is_empty() || name.chars().any(unsafe_text) {
         return Err(LabError::Name);
@@ -36,7 +36,7 @@ fn name(raw: &str) -> Result<String, LabError> {
 #[uniffi::export]
 impl Session {
     pub fn create_space(&self, title: String) -> Result<String, LabError> {
-        if self.is_protected() {
+        if self.is_isolated() {
             return Err(LabError::Locked);
         }
         let id = Id::new_v4();

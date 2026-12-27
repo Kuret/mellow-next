@@ -11,7 +11,7 @@ mod storage;
 use profile::private_directory;
 #[cfg(test)]
 use profile::read_profile;
-pub use protected::ProtectedEntry;
+pub use protected::{IsolatedEntry, ProtectedEntry};
 pub use storage::DeviceStorage;
 mod local;
 pub use local::{Preferences, Recent};
@@ -151,7 +151,7 @@ impl Files {
 
 impl Session {
     fn test_server(&self) -> Result<&Probe, LabError> {
-        if self.is_protected() {
+        if self.is_isolated() {
             return Err(LabError::Locked);
         }
         self.probe
@@ -224,7 +224,7 @@ impl Session {
         if !self.is_protected() {
             self.client.lock().map_err(|_| LabError::Save)?;
         }
-        self.lock_protected_spaces()?;
+        self.revoke_access(true)?;
         if let Some(Some(server)) = self.probe.get() {
             server.clear();
         }

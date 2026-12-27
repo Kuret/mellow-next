@@ -255,3 +255,120 @@ fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
     drop(service);
     scan(dir.path());
 }
+#[test]
+fn isolated_spaces_keep_history_essentials_and_closed_tabs_in_their_own_partition() {
+    let dir = tempdir().unwrap();
+    let local = Session::desktop(dir.path(), None).unwrap();
+    assert!(!local.is_isolated() && local.isolated_id().is_none());
+    assert!(matches!(
+        local.create_isolated(" ".into()),
+        Err(LabError::Name)
+    ));
+    let work = local.create_isolated(NAME.into()).unwrap();
+    let id = work.isolated_id().unwrap();
+    let hobby = local.create_isolated("Hobby".into()).unwrap();
+    assert!(work.is_isolated() && !work.is_protected());
+    assert!(work.isolated_spaces().is_empty() && local.protected_spaces().is_empty());
+    assert_eq!(local.isolated_spaces()[0].label, NAME);
+    assert!(work.create_isolated("Nested".into()).is_err());
+    assert!(work.create_space("Nested".into()).is_err());
+    assert!(work.begin_protected().is_err() && work.page(false).is_err());
+    assert!(work.review_zen(vec![]).is_err() && !work.has_trial());
+    assert!(matches!(
+        local.open_isolated(id.clone()),
+        Err(LabError::SpaceBusy)
+    ));
+    assert!(matches!(unlock(&local, &id), Err(LabError::Space)));
+    let protected = new_space(&local);
+    let secure = local.protected_spaces()[0].id.clone();
+    assert!(protected.is_isolated() && protected.is_protected());
+    assert_eq!(local.protected_spaces()[0].label, "Protected Space 1");
+    assert_eq!(local.isolated_spaces().len(), 2);
+    assert!(matches!(local.open_isolated(secure), Err(LabError::Space)));
+    let v = work.open_url(String::new(), LINK.into()).unwrap();
+    work.remember_visit(v.id.clone(), v.navigation_id).unwrap();
+    work.relocate(v.id.clone(), DropTarget::Essentials, String::new())
+        .unwrap();
+    let draft = work
+        .open_url(String::new(), "https://work-only.test".into())
+        .unwrap();
+    work.close_tab(draft.id).unwrap();
+    for other in [&local, &hobby, &protected] {
+        assert!(other.sidebar().essentials.is_empty() && other.recent().is_empty());
+        assert!(
+            other
+                .find_tabs(String::new(), "private".into(), 9)
+                .is_empty()
+        );
+        assert!(other.current_visit(v.id.clone()).is_none());
+        assert!(other.reopen(String::new()).is_err());
+    }
+    local.lock_protected_spaces().unwrap();
+    assert!(protected.sidebar().locked && !work.sidebar().locked);
+    assert!(hobby.recent().is_empty());
+    local.lock().unwrap();
+    assert!(local.isolated_spaces().is_empty() && work.sidebar().locked && hobby.sidebar().locked);
+    assert!(work.unlock().is_err());
+    local.unlock().unwrap();
+    assert!(matches!(
+        local.open_isolated(id.clone()),
+        Err(LabError::SpaceBusy)
+    ));
+    drop(work);
+    let work = local.open_isolated(id.clone()).unwrap();
+    assert_eq!(work.sidebar().essentials[0].id, v.id);
+    drop((protected, hobby, work, local));
+    let local = Session::desktop(dir.path(), None).unwrap();
+    assert_eq!(local.isolated_spaces()[0].label, NAME);
+    let work = local.open_isolated(id).unwrap();
+    assert_eq!(work.sidebar().essentials[0].url, LINK);
+    assert_eq!(work.recent()[0].url, LINK);
+    assert_eq!(
+        work.reopen(String::new()).unwrap().url,
+        "https://work-only.test/"
+    );
+    drop(local);
+    assert!(work.sidebar().locked && work.recent().is_empty());
+    scan(dir.path());
+}
+
+#[test]
+fn isolated_replicas_sync_without_a_password_or_an_ordinary_copy() {
+    let dir = tempdir().unwrap();
+    let (service, task, a, b) = paired(dir.path());
+    a.set_online(false);
+    wait_for("the laptop to disconnect", || !a.sidebar().connected);
+    let x = a.create_isolated(NAME.into()).unwrap();
+    let id = x.isolated_id().unwrap();
+    x.open_url(String::new(), LINK.into()).unwrap();
+    assert!(!x.sidebar().connected && b.isolated_spaces().is_empty());
+    a.set_online(true);
+    wait_for("a directory entry", || b.isolated_spaces().len() == 1);
+    let record = b.isolated_spaces().remove(0);
+    assert_eq!(record.id, id);
+    assert_eq!(record.label, "Isolated Space 1");
+    assert!(!dir.path().join("phone/spaces").exists());
+    let y = b.open_isolated(id.clone()).unwrap();
+    wait_for("isolated tab", || y.sidebar().rows.len() == 1);
+    assert_eq!(b.isolated_spaces()[0].label, NAME);
+    assert_eq!(y.sidebar().rows[0].url, LINK);
+    b.set_online(false);
+    wait_for("the phone to disconnect", || !y.sidebar().connected);
+    y.rename_space(String::new(), "Second office".into())
+        .unwrap();
+    drop((y, b));
+    let b = Session::desktop(&dir.path().join("phone"), None).unwrap();
+    wait_for("previously visited Space to catch up", || {
+        x.sidebar().space_name == "Second office"
+    });
+    assert_eq!(b.isolated_spaces()[0].label, "Second office");
+    assert!(a.sidebar().rows.is_empty() && b.sidebar().rows.is_empty());
+    assert!(a.protected_spaces().is_empty() && b.protected_spaces().is_empty());
+    let y = b.open_isolated(id).unwrap();
+    assert_eq!(y.sidebar().rows[0].url, LINK);
+    assert!(y.recent().is_empty());
+    drop((a, b, x, y));
+    task.abort();
+    drop(service);
+    scan(dir.path());
+}
