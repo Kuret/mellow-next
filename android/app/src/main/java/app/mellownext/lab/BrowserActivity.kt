@@ -8,7 +8,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -58,7 +57,7 @@ class BrowserActivity : ComponentActivity() {
             runCatching { UploadCache.directory(applicationContext) }
         }
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
-        setContent {
+        setBrowserContent {
             val state = model
             val busy = owner.busy
             val welcome = owner.welcome

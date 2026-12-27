@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import app.mellownext.core.SyncDevice
@@ -31,7 +30,7 @@ internal fun LinkedDevicesDialog(
     var target by remember(devices) { mutableStateOf<SyncDevice?>(null) }
     val peer = target
     val title = if (peer == null) "Linked devices" else "Remove ${peer.title}?"
-    Dialog(
+    PrivateDialog(
         onDismissRequest = {
             if (!busy) {
                 if (peer != null) target = null else close()

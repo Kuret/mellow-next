@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.delay
@@ -80,7 +79,7 @@ internal fun UploadPanel(state: BrowserState, files: SiteUploads, request: FileR
     val share = stage == UploadStage.Review
     val choose = stage == UploadStage.Request
     val plural = copies?.entries?.let { it.size > 1 } ?: request.multiple
-    Dialog(
+    PrivateDialog(
         onDismissRequest = cancel,
         properties =
             DialogProperties(

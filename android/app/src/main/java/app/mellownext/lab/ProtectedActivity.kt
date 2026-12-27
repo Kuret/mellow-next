@@ -7,7 +7,6 @@ import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -62,8 +61,8 @@ class ProtectedActivity : ComponentActivity() {
                         return
                     }
         }
-        setContent {
-            if (closed) return@setContent
+        setBrowserContent {
+            if (closed) return@setBrowserContent
             val state = browser
             MellowTheme(state?.prefs?.appearance ?: "System") {
                 val p = LocalShades.current

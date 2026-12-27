@@ -133,6 +133,12 @@ class ProtectedActivityTest {
             assertNotEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             compose.onNodeWithText("New protected Space").assertIsDisplayed()
             compose.onRoot().saveScreen("protected")
+            checkPrivateForm(
+                screen
+                    .get()
+                    .findViewById<android.view.ViewGroup>(android.R.id.content)
+                    .getChildAt(0)
+            )
             submit("short")
             compose.onNodeWithText("Choose a password of 15 to 256 characters.").assertIsDisplayed()
             submit(phrase)

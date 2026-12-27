@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -43,7 +42,7 @@ class PreviewActivity : ComponentActivity() {
             return
         }
         current = PreviewPage(link)
-        setContent {
+        setBrowserContent {
             MellowTheme("System") {
                 val page = current ?: return@MellowTheme
                 key(page) {

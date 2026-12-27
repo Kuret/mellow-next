@@ -17,7 +17,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import app.mellownext.core.validPageReply
@@ -41,7 +40,7 @@ internal fun SiteQuestionDialog(prompts: SiteQuestions, question: SiteQuestion) 
         delay(90000)
         dismiss()
     }
-    Dialog(
+    PrivateDialog(
         onDismissRequest = dismiss,
         properties =
             DialogProperties(
