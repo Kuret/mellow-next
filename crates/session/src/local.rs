@@ -75,6 +75,48 @@ struct Closed {
     at: Placement,
 }
 
+impl Session {
+    /// Compare the address revision under the database writer lock, in
+    /// the same transaction that saves the undo record and removes the tab.
+    pub(super) fn close_at(&self, tab: String, revision: Option<Id>) -> Result<(), LabError> {
+        let id = tab.parse().map_err(|_| LabError::Tab)?;
+        self.client
+            .edit_with(CLOSED, |m, list: &mut Vec<Closed>| {
+                let tab = m.tab(id).context("This tab is gone.")?;
+                anyhow::ensure!(
+                    revision.is_none_or(|expected| expected == tab.url.revision),
+                    "The address changed."
+                );
+                let parent = m.nodes[&id].parent.value;
+                let siblings = m.children(parent);
+                let i = siblings
+                    .iter()
+                    .position(|v| *v == id)
+                    .context("This tab is missing.")?;
+                let at = Placement {
+                    parent,
+                    space: m.space_of(id).context("Missing Space.")?,
+                    before: siblings.get(i + 1).copied(),
+                    after: i.checked_sub(1).map(|p| siblings[p]),
+                };
+                list.insert(
+                    0,
+                    Closed {
+                        at,
+                        engine: tab.engine.value,
+                        renamed: tab.renamed,
+                        title: m.label(id).unwrap_or_default().to_owned(),
+                        url: tab.url.value.clone(),
+                    },
+                );
+                list.truncate(30);
+                Ok(Command::Close { id })
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl Session {
     pub fn preferences(&self) -> Preferences {
@@ -131,37 +173,7 @@ impl Session {
     /// A locally closed tab retains its placement, name and override. The
     /// close and the undo information either both make it to disk or neither does.
     pub fn close_tab(&self, tab: String) -> Result<(), LabError> {
-        let id = tab.parse().map_err(|_| LabError::Tab)?;
-        self.client
-            .edit_with(CLOSED, |m, list: &mut Vec<Closed>| {
-                let tab = m.tab(id).context("This tab is gone.")?;
-                let parent = m.nodes[&id].parent.value;
-                let siblings = m.children(parent);
-                let i = siblings
-                    .iter()
-                    .position(|v| *v == id)
-                    .context("This tab is missing.")?;
-                let at = Placement {
-                    parent,
-                    space: m.space_of(id).context("Missing Space.")?,
-                    before: siblings.get(i + 1).copied(),
-                    after: i.checked_sub(1).map(|p| siblings[p]),
-                };
-                list.insert(
-                    0,
-                    Closed {
-                        at,
-                        engine: tab.engine.value,
-                        renamed: tab.renamed,
-                        title: m.label(id).unwrap_or_default().to_owned(),
-                        url: tab.url.value.clone(),
-                    },
-                );
-                list.truncate(30);
-                Ok(Command::Close { id })
-            })
-            .map_err(|_| LabError::Save)?;
-        Ok(())
+        self.close_at(tab, None)
     }
 
     /// A fresh ID keeps delayed events for the closed tab from modifying its replacement.
@@ -206,6 +218,25 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+    #[test]
+    fn closing_a_stale_revision_cannot_discard_a_new_address() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let a = s
+            .open_url(String::new(), "https://example.test/one".into())
+            .unwrap();
+        let old = a.navigation_id.parse().unwrap();
+        let b = s
+            .navigate(a.id, a.navigation_id, "https://example.test/two".into())
+            .unwrap();
+        assert!(s.close_at(b.id.clone(), Some(old)).is_err());
+        assert!(s.reopen(String::new()).is_err());
+        assert_eq!(s.sidebar().rows[0].url, b.url);
+        s.close_at(b.id, Some(b.navigation_id.parse().unwrap()))
+            .unwrap();
+        assert_eq!(s.reopen(String::new()).unwrap().url, b.url);
+    }
+
     #[test]
     fn history_and_undo_survive_restart_but_never_show_while_locked() {
         let d = tempfile::tempdir().unwrap();
