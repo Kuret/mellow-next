@@ -1,6 +1,6 @@
 use crate::{LabError, Session, Visit, navigation::space_id};
 use anyhow::Context;
-use mellow_model::{Command, Id, Parent, Placement};
+use mellow_model::{Command, HOME, Id, Model, Parent, Placement};
 use mellow_sync::recovery::{CLOSED, ClosedTab};
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,22 @@ pub struct Recent {
     pub title: String,
     pub url: String,
     pub host: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct SavedTab {
+    pub token: String,
+    pub title: String,
+    pub url: String,
+    pub host: String,
+    pub offline: bool,
+}
+
+fn available_in(tab: &ClosedTab, space: Id, model: &Model) -> bool {
+    model.spaces.contains_key(&space)
+        && (tab.at.space == space
+            || tab.at.parent == Parent::Essentials
+            || (space == HOME && !model.spaces.contains_key(&tab.at.space)))
 }
 
 impl Session {
@@ -147,9 +163,44 @@ impl Session {
         self.close_at(tab, None)
     }
 
-    /// A fresh ID keeps delayed events for the closed tab from modifying its replacement.
+    /// Entries are scoped to one encrypted stream. A token selected in a
+    /// menu must not resolve to a different address when the list changes.
+    pub fn saved_tabs(&self, space: String) -> Vec<SavedTab> {
+        let (Ok(space), Some(model)) = (space_id(&space), self.client.snapshot().model.clone())
+        else {
+            return vec![];
+        };
+        self.client
+            .read_local::<Vec<ClosedTab>>(CLOSED)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|tab| available_in(tab, space, &model))
+            .filter_map(|tab| {
+                let address = mellow_address::page(&tab.url)?;
+                Some(SavedTab {
+                    token: tab.token?.to_string(),
+                    title: tab.title,
+                    url: address.url,
+                    host: address.host,
+                    offline: tab.displaced,
+                })
+            })
+            .collect()
+    }
+
+    pub fn restore_tab(&self, space: String, token: String) -> Result<Visit, LabError> {
+        let token = token.parse().map_err(|_| LabError::Changed)?;
+        self.restore_saved(space_id(&space)?, Some(token))
+    }
+
     pub fn reopen(&self, space: String) -> Result<Visit, LabError> {
-        let space = space_id(&space)?;
+        self.restore_saved(space_id(&space)?, None)
+    }
+}
+
+impl Session {
+    /// A fresh ID keeps delayed events for the closed tab from modifying its replacement.
+    fn restore_saved(&self, space: Id, token: Option<Id>) -> Result<Visit, LabError> {
         let id = Id::new_v4();
         let mut url = None;
         let op = self
@@ -158,13 +209,16 @@ impl Session {
                 let pos = list
                     .iter()
                     .position(|c| {
-                        !c.displaced && (c.at.space == space || c.at.parent == Parent::Essentials)
+                        available_in(c, space, m) && match token {
+                            Some(value) => c.token == Some(value),
+                            None => !c.displaced,
+                        }
                     })
                     .context("There is no recently closed tab.")?;
                 let entry = list.remove(pos);
                 let mut at = entry.at;
-                if let Parent::Folder(folder) = at.parent
-                    && m.space_of(folder) != Some(space)
+                if !m.spaces.contains_key(&at.space) ||
+                    matches!(at.parent, Parent::Folder(folder) if m.space_of(folder) != Some(space))
                 {
                     at = Placement::end(space);
                 }
@@ -179,7 +233,11 @@ impl Session {
                 })
             });
         let Some(url) = url else {
-            return Err(LabError::NoClosed);
+            return Err(if token.is_some() {
+                LabError::Changed
+            } else {
+                LabError::NoClosed
+            });
         };
         Ok(Visit {
             id: id.to_string(),
@@ -274,6 +332,110 @@ mod tests {
         });
         assert!(desk.sidebar().rows.is_empty() && phone.sidebar().rows.is_empty());
         task.abort();
+    }
+
+    #[test]
+    fn offline_recovery_is_explicit_local_and_survives_reconnection() {
+        use crate::peers::{paired, wait_for};
+        let dir = tempfile::tempdir().unwrap();
+        let (_service, task, desk, phone) = paired(dir.path());
+        let tab = phone
+            .open_url(String::new(), "https://sample.test/home".into())
+            .unwrap();
+        wait_for("the first address", || {
+            desk.current_visit(tab.id.clone()).is_some()
+        });
+        desk.set_online(false);
+        wait_for("offline", || !desk.sidebar().connected);
+        let mut settings = desk.preferences();
+        settings.remember_history = false;
+        desk.save_preferences(settings).unwrap();
+        let change = |session: &Session, visit: &Visit, path: &str| {
+            session
+                .navigate(
+                    visit.id.clone(),
+                    visit.navigation_id.clone(),
+                    format!("https://sample.test/{path}"),
+                )
+                .unwrap()
+        };
+        let latest = change(&desk, &change(&desk, &tab, "first"), "draft");
+        let winner = change(&phone, &tab, "on-phone");
+        wait_for("online navigation", || phone.sidebar().pending == 0);
+        desk.set_online(true);
+        wait_for("the two stale revisions", || {
+            desk.sidebar().pending == 0
+                && desk
+                    .current_visit(tab.id.clone())
+                    .is_some_and(|v| v.url == winner.url)
+        });
+        assert!(desk.reopen(String::new()).is_err());
+        assert!(desk.recent().is_empty() && phone.saved_tabs(String::new()).is_empty());
+        let saved = desk.saved_tabs(String::new());
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].offline);
+        assert_eq!(saved[0].url, latest.url);
+        let key = saved[0].token.clone();
+        desk.lock().unwrap();
+        assert!(desk.saved_tabs(String::new()).is_empty());
+        assert!(desk.restore_tab(String::new(), key.clone()).is_err());
+        desk.unlock().unwrap();
+        let fresh = desk.restore_tab(String::new(), key.clone()).unwrap();
+        assert_eq!(fresh.url, latest.url);
+        assert_ne!(fresh.id, tab.id);
+        assert!(desk.restore_tab(String::new(), key).is_err());
+        assert!(desk.saved_tabs(String::new()).is_empty());
+        wait_for("a deliberate restore", || {
+            phone
+                .current_visit(fresh.id.clone())
+                .is_some_and(|v| v.url == latest.url)
+        });
+        assert_eq!(phone.current_visit(tab.id).unwrap().url, winner.url);
+        task.abort();
+    }
+
+    #[test]
+    fn selecting_an_older_entry_cannot_reopen_a_different_tab() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let space = s.create_space("Camp".into()).unwrap();
+        let closed = |path: &str| {
+            let v = s
+                .open_url(space.clone(), format!("https://camp.test/{path}"))
+                .unwrap();
+            s.close_tab(v.id.clone()).unwrap();
+            v
+        };
+        let old = closed("old");
+        let saved = s.saved_tabs(space.clone()).remove(0);
+        assert!(!saved.offline);
+        let new = closed("new");
+        assert!(s.saved_tabs(String::new()).is_empty());
+        assert!(s.restore_tab(String::new(), saved.token.clone()).is_err());
+        assert_eq!(
+            s.restore_tab(space.clone(), saved.token.clone())
+                .unwrap()
+                .url,
+            old.url
+        );
+        assert!(s.restore_tab(space.clone(), saved.token).is_err());
+        assert_eq!(s.reopen(space.clone()).unwrap().url, new.url);
+        for row in s.workspace(space.clone()).rows {
+            s.close_tab(row.id).unwrap();
+        }
+        s.remove_space(space).unwrap();
+        let saved = s.saved_tabs(String::new());
+        assert_eq!(saved.len(), 2);
+        let v = s
+            .restore_tab(String::new(), saved[0].token.clone())
+            .unwrap();
+        assert_eq!(v.url, saved[0].url);
+        s.clear_history().unwrap();
+        assert!(
+            s.restore_tab(String::new(), saved[1].token.clone())
+                .is_err()
+        );
+        assert!(s.saved_tabs(String::new()).is_empty());
     }
 
     #[test]

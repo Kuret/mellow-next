@@ -22,7 +22,7 @@ pub use upload::{UploadPolicy, upload_origin, upload_policy, valid_upload_name};
 mod local;
 #[cfg(test)]
 mod peers;
-pub use local::{Preferences, Recent};
+pub use local::{Preferences, Recent, SavedTab};
 mod layout;
 pub use layout::{Layout, Region};
 mod organize;
