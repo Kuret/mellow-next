@@ -28,22 +28,26 @@ fn valid_secret(s: &str) -> bool {
 }
 
 impl LinkCode {
+    pub fn supports(endpoint: &str) -> bool {
+        endpoint.len() <= 384
+            && endpoint.is_ascii()
+            && !endpoint.bytes().any(|b| b.is_ascii_control() || b == b' ')
+            && valid_endpoint(endpoint)
+            && Url::parse(endpoint).is_ok_and(|url| url.as_str() == endpoint)
+    }
+
     pub fn new(
         endpoint: &str,
         stream: Stream,
         permit: &str,
         transfer: Option<&str>,
     ) -> Option<Self> {
-        if !valid_endpoint(endpoint)
+        if !Self::supports(endpoint)
             || !valid_secret(permit)
             || transfer.is_some_and(|s| s == permit || !valid_secret(s))
             || [stream.server, stream.scope, stream.epoch]
                 .iter()
                 .any(Id::is_nil)
-            || endpoint.len() > 384
-            || !endpoint.is_ascii()
-            || endpoint.bytes().any(|b| b.is_ascii_control() || b == b' ')
-            || Url::parse(endpoint).ok()?.as_str() != endpoint
         {
             return None;
         }
