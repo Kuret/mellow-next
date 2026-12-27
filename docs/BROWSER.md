@@ -21,7 +21,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+W or Ctrl+Shift+T | Close or reopen a tab |
 | Ctrl+H | Open recent history on this device |
 | Ctrl+B | Collapse or dock the sidebar |
-| Ctrl+Shift+L | Lock the active protected Space |
+| Ctrl+Shift+L | Leave an isolated Space or lock a protected one |
 | Ctrl+, | Open Settings |
 | F11 | Toggle full screen |
 
@@ -79,6 +79,18 @@ Android handles incoming web links in a private GeckoView session. **Keep origin
 
 The importer preserves eligible Spaces, Essentials, folder order and supported split layouts. Pins become regular tabs. It skips locked Spaces, containers, private tabs, form submissions and unsupported addresses. It leaves out history, sign-ins and session data. Repeating the import skips existing IDs and deliberately closed items. The browser never writes to Zen or subscribes to Zen sync.
 
+## Keep browsing separate without a password
+
+Choose the name of the current Space in the sidebar, then **New isolated Space**. Try opening the same test site in both Spaces. Each has its own tabs, Essentials, history, recently closed tabs and site data. **Back to Spaces** returns to the ordinary sidebar. Switching preserves open drafts on this device. A tab that changes on a peer while you’re away goes into **Recovered on this device** in the original Space if it has unsaved edits.
+
+On another device, choose **Isolated Space 1**. The name appears after that device opens the Space and catches up. Select a tab to load its page. The global engine default applies to all Spaces unless a Space or tab overrides it.
+
+Anyone with the ordinary profile keys can open these Spaces. For a separate password, create a protected Space instead.
+
+- Desktop test sessions still use temporary profiles for each tab.
+- Android keeps GeckoView tabs in a private [session context](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html) with tracking protection. These tabs share sign-ins only inside the same Space for this browser session. Extensions, including uBlock Origin, stay out. Chromium keeps a separate [WebView profile](https://developer.android.com/reference/androidx/webkit/Profile) for each Space. Devices without WebView profile support use GeckoView here.
+- The iOS client selects a separate named WebKit data store for each isolated Space. Native verification is pending.
+
 ## Test a protected Space
 
 Choose the name of the current Space in the sidebar, then **New protected Space**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
@@ -93,7 +105,7 @@ Choose the name of the current Space in the sidebar, then **New protected Space*
 
 The browser encrypts each saved profile with a separate key protected by Windows DPAPI, Android Keystore, Apple Keychain or Secret Service on Linux. On Linux, unlock the Secret Service keyring before launch. The browser checks that the saved key works before replacing a previous unencrypted profile. If you lose that key, the browser can’t reopen the profile. **Hide session** only covers the screen.
 
-The file you import, explicit `--profile` files, lab data and the two-device host’s test credentials stay unencrypted. Anyone with those test keys can read ordinary synced tabs. Protected Spaces still require their own passwords.
+The file you import, explicit `--profile` files, lab data and the two-device host’s test credentials stay unencrypted. Anyone with those test keys can read ordinary and passwordless isolated tabs. Protected Spaces still require their own passwords.
 
 ## Limits of this build
 
