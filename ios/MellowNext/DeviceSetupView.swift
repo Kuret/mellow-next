@@ -11,6 +11,7 @@ struct DeviceSetupView: View {
   @State private var notice: String?
   @State private var scanning = false
   @State private var asking = false
+  @State private var submitting = false
   @Environment(\.scenePhase) private var phase
   @Environment(\.look) private var look
 
@@ -21,7 +22,7 @@ struct DeviceSetupView: View {
   }
 
   private func requestCamera() {
-    guard !asking, !flow.busy, flow.page?.step == .enter else { return }
+    guard !asking, !submitting, flow.page?.step == .enter else { return }
     notice = nil
     asking = true
     Task {
@@ -49,7 +50,7 @@ struct DeviceSetupView: View {
   }
 
   private func advance(cancel: Bool = false) {
-    guard !flow.busy else { return }
+    guard !submitting else { return }
     guard browser.side.paired || !browser.hasLocalEdits else {
       notice = "Save your edits and close recovery copies before linking this device."
       return
@@ -57,7 +58,14 @@ struct DeviceSetupView: View {
     let code = value
     value.removeAll()
     notice = nil
+    submitting = true
     Task {
+      defer { submitting = false }
+      if !cancel, !browser.side.paired, !(await browser.readyToSwitch()) {
+        notice = "Finish downloads, save your edits and close recovery copies before connecting."
+        return
+      }
+      guard phase == .active, browser.sheet == .sync else { return }
       switch await flow.submit(code, cancel: cancel) {
       case .update: break
       case .dismissed:
@@ -150,7 +158,7 @@ struct DeviceSetupView: View {
           advance()
         } label: {
           HStack {
-            if flow.busy { ProgressView() }
+            if submitting { ProgressView() }
             Text(page.primary).fontWeight(.semibold)
           }.frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent).controlSize(.large)
@@ -166,8 +174,8 @@ struct DeviceSetupView: View {
     }
     .navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
     .scrollContentBackground(.hidden).background(look.wash)
-    .interactiveDismissDisabled(flow.busy).navigationBarBackButtonHidden(flow.busy).disabled(
-      flow.busy)
+    .interactiveDismissDisabled(submitting).navigationBarBackButtonHidden(submitting).disabled(
+      submitting)
   }
 
   var body: some View {

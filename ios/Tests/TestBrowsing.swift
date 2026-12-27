@@ -887,22 +887,32 @@ func exercisePersonalLink(directory: String) async throws {
   _ = try owner.openUrl(space: "", url: "https://apple.test/")
 
   // Reverse roles on a fresh Swift client, including dismissing the check sheet.
-  let local = try Session.openBrowser(directory: directory + "/new", storage: TestDeviceStorage())
-  let joining = DeviceSetup(session: local)
-  _ = await joining.submit(try receive())
-  precondition(joining.page?.step == .review && joining.verification() == nil)
-  _ = await joining.submit()
-  let resumed = DeviceSetup(session: local)
-  guard let code = resumed.verification() else { fatalError("Missing verification") }
-  precondition(code.count == 9 && code == joining.verification())
-  try send(code.replacingOccurrences(of: " ", with: ""))
-  guard try receive() == "approved" else { fatalError("Missing approval") }
-  guard case .connected(let last?) = await resumed.submit() else {
-    fatalError("Request not installed")
+  func linkAdditionalDevice() async throws -> Session {
+    let local = try Session.openBrowser(directory: directory + "/new", storage: TestDeviceStorage())
+    _ = try local.openUrl(space: "", url: "https://local-swift.test/")
+    let joining = DeviceSetup(session: local)
+    _ = await joining.submit(try receive())
+    precondition(joining.page?.step == .review && joining.verification() == nil)
+    _ = await joining.submit()
+    let resumed = DeviceSetup(session: local)
+    guard let code = resumed.verification() else { fatalError("Missing verification") }
+    precondition(code.count == 9 && code == joining.verification())
+    try send(code.replacingOccurrences(of: " ", with: ""))
+    guard try receive() == "approved" else { fatalError("Missing approval") }
+    guard case .connected(let last?) = await resumed.submit() else {
+      fatalError("Request not installed")
+    }
+    return last
   }
+  let last = try await linkAdditionalDevice()
   try await seen("https://apple.test/", on: last)
   precondition(last.sidebar().rows.count == 2 && first.sidebar().rows.count == 1)
   _ = try last.openUrl(space: "", url: "https://another.test/")
   try await seen("https://another.test/", on: owner)
+  let window = Browsing(session: last)
+  let original = try await window.switchProfile()
+  precondition(original.sidebar().rows.map(\.url) == ["https://local-swift.test/"])
+  precondition(!original.sidebar().paired && original.canSwitchProfile())
+  precondition(last.sidebar().rows.count == 3)
   try send("complete")
 }

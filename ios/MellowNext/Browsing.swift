@@ -129,7 +129,7 @@ final class Browsing {
   private(set) var pages: [String: BrowserPage] = [:]
   private var copies: [String] = []
   var hasLocalEdits: Bool {
-    !copies.isEmpty
+    download != nil || upload != nil || !copies.isEmpty
       || pages.values.contains { $0.edited || $0.local || ($0.committed && !$0.shareable) }
       || (access?.hasParkedEdits ?? false)
   }
@@ -222,6 +222,22 @@ final class Browsing {
   func drain() async {
     while live && pending > 0 { await previous?.value }
     refresh()
+  }
+
+  func readyToSwitch() async -> Bool {
+    guard let access, !separate, live else { return false }
+    await drain()
+    await access.drainParked()
+    return live && !side.locked && access.child == nil && access.isolated == nil
+      && preview == nil && !hasLocalEdits
+  }
+
+  func switchProfile() async throws -> Session {
+    guard await readyToSwitch() else { throw CocoaError(.userCancelled) }
+    let source = session
+    return try await Task.detached(priority: .userInitiated) {
+      try source.switchProfile()
+    }.value
   }
 
   func previousPage(_ id: String) -> String? {

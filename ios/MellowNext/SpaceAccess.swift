@@ -51,6 +51,10 @@ final class SpaceAccess {
   private(set) var isolated: Browsing?
   @ObservationIgnored private var parked = [String: Browsing]()
   var hasParkedEdits: Bool { parked.values.contains { $0.hasLocalEdits } }
+
+  func drainParked() async {
+    for profile in Array(parked.values) { await profile.drain() }
+  }
   @ObservationIgnored private var request: UUID?
 
   init(root: Session) {

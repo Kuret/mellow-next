@@ -268,11 +268,31 @@ struct BrowserPanels: View {
   @State private var find = ""
   @State private var stacked = false
   @State private var importing = false
+  @State private var confirmProfile = false
+  @State private var switching = false
   @State private var chosen = ""
   @Environment(\.look) private var look
 
+  private func changeProfile() {
+    guard !switching else { return }
+    switching = true
+    Task {
+      defer { switching = false }
+      do {
+        let session = try await browser.switchProfile()
+        browser.sheet = nil
+        connected(session)
+      } catch {
+        browser.sheet = nil
+        browser.message = "Couldn’t open the other profile. Try again."
+      }
+    }
+  }
+
   private var sync: some View {
-    Form {
+    let linked = browser.side.paired
+    let canSwitch = !browser.separate && browser.session.canSwitchProfile()
+    return Form {
       Section {
         LabeledContent("Status", value: browser.side.status)
         LabeledContent("Pending", value: String(browser.side.pending))
@@ -291,9 +311,19 @@ struct BrowserPanels: View {
             browser.offline.toggle()
             browser.session.setOnline(online: !browser.offline)
           }
-        } else {
+        } else if !canSwitch {
           Button("Import device profile") { importing = true }
             .disabled(browser.hasLocalEdits)
+        }
+        if canSwitch {
+          if browser.hasLocalEdits {
+            Text(
+              "Finish downloads, save your edits and close recovery copies in every Space first.")
+          } else {
+            Button(linked ? "Switch to local tabs" : "Switch to synced tabs") {
+              confirmProfile = true
+            }
+          }
         }
         if !browser.separate, let page = try? browser.session.deviceLink(),
           page.step != .unavailable
@@ -309,6 +339,20 @@ struct BrowserPanels: View {
       } footer: {
         Text("Tab addresses, names and layout sync. History and sign-ins stay on this device.")
       }
+    }
+    .disabled(switching).interactiveDismissDisabled(switching)
+    .overlay { if switching { ProgressView() } }
+    .confirmationDialog(
+      linked ? "Switch to local tabs?" : "Switch to synced tabs?",
+      isPresented: $confirmProfile, titleVisibility: .visible
+    ) {
+      Button(linked ? "Use local tabs" : "Use synced tabs") { changeProfile() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        linked
+          ? "This closes open pages and pauses sync. Pending changes will sync when you switch back. Local tabs stay on this device."
+          : "This closes open pages and resumes sync. Your local tabs stay in their own profile.")
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
       if let url = try? result.get() { pair(url) }

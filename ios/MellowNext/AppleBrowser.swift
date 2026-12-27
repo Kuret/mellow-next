@@ -38,14 +38,19 @@ private final class AppleProfile {
   func load(_ source: URL? = nil) {
     guard !busy, source != nil || browser == nil else { return }
     busy = true
-    FileDownload.cleanup()
-    UploadCopies.cleanup()
-    browser?.dismissDownload()
+    if browser == nil {
+      FileDownload.cleanup()
+      UploadCopies.cleanup()
+    }
     browser?.sheet = nil
     let current = browser?.session
     Task {
       defer { busy = false }
       do {
+        if let browser, !(await browser.readyToSwitch()) {
+          error = "Finish downloads, save your edits and close recovery copies before connecting."
+          return
+        }
         let session = try await Task.detached(priority: .userInitiated) {
           try AppleProfile.open(source, current: current)
         }.value
@@ -60,7 +65,7 @@ private final class AppleProfile {
 
   func install(_ session: Session) {
     guard browser?.hasLocalEdits != true else {
-      error = "Device connected. Save your changes and restart to open sync."
+      error = "Save your changes and restart to finish switching profiles."
       return
     }
     browser?.dispose()
