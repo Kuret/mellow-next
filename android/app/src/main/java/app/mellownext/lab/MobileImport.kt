@@ -105,7 +105,7 @@ internal fun MobileImport(state: BrowserState, actions: MobileActions) {
 }
 
 @Composable
-private fun ImportChoice(icon: Int, label: String, detail: String, choose: () -> Unit) {
+internal fun ImportChoice(icon: Int, label: String, detail: String, choose: () -> Unit) {
     val p = LocalShades.current
     Row(
         Modifier.fillMaxWidth()
@@ -127,7 +127,7 @@ private fun ImportChoice(icon: Int, label: String, detail: String, choose: () ->
 }
 
 @Composable
-private fun InfoLine(icon: Int, label: String) {
+internal fun InfoLine(icon: Int, label: String) {
     val p = LocalShades.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp),

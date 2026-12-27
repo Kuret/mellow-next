@@ -327,6 +327,12 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 actions.profile()
                             }
                     }
+                    if (canSwitch && side.paired && state.core.canCopyLocalTabs())
+                        Option(
+                            R.drawable.ic_layers,
+                            "Copy local tabs",
+                            run = state.localCopy::start,
+                        )
                     if (canSwitch)
                         Option(
                             if (side.paired) R.drawable.ic_layers else R.drawable.ic_cloud,

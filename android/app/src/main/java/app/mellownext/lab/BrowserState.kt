@@ -21,6 +21,7 @@ internal enum class Card {
     Settings,
     ImportZen,
     BeforeImport,
+    CopyLocal,
     Appearance,
     SearchEngine,
     GlobalEngine,
@@ -159,6 +160,10 @@ internal class BrowserState(
     private var active = true
     val downloads = MobileDownloads(this, io)
     val imports = MobileImports(this, io, ::queue)
+    val localCopy = MobileLocalCopy(this, io, ::queue)
+    val reviewing
+        get() = imports.showing || localCopy.showing
+
     val transfers = MobileTransfers(this, io, ::queue)
     val current
         get() = tabs[selected]
@@ -348,6 +353,7 @@ internal class BrowserState(
         copies.clear()
         mutedTabs.clear()
         imports.clear()
+        localCopy.clear()
         downloads.cancel()
         transfers.clear()
         sheet = null
@@ -373,11 +379,12 @@ internal class BrowserState(
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
         if (separate && kind in listOf(Card.NewSpace, Card.NewIsolated)) return
-        if (!imports.showing) sheet = Sheet(kind, id, hint)
+        if (!reviewing) sheet = Sheet(kind, id, hint)
     }
 
     fun dismiss() {
-        if (imports.saving) return
+        if (imports.saving || localCopy.saving) return
+        if (localCopy.showing) localCopy.clear()
         if (imports.showing) imports.clear()
         if (sheet?.card == Card.Find) current?.driver?.find("", false)
         sheet = null

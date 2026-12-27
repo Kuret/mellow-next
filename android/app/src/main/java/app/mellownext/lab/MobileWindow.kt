@@ -193,7 +193,8 @@ internal fun MobileWindow(
                     .then(if (sheet != null) Modifier.clearAndSetSemantics {} else Modifier),
             )
         }
-        if (sheet != null)
+        if (state.localCopy.showing) LocalCopyDialog(state)
+        else if (sheet != null)
             key(sheet) {
                 val entry = sheet.card in entryCards
                 val find = sheet.card == Card.Find
@@ -225,10 +226,10 @@ internal fun MobileWindow(
                     }
                 }
             }
-        if (prompts != null && question != null) {
+        if (!state.localCopy.showing && prompts != null && question != null) {
             key(question) { SiteQuestionDialog(prompts, question) }
         }
-        if (uploads != null && request != null) {
+        if (!state.localCopy.showing && uploads != null && request != null) {
             key(request) { UploadPanel(state, uploads, request) }
         }
         state.downloads.active?.let { file -> key(file) { DownloadPanel(state, file) } }

@@ -217,6 +217,50 @@ class BrowserActivityTest {
                         )
                         switch(false)
                         assertEquals(expected, peer.sidebar().rows.map { it.id }.toSet())
+                        val synced = checkNotNull(owner.partitions).root
+                        val flow = synced.localCopy
+                        fun chooseLocal() {
+                            compose.runOnIdle { synced.show(Card.Sync) }
+                            button("Copy local tabs")
+                            waitForCore { flow.choices != null || !flow.showing }
+                            val choices =
+                                checkNotNull(flow.choices) {
+                                    synced.message ?: "Missing local tabs"
+                                }
+                            button(choices.groups.single().name)
+                            waitForCore { flow.review != null }
+                            compose.onNodeWithText("https://private.test/").assertIsDisplayed()
+                            compose.onNodeWithText("https://local-only.test/").assertIsDisplayed()
+                        }
+                        chooseLocal()
+                        val ticket = checkNotNull(flow.review).ticket
+                        compose.onNode(isDialog()).saveScreen("local-tabs")
+                        compose.onNodeWithContentDescription("Dismiss").performClick()
+                        assertNull(flow.review)
+                        assertTrue(runCatching { synced.core.confirmLocalTabs(ticket) }.isFailure)
+                        assertEquals(1, peer.sidebar().spaces.size)
+                        chooseLocal()
+                        compose.onNodeWithText("Back").performClick()
+                        waitForCore { flow.choices != null }
+                        button(checkNotNull(flow.choices).groups.single().name)
+                        waitForCore { flow.review != null }
+                        screen.recreate()
+                        compose.waitForIdle()
+                        compose.onNodeWithText("https://private.test/").assertIsDisplayed()
+                        compose.onNodeWithText("Copy to sync").performClick()
+                        waitForCore { !flow.showing && peer.sidebar().spaces.size == 2 }
+                        val received = peer.workspace(synced.side.spaceId)
+                        assertEquals(
+                            setOf("https://private.test/", "https://local-only.test/"),
+                            received.rows.map { it.url }.toSet(),
+                        )
+                        assertTrue(synced.tabs.isEmpty())
+                        assertTrue(synced.selected.isEmpty())
+                        compose.runOnIdle { synced.show(Card.Sync) }
+                        button("Copy local tabs")
+                        waitForCore { flow.choices != null }
+                        compose.onNodeWithText("No new local tabs or folders").assertIsDisplayed()
+                        compose.onNodeWithContentDescription("Dismiss").performClick()
                         compose.runOnIdle { checkNotNull(owner.partitions).root.show(Card.Sync) }
                         button("Linked devices")
                         waitForCore { !owner.busy && owner.devices?.size == 2 }
