@@ -157,3 +157,57 @@ fn gecko_partition_picker() -> Result<()> {
     isolated.paint(|f| f.pixels[(720 * 110 + 85) * 4..][..4] == [16, 106, 208, 255])?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_partition_sizes() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut open = |size| -> Result<Tab> {
+        let host = profile.gecko(
+            env::var("MELLOW_GECKO")?.into(),
+            format!("{}/screen", a.origin),
+            size,
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    let mut left = open(Size::new(720, 460))?;
+    let mut right = open(Size::new(460, 380).scaled(1.5))?;
+    let mut check = |l: Size, r: Size| -> Result<()> {
+        for (page, size) in [(&mut left, l), (&mut right, r)] {
+            page.host.send(Input::Resize(size));
+        }
+        for page in [&mut left, &mut right] {
+            page.painted([0xd0, 0x70, 0x14, 0xff])?;
+        }
+        for (page, size) in [(&mut right, r), (&mut left, l)] {
+            page.click(128.);
+            page.title(&format!(
+                "click {} {} {}",
+                size.factor(),
+                size.width(),
+                size.height()
+            ))?;
+        }
+        Ok(())
+    };
+    check(Size::new(720, 460), Size::new(460, 380).scaled(1.5))?;
+    check(
+        Size::new(721, 461).scaled(1.25),
+        Size::new(470, 320).scaled(2.),
+    )?;
+    check(Size::new(720, 460).scaled(2.), Size::new(370, 350))?;
+    Ok(())
+}
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_partition_zoom() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/zoom", a.origin);
+    let mut profile = SiteData::default();
+    let host = profile.gecko(
+        env::var("MELLOW_GECKO")?.into(),
+        url.clone(),
+        Size::new(720, 460),
+    )?;
+    check_gecko_zoom(Tab { host, seen: vec![] }, &url)
+}

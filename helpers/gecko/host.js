@@ -268,6 +268,7 @@ function startView({ extension, action }, owners) {
         loadStatus();
       } else if (flags & wp.STATE_STOP) {
         loading = false;
+        view.rescale();
         reportTitle();
         view.wake();
         loadStatus();

@@ -56,7 +56,7 @@ function developerTools(view) {
 
   async function element(at) {
     const source = browser.browsingContext.currentWindowGlobal;
-    const point = view.point(...at).map((v) => v / browser.fullZoom);
+    const point = view.contentPoint(...at);
     const reference = await source
       .getActor("Mellow")
       .sendQuery("InspectTarget", point);

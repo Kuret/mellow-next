@@ -932,8 +932,11 @@ fn gecko_idle() -> Result<()> {
 fn gecko_zoom() -> Result<()> {
     let a = Site::new(String::new())?;
     let url = format!("{}/zoom", a.origin);
-    let mut tab = Tab::gecko(&url)?;
-    tab.address(&url, true)?;
+    check_gecko_zoom(Tab::gecko(&url)?, &url)
+}
+
+fn check_gecko_zoom(mut tab: Tab, url: &str) -> Result<()> {
+    tab.address(url, true)?;
     tab.painted([100, 112, 20, 255])?;
     for (width, height, density) in [
         (720, 460, 1.0f32),

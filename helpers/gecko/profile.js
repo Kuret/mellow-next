@@ -8,6 +8,7 @@ function profileController(blocker, owners) {
   const { BrowserWindowTracker } = ChromeUtils.importESModule(
     "resource:///modules/BrowserWindowTracker.sys.mjs",
   );
+  Services.prefs.setBoolPref("browser.zoom.siteSpecific", false);
   const slots = new Map();
   let last = 0;
   let queued = 0;

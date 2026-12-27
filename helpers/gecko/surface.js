@@ -56,8 +56,26 @@ function makeSurface() {
   let failures = 0;
   let observed;
   let zoom = 1;
+  let requested = 1;
+  // layout.css.devPixelsPerPx is process-wide. In a shared process use
+  // a separate chrome scale for each window and compose it with page zoom.
+  // Gecko rounds CSS pixels to whole app units at both stages.
+  function rescale() {
+    if (!attached || closed || !active.browsingContext) return;
+    const units = Math.round(60 / density);
+    const target = active === browser ? requested : 1;
+    const ratio = 60 / Math.max(1, Math.round(Math.fround(units / target)));
+    zoom = ratio / (60 / units);
+    if (Math.abs(active.fullZoom - ratio) > 0.0001) {
+      observed = null;
+      active.browsingContext.fullZoom = ratio;
+      wake();
+    }
+  }
+  if (attached) window.addEventListener("FullZoomChange", rescale, true);
   let attempts = 0;
   async function ready(source) {
+    rescale();
     if (source === observed) return true;
     const rect = active.getBoundingClientRect();
     const pageHeight = height - (toolbox?.getBoundingClientRect().height || 0);
@@ -73,7 +91,11 @@ function makeSurface() {
     // zoom at 1x is actually 60/55. Use the committed scale for both axes.
     const units = Math.round(60 / window.devicePixelRatio);
     const target =
-      60 / Math.max(1, Math.round(Math.fround(units / active.fullZoom)));
+      60 /
+      Math.max(
+        1,
+        Math.round(Math.fround((attached ? 60 : units) / active.fullZoom)),
+      );
     zoom = target / window.devicePixelRatio;
     if (active !== browser) return true;
     // The chrome layout can be correct while an inactive child still
@@ -226,6 +248,12 @@ function makeSurface() {
     get toolbox() {
       return toolbox;
     },
+    rescale,
+    contentPoint(...at) {
+      return this.point(...at).map(
+        (v) => v / (attached ? zoom : browser.fullZoom),
+      );
+    },
     toolsHeight(height) {
       if (!toolbox) return;
       document.documentElement.style.setProperty(
@@ -291,6 +319,7 @@ function makeSurface() {
       extensionOrigin = origin;
       attempts = 0;
       zoom = active.fullZoom;
+      rescale();
       prepare();
       wake();
     },
@@ -299,8 +328,12 @@ function makeSurface() {
       ++generation;
       observed = null;
       attempts = 0;
-      browser.fullZoom = percent / 100;
-      zoom = browser.fullZoom;
+      requested = percent / 100;
+      if (attached) rescale();
+      else {
+        browser.fullZoom = requested;
+        zoom = browser.fullZoom;
+      }
       wake();
     },
     resize(size) {
@@ -323,10 +356,15 @@ function makeSurface() {
       height = size.height;
       if (ratio !== density) {
         density = ratio;
-        Services.prefs.setStringPref(
-          "layout.css.devPixelsPerPx",
-          String(density),
-        );
+        if (attached) {
+          window.browsingContext.fullZoom = 60 / Math.round(60 / density);
+          rescale();
+        } else {
+          Services.prefs.setStringPref(
+            "layout.css.devPixelsPerPx",
+            String(density),
+          );
+        }
       }
       if (!nativeWayland) window.resizeTo(width, height);
       wake();
