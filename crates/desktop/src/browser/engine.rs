@@ -37,6 +37,15 @@ impl Browser {
         let Some(page) = self.pages.get(&id) else {
             return;
         };
+        if page.attachment.is_some() && matches!(action, Web::Reload { .. }) {
+            if page.download.is_none() {
+                self.retire(&id, cx);
+                self.select(id, cx);
+            } else {
+                self.popup(self.download_panel(), at);
+            }
+            return;
+        }
         if let Some(stall) = page.stalled() {
             if let Web::Load(url) = action {
                 self.open(url, false, cx);

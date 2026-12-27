@@ -208,6 +208,14 @@ mod tests {
     fn failed_loads_and_form_results_never_replace_a_page() {
         for event in [
             address(false),
+            WebEvent::Download(mellow_host::DownloadEvent::Offer(
+                mellow_host::DownloadOffer {
+                    id: mellow_host::DownloadId::MIN,
+                    name: "hike.pdf".into(),
+                    url: "https://site.test/hike.pdf".into(),
+                    bytes: Some(128),
+                },
+            )),
             WebEvent::Failure {
                 url: "https://site.test/".into(),
                 code: -2,

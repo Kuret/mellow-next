@@ -16,6 +16,7 @@ use std::{
 pub struct Page {
     pub document: Document,
     pub download: Option<Download>,
+    pub attachment: Option<u64>,
     pub image: Option<Arc<RenderImage>>,
     pub failure: Option<String>,
     pub cursor: CursorStyle,
@@ -206,6 +207,7 @@ impl Page {
         Self {
             preview: document.detached(),
             download: None,
+            attachment: None,
             document,
             image: None,
             failure,
@@ -387,6 +389,7 @@ impl Page {
         let Some(host) = &self.host else { return false };
         if let Some(error) = host.error().or_else(|| {
             (self.image.is_none()
+                && self.attachment.is_none()
                 && self.visible
                 && self.started.elapsed() > Duration::from_secs(30))
             .then(|| format!("{} didn’t start. Try opening the page again.", self.engine))
@@ -419,7 +422,8 @@ impl Page {
         {
             // A breakpoint can pause the page intentionally. Its inspector
             // still needs to accept input while the document is stopped.
-            let document = !self.inspector.active() && self.failure.is_none();
+            let document =
+                !self.inspector.active() && self.failure.is_none() && self.attachment.is_none();
             if let Some(id) = self.health.check(now, document) {
                 host.pulse(id, document);
             }
@@ -458,6 +462,7 @@ impl Page {
                         self.keep_current();
                     }
                     self.document.committed(core, url, share);
+                    self.attachment = None;
                     self.hover.clear();
                     self.selection.clear();
                 }

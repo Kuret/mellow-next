@@ -342,6 +342,108 @@ impl Browser {
         }
     }
 
+    pub(super) fn attachment_view(&self, id: &str, ticket: u64, cx: &mut Cx) -> Div {
+        // A direct attachment URL never commits a document. Keep the source
+        // page intact when the download originated in an existing document.
+        let p = self.theme;
+        let (glyph, title, note, action, op) =
+            if let Some(file) = self.downloads().find(|f| f.ticket == ticket) {
+                (
+                    "download",
+                    file.name.clone(),
+                    format!("{} · {}", file.origin, progress(file)),
+                    if file.offered() {
+                        "Review download"
+                    } else {
+                        "Download progress"
+                    },
+                    Op::Menu(Panel::File(ticket)),
+                )
+            } else if let Some(job) = self.files.saving.iter().find(|j| j.file.ticket == ticket) {
+                (
+                    "download",
+                    job.file.name.clone(),
+                    "Saving to this device…".into(),
+                    "Download progress",
+                    Op::Menu(Panel::File(ticket)),
+                )
+            } else if let Some(file) = self.files.recent.iter().find(|f| f.ticket == ticket) {
+                match &file.result {
+                    Ok(_) => (
+                        "check",
+                        file.name.clone(),
+                        format!("Saved · {}", size(file.bytes)),
+                        "Show in folder",
+                        Op::Download(Action::Reveal(ticket)),
+                    ),
+                    Err(reason) => (
+                        "x",
+                        file.name.clone(),
+                        reason.clone(),
+                        "Try again",
+                        Op::Retry(id.to_owned()),
+                    ),
+                }
+            } else {
+                (
+                    "download",
+                    "Download link".to_owned(),
+                    self.row(id).map(|r| r.host.clone()).unwrap_or_default(),
+                    "Request file again",
+                    Op::Retry(id.to_owned()),
+                )
+            };
+        vbox()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .text_color(p.sub)
+            .gap(px(10.))
+            .child(
+                center()
+                    .size(px(54.))
+                    .rounded_full()
+                    .bg(p.hover)
+                    .mb(px(7.))
+                    .child(icon(glyph, 24.).text_color(p.accent)),
+            )
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .max_w(relative(0.9))
+                    .truncate()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_center()
+                    .max_w(relative(0.88))
+                    .child(note),
+            )
+            .child(
+                center()
+                    .id("review-file")
+                    .role(Role::Button)
+                    .aria_label(action)
+                    .px(px(18.))
+                    .h(px(36.))
+                    .mt(px(12.))
+                    .rounded(px(9.))
+                    .bg(p.active)
+                    .text_color(p.ink)
+                    .border_1()
+                    .border_color(p.line)
+                    .hover(|s| s.bg(p.hover))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .child(action)
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
+            )
+    }
+
     pub(super) fn download_card(&self, cx: &mut Cx) -> Option<AnyElement> {
         let file = self
             .offered_file()

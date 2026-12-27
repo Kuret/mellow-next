@@ -162,6 +162,11 @@ impl Document {
         self.record = false;
         self.may_cache_icon = false;
     }
+    /// An attachment before the first document has no previous page to show.
+    pub fn has_committed(&self) -> bool {
+        self.has_commit
+    }
+
     /// The browser reports the final main-frame address, including redirects.
     /// No session history, POST destination or private title crosses this boundary.
     pub fn committed(&mut self, core: &Session, url: String, share: bool) {

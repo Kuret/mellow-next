@@ -143,6 +143,10 @@ impl Page {
                     && self.download.is_none()
                     && let Some(file) = Download::new(offer)
                 {
+                    if !self.document.has_committed() {
+                        self.attachment = Some(file.ticket);
+                        self.loading = false;
+                    }
                     self.download = Some(file);
                     self.keep_current();
                     out.push(Signal::DownloadOffered);

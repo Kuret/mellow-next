@@ -154,7 +154,7 @@ def site():
             self.send_header("Content-Type", "text/html")
             if self.path == "/files":
                 self.send_header(
-                    "Set-Cookie", "trail=lake; HttpOnly; SameSite=Strict; Path=/"
+                    "Set-Cookie", "trail=lake; HttpOnly; SameSite=Lax; Path=/"
                 )
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -675,6 +675,21 @@ def exercise_downloads(root, mixed):
         print(
             "The peer receives only the source tab. Clearing the list keeps both files."
         )
+
+        # An attachment can be the first response in a new tab. Do not
+        # wait for a paint from a document that will never have one.
+        key("t", value=base + "/report")
+        wait("direct attachment", lambda: requests["session"] == 3)
+        time.sleep(0.55)
+        assert set(files.iterdir()) == {existing, saved}
+        key("j")
+        checked("wtype", "-s", "180", "-k", "Return")
+        direct = files / "Trail notes (3).txt"
+        wait("direct download", direct.is_file)
+        assert direct.read_bytes() == TRAIL
+        assert requests["/report"] == 3
+        assert not list(other.iterdir())
+        print("A direct attachment works in a new tab without visiting it on the peer.")
 
 
 def exercise_storage(root, mixed):

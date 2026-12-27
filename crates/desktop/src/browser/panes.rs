@@ -227,6 +227,9 @@ impl Browser {
                 cx,
             ));
         }
+        if let Some(ticket) = page.attachment {
+            return card.child(self.attachment_view(&id, ticket, cx));
+        }
         if let Some(image) = &page.image {
             card = card.child(
                 img(image.clone())
