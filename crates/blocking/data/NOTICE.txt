@@ -1,0 +1,30 @@
+EasyList and EasyPrivacy
+The EasyList authors (https://easylist.to/)
+https://easylist.to/pages/licence.html
+Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+
+The two original lists are included as gzip files. Mellow Next compiles
+them into a local rule database. The same licence applies to these rules.
+
+EasyList 202612270213
+https://easylist.to/easylist/easylist.txt
+Commit 5ef755a2247a71368dc866f248568b5a47289c35
+
+EasyPrivacy 202612270224
+https://easylist.to/easylist/easyprivacy.txt
+Commit 5a72cdf1f30be4fd7a358fc42f880326f9ca3f52
+
+adblock 0.14.0 by Brave Software and contributors
+The unmodified Rust library is distributed under the Mozilla Public
+License 2.0. See MPL-2.0.txt. Source code is available at
+https://crates.io/api/v1/crates/adblock/0.14.0/download
+https://github.com/brave/adblock-rust
+
+AdAway default blocklist
+Kicelo, Dominik Schuermann and contributors
+https://github.com/AdAway/adaway.github.io/blob/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt
+Creative Commons Attribution 3.0
+https://creativecommons.org/licenses/by/3.0/
+The original list is in adaway.txt. Mellow Next extracts host names and
+matches their subdomains too.
