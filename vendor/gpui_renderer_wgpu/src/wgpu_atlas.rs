@@ -1,3 +1,4 @@
+// Modified by Mellow Next. Register immutable GPU images as dedicated atlas textures.
 use anyhow::{Context as _, Result};
 use etagere::{AtlasAllocator, size2};
 use gpui::{
@@ -70,6 +71,8 @@ struct WgpuAtlasTextures {
     color_texture_format: wgpu::TextureFormat,
     storage: WgpuAtlasStorage,
     pending_uploads: FxHashMap<(AtlasTextureId, u32), PendingUpload>,
+    #[cfg(target_os = "linux")]
+    importing: Option<wgpu::Texture>,
     next_texture_generation: u64,
     dropped_textures: bool,
     dropped_texture_count: u64,
@@ -97,6 +100,8 @@ impl WgpuAtlas {
             color_texture_format,
             storage: WgpuAtlasStorage::default(),
             pending_uploads: FxHashMap::default(),
+            #[cfg(target_os = "linux")]
+            importing: None,
             next_texture_generation: 0,
             dropped_textures: false,
             dropped_texture_count: 0,
@@ -277,7 +282,41 @@ impl PlatformAtlas for WgpuAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.state.lock().get_or_insert_with(key, build)
+        let mut state = self.state.lock();
+        #[cfg(target_os = "linux")]
+        if let AtlasKey::Image(params) = &key
+            && params.frame_index == 0
+            && !state.contains(&key)
+            && let Some(source) = crate::external::lookup(params.image_id)
+        {
+            let texture = source.import(&state.backend.device, &state.backend.queue)?;
+            anyhow::ensure!(
+                texture.dimension() == wgpu::TextureDimension::D2
+                    && texture.depth_or_array_layers() == 1
+                    && texture.sample_count() == 1
+                    && texture.mip_level_count() == 1
+                    && matches!(
+                        texture.format(),
+                        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                    )
+                    && texture
+                        .usage()
+                        .contains(wgpu::TextureUsages::TEXTURE_BINDING),
+                "Unsupported external texture"
+            );
+            let size = Size {
+                width: DevicePixels(texture.width() as i32),
+                height: DevicePixels(texture.height() as i32),
+            };
+            // The vacant slot calls AtlasBackend::insert synchronously
+            // under this lock. The supplied texture already owns its pixels.
+            state.backend.importing = Some(texture);
+            let result =
+                state.get_or_insert_with(key, &mut || Ok(Some((size, Cow::Borrowed(&[])))));
+            state.backend.importing = None;
+            return result;
+        }
+        state.get_or_insert_with(key, build)
     }
 
     fn remove(&self, key: &AtlasKey) {
@@ -349,6 +388,13 @@ impl AtlasBackend for WgpuAtlasTextures {
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> Result<AtlasTile> {
+        #[cfg(target_os = "linux")]
+        if let Some(texture) = self.importing.take() {
+            return self
+                .store_texture(texture, size, kind, true, true)
+                .allocate(size)
+                .context("failed to index external texture");
+        }
         let tile = self
             .allocate(size, kind, is_image)
             .context("failed to allocate")?;
@@ -440,14 +486,6 @@ impl WgpuAtlasTextures {
             AtlasTextureKind::Monochrome => wgpu::TextureFormat::R8Unorm,
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
         };
-        let bytes_per_pixel = match format {
-            wgpu::TextureFormat::R8Unorm => 1usize,
-            _ => 4usize,
-        };
-        let byte_size = (size.width.0 as usize)
-            .saturating_mul(size.height.0 as usize)
-            .saturating_mul(bytes_per_pixel);
-
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atlas"),
             size: wgpu::Extent3d {
@@ -463,6 +501,26 @@ impl WgpuAtlasTextures {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
+
+        self.store_texture(texture, size, kind, dedicated, is_image)
+    }
+
+    fn store_texture(
+        &mut self,
+        texture: wgpu::Texture,
+        size: Size<DevicePixels>,
+        kind: AtlasTextureKind,
+        dedicated: bool,
+        is_image: bool,
+    ) -> &mut WgpuAtlasTexture {
+        let format = texture.format();
+        let bytes_per_pixel = match format {
+            wgpu::TextureFormat::R8Unorm => 1usize,
+            _ => 4usize,
+        };
+        let byte_size = (size.width.0 as usize)
+            .saturating_mul(size.height.0 as usize)
+            .saturating_mul(bytes_per_pixel);
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 

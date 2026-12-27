@@ -1,4 +1,7 @@
+// Modified by Mellow Next. Support externally backed atlas images on Linux.
 mod cosmic_text_system;
+#[cfg(target_os = "linux")]
+pub mod external;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
