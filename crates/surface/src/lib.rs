@@ -1,9 +1,12 @@
 //! Private per-pane IPC for the CPU rendering experiments. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod web;
 use anyhow::{Result, ensure};
+pub use mellow_address::unsafe_text;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
 use url::Url;
+pub use web::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Size {
@@ -13,8 +16,8 @@ pub struct Size {
 impl Size {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
-            width: width.clamp(160, 2048),
-            height: height.clamp(120, 2048),
+            width: width.clamp(160, 4096),
+            height: height.clamp(120, 2560),
         }
     }
     pub fn pair(self) -> (i32, i32) {
@@ -59,16 +62,19 @@ pub fn validate(url: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Control {
     Input(Input),
+    Web(WebAction),
     Freeze(bool),
     Close,
 }
 
 impl Control {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
-        serde_json::to_writer(&mut *out, self)?;
+        let bytes = serde_json::to_vec(self)?;
+        ensure!(bytes.len() < MAX_PACKET, "Oversized host command.");
+        out.write_all(&bytes)?;
         out.write_all(b"\n")?;
         out.flush()?;
         Ok(())
@@ -76,14 +82,19 @@ impl Control {
 
     pub fn read(input: &mut impl BufRead) -> Result<Self> {
         let mut line = Vec::new();
-        (&mut *input).take(257).read_until(b'\n', &mut line)?;
+        (&mut *input)
+            .take(MAX_PACKET as u64 + 1)
+            .read_until(b'\n', &mut line)?;
         ensure!(
-            line.len() <= 256 && line.last() == Some(&b'\n'),
+            line.len() <= MAX_PACKET && line.last() == Some(&b'\n'),
             "Missing or oversized host command."
         );
         let message = serde_json::from_slice(&line)?;
         if let Self::Input(Input::Resize(s)) = message {
             ensure!(Size::new(s.width, s.height) == s, "Invalid viewport.");
+        }
+        if let Self::Web(ref action) = message {
+            ensure!(action.valid(), "Invalid web action.");
         }
         Ok(message)
     }
@@ -159,7 +170,7 @@ mod tests {
             Control::Input(Input::Resize(size)),
             Control::Close,
         ];
-        for action in items {
+        for action in &items {
             action.write(&mut records).unwrap();
         }
         let mut lines = records.as_slice();

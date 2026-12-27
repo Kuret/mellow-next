@@ -148,7 +148,8 @@ fn run(page: &str) -> Result<()> {
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = Control::read(&mut reader) {
-            if to_ui.send(message).is_err() || message == Control::Close {
+            let done = message == Control::Close;
+            if to_ui.send(message).is_err() || done {
                 break;
             }
         }
@@ -209,6 +210,7 @@ fn run(page: &str) -> Result<()> {
                 host.was_resized();
             }
             Ok(Control::Input(input)) => seat.apply(input, &host),
+            Ok(Control::Web(_)) => {}
             Ok(Control::Freeze(frozen)) => host.was_hidden(frozen as i32),
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}

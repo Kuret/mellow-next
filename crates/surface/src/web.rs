@@ -1,0 +1,312 @@
+//! Typed browser traffic. The shell can request navigation, never evaluate code.
+//! Reject malformed helper packets before exposing them to a UI or a sync writer.
+use super::Frame;
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+
+pub const MAX_PACKET: usize = 96 * 1024;
+pub const MAX_TEXT: usize = 12 * 1024;
+
+pub fn web_url(url: &str) -> bool {
+    mellow_address::parse_web(url).is_some()
+}
+
+/// Reject script, file and privileged schemes. Embedded frames may also
+/// load locally generated resources. Chromium enforces their origin policy.
+pub fn web_resource(url: &str, main: bool, shield: bool) -> bool {
+    if main {
+        return web_url(url);
+    }
+    if url.starts_with("data:")
+        || url.starts_with("blob:")
+        || matches!(url, "about:blank" | "about:srcdoc")
+    {
+        return true;
+    }
+    url::Url::parse(url).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https" | "ws" | "wss")
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.has_host()
+            && !(shield && u.domain().is_some_and(mellow_address::blocked_host))
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Edit {
+    Cut,
+    Copy,
+    SelectAll,
+    Undo,
+    Redo,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Pointer {
+    Default,
+    Hand,
+    Text,
+    Cross,
+    Grab,
+    Grabbing,
+    Horizontal,
+    Vertical,
+    Forbidden,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum WebAction {
+    Load(String),
+    Back,
+    Forward,
+    Stop,
+    Reload {
+        fresh: bool,
+    },
+    Focus(bool),
+    /// Percent of standard page scale.
+    Zoom(u16),
+    Shield(bool),
+    Find {
+        text: String,
+        forward: bool,
+        next: bool,
+    },
+    Key {
+        code: u16,
+        modifiers: u32,
+        text: String,
+        down: bool,
+    },
+    Text(String),
+    Click {
+        button: Button,
+        down: bool,
+        count: u8,
+        modifiers: u32,
+    },
+    Leave,
+    Edit(Edit),
+}
+
+impl WebAction {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Load(url) => web_url(url),
+            Self::Zoom(n) => (25..=500).contains(n),
+            Self::Find { text, .. } => text.len() <= 1024,
+            Self::Key {
+                code,
+                text,
+                modifiers,
+                ..
+            } => *code <= 255 && *modifiers < 512 && text.len() <= 64,
+            Self::Click {
+                count, modifiers, ..
+            } => (1..=3).contains(count) && *modifiers < 512,
+            Self::Text(text) => text.len() <= MAX_TEXT,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum WebEvent {
+    /// Do not promote a form submission to a bookmark or replay it on a peer.
+    Address {
+        url: String,
+        share: bool,
+    },
+    Title {
+        url: String,
+        title: String,
+    },
+    Loading {
+        running: bool,
+        back: bool,
+        forward: bool,
+    },
+    Failure {
+        url: String,
+        code: i32,
+    },
+    Open {
+        url: String,
+        background: bool,
+    },
+    Hover(String),
+    Cursor(Pointer),
+    Icon {
+        url: String,
+        width: u32,
+        height: u32,
+        bgra: Vec<u8>,
+    },
+    Matches {
+        index: u32,
+        total: u32,
+    },
+    Context {
+        x: i32,
+        y: i32,
+        link: String,
+        editable: bool,
+        selection: bool,
+    },
+    Selection(String),
+    Blocked,
+    Refused,
+}
+impl WebEvent {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Address { url, .. } | Self::Open { url, .. } | Self::Failure { url, .. } => {
+                web_url(url)
+            }
+            Self::Hover(url) | Self::Context { link: url, .. } => url.is_empty() || web_url(url),
+            Self::Selection(text) => text.len() <= MAX_TEXT,
+            Self::Title { url, title } => {
+                web_url(url)
+                    && title.len() <= 1024
+                    && !title.chars().any(mellow_address::unsafe_text)
+            }
+            Self::Icon {
+                url,
+                width,
+                height,
+                bgra,
+            } => {
+                web_url(url)
+                    && (1..=64).contains(width)
+                    && (1..=64).contains(height)
+                    && bgra.len() == (*width * *height * 4) as usize
+            }
+            _ => true,
+        }
+    }
+}
+
+pub enum Packet {
+    Pixels(Frame),
+    Event(WebEvent),
+}
+impl Packet {
+    pub fn read(reader: &mut impl Read) -> Result<Self> {
+        let mut signature = [0; 4];
+        reader.read_exact(&mut signature)?;
+        match &signature {
+            b"MLW1" => Ok(Self::Pixels(Frame::read(
+                &mut signature.as_slice().chain(reader),
+            )?)),
+            b"MLE1" => {
+                let mut length = [0; 4];
+                reader.read_exact(&mut length)?;
+                let len = u32::from_le_bytes(length) as usize;
+                ensure!(len <= MAX_PACKET, "Oversized browser event.");
+                let mut bytes = vec![0; len];
+                reader.read_exact(&mut bytes)?;
+                let event: WebEvent = serde_json::from_slice(&bytes)?;
+                ensure!(event.valid(), "Invalid browser event.");
+                Ok(Self::Event(event))
+            }
+            _ => anyhow::bail!("Unknown packet version."),
+        }
+    }
+
+    pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        match self {
+            Self::Pixels(frame) => frame.write(out),
+            Self::Event(event) => {
+                ensure!(event.valid(), "Invalid browser event.");
+                let packet = serde_json::to_vec(event)?;
+                ensure!(packet.len() <= MAX_PACKET, "Oversized browser event.");
+                out.write_all(b"MLE1")?;
+                out.write_all(&(packet.len() as u32).to_le_bytes())?;
+                out.write_all(&packet)?;
+                out.flush()?;
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Size;
+    #[test]
+    fn only_ordinary_web_destinations_can_enter_the_tab_list() {
+        for url in [
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+            "chrome://version",
+            "https://a@b.test",
+            "custom:download",
+        ] {
+            assert!(!web_resource(url, true, false));
+            assert!(!web_resource(url, false, false));
+            assert!(
+                !WebEvent::Open {
+                    url: url.into(),
+                    background: true
+                }
+                .valid()
+            );
+        }
+        for u in [
+            "blob:https://mellow.test/id",
+            "data:image/png;base64,ab",
+            "about:blank",
+            "wss://mellow.test",
+        ] {
+            assert!(web_resource(u, false, true));
+            assert!(!web_resource(u, true, true));
+        }
+        assert!(web_resource("https://ads.doubleclick.net/", true, true));
+        assert!(!web_resource("https://ads.doubleclick.net/", false, true));
+        assert!(web_resource("https://ads.doubleclick.net/", false, false));
+        assert!(web_resource("https://mellow.test/ads/banner", false, true));
+    }
+
+    #[test]
+    fn can_mix_navigation_events_with_frames_without_unbounded_allocation() {
+        let size = Size::new(200, 150);
+        let mut bytes = Vec::new();
+        let event = WebEvent::Title {
+            url: "https://mellow.test/".into(),
+            title: "Éire 🏔".into(),
+        };
+        Packet::Event(event.clone()).write(&mut bytes).unwrap();
+        Packet::Pixels(Frame {
+            size,
+            pixels: vec![0; 120000],
+        })
+        .write(&mut bytes)
+        .unwrap();
+        let mut cursor = bytes.as_slice();
+        assert!(matches!(Packet::read(&mut cursor).unwrap(),Packet::Event(other) if other==event));
+        assert!(matches!(Packet::read(&mut cursor).unwrap(),Packet::Pixels(p) if p.size==size));
+        assert!(cursor.is_empty());
+        assert!(Packet::read(&mut &b"MLE1\xff\xff\xff\xff"[..]).is_err());
+        let invalid = WebEvent::Icon {
+            url: "https://test.local/".into(),
+            width: u32::MAX,
+            height: 32,
+            bgra: vec![],
+        };
+        assert!(Packet::Event(invalid).write(&mut bytes).is_err());
+        assert!(
+            super::super::Control::read(&mut &b"{\"Web\":{\"Load\":\"file:///etc\"}}\n"[..])
+                .is_err()
+        );
+        assert!(!WebAction::Text("x".repeat(MAX_TEXT + 1)).valid());
+    }
+}
