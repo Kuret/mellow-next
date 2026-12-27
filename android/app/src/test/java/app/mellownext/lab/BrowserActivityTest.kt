@@ -177,6 +177,44 @@ class BrowserActivityTest {
                         }
                         assertFalse(expected.contains(note.id))
                         assertTrue(checkNotNull(owner.partitions).root.tabs.isEmpty())
+                        fun switch(local: Boolean) {
+                            compose.runOnIdle {
+                                checkNotNull(owner.partitions).root.show(Card.Sync)
+                            }
+                            val label = if (local) "local tabs" else "synced tabs"
+                            button("Switch to $label")
+                            compose.onRoot().saveScreen("switch-profile")
+                            button("Use $label")
+                            compose.runOnIdle { assertNull(owner.partitions?.root?.sheet?.card) }
+                            waitForCore { !owner.busy }
+                            assertNull(owner.failure)
+                            assertEquals(!local, owner.partitions?.root?.side?.paired)
+                            assertSame(
+                                (screen.get().application as LabApplication).profiles.open(),
+                                owner.partitions?.root?.core,
+                            )
+                        }
+                        switch(true)
+                        val home = checkNotNull(owner.partitions).root
+                        assertFalse(home.core.hasTrial())
+                        assertEquals(note.id, home.side.rows.single().id)
+                        compose.runOnIdle {
+                            home.mutate { openUrl("", "https://local-only.test/") }
+                            owner.switchProfile()
+                        }
+                        waitForCore { !owner.busy && owner.partitions?.root?.side?.paired == true }
+                        assertEquals(
+                            expected,
+                            checkNotNull(owner.partitions).root.side.rows.map { it.id }.toSet(),
+                        )
+                        switch(true)
+                        assertTrue(
+                            checkNotNull(owner.partitions).root.side.rows.any {
+                                it.url == "https://local-only.test/"
+                            }
+                        )
+                        switch(false)
+                        assertEquals(expected, peer.sidebar().rows.map { it.id }.toSet())
                         peer.lock()
                     }
                 }

@@ -91,7 +91,17 @@ internal class BrowserPartitions(
     }
 
     fun hasParkedEdits() = states.any { state ->
-        state !== current && state.tabs.values.any { it.edited || it.localResult || it.recovered }
+        state !== current && state.hasLocalEdits
+    }
+
+    suspend fun prepareSwitch(): Boolean {
+        if (closed || opening || current !== root) return false
+        for (window in states.toList()) if (!window.awaitPending()) return false
+        return !closed &&
+            current === root &&
+            !root.side.locked &&
+            !root.hasLocalEdits &&
+            !hasParkedEdits()
     }
 
     fun trim(limit: Int) {

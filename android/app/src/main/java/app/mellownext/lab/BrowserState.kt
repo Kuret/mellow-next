@@ -28,6 +28,7 @@ internal enum class Card {
     TabEngine,
     ConfirmEngine,
     Sync,
+    SwitchProfile,
     Split,
     Move,
     Position,
@@ -222,6 +223,29 @@ internal class BrowserState(
             if (next != null) apply(next) else if (active && foreground) observe()
         }
     }
+
+    // Do not drain a live writer from another coroutine. An ordered barrier
+    // settles all edits queued before a profile switch, including offline ones.
+    suspend fun awaitPending(): Boolean {
+        val serving = writer
+        if (serving == null) {
+            drain()
+            return active
+        }
+        val finished = CompletableDeferred<Unit>()
+        if (pending.trySend { finished.complete(Unit) }.isFailure) return false
+        return kotlinx.coroutines.selects.select {
+            finished.onAwait { true }
+            serving.onJoin { false }
+        }
+    }
+
+    val hasLocalEdits: Boolean
+        get() =
+            downloads.active != null ||
+                tabs.values.any {
+                    it.edited || it.localResult || it.recovered || it.uploads.current != null
+                }
 
     suspend fun drain() {
         while (active) apply(pending.tryReceive().getOrNull() ?: break)

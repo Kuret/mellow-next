@@ -31,6 +31,7 @@ internal class MobileActions(
     },
     val join: () -> Unit = {},
     val link: () -> Unit = {},
+    val switchProfile: () -> Unit = {},
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
     val lock: () -> Unit = {},
@@ -125,6 +126,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Unfinished -> "Unfinished moves"
         Card.Split -> "Split with"
         Card.Sync -> "Sync"
+        Card.SwitchProfile -> if (side.paired) "Switch to local tabs?" else "Switch to synced tabs?"
         Card.SpaceEngine -> "Engine for " + side.spaceName
         Card.TabEngine -> "Tab engine"
         Card.ConfirmEngine -> "Switch engines?"
@@ -235,17 +237,33 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.dismiss()
                         }
                     }
+                Card.SwitchProfile -> {
+                    val blocked = actions.otherEdits() || state.hasLocalEdits
+                    Note(
+                        if (blocked)
+                            "Finish downloads, save your edits and close recovery copies in every Space first."
+                        else if (side.paired)
+                            "This closes open pages and pauses sync. Pending changes will sync when you switch back. Local tabs stay on this device."
+                        else
+                            "This closes open pages and resumes sync. Your local tabs stay in their own profile."
+                    )
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                    if (!blocked && state.core.canSwitchProfile()) {
+                        Option(
+                            if (side.paired) R.drawable.ic_layers else R.drawable.ic_cloud,
+                            if (side.paired) "Use local tabs" else "Use synced tabs",
+                            run = actions.switchProfile,
+                        )
+                    }
+                }
                 Card.Sync -> {
+                    val canSwitch = !state.separate && state.core.canSwitchProfile()
                     Note(
                         if (side.paired)
                             "${side.status} · ${side.pending} pending · ${side.conflicts} conflicts"
-                        else if (
-                            !state.separate &&
-                                (actions.otherEdits() ||
-                                    state.tabs.values.any {
-                                        it.edited || it.localResult || it.recovered
-                                    })
-                        )
+                        else if (canSwitch)
+                            "Sync is paused. These tabs, Spaces and site data stay on this device."
+                        else if (!state.separate && (actions.otherEdits() || state.hasLocalEdits))
                             "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device."
                         else "Only this device has these tabs."
                     )
@@ -280,7 +298,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         }
                         if (side.trace.isNotEmpty())
                             Note("Last change #${side.sequence} · ${side.trace}")
-                    } else {
+                    } else if (!canSwitch) {
                         if (state.core.hasTrial())
                             Option(R.drawable.ic_cloud_sync, "Join the test") {
                                 state.dismiss()
@@ -292,6 +310,13 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 actions.profile()
                             }
                     }
+                    if (canSwitch)
+                        Option(
+                            if (side.paired) R.drawable.ic_layers else R.drawable.ic_cloud,
+                            if (side.paired) "Switch to local tabs" else "Switch to synced tabs",
+                        ) {
+                            state.show(Card.SwitchProfile)
+                        }
                     Note(
                         "Tab addresses, names and layout sync. Page history and sign-ins stay on this device."
                     )

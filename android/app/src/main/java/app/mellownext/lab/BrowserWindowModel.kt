@@ -41,6 +41,11 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         busy = true
         viewModelScope.launch {
             val chromium = namedWebViews()
+            if (pair && partitions?.let { !ready(it) } == true) {
+                busy = false
+                welcome = false
+                return@launch
+            }
             val result =
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -68,6 +73,17 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
 
     private fun install(next: BrowserState, join: Boolean) {
         val old = partitions
+        if (old != null && old.root.core !== next.core) {
+            if (old.root.hasLocalEdits || old.hasParkedEdits()) {
+                next.close()
+                profiles.release(next.core)
+                link = null
+                welcome = false
+                failure = "Save your changes and restart to finish switching profiles."
+                return
+            }
+            profiles.replace(old.root.core, next.core)
+        }
         link = null
         linkError = null
         partitions = BrowserPartitions(next, viewModelScope)
@@ -75,13 +91,43 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         old?.let(::release)
     }
 
+    private suspend fun ready(window: BrowserPartitions): Boolean {
+        if (window.prepareSwitch() && window === partitions) return true
+        failure =
+            "Finish downloads, save your edits and close recovery copies before switching profiles."
+        return false
+    }
+
+    fun switchProfile() {
+        val window = partitions ?: return
+        if (busy || window.current !== window.root || !window.root.core.canSwitchProfile()) return
+        window.root.dismiss()
+        busy = true
+        val chromium = namedWebViews()
+        viewModelScope.launch {
+            try {
+                if (!ready(window)) return@launch
+                val next =
+                    withContext(Dispatchers.IO) {
+                        BrowserState(window.root.core.switchProfile(), profiles = chromium)
+                    }
+                install(next, false)
+                next.message =
+                    if (next.side.paired) "Using synced tabs."
+                    else "Using local tabs. Sync is paused."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failure = "Couldn’t open the other profile. Try again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     private fun canLink(window: BrowserPartitions): Boolean {
         if (window.current !== window.root || window.root.side.locked || busy) return false
-        if (
-            !window.root.side.paired &&
-                (window.hasParkedEdits() ||
-                    window.root.tabs.values.any { it.edited || it.localResult || it.recovered })
-        ) {
+        if (!window.root.side.paired && (window.hasParkedEdits() || window.root.hasLocalEdits)) {
             failure = "Save your edits and close recovery copies before linking this device."
             return false
         }
@@ -115,9 +161,11 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         linkError = null
         viewModelScope.launch {
             try {
+                if (!window.root.side.paired && action == LinkCommand.NEXT && !ready(window))
+                    return@launch
                 val paired =
                     withContext(Dispatchers.IO) {
-                        profiles.changeLink(core, page, action, value)?.let {
+                        core.changeLink(page.id, action, value)?.let {
                             BrowserState(it, profiles = chromium)
                         }
                     }

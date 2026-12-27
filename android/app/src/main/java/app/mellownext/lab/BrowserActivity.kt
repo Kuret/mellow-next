@@ -127,6 +127,10 @@ class BrowserActivity : ComponentActivity() {
                                             addon?.dismiss()
                                             owner.openLink()
                                         },
+                                        switchProfile = {
+                                            addon?.dismiss()
+                                            owner.switchProfile()
+                                        },
                                         profile = { choose.launch(arrayOf("*/*")) },
                                         zen = {
                                             runCatching { chooseZen.launch(arrayOf("*/*")) }

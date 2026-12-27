@@ -3,8 +3,6 @@ package app.mellownext.lab
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.edit
-import app.mellownext.core.DeviceLink
-import app.mellownext.core.LinkCommand
 import app.mellownext.core.Session
 import java.io.File
 
@@ -36,35 +34,26 @@ internal class BrowserProfiles(private val context: Context, private val storage
         return Session.openBrowser(directory.path, storage).also { current = it }
     }
 
-    @Synchronized
     fun pair(uri: Uri?): Session {
-        val session =
-            if (uri == null) open().joinTrial()
-            else {
-                val input = requireNotNull(context.contentResolver.openInputStream(uri))
-                val bytes = input.use(::readTestProfile)
-                try {
-                    open().pairProfile(bytes)
-                } finally {
-                    bytes.fill(0)
-                }
+        return if (uri == null) open().joinTrial()
+        else {
+            val input = requireNotNull(context.contentResolver.openInputStream(uri))
+            val bytes = input.use(::readTestProfile)
+            try {
+                open().pairProfile(bytes)
+            } finally {
+                bytes.fill(0)
             }
-        localOnly = false
-        current = session
-        return session
+        }
     }
 
-    fun changeLink(core: Session, page: DeviceLink, action: LinkCommand, value: String): Session? {
-        check(currentSession() === core)
-        // Do not hold the monitor across a network request. A retained window
-        // serializes profile changes and may be reattached during the wait.
-        val next = core.changeLink(page.id, action, value) ?: return null
-        synchronized(this) {
-            check(current === core)
-            current = next
-            localOnly = false
-        }
-        return next
+    // Only the retained window may commit a replacement once its previous
+    // profile is ready to close. Never hold the monitor over relay I/O.
+    @Synchronized
+    fun replace(core: Session, next: Session) {
+        check(current === core)
+        current = next
+        localOnly = !next.sidebar().paired
     }
 
     @Synchronized
