@@ -111,7 +111,12 @@ final class Browsing {
   private(set) var layout: Layout?
   private(set) var prefs: Preferences
   private(set) var pages: [String: BrowserPage] = [:]
-  private(set) var recovered: [String] = []
+  private var copies: [String] = []
+  var recovered: [String] { recovered(in: side.spaceId) }
+
+  func recovered(in space: String) -> [String] {
+    copies.filter { pages[$0]?.document?.recoverySpace(session: session) == space }
+  }
   var folded = Set<String>()
   var reveal = false
   var wide = false
@@ -194,7 +199,10 @@ final class Browsing {
         let key = page.key.uuidString
         page.local = true
         pages[key] = page
-        recovered.append(key)
+        copies.append(key)
+        if let source = page.document?.recoverySpace(session: session), selections[source] == id {
+          selections[source] = key
+        }
         if selected == id { selected = key }
         message = "This tab changed elsewhere. Your edits are in Recovered on this device."
       default: break
@@ -239,7 +247,7 @@ final class Browsing {
     selections[side.spaceId] = selected
     side = session.workspace(space: space)
     let id = selections[side.spaceId] ?? ""
-    selected = side.item(id)?.folder == false ? id : ""
+    selected = (side.item(id)?.folder == false || recovered.contains(id)) ? id : ""
     layout = session.layout(tab: selected)
     persist()
   }
@@ -254,6 +262,7 @@ final class Browsing {
       if pages[key] == nil, let row = side.item(key), !row.folder, webAddress(url: row.url) != nil {
         pages[key] = BrowserPage(row: row)
       }
+      pages[key]?.document?.viewedIn(session: session, space: side.spaceId)
       counter &+= 1
       pages[key]?.lastUse = counter
     }
@@ -291,6 +300,17 @@ final class Browsing {
     if space == side.spaceId { select(visit.id) }
   }
 
+  func reopenAddress(_ id: String) {
+    guard recovered.contains(id), let page = pages[id], page.canReopen,
+      let document = page.document
+    else { return }
+    let space = side.spaceId
+    let url = page.url
+    write({ try document.reopenAddress(session: $0, space: space, expected: url) }) {
+      [weak self] visit in self?.show(visit, in: space)
+    }
+  }
+
   func restore() {
     let space = side.spaceId
     write({ try $0.reopen(space: space) }) { [weak self] visit in self?.show(visit, in: space) }
@@ -308,7 +328,11 @@ final class Browsing {
     page.url = dest.url
     page.committed = true
     page.shareable = share
-    guard !page.local, let document = page.document else { return }
+    guard let document = page.document else { return }
+    if page.local {
+      document.recoveredCommit(url: dest.url, share: share)
+      return
+    }
     write { document.commit(session: $0, url: dest.url, share: share) }
   }
 
@@ -340,7 +364,7 @@ final class Browsing {
 
   private func drop(_ id: String) {
     pages.removeValue(forKey: id)?.close()
-    recovered.removeAll { $0 == id }
+    copies.removeAll { $0 == id }
   }
 
   func retry(_ id: String) {
@@ -350,8 +374,11 @@ final class Browsing {
   }
 
   func trim(_ limit: Int) {
-    let idle = pages.filter { !panes.contains($0.key) && !$0.value.edited && !$0.value.local }
-      .sorted { $0.value.lastUse < $1.value.lastUse }
+    let idle = pages.filter {
+      !panes.contains($0.key) && !$0.value.edited && !$0.value.local
+        && (!$0.value.committed || $0.value.shareable)
+    }
+    .sorted { $0.value.lastUse < $1.value.lastUse }
     for (key, _) in idle.prefix(max(pages.count - limit, 0)) { drop(key) }
   }
 
@@ -392,7 +419,7 @@ final class Browsing {
     offered = nil
     for page in pages.values { page.close() }
     pages = [:]
-    recovered = []
+    copies = []
     selected = ""
     layout = nil
     message = nil

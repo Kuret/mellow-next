@@ -161,20 +161,31 @@ private struct SpaceList: View {
             }
           }.padding(.bottom, 10)
         }
-        if !browser.recovered.isEmpty {
+        let recovered = browser.recovered(in: side.spaceId)
+        if !recovered.isEmpty {
           Text("Recovered").font(.caption.weight(.medium)).frame(
             maxWidth: .infinity, alignment: .leading
           ).padding(10)
-          ForEach(browser.recovered, id: \.self) { id in
+          ForEach(recovered, id: \.self) { id in
             if let page = browser.pages[id] {
               HStack {
                 Button {
+                  browser.choose(side.spaceId)
                   browser.select(id)
                 } label: {
                   Label(page.title, systemImage: "arrow.counterclockwise").lineLimit(1).frame(
                     maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
-                SymbolButton("Close local copy", "xmark") { browser.close(id) }
+                if page.canReopen {
+                  SymbolButton("Reopen address in a new tab", "arrow.up.right") {
+                    browser.choose(side.spaceId)
+                    browser.reopenAddress(id)
+                  }
+                }
+                SymbolButton("Close local copy", "xmark") {
+                  browser.choose(side.spaceId)
+                  browser.close(id)
+                }
               }.font(.subheadline).padding(.leading, 10)
             }
           }
