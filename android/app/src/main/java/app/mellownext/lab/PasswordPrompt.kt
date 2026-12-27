@@ -111,7 +111,7 @@ internal fun PasswordPrompt(
                         confirm ->
                             "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked."
                         else ->
-                            "Choose a unique password of 15 to 256 characters. There’s no reset. Use test data only."
+                            "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security."
                     },
                     color = p.sub,
                     fontSize = 14.sp,
