@@ -262,12 +262,18 @@ impl Page {
             WebAction::Load(_) if self.preview => self.document.private_result = true,
             WebAction::Zoom(n) => self.zoom = *n,
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
+            // Protect printable input until the renderer confirms it. Enter on
+            // a link is navigation. In a field the trusted edit event covers
+            // line breaks, deletion, checkboxes and other non-text changes.
             WebAction::Key {
                 down: true, text, ..
-            } if !text.is_empty() => self.document.dirty = true,
-            WebAction::Text(_) | WebAction::Edit(mellow_host::Edit::Cut) => {
+            }
+            | WebAction::Text(text)
+                if text.chars().any(|c| !c.is_control()) =>
+            {
                 self.document.dirty = true
             }
+            WebAction::Edit(mellow_host::Edit::Cut) => self.document.dirty = true,
             WebAction::Shield(active) => {
                 self.shield = *active;
                 self.blocked = 0;
