@@ -5,6 +5,7 @@ use mellow_host::{BlockerPanel, Host, InspectorCommand as Command, InspectorEven
 pub(super) struct Inspector {
     last: u32,
     active: Option<u32>,
+    focused: bool,
 }
 
 impl Inspector {
@@ -24,6 +25,7 @@ impl Inspector {
         true
     }
     fn close(&mut self, host: &dyn Host) {
+        self.focused = false;
         if let Some(id) = self.active.take() {
             host.inspect(id, Command::Close);
         }
@@ -32,6 +34,11 @@ impl Inspector {
         if self.active != Some(id) || event == Event::Ready {
             return false;
         }
+        if let Event::Focused(focused) = event {
+            self.focused = focused;
+            return false;
+        }
+        self.focused = false;
         self.active = None;
         event == Event::Unavailable
     }
@@ -43,6 +50,9 @@ impl Page {
             && !self.document.detached()
             && self.panel == BlockerPanel::Closed
             && self.host.as_ref().is_some_and(|host| host.can_inspect())
+    }
+    pub fn tools_focused(&self) -> bool {
+        self.inspector.focused
     }
     pub fn inspecting(&self) -> bool {
         self.inspector.active.is_some()
@@ -100,9 +110,14 @@ mod tests {
         assert_eq!(view.active, None);
         assert!(view.request(&host, None));
         assert!(!view.receive(1, Event::Closed));
+        assert!(!view.receive(1, Event::Focused(true)));
+        assert!(!view.focused);
+        assert!(!view.receive(2, Event::Focused(true)));
+        assert!(view.focused);
         assert!(!view.receive(1, Event::Unavailable));
         assert_eq!(view.active, Some(2));
         assert!(view.receive(2, Event::Unavailable));
+        assert!(!view.focused);
         assert_eq!(view.active, None);
         assert_eq!(
             *host.0.lock().unwrap(),

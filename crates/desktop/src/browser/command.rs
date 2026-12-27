@@ -460,7 +460,7 @@ impl Browser {
             }
             Op::Inspect(at) => {
                 if !self.page_mut().is_some_and(|p| p.inspect(at)) {
-                    self.tell("Developer Tools are available on ordinary Chromium tabs.");
+                    self.tell("Developer Tools aren’t available on this tab.");
                 }
             }
             Op::FindNext(forward) => self.web(Web::Find {

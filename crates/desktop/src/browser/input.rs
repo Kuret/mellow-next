@@ -228,12 +228,15 @@ impl Browser {
         true
     }
     pub(super) fn paste_page(&mut self, cx: &mut Cx) {
+        if self.tools_clipboard_blocked() {
+            return;
+        }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             if text.len() > mellow_host::MAX_TEXT {
                 self.tell("This paste is too large.");
                 return;
             }
-            self.web(Web::Text(text));
+            self.web(Web::Paste(text));
         }
     }
 }

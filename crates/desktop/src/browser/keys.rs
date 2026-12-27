@@ -94,7 +94,17 @@ fn key(k: &Keystroke, down: bool) -> Option<Web> {
 }
 
 impl Browser {
+    pub(super) fn tools_clipboard_blocked(&mut self) -> bool {
+        if self.page().is_some_and(Page::tools_focused) {
+            self.tell("Clipboard shortcuts aren’t available in Gecko’s Developer Tools.");
+            return true;
+        }
+        false
+    }
     fn clipboard(&mut self, cut: bool, cx: &mut Cx) {
+        if self.tools_clipboard_blocked() {
+            return;
+        }
         if let Some(p) = self.page_mut() {
             if !p.selection.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(p.selection.clone()));

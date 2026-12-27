@@ -576,6 +576,43 @@ def exercise_tools(root, mixed):
         print(
             "Chromium opened its local DevTools window from the keyboard and Finder. Hiding or closing the tab closed its tools. No peer loaded the site."
         )
+        if mixed:
+            key("t", value=base + "/lake?west")
+            left.pixel(BLUE)
+            choose_engine(True)
+            left.pixel(GECKO)
+            left.title("West shore · Mellow Next")
+
+            def inspector():
+                # The selected node in the bundled Firefox Inspector is blue.
+                x = left.get()["rect"]["x"] + 246
+                ppm = checked("grim", "-g", f"{x},437 185x245", "-t", "ppm", "-")
+                return ppm.count(bytes.fromhex("0074e8")) > 500
+
+            def web_page():
+                x = left.get()["rect"]["x"] + 305
+                return checked("grim", "-g", f"{x},550 1x1", "-t", "ppm", "-").endswith(
+                    bytes.fromhex(GECKO)
+                )
+
+            wait("Gecko viewport", web_page)
+            checked("wtype", "-s", "180", "-k", "F12")
+            wait("embedded Firefox Inspector", inspector)
+            assert not tools_windows()
+            key("i", shift=True)
+            wait("Gecko viewport restored", web_page)
+            key("t", value="> developer tools")
+            wait("Firefox Inspector from Finder", inspector)
+            key("1")
+            left.pixel(PLUM)
+            key("2")
+            left.pixel(GECKO)
+            wait("no automatic toolbox on return", web_page)
+            assert visits == {"/lake": 1, "/ridge": 1, "/lake?west": 2}, visits
+            right.title(EMPTY)
+            print(
+                "Gecko opened the embedded Inspector for the active tab. Closing it restored the viewport. It stayed closed after a tab switch."
+            )
 
 
 def exercise_incoming(root, mixed):

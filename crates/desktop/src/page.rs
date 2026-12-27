@@ -176,7 +176,9 @@ impl Page {
         let result=path.filter(|p|p.is_file())
             .ok_or_else(||format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
             .and_then(|path| {
-                if engine=="Gecko" {
+                if engine=="Gecko" && inspectable {
+                    mellow_host::browse_gecko_inspectable(path,document.url.clone(),size)
+                } else if engine=="Gecko" {
                    mellow_host::browse_gecko(path,document.url.clone(),size)
                 } else if inspectable {
                    mellow_host::browse_inspectable(path,document.url.clone(),size,true)
@@ -272,8 +274,16 @@ impl Page {
         ) {
             self.keep_current();
         }
+        if matches!(action, WebAction::Blocker(_)) {
+            self.close_inspector();
+        }
         match &action {
             _ if self.panel != BlockerPanel::Closed => {}
+            WebAction::Key { .. }
+            | WebAction::Text(_)
+            | WebAction::Paste(_)
+            | WebAction::Edit(_)
+                if self.tools_focused() => {}
             WebAction::Load(_) if self.preview => self.document.private_result = true,
             WebAction::Zoom(n) => self.zoom = *n,
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
