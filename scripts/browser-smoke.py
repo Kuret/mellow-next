@@ -715,6 +715,16 @@ def exercise_history(root, mixed):
         right.title(EMPTY)
         left.pixel(GREEN)
         print("A page shortcut and Space did not create an unsaved form.")
+        left.focus()
+        key("t", shift=True)
+        left.title("Review notes · Mellow Next")
+        left.pixel(PLUM)
+        time.sleep(0.25)
+        assert visits == {"/notes": 1, "/notes?step=3": 3}, visits
+        right.title(EMPTY)
+        key("t", value="> recovered")
+        left.pixel(GREEN)
+        print("Undo on the other device restored the last address and kept the draft.")
 
 
 def exercise_switcher(root, mixed):
