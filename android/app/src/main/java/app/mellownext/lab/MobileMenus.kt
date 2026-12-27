@@ -493,9 +493,10 @@ private fun TabActions(state: BrowserState, id: String) {
         Option(R.drawable.ic_folder_input, "Move to…") { state.show(Card.Move, id) }
         Option(R.drawable.ic_arrow_up, "Move up") { state.action(Action.MOVE_UP, id) }
         Option(R.drawable.ic_arrow_down, "Move down") { state.action(Action.MOVE_DOWN, id) }
-    } else if (tab != null) {
+    } else if (tab != null && id in state.recovered) {
         Note("This local copy keeps your edits separate from the shared tab.")
-        Option(R.drawable.ic_plus, "Reopen address in a new tab") { state.open(tab.url) }
+        if (tab.canReplace)
+            Option(R.drawable.ic_plus, "Reopen address in a new tab") { state.reopenAddress(id) }
     }
     Divider()
     Option(

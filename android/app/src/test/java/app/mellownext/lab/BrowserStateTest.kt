@@ -60,6 +60,49 @@ class BrowserStateTest {
     }
 
     @Test
+    fun aParkedDraftCannotLeakToAnotherSpaceOrBeReopenedAfterAPost() = runBrowser {
+        val first = side.spaceId
+        val second = core.createSpace("Reading")
+        val link = core.openUrl(first, "https://sample.test")
+        observe()
+        select(link.id)
+        val old = requireNotNull(current)
+        old.committed(link.url, true)
+        old.finished(true)
+        old.userInput()
+        drain()
+        changeSpace(second)
+        core.closeTab(link.id)
+        drain()
+        assertTrue(recovered.isEmpty())
+        val copy = recoveredIn(first).single()
+        select(copy)
+        reopenAddress(copy)
+        drain()
+        assertNull(current)
+        assertTrue(side.rows.isEmpty())
+        changeSpace(first)
+        assertEquals(copy, selected)
+        assertSame(old, current)
+        assertTrue(old.alive && old.recovered)
+        old.committed(link.url, false)
+        old.finished(true)
+        reopenAddress(copy)
+        drain()
+        assertTrue(side.rows.isEmpty())
+        old.committed(link.url, true)
+        old.finished(true)
+        reopenAddress(copy)
+        drain()
+        assertEquals(link.url, side.rows.single().url)
+        assertNotEquals(link.id, selected)
+        assertNotEquals(copy, selected)
+        assertSame(old, tabs[copy])
+        assertTrue(old.edited)
+        assertTrue(core.workspace(second).rows.isEmpty())
+    }
+
+    @Test
     fun keepTransfersOnlyTheConfirmedAddressToOneFolder() = runBrowser {
         val home = side.spaceId
         val space = core.createSpace("Reading")

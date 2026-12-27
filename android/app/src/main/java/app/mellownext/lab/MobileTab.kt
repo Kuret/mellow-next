@@ -125,7 +125,8 @@ internal class MobileTab(
         }
         hasCommit = true
         localResult = !share
-        send { commit(it, dest.url, share) }
+        if (recovered) document.recoveredCommit(dest.url, share)
+        else send { commit(it, dest.url, share) }
     }
 
     fun receivedIcon(source: String, raster: SitePixels) {
@@ -169,6 +170,7 @@ internal class MobileTab(
         if (!alive || recovered) Change.UNCHANGED else document.change(session)
 
     fun recover() {
+        document.detach()
         recovered = true
     }
 

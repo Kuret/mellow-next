@@ -109,7 +109,14 @@ internal class BrowserState(
         private set
 
     private var savedIcons by mutableStateOf<Map<String, SavedIcon>>(emptyMap())
-    val recovered = mutableStateListOf<String>()
+    private val copies = mutableStateListOf<String>()
+    val recovered: List<String>
+        get() = recoveredIn(side.spaceId)
+
+    fun recoveredIn(space: String): List<String> = copies.filter {
+        tabs[it]?.document?.recoverySpace(core) == space
+    }
+
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
@@ -222,14 +229,17 @@ internal class BrowserState(
         val key = "saved-${++generation}"
         tab.recover()
         tabs[key] = tab
-        recovered.add(key)
+        copies.add(key)
+        tab.document.recoverySpace(core)?.let { origin ->
+            if (choices[origin] == id) choices[origin] = key
+        }
         if (selected == id) selected = key
         message = "This tab changed elsewhere. Your edits are in Recovered on this device."
     }
 
     private fun discard(id: String) {
         if (replacement?.id == id) cancelSwitch()
-        recovered.remove(id)
+        copies.remove(id)
         tabs.remove(id)?.destroy()
     }
 
@@ -250,7 +260,7 @@ internal class BrowserState(
         tabs.values.toList().forEach { it.destroy() }
         tabs.clear()
         savedIcons = emptyMap()
-        recovered.clear()
+        copies.clear()
         imports.clear()
         sheet = null
         selected = ""
@@ -304,23 +314,25 @@ internal class BrowserState(
 
     private fun newPage(row: Row) =
         MobileTab(
-            row,
-            engineFor(row.requested),
-            { page, event ->
-                // A candidate cannot publish anything until it owns the slot.
-                if (tabs[page.id] === page)
-                    queue {
-                        if (page.alive && !page.recovered)
-                            withContext(io) { page.document.event(core) }
-                    }
-            },
-            { source, url -> if (source === current) open(url) },
-        )
+                row,
+                engineFor(row.requested),
+                { page, event ->
+                    // A candidate cannot publish anything until it owns the slot.
+                    if (tabs[page.id] === page)
+                        queue {
+                            if (page.alive && !page.recovered)
+                                withContext(io) { page.document.event(core) }
+                        }
+                },
+                { source, url -> if (source === current) open(url) },
+            )
+            .also { it.document.viewedIn(core, side.spaceId) }
 
     private fun stage(id: String) {
         if (id in recovered) return
         val row = side.item(id)?.takeUnless { it.folder } ?: return
         if (id !in tabs) tabs[id] = newPage(row)
+        else tabs[id]?.document?.viewedIn(core, side.spaceId)
         tabs[id]?.lastUsed = ++generation
     }
 
@@ -489,7 +501,8 @@ internal class BrowserState(
         dismiss()
         choices[side.spaceId] = selected
         side = core.workspace(id)
-        selected = choices[side.spaceId]?.takeIf { side.item(it) != null }.orEmpty()
+        selected =
+            choices[side.spaceId]?.takeIf { side.item(it) != null || it in recovered }.orEmpty()
         layout = core.layout(selected)
         save()
     }
@@ -537,6 +550,21 @@ internal class BrowserState(
             update()
             folded = emptySet()
             select(visit.id)
+        }
+    }
+
+    fun reopenAddress(id: String) {
+        val tab = tabs[id]?.takeIf { it.recovered && it.canReplace } ?: return
+        val space = side.spaceId
+        val url = tab.url
+        if (id !in recovered) return
+        unobstruct()
+        queue {
+            if (tabs[id] !== tab || !tab.canReplace || tab.url != url || side.spaceId != space)
+                return@queue
+            val visit = withContext(io) { tab.document.reopenAddress(core, space, url) }
+            update()
+            if (side.spaceId == space) select(visit.id)
         }
     }
 

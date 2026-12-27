@@ -203,6 +203,7 @@ private fun TabRow(state: BrowserState, id: String, row: Item?) {
 private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
     val p = LocalShades.current
     val rows = remember(side.rows, state.folded) { side.visibleRows(state.folded) }
+    val recovered = state.recoveredIn(side.spaceId)
     LazyColumn(
         modifier,
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -230,7 +231,7 @@ private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
             }
         }
         items(rows, key = { it.id }) { row -> TabRow(state, row.id, row) }
-        if (state.recovered.isNotEmpty()) {
+        if (recovered.isNotEmpty()) {
             item("recovered") {
                 Text(
                     "Recovered",
@@ -239,9 +240,9 @@ private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
                     fontSize = 13.sp,
                 )
             }
-            items(state.recovered.toList(), key = { it }) { TabRow(state, it, null) }
+            items(recovered, key = { it }) { TabRow(state, it, null) }
         }
-        if (rows.isEmpty() && state.recovered.isEmpty()) {
+        if (rows.isEmpty() && recovered.isEmpty()) {
             item("empty") {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 52.dp),
