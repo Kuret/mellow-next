@@ -290,7 +290,7 @@ private fun ColumnScope.InviteImage(core: Session, id: String) {
 @Composable
 private fun LinkInput(input: TextFieldState, digits: Boolean, busy: Boolean, submit: () -> Unit) {
     val p = LocalShades.current
-    val label = if (digits) "Verification digits" else "Device code"
+    val label = if (digits) "Verification digits" else "Setup or link code"
     BasicSecureTextField(
         state = input,
         enabled = !busy,

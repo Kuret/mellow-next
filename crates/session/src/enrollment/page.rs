@@ -80,7 +80,7 @@ impl DeviceLink {
             Unavailable => return Ok(Self::unavailable()),
             Enter => (
                 "Link this device",
-                "Paste a setup code from your own relay or a link code from a device you already use.",
+                "Enter a setup code from your own relay or a link code from a device you already use.",
                 "Review code",
             ),
             Linked => (
@@ -115,7 +115,7 @@ impl DeviceLink {
             ),
             Share => (
                 "Link another device",
-                "On your new device, choose Link this device in Sync and paste the code. It expires in ten minutes.",
+                "On your new device, choose Link this device in Sync, then scan or paste the code. It expires in ten minutes.",
                 "Check for request",
             ),
             Approve => (
@@ -125,7 +125,7 @@ impl DeviceLink {
             ),
             Sent => (
                 "Access approved",
-                "Choose Finish linking on the new device, then check here to confirm it connected.",
+                "Choose Finish linking on the new device, then check here to confirm it is connected.",
                 "Check connection",
             ),
         };

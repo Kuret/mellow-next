@@ -299,7 +299,7 @@ struct BrowserPanels: View {
           page.step != .unavailable
         {
           if !browser.side.paired && browser.hasLocalEdits {
-            Text("Save your edits and close recovered copies before linking this device.")
+            Text("Save your edits and close recovery copies before linking this device.")
           } else {
             NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
               DeviceSetupView(browser: browser, connected: connected)

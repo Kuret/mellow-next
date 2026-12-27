@@ -82,7 +82,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
                 (window.hasParkedEdits() ||
                     window.root.tabs.values.any { it.edited || it.localResult || it.recovered })
         ) {
-            failure = "Save your edits and close recovered copies before linking this device."
+            failure = "Save your edits and close recovery copies before linking this device."
             return false
         }
         return true

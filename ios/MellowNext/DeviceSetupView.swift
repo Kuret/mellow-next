@@ -51,7 +51,7 @@ struct DeviceSetupView: View {
   private func advance(cancel: Bool = false) {
     guard !flow.busy else { return }
     guard browser.side.paired || !browser.hasLocalEdits else {
-      notice = "Save your edits and close recovered copies before linking this device."
+      notice = "Save your edits and close recovery copies before linking this device."
       return
     }
     let code = value
@@ -84,14 +84,14 @@ struct DeviceSetupView: View {
     if flow.acceptsCode {
       let approving = page.step == .approve
       Section {
-        SecureField(approving ? "Verification digits" : "Device code", text: $value)
+        SecureField(approving ? "Verification digits" : "Setup or link code", text: $value)
           .autocorrectionDisabled().textInputAutocapitalization(.never)
           .keyboardType(approving ? .numberPad : .asciiCapable)
           .submitLabel(.done).onSubmit { advance() }
           .onChange(of: value) { _, text in
             if text.utf8.count > 768 {
               value = ""
-              notice = "Check that you copied the device code."
+              notice = "Paste the whole setup code or link code."
             }
           }
         if !approving {

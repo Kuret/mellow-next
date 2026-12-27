@@ -12,7 +12,7 @@
 		</dict>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a QR code to link this device to your personal sync server.</string>
+	<string>Scan a QR code to link this device to your personal relay.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Mellow Next</string>
 	<key>CFBundleExecutable</key>

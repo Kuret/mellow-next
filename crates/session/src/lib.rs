@@ -107,9 +107,9 @@ pub enum LabError {
     ZenSave,
     #[error("Couldn’t read the recovery copy.")]
     ZenRecovery,
-    #[error("Check the device code. Copy the whole code from your relay or another device.")]
+    #[error("Check the code. Copy the whole setup code or link code.")]
     LinkInvalid,
-    #[error("Another device is already linking. Finish that request or wait for it to expire.")]
+    #[error("A link request is already in progress. Finish it or wait for it to expire.")]
     LinkBusy,
     #[error("This code expired or was cancelled. Start again with a new code.")]
     LinkClosed,

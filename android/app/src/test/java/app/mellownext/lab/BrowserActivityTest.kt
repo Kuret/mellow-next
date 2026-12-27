@@ -122,7 +122,7 @@ class BrowserActivityTest {
                 compose
                     .onNodeWithText("Camera access is off. You can paste the code.")
                     .assertIsDisplayed()
-                compose.onNodeWithContentDescription("Device code").performTextInput(secret)
+                compose.onNodeWithContentDescription("Setup or link code").performTextInput(secret)
                 button("Review code")
                 wait(LinkStep.FIRST)
                 compose.onNode(isDialog()).saveScreen("link-first")

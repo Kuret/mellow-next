@@ -53,7 +53,7 @@ impl LinkSheet {
 
     fn input(&self) -> Option<&'static str> {
         match self.page.step {
-            LinkStep::Enter => Some("Device code"),
+            LinkStep::Enter => Some("Setup or link code"),
             LinkStep::Approve => Some("Verification digits"),
             _ => None,
         }
@@ -77,7 +77,7 @@ impl Browser {
         self.dismiss();
         self.message = None;
         if !self.sidebar.paired && self.has_local_edits() {
-            self.tell("Save your edits and close recovered copies before linking this device.");
+            self.tell("Save your edits and close recovery copies before linking this device.");
         } else if let Some(link) = LinkSheet::load(&self.core) {
             let mut gate = Gate::new(None, cx);
             gate.link = Some(Box::new(link));
@@ -161,7 +161,7 @@ impl Browser {
         }
         if !self.sidebar.paired && self.has_local_edits() {
             self.cancel_gate(cx);
-            self.tell("Save your edits and close recovered copies before linking this device.");
+            self.tell("Save your edits and close recovery copies before linking this device.");
             return;
         }
         let Some(gate) = &mut self.gate else {
