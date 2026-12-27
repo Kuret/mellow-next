@@ -584,7 +584,10 @@ def exercise_stall(root, mixed):
         if mixed:
             choose_engine(True)
             left.pixel(GECKO)
-        (pid,) = renderer_children(first, binary) - ridge
+        attached = renderer_children(first, binary)
+        if not mixed:
+            assert attached == ridge
+        (pid,) = attached - ridge if mixed else attached
         key("s", shift=True, value="ridge")
         left.pixel(GECKO if mixed else BLUE, x=375)
         left.pixel(PLUM, x=775)
@@ -599,44 +602,57 @@ def exercise_stall(root, mixed):
 
         with suspended(first, binary, pid):
             wait("stalled pane", covered)
-            left.pixel(PLUM, x=775)
+            if mixed:
+                left.pixel(PLUM, x=775)
             key("r")
             checked("wtype", "-s", "120", "-k", "Return", "-s", "100", "ignored")
             right.focus()
             key("1")
             right.pixel(PLUM, x=775)
-            # Selecting a split on this peer starts both helpers. Wait for
+            # Selecting a split on this peer starts both views. Wait for
             # the slower pane too before counting the restart requests.
             right.pixel(GECKO if mixed else BLUE, x=375)
-            key("l", value=base + "/lake?west")
-            right.title("West shore · Mellow Next")
-            right.pixel(BLUE, x=775)
+            if mixed:
+                key("l", value=base + "/lake?west")
+                right.title("West shore · Mellow Next")
+                right.pixel(BLUE, x=775)
             left.focus()
-            key("1")
-            left.title("West shore · Mellow Next")
-            left.pixel(BLUE, x=775)
-            key("2")
+            if mixed:
+                key("1")
+                left.title("West shore · Mellow Next")
+                left.pixel(BLUE, x=775)
+                key("2")
             left.title("Lake journal · Mellow Next")
             assert covered()
             assert pid in renderer_children(first, binary)
         left.pixel(GREEN, x=375)
         checked("wtype", "-s", "160", "x")
         left.pixel("ffdddd", x=375)
-        print(
-            "A stalled pane recovers its draft. The other pane keeps browsing and syncing."
-        )
+        print("A stalled pane recovers its draft. The other browser stays usable.")
 
         before = visits.copy()
         with suspended(first, binary, pid):
             wait("second stall", covered)
             key("r")
             checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
-            wait(
-                "stopped helper retired",
-                lambda: pid not in renderer_children(first, binary),
-            )
+            if mixed:
+                wait(
+                    "stopped helper retired",
+                    lambda: pid not in renderer_children(first, binary),
+                )
+            else:
+                wait(
+                    "fresh browser for one tab only",
+                    lambda: len(renderer_children(first, binary)) == 2,
+                )
+                assert pid in renderer_children(first, binary)
             left.pixel(GECKO if mixed else BLUE, x=375)
-        left.pixel(BLUE, x=775)
+        left.pixel(BLUE if mixed else PLUM, x=775)
+        if not mixed:
+            key("1")
+            left.title("Marble Ridge · Mellow Next")
+            key("w")
+            wait("retired session released", lambda: pid not in renderer_children(first, binary))
         assert visits == before + Counter({"/lake": 1}), (before, visits)
         print("Restarting the stalled pane reloads only its saved address.")
         for window in (right, left):

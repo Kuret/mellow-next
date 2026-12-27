@@ -247,6 +247,14 @@ impl Page {
         self.health.stalled()
     }
 
+    pub fn retire_stalled_session(&self) -> bool {
+        self.stalled().is_some()
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.restart_stalled())
+    }
+
     pub fn crashed(&self) -> bool {
         self.host.is_none()
     }

@@ -293,8 +293,12 @@ impl Browser {
                     p.visible && p.stalled() == Some(stall) && !p.document.detached()
                 }) && self.row(&id).is_some()
                 {
+                    let reset = self.pages[&id].retire_stalled_session();
                     self.retire(&id, cx);
                     self.select(id, cx);
+                    if reset {
+                        self.tell("This page is using a fresh session. Other tabs keep their original session.");
+                    }
                 }
             }
             Op::Retry(id) => {
