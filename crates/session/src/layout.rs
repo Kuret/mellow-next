@@ -73,25 +73,6 @@ fn leaf(tab: Id) -> Pane {
     }
 }
 
-fn insert(tree: &mut Pane, target: Id, added: Id, axis: Axis) -> bool {
-    match tree {
-        Pane::Tab { tab, .. } if *tab == target => {
-            *tree = Pane::Split {
-                divider: Id::new_v4(),
-                axis,
-                first_percent: 50,
-                first: Box::new(tree.clone()),
-                second: Box::new(leaf(added)),
-            };
-            true
-        }
-        Pane::Tab { .. } => false,
-        Pane::Split { first, second, .. } => {
-            insert(first, target, added, axis) || insert(second, target, added, axis)
-        }
-    }
-}
-
 fn resize(tree: &mut Pane, id: Id, percent: u8, stack: bool) -> bool {
     if let Pane::Split {
         divider,
@@ -162,7 +143,7 @@ impl Session {
         } else {
             Axis::Horizontal
         };
-        if !insert(&mut tree, target, other, axis) {
+        if !tree.split(target, other, axis, Id::new_v4(), Id::new_v4()) {
             return Err(LabError::Pair);
         }
         self.client

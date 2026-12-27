@@ -48,6 +48,28 @@ impl Pane {
         }
     }
 
+    /// Replace a leaf with a new pair without changing any existing IDs.
+    /// The caller allocates the IDs once, before the operation is sent.
+    pub fn split(&mut self, target: Id, added: Id, axis: Axis, divider: Id, pane: Id) -> bool {
+        match self {
+            Self::Tab { tab, .. } if *tab == target => {
+                *self = Self::Split {
+                    divider,
+                    axis,
+                    first_percent: 50,
+                    first: Box::new(self.clone()),
+                    second: Box::new(Self::Tab { pane, tab: added }),
+                };
+                true
+            }
+            Self::Tab { .. } => false,
+            Self::Split { first, second, .. } => {
+                first.split(target, added, axis, divider, pane)
+                    || second.split(target, added, axis, divider, pane)
+            }
+        }
+    }
+
     fn prune(self, removed: &BTreeSet<Id>) -> Option<Self> {
         match self {
             Self::Tab { tab, .. } => (!removed.contains(&tab)).then_some(self),
