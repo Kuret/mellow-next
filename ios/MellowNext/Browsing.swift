@@ -168,6 +168,7 @@ final class Browsing {
   }
   var wide = false
   var transfer: ZenTransfer?
+  var zenSource: URL?
   var question: SiteQuestion?
   var upload: SiteUpload?
   var download: FileDownload?

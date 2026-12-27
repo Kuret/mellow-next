@@ -278,11 +278,9 @@ private struct PreferencesView: View {
         if !browser.separate { Button("Hide session") { browser.hide() } }
       }
       Section("Spaces") { AccessControls(browser: browser) }
-      if !browser.separate {
-        Section("Import") {
-          Button("Import from Zen…") { chooseZen = true }
-          Button("Sidebar before import") { browser.showBeforeImport() }
-        }
+      Section("Import") {
+        if !browser.protectedSpace { Button("Import from Zen…") { chooseZen = true } }
+        Button("Sidebar before import") { browser.showBeforeImport() }
       }
       Section("Experimental build") {
         Text("Use test pages and synthetic data. Avoid personal accounts.")

@@ -9,11 +9,15 @@ final class PasswordRequest {
   var error: String?
   var ticket: String?
 
-  init(entry: ProtectedEntry?) {
+  private(set) var snapshot: URL?
+
+  init(entry: ProtectedEntry?, snapshot: URL? = nil) {
     self.entry = entry
+    self.snapshot = snapshot
   }
 
   func clear() {
+    snapshot = nil
     password = ""
     first = nil
     ticket = nil
@@ -61,10 +65,10 @@ final class SpaceAccess {
     self.root = root
   }
 
-  func start(_ entry: ProtectedEntry? = nil) {
+  func start(_ entry: ProtectedEntry? = nil, snapshot: URL? = nil) {
     guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
     request = nil
-    prompt = PasswordRequest(entry: entry)
+    prompt = PasswordRequest(entry: entry, snapshot: snapshot)
   }
 
   func open(_ id: String?, title: String, from parent: Browsing) {
@@ -139,11 +143,13 @@ final class SpaceAccess {
         try? session.lock()
         return
       }
+      let snapshot = request.snapshot
       request.clear()
       prompt = nil
       let window = Browsing(session: session)
       window.lockWindow = { [weak self] in self?.close() }
       child = window
+      if let snapshot { window.reviewZen(snapshot) }
     } catch {
       guard prompt === request else { return }
       request.ticket = nil

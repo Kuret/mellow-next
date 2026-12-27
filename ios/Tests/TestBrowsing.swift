@@ -242,6 +242,7 @@ func exerciseBrowser() async throws {
   try exerciseUploadCopies()
   try await exerciseUploadReview()
   try await exerciseAddressMoves()
+  try await exerciseZenPartitions()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
@@ -402,6 +403,87 @@ private func exerciseProtectedWindow() async throws {
   precondition(access.child == nil && access.prompt == nil && cancelled.password.isEmpty)
   ordinary.dispose()
 }
+@MainActor
+private func exerciseZenPartitions() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let source = directory.appendingPathComponent("zen-sessions.json")
+  let bytes = Data(
+    """
+    {"spaces":[{"uuid":"s","name":"Travel"},{"uuid":"vault","name":"Itinerary","locked":true}],
+      "tabs":[{"zenSyncId":"p","zenWorkspace":"s","userContextId":4,"entries":[{"url":"https://lake.test/"}]},
+      {"zenSyncId":"a","zenWorkspace":"vault","entries":[{"url":"https://ridge.test/"}]}]}
+    """.utf8)
+  try bytes.write(to: source)
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  defer { ordinary.dispose() }
+  ordinary.reviewZen(source)
+  await ordinary.drain()
+  guard case .review(let report) = ordinary.transfer else { fatalError("Missing review") }
+  precondition(report.sources.isEmpty && report.pins.isEmpty && report.tabs == 0)
+  precondition(ordinary.zenSource == source)
+  ordinary.protectZen()
+  guard let canceled = access.prompt else { fatalError("Missing prompt") }
+  precondition(canceled.snapshot == source && ordinary.zenSource == nil && ordinary.sheet == nil)
+  access.close()
+  precondition(canceled.snapshot == nil)
+  ordinary.reviewZen(source)
+  await ordinary.drain()
+  ordinary.protectZen()
+  guard let request = access.prompt else { fatalError("Missing prompt") }
+  let password = "the meadows above a still lake"
+  for _ in 1...2 {
+    request.password = password
+    await access.submit(request)
+  }
+  guard let child = access.child else { fatalError("Missing protected review") }
+  await child.drain()
+  guard case .review(let locked) = child.transfer else { fatalError("Missing source list") }
+  precondition(request.snapshot == nil && child.zenSource == nil)
+  precondition(!locked.canImport && locked.sources.count == 2)
+  precondition(locked.sources[1].label == "Locked Space 1 · Itinerary")
+  child.selectZenSource(1)
+  child.selectZenSource(0)
+  await child.drain()
+  guard case .review(let selected) = child.transfer else { fatalError("Source unavailable") }
+  precondition(selected.ticket != locked.ticket && selected.source == locked.sources[1].label)
+  precondition(child.side.rows.isEmpty && ordinary.side.rows.isEmpty)
+  child.importZen([])
+  await child.drain()
+  precondition(child.side.rows.filter { !$0.folder }.map { $0.url } == ["https://ridge.test/"])
+  precondition(child.pages.isEmpty && root.sidebar().rows.isEmpty)
+  child.showBeforeImport()
+  await child.drain()
+  guard case .previous(let saved) = child.transfer else { fatalError("Missing scoped backup") }
+  precondition(saved.rows.isEmpty)
+  access.close()
+  precondition(child.transfer == nil && child.side.locked)
+  access.open(nil, title: "Work", from: ordinary)
+  await ordinary.drain()
+  guard let work = access.isolated else { fatalError("Missing isolated window") }
+  work.reviewZen(source)
+  await work.drain()
+  guard case .review(let choices) = work.transfer else { fatalError("Missing containers") }
+  precondition(choices.sources.count == 1 && choices.sources[0].label == "Container 4")
+  work.selectZenSource(0)
+  work.sheet = nil
+  await work.drain()
+  precondition(work.transfer == nil && work.side.rows.isEmpty)
+  work.reviewZen(source)
+  await work.drain()
+  work.selectZenSource(0)
+  await work.drain()
+  work.importZen([])
+  await work.drain()
+  precondition(work.side.rows.filter { !$0.folder }.map { $0.url } == ["https://lake.test/"])
+  precondition(work.pages.isEmpty)
+  let copy = try root.beforeImport(space: "")
+  let after = try Data(contentsOf: source)
+  precondition(after == bytes && copy == nil && root.sidebar().rows.isEmpty)
+}
+
 @MainActor
 private func exerciseIsolatedWindow() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -21,6 +21,46 @@ struct ZenPanel: View {
     }.accessibilityAddTraits(checked ? .isSelected : [])
   }
 
+  private var destinations: some View {
+    List {
+      Section {
+        ForEach(browser.session.protectedSpaces(), id: \.id) { entry in
+          Button(entry.label, systemImage: "lock") { browser.protectZen(entry) }
+        }
+        Button("New protected Space", systemImage: "plus") { browser.protectZen() }
+      } footer: {
+        Text(
+          "Unlock or create a Space to review the snapshot. Only the selected Space can receive this import."
+        )
+      }
+    }.navigationTitle("Choose a protected Space")
+  }
+
+  private func sources(_ report: ZenReport) -> some View {
+    List {
+      if let target = report.destination {
+        LabeledContent("Destination", value: target)
+      }
+      Section("Choose what to import") {
+        ForEach(report.sources.indices, id: \.self) { i in
+          let source = report.sources[i]
+          Button {
+            browser.selectZenSource(i)
+          } label: {
+            HStack {
+              VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: source.label).foregroundStyle(.primary)
+                Text(verbatim: source.detail).foregroundStyle(.secondary).font(.footnote)
+              }
+              Spacer()
+              Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+    }
+  }
+
   private func review(_ report: ZenReport) -> some View {
     List {
       Section {
@@ -31,7 +71,16 @@ struct ZenPanel: View {
           )
           .foregroundStyle(.secondary)
         }
-        LabeledContent("Spaces", value: String(report.spaces))
+        if let target = report.destination {
+          if let source = report.source {
+            LabeledContent("Source", value: source)
+            LabeledContent("Destination", value: target)
+          } else {
+            Text("This snapshot has no containers or locked Spaces you can import into \(target).")
+          }
+        } else {
+          LabeledContent("Spaces", value: String(report.spaces))
+        }
         LabeledContent("Folders", value: String(report.folders))
         LabeledContent("Tabs", value: String(report.tabs))
         LabeledContent("Essentials", value: String(report.essentials))
@@ -46,6 +95,13 @@ struct ZenPanel: View {
           }
           if let note = report.protectedNote { Text(note) }
           if let note = report.skippedNote { Text(note) }
+        }
+      }
+      if browser.zenSource != nil {
+        Section {
+          NavigationLink("Review in a protected Space") { destinations }
+        } footer: {
+          Text("For containers, open an isolated Space and choose Import from Zen there.")
         }
       }
       if report.onlyPins {
@@ -122,7 +178,8 @@ struct ZenPanel: View {
 
   @ViewBuilder var body: some View {
     switch browser.transfer {
-    case .review(let report): review(report)
+    case .review(let report):
+      if report.sources.isEmpty { review(report).id(report.ticket) } else { sources(report) }
     case .previous(let saved): previous(saved)
     case .problem(let error): Text(error).padding(25)
     case .loading, nil: ProgressView()

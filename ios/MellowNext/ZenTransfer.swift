@@ -67,23 +67,58 @@ enum ZenTransfer: Sendable {
 
 extension Browsing {
   func cancelTransfer() {
+    zenSource = nil
     if case .review(let report) = transfer { session.cancelZen(ticket: report.ticket) }
     transfer = nil
   }
 
   func reviewZen(_ file: URL) {
-    guard !side.locked, preview == nil else { return }
+    guard !side.locked, preview == nil, file.isFileURL else { return }
     cancelTransfer()
     sheet = .importZen
+    loadZen(file) { ZenTransfer.read(file, session: $0) }
+  }
+
+  private func loadZen(
+    _ source: URL?, work: @escaping @Sendable (Session) -> ZenTransfer
+  ) {
     let id = UUID()
     transfer = .loading(id)
-    write({ ZenTransfer.read(file, session: $0) }) { [weak self, session] result in
-      guard let self, case .loading(id) = self.transfer, self.sheet == .importZen else {
+    write(work) { [weak self, session] result in
+      guard let self, case .loading(id) = self.transfer, self.sheet == .importZen, !self.side.locked
+      else {
         if case .review(let report) = result { session.cancelZen(ticket: report.ticket) }
         return
       }
+      if !separate, case .review(let report) = result, report.protectedNote != nil {
+        zenSource = source
+      }
       transfer = result
     }
+  }
+
+  func selectZenSource(_ index: Int) {
+    guard sheet == .importZen, !side.locked, case .review(let review) = transfer,
+      review.sources.indices.contains(index), let choice = UInt32(exactly: index)
+    else { return }
+    let ticket = review.ticket
+    loadZen(nil) { session in
+      defer { session.cancelZen(ticket: ticket) }
+      do { return .review(try session.selectZenSource(ticket: ticket, index: choice)) } catch let
+        error as LabError
+      { return .problem(error.userMessage) } catch {
+        return .problem("Couldn’t open this review. Select the snapshot again.")
+      }
+    }
+  }
+
+  func protectZen(_ entry: ProtectedEntry? = nil) {
+    guard sheet == .importZen, !side.locked, let access, let file = zenSource,
+      case .review(let report) = transfer, report.protectedNote != nil
+    else { return }
+    sheet = nil
+    reveal = false
+    access.start(entry, snapshot: file)
   }
 
   func importZen(_ current: Set<String>) {
