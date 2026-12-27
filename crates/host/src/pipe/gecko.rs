@@ -43,6 +43,7 @@ pub(super) fn connect(
     home: &Path,
     stop: &AtomicBool,
     native: bool,
+    inspector: bool,
 ) -> Result<Connection> {
     let profile = home.join("profile");
     fs::create_dir(&profile)?;
@@ -66,6 +67,9 @@ pub(super) fn connect(
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
         .env("MELLOW_SURFACE", format!("v1:{port}:{token}"))
         .arg("--no-remote");
+    if inspector {
+        command.env("MELLOW_INSPECTABLE", "1");
+    }
     if native {
         ensure!(
             cfg!(target_os = "linux"),

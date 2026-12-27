@@ -84,7 +84,7 @@ impl Pending {
 pub enum Backend {
     Probe { filtering: bool },
     Chromium { filtering: bool, inspector: bool },
-    Gecko,
+    Gecko { inspector: bool },
 }
 
 impl Backend {
@@ -94,14 +94,14 @@ impl Backend {
             Self::Chromium {
                 inspector: true,
                 ..
-            }
+            } | Self::Gecko { inspector: true }
         )
     }
 
     fn label(self) -> &'static str {
         match self {
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
-            Self::Gecko => "Gecko",
+            Self::Gecko { .. } => "Gecko",
         }
     }
 
@@ -114,7 +114,7 @@ impl Backend {
         native: bool,
     ) -> Result<Connection> {
         match self {
-            Self::Gecko => gecko::connect(binary, home, stop, native),
+            Self::Gecko { inspector } => gecko::connect(binary, home, stop, native, inspector),
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
                 let mut child =
                     Process(command(binary, home, probe, filtering, self.inspectable()).spawn()?);
@@ -170,7 +170,7 @@ impl PipeHost {
         };
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
-            output: (matches!(backend, Backend::Gecko)
+            output: (matches!(backend, Backend::Gecko { .. })
                 && std::env::var("MELLOW_GECKO_WAYLAND").as_deref() != Ok("0"))
             .then(|| NativeOutput {
                 viewport: Mutex::new(NativeOutput::extent(size)),
@@ -602,10 +602,10 @@ mod tests {
 mod tools {
     use super::*;
     #[test]
-    fn only_ordinary_chromium_tabs_can_open_a_native_inspector() {
+    fn tools_require_an_explicit_capability_on_an_ordinary_tab() {
         for backend in [
             Backend::Probe { filtering: true },
-            Backend::Gecko,
+            Backend::Gecko { inspector: false },
             Backend::Chromium {
                 filtering: true,
                 inspector: false,
@@ -620,6 +620,7 @@ mod tools {
             }
             .inspectable()
         );
+        assert!(Backend::Gecko { inspector: true }.inspectable());
         let dir = tempfile::tempdir().unwrap();
         for probe in [None, Some("http://127.0.0.1:1234/case/index")] {
             let cmd = command(

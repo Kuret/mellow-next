@@ -108,7 +108,16 @@ pub fn browse_gecko(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn 
         binary,
         url,
         size,
-        Backend::Gecko,
+        Backend::Gecko { inspector: false },
+    )?))
+}
+/// The in-tab Gecko toolbox never needs access to the user's display.
+pub fn browse_gecko_inspectable(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::Gecko { inspector: true },
     )?))
 }
 
