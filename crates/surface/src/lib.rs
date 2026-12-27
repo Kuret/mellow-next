@@ -1,7 +1,9 @@
 //! Private per-pane IPC for the CPU rendering experiments. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod inspector;
 mod web;
 use anyhow::{Result, ensure};
+pub use inspector::*;
 pub use mellow_address::unsafe_text;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
@@ -46,6 +48,10 @@ impl Size {
 
     pub fn factor(self) -> f32 {
         self.scale as f32 / one() as f32
+    }
+
+    fn valid(self) -> bool {
+        Self::new(self.width, self.height).scaled(self.factor()) == self
     }
 
     pub fn pixels(self) -> Self {
@@ -110,6 +116,7 @@ pub fn validate(url: &str) -> Result<()> {
 pub enum Control {
     Input(Input),
     Web(WebAction),
+    Inspector(u32, InspectorCommand),
     Freeze(bool),
     Close,
 }
@@ -135,10 +142,10 @@ impl Control {
         );
         let message = serde_json::from_slice(&line)?;
         if let Self::Input(Input::Resize(s)) = message {
-            ensure!(
-                Size::new(s.width, s.height).scaled(s.factor()) == s,
-                "Invalid viewport."
-            );
+            ensure!(s.valid(), "Invalid viewport.");
+        }
+        if let Self::Inspector(id, ref action) = message {
+            ensure!(id != 0 && action.valid(), "Invalid inspector action.");
         }
         if let Self::Web(ref action) = message {
             ensure!(action.valid(), "Invalid web action.");

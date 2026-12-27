@@ -606,7 +606,7 @@ fn run(probe: Option<String>) -> Result<()> {
                 browser.reload_ignore_cache();
             }
             Ok(Control::Web(action)) if web => seat.web(action, &browser, &host),
-            Ok(Control::Web(_)) => {}
+            Ok(Control::Web(_) | Control::Inspector(..)) => {}
             Ok(Control::Freeze(frozen)) => {
                 host.was_hidden(frozen as i32);
                 if web {
