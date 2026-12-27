@@ -444,10 +444,6 @@ fn supervise(
     } else {
         None
     };
-    ensure!(
-        lease.is_none() || matches!(backend, Backend::Chromium { .. }),
-        "Gecko cannot open saved profiles."
-    );
     let Connection {
         mut child,
         input,
@@ -460,6 +456,7 @@ fn supervise(
             inspector,
             gecko::Mode::Profile {
                 namespace: namespace.as_deref(),
+                saved: lease.as_ref().map(|lease| lease.path()),
             },
         )?,
         Backend::Chromium { .. } => {

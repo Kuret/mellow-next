@@ -1,4 +1,4 @@
-// Preferences for each disposable Gecko profile.
+// Preferences for each Mellow Gecko profile.
 user_pref("sidebar.revamp", false);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
@@ -7,7 +7,11 @@ user_pref("browser.startup.page", 0);
 user_pref("browser.newtabpage.enabled", false);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.sessionstore.resume_session_once", false);
+user_pref("browser.sessionstore.privacy_level", 2);
 user_pref("browser.sessionstore.max_tabs_undo", 0);
+user_pref("browser.sessionstore.max_windows_undo", 0);
+user_pref("places.history.enabled", false);
 user_pref("browser.urlbar.quicksuggest.enabled", false);
 user_pref("browser.urlbar.speculativeConnect.enabled", false);
 user_pref("browser.search.suggest.enabled", false);

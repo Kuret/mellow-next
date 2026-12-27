@@ -42,8 +42,13 @@ fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
 }
 
 pub(super) enum Mode<'a> {
-    Dedicated { native: bool },
-    Profile { namespace: Option<&'a str> },
+    Dedicated {
+        native: bool,
+    },
+    Profile {
+        namespace: Option<&'a str>,
+        saved: Option<&'a Path>,
+    },
 }
 pub(super) fn token() -> String {
     OsRng
@@ -60,12 +65,25 @@ pub(super) fn connect(
     inspector: bool,
     mode: Mode<'_>,
 ) -> Result<Connection> {
-    let profile = home.join("profile");
-    fs::create_dir(&profile)?;
-    fs::write(
-        profile.join("user.js"),
-        include_bytes!("../../../../helpers/gecko/prefs.js"),
-    )?;
+    use std::io::Write;
+    let profile = if let Mode::Profile {
+        saved: Some(saved), ..
+    } = mode
+    {
+        saved.to_owned()
+    } else {
+        let path = home.join("profile");
+        fs::create_dir(&path)?;
+        path
+    };
+    let prefs = profile.join("user.js");
+    match fs::remove_file(&prefs) {
+        Ok(()) => (),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    let mut prefs = fs::File::create_new(prefs)?;
+    prefs.write_all(include_bytes!("../../../../helpers/gecko/prefs.js"))?;
     let token = token();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
@@ -73,7 +91,7 @@ pub(super) fn connect(
     let mut command = isolated(binary, home);
     let (version, native) = match mode {
         Mode::Dedicated { native } => ("v1", native),
-        Mode::Profile { namespace } => {
+        Mode::Profile { namespace, .. } => {
             if let Some(key) = namespace {
                 command.env("MELLOW_WINDOW_KEY", key);
             }
@@ -109,12 +127,9 @@ pub(super) fn connect(
     command.arg("--wait-for-browser");
     if cfg!(debug_assertions) && std::env::var_os("MELLOW_GECKO_LOG").is_some() {
         command.stderr(Stdio::inherit()).stdout(Stdio::inherit());
-        use std::io::Write;
-        fs::OpenOptions::new()
-            .append(true)
-            .open(profile.join("user.js"))?
-            .write_all(b"\nuser_pref(\"browser.dom.window.dump.enabled\",true);\n")?;
+        prefs.write_all(b"\nuser_pref(\"browser.dom.window.dump.enabled\",true);\n")?;
     }
+    drop(prefs);
     command
         .arg("--profile")
         .arg(profile)

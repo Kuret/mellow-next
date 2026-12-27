@@ -221,6 +221,13 @@ fn browser_saved_profile() -> Result<()> {
     saved_profile(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
 }
 
+#[test]
+#[ignore = "requires the Gecko helper"]
+fn gecko_saved_profile() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    saved_profile(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
+}
+
 fn saved_profile(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
@@ -259,5 +266,35 @@ fn saved_profile(
     store.erase()?;
     let mut profile = SiteData::saved(mellow_sites::Store::reserve(dir.path(), owner)?);
     open(&mut profile, "read-state")?.title("Ready guest - - - - -")?;
+    Ok(())
+}
+#[test]
+#[ignore = "requires Gecko with the signed extension"]
+fn gecko_saved_filter() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let url = format!("{origin}/picker");
+    let dir = tempfile::Builder::new().prefix("mellow-rules-").tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let open = |owner: &mut SiteData| -> Result<Tab> {
+        let host = owner.gecko(
+            env::var("MELLOW_GECKO")?.into(),
+            url.clone(),
+            Size::new(720, 900),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    {
+        let mut profile = SiteData::saved(store.clone());
+        apply_picker(open(&mut profile)?, &url)?;
+    }
+    {
+        let mut next = SiteData::saved(store.clone());
+        let mut first = open(&mut next)?;
+        first.title("Target hidden")?;
+        first.paint(|f| f.pixels[(720 * 110 + 85) * 4..][..4] == [208, 112, 20, 255])?;
+        open(&mut SiteData::default())?.title("Target visible")?;
+    }
+    store.erase()?;
     Ok(())
 }
