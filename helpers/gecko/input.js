@@ -135,6 +135,16 @@ function makeInput(view) {
           ? view.origin && url?.startsWith(view.origin)
           : web(url);
         if (target.top === view.active.browsingContext && allowed) {
+          // A focused web link activated with Enter has the same one-shot
+          // ability to open a tab as a click. Text and add-on keys never do.
+          const key = action.Key;
+          if (
+            !addon &&
+            key?.down &&
+            key.code === 13 &&
+            !(key.modifiers & (4 | 8 | 128))
+          )
+            permittedUntil = performance.now() + 900;
           target.currentWindowGlobal
             .getActor(addon ? "MellowAddon" : "Mellow")
             .sendAsyncMessage("Keyboard", action);

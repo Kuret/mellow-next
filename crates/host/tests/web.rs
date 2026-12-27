@@ -754,6 +754,11 @@ fn gecko_links() -> Result<()> {
     tab.wait(
         |e| matches!(e,E::Open{url,background:false} if url==&format!("{}/another",a.origin)),
     )?;
+    // The mouse grant was consumed. Activate that same focused anchor by keyboard.
+    tab.key(13);
+    tab.wait(
+        |e| matches!(e,E::Open{url,background:false} if url==&format!("{}/another",a.origin)),
+    )?;
     tab.press(75., Button::Middle);
     tab.wait(|e| matches!(e,E::Open{url,background:true} if url==&format!("{}/across",a.origin)))?;
     tab.click(225.);
