@@ -18,6 +18,7 @@ struct Options {
     trace: bool,
     lab: bool,
     preview: Option<String>,
+    zen: Option<PathBuf>,
 }
 
 fn options() -> Result<Options> {
@@ -26,6 +27,7 @@ fn options() -> Result<Options> {
 
 fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
     let mut preview = None;
+    let mut zen = None;
     let mut directory = None;
     let mut profile = None;
     let mut name = "Desktop".to_owned();
@@ -50,6 +52,19 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
             }
             "--trace" => trace = true,
             "--lab" => lab = true,
+            "--import-zen" => {
+                let path = args.next().context("Choose a Zen snapshot to review.")?;
+                if lab
+                    || trace
+                    || path.is_empty()
+                    || path.starts_with("--")
+                    || args.next().is_some()
+                {
+                    bail!("Pass one Zen snapshot as the final browser argument.");
+                }
+                zen = Some(PathBuf::from(path));
+                break;
+            }
             _ if arg == "--preview" || mellow_address::page(&arg).is_some() => {
                 let url = if arg == "--preview" {
                     args.next().context("Missing Preview address.")?
@@ -67,7 +82,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
                 break;
             }
             _ => bail!(
-                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS] [--preview URL]."
+                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS] [--preview URL | --import-zen FILE]."
             ),
         }
     }
@@ -95,6 +110,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
         trace,
         lab: lab || trace,
         preview,
+        zen,
     })
 }
 
@@ -210,7 +226,7 @@ fn run() -> Result<()> {
                 })
             } else {
                 open(cx, opts, move |w, cx| {
-                    cx.new(|cx| browser::Browser::new(session, inbox, w, cx))
+                    cx.new(|cx| browser::Browser::new(session, inbox, options.zen, w, cx))
                 })
             };
             cx.spawn(async move |cx| {
@@ -273,6 +289,23 @@ mod tests {
         }
         assert!(parse(&["--lab"]).unwrap().preview.is_none());
         assert!(parse(&[]).unwrap().preview.is_none());
+    }
+    #[test]
+    fn review_zen_is_explicit_and_never_part_of_a_link_or_lab_session() {
+        let options = parse(&["--data", "dir", "--import-zen", "zen-sessions.jsonlz4"]).unwrap();
+        assert_eq!(options.zen, Some(PathBuf::from("zen-sessions.jsonlz4")));
+        assert!(options.preview.is_none());
+        for args in [
+            vec!["--import-zen"],
+            vec!["--import-zen", "--lab"],
+            vec!["--lab", "--import-zen", "session"],
+            vec!["--trace", "--import-zen", "session"],
+            vec!["--import-zen", "file", "https://example.test/"],
+            vec!["https://example.test/", "--import-zen", "session"],
+        ] {
+            assert!(parse(&args).is_err());
+        }
+        assert!(parse(&[]).unwrap().zen.is_none());
     }
     #[test]
     fn a_running_profile_can_be_distinguished_from_an_invalid_one() {

@@ -86,7 +86,13 @@ enum Resize {
 }
 
 impl Browser {
-    pub fn new(core: Arc<Session>, inbox: Inbox, window: &mut Window, cx: &mut Cx) -> Self {
+    pub fn new(
+        core: Arc<Session>,
+        inbox: Inbox,
+        zen: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let prefs = core.preferences();
@@ -157,6 +163,9 @@ impl Browser {
         }
         this.layout = this.core.layout(this.active.clone());
         this.restore_icons(cx);
+        if zen.is_some() {
+            this.review_zen(zen, cx);
+        }
         this
     }
 
