@@ -138,6 +138,7 @@ def site():
                 "/files": f"""<!doctype html><title>Trail map</title>
                     <body bgcolor='#{BLUE}'><a href="/report" autofocus>Download</a>""",
                 "/entry": ENTRY,
+                "/stay": ENTRY.replace("SameSite=Lax", "SameSite=Lax; Max-Age=86400"),
                 "/article": ARTICLE,
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
@@ -794,6 +795,143 @@ def exercise_storage(root, mixed):
             key("q")
         first.wait(timeout=8)
         second.wait(timeout=8)
+
+
+def exercise_persistent(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i, name):
+            return start(
+                name,
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        def configure(*, clear=False, cancel=False):
+            key("t", value="> site data")
+            steps = ["-k", "Down", "-s", "80"] if clear else []
+            confirm = [] if cancel else ["-k", "Down", "-s", "80"]
+            checked(
+                "wtype",
+                "-s",
+                "150",
+                *steps,
+                "-k",
+                "Return",
+                "-s",
+                "130",
+                *confirm,
+                "-k",
+                "Return",
+                "-s",
+                "250",
+            )
+            if cancel:
+                checked("wtype", "-k", "Escape", "-s", "100")
+
+        def markers():
+            return set((root / "db-1" / "sites").glob("*.owner"))
+
+        first = launch(1, "first")
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2, "second")
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        configure(cancel=True)
+        assert not markers()
+        configure()
+        wait("saved generation", lambda: len(markers()) == 1)
+        initial = markers().pop()
+        key("t", value=base + "/stay")
+        left.pixel(GECKO if mixed else BLUE)
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
+        assert requests["cookie"] == 1
+        right.focus()
+        key("2")
+        right.pixel(PLUM)
+        assert requests["cookie"] == 1
+        assert not (root / "db-2" / "sites").exists()
+        print("Saving site data is opt-in. The peer remains signed out.")
+
+        left.focus()
+        key("t", value="> new isolated")
+        checked("wtype", "-s", "150", "-d", "10", "Orchard", "-s", "70", "-k", "Return")
+        left.title("Orchard · Isolated Space · Mellow Next")
+        configure()
+        wait(
+            "isolated generation",
+            lambda: len(list((root / "db-1").rglob("*.owner"))) == 2,
+        )
+        key("t", value=base + "/stay")
+        left.pixel(GECKO if mixed else BLUE)
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
+        key("l", shift=True)
+        left.title("Loose stone · Mellow Next")
+        left.pixel(GREEN)
+
+        key("q")
+        first.wait(timeout=12)
+        before = visits.copy()
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        first = launch(1, "restored")
+        left = Window(first)
+        left.focus()
+        time.sleep(0.5)
+        assert visits == before
+        key("2")
+        left.pixel(GREEN)
+        assert visits == before + Counter({"/article": 1})
+        print(
+            "No restored page fetched until selection. The correct account survived a full quit."
+        )
+
+        configure(clear=True, cancel=True)
+        assert markers() == {initial}
+        left.pixel(GREEN)
+        configure(clear=True)
+        wait(
+            "erased previous profile",
+            lambda: not initial.exists() and len(markers()) == 1,
+        )
+        assert not initial.with_suffix("").exists()
+        time.sleep(0.25)
+        key("2")
+        left.pixel(PLUM)
+        key("t", value="> orchard")
+        left.title("Orchard · Isolated Space · Mellow Next")
+        key("2")
+        left.pixel(GREEN)
+        print(
+            "Clearing ordinary site data leaves the saved isolated sign-in and both tab lists intact."
+        )
+        key("l", shift=True)
+        left.pixel(PLUM)
+        configure()
+        wait("disabled storage", lambda: not markers())
+        assert len(list((root / "db-1").rglob("*.owner"))) == 1
+        time.sleep(0.25)
+        key("2")
+        left.pixel(PLUM)
+        assert not markers()
+        for window in (right, left):
+            window.focus()
+            key("q")
+        first.wait(timeout=12)
+        second.wait(timeout=12)
+        print("Disabling persistence removes only the selected account's site data.")
 
 
 def exercise_stall(root, mixed):
@@ -1683,6 +1821,11 @@ if __name__ == "__main__":
     mode.add_argument(
         "--storage", action="store_true", help="check site data across Spaces"
     )
+    mode.add_argument(
+        "--persistent",
+        action="store_true",
+        help="verify saved sign-ins after a full quit",
+    )
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
@@ -1712,6 +1855,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_downloads
             if args.downloads
+            else exercise_persistent
+            if args.persistent
             else exercise_storage
             if args.storage
             else exercise_tools
