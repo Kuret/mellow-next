@@ -46,7 +46,7 @@ pub(super) enum Panel {
     ConfirmRestart(String, Instant),
     ConfirmEngine(SwitchRequest),
     Keep(String),
-    Destination(String, String),
+    Destination(Arc<keep::Offer>),
     CloseFolder(String),
 }
 #[derive(Clone, Debug)]
@@ -70,7 +70,8 @@ pub(super) enum Op {
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
-    Keep(String, String, String),
+    KeepIsolated(String, String),
+    Keep(Arc<keep::Offer>, String),
     Move(String, DropTarget, String),
     Place {
         id: String,
@@ -275,6 +276,11 @@ impl Browser {
     }
 
     pub(super) fn run(&mut self, op: Op, w: &mut Window, cx: &mut Cx) {
+        if let Op::Keep(offer, _) = &op
+            && !matches!(&self.menu, Some((Panel::Destination(current), _)) if Arc::ptr_eq(offer, current))
+        {
+            return;
+        }
         let at = self
             .menu
             .as_ref()
@@ -341,7 +347,8 @@ impl Browser {
             self.dismiss();
         }
         match op {
-            Op::Keep(url, space, folder) => self.keep_preview(url, space, folder, cx),
+            Op::KeepIsolated(url, id) => self.choose_isolated(url, id, at, cx),
+            Op::Keep(offer, folder) => self.keep_preview(offer, folder, cx),
             Op::Retry(_) | Op::Web(Web::Reload { .. })
                 if self.preview.is_some() && self.page().is_some_and(|p| p.crashed()) =>
             {

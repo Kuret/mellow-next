@@ -279,7 +279,12 @@ impl Browser {
             if matches!(keyname, "down" | "up" | "tab" | "enter") && !entries.is_empty() {
                 let n = entries.len();
                 if keyname == "enter" {
-                    if e.is_held && matches!(panel, Panel::Media(_)) {
+                    if e.is_held
+                        && matches!(
+                            panel,
+                            Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_)
+                        )
+                    {
                         cx.stop_propagation();
                         return;
                     }

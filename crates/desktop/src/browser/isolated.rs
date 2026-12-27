@@ -92,6 +92,37 @@ impl Partition {
 }
 
 impl Browser {
+    pub(super) fn ordinary_core(&self) -> Option<&Arc<Session>> {
+        if self.core.is_isolated() {
+            self.parked.get(&None).map(|p| &p.core)
+        } else {
+            Some(&self.core)
+        }
+    }
+
+    // An active child already owns the session lease. Reuse it even when its
+    // UI is parked. Opening a second lease would fail or discard live drafts.
+    pub(super) fn kept_session(&self, id: &Option<String>) -> Option<&Arc<Session>> {
+        if self.core.isolated_id() == *id {
+            Some(&self.core)
+        } else {
+            self.parked.get(id).map(|p| &p.core)
+        }
+    }
+
+    // Only switch after the chosen session has durably saved the URL.
+    pub(super) fn enter_kept_partition(&mut self, core: &Arc<Session>, cx: &mut Cx) {
+        if Arc::ptr_eq(core, &self.core) {
+            return;
+        }
+        let other = self
+            .parked
+            .remove(&core.isolated_id())
+            .unwrap_or_else(|| Partition::new(core.clone()));
+        debug_assert!(Arc::ptr_eq(core, &other.core));
+        self.change_partition(other, cx);
+    }
+
     pub(super) fn return_to_main(&mut self, cx: &mut Cx) {
         if let Some(main) = self.parked.remove(&None) {
             self.change_partition(main, cx);

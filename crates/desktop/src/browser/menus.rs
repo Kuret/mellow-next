@@ -779,50 +779,8 @@ impl Browser {
             Sites => return self.site_options(),
             ConfirmSites(change) => return change.confirmation(),
             ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
-            Keep(url) => {
-                let mut spaces: Vec<_> = s.spaces.iter().collect();
-                spaces.sort_by_key(|s| &s.id != current);
-                for space in spaces {
-                    v.push(
-                        Item::new(
-                            "layers",
-                            &space.name,
-                            Menu(Destination(url.clone(), space.id.clone())),
-                        )
-                        .hint("›"),
-                    );
-                }
-            }
-            Destination(url, space) => {
-                let dest = self.core.workspace(space.clone());
-                if &dest.space_id == space && !dest.locked {
-                    v.push(Item::new(
-                        "plus",
-                        format!("Keep in {}", dest.space_name),
-                        Op::Keep(url.clone(), space.clone(), String::new()),
-                    ));
-                    for folder in dest.rows.into_iter().filter(|row| row.folder) {
-                        let label = format!(
-                            "{}{}",
-                            " ".repeat(folder.depth.min(5) as usize),
-                            folder.title
-                        );
-                        v.push(Item::new(
-                            "folder",
-                            label,
-                            Op::Keep(url.clone(), space.clone(), folder.id),
-                        ));
-                    }
-                }
-                v.push(
-                    Item::new(
-                        "arrow-left",
-                        "Choose another Space",
-                        Menu(Keep(url.clone())),
-                    )
-                    .gap(),
-                );
-            }
+            Keep(url) => return self.keep_spaces(url),
+            Destination(offer) => return offer.choices(),
             Page(link, editable, selection, at) => {
                 if !link.is_empty() {
                     if self.preview.is_some() {
@@ -1126,7 +1084,7 @@ impl Browser {
                 "Choose a Space",
                 "Only the address will open in the new tab.",
             ),
-            Destination(_, _) => ("Keep this address", "Choose this Space or a folder."),
+            Destination(offer) => return offer.header(),
             ConfirmRestart(..) => (
                 "Restart this page?",
                 "Mellow Next will reopen the tab’s saved address. Unsaved changes on this page will be lost.",
@@ -1192,7 +1150,7 @@ impl Browser {
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
-            Protection => 336.,
+            Protection | Destination(_) => 336.,
             Media(_) => 370.,
             _ => 278.,
         };

@@ -2638,6 +2638,64 @@ def exercise_incoming(root, mixed):
         print(
             "Keep opens only the last address inside the chosen folder. Neither the new tab nor its peer receives the Preview cookie."
         )
+
+        def choose_space(index):
+            key("Return")
+            steps = ["-k", "Down", "-s", "75"] * index
+            checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "220")
+
+        left.focus()
+        key("t", value="> new isolated")
+        checked(
+            "wtype", "-s", "150", "-d", "10", "Workshop", "-s", "70", "-k", "Return"
+        )
+        isolated_title = "Workshop · Isolated Space · Mellow Next"
+        left.title(isolated_title)
+        key("n", value="Field reports")
+        key("l", shift=True)
+        left.title("Loose stone · Mellow Next")
+        checked(*command(1), "--preview", base + "/entry")
+        left.title(preview_title)
+        left.pixel(GECKO if mixed else BLUE)
+        checked("wtype", "-s", "180", "-k", "Return")
+        left.pixel(GREEN)
+        time.sleep(0.25)
+        choose_space(1)
+        checked("wtype", "-k", "Escape")
+        left.title(preview_title)
+        left.pixel(GREEN)
+        assert visits["/article"] == 6 and requests["cookie"] == 4, requests
+        choose_space(1)
+        checked("wtype", "-k", "Down", "-s", "80", "-k", "Return")
+        left.title(isolated_title)
+        left.pixel(PLUM)
+        right.focus()
+        key("t", value="> isolated space 1")
+        right.title(isolated_title)
+        time.sleep(0.4)
+        assert visits["/article"] == 7, visits
+        key("1")
+        right.pixel(PLUM)
+        assert visits["/article"] == 8 and requests["cookie"] == 4, requests
+        print(
+            "Cancelling keeps Preview open. Only the chosen isolated folder receives the address. Both devices start without the Preview cookie."
+        )
+
+        left.focus()
+        checked(*command(1), "--preview", base + "/ridge")
+        left.title(preview_title)
+        left.pixel(PLUM)
+        time.sleep(0.25)
+        choose_space(1)
+        checked("wtype", "-k", "Return")
+        left.title("Marble Ridge · Mellow Next")
+        right.focus()
+        key("l", shift=True)
+        right.title("Loose stone · Mellow Next")
+        assert visits["/ridge"] == 2, visits
+        print(
+            "An incoming link can also go from the isolated window straight to the ordinary sidebar."
+        )
         for window in (right, left):
             window.focus()
             key("q")

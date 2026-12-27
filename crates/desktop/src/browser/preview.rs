@@ -77,25 +77,6 @@ impl Browser {
         self.pages.get(KEY)?.detached_address()
     }
 
-    pub(super) fn keep_preview(&mut self, url: String, space: String, folder: String, cx: &mut Cx) {
-        // The menu could have been open across a redirect, a POST, or a peer
-        // moving the chosen folder. Recheck both the page and the destination.
-        if self.preview_address() != Some(&url) {
-            self.tell("The page changed. Choose Keep again for its current address.");
-            return;
-        }
-        match self.core.open_in_folder(space.clone(), folder, url) {
-            Ok(visit) => {
-                self.end_preview(cx);
-                if self.sidebar.space_id != space {
-                    self.switch_space(space, cx);
-                }
-                self.select(visit.id, cx);
-            }
-            Err(e) => self.tell(e.to_string()),
-        }
-    }
-
     /// Keep is the only transition from the temporary page to a synced tab.
     /// Apply this at command dispatch too, including keyboard shortcuts.
     pub(super) fn preview_op(&self, op: &Op) -> bool {
@@ -107,8 +88,9 @@ impl Browser {
             }
             Op::Menu(Panel::Discard(id)) => id == KEY,
             Op::Menu(
-                Panel::Keep(_) | Panel::Destination(_, _) | Panel::Protection | Panel::Page(..),
+                Panel::Keep(_) | Panel::Destination(_) | Panel::Protection | Panel::Page(..),
             )
+            | Op::KeepIsolated(..)
             | Op::Keep(..)
             | Op::Sheet(Sheet::Go | Sheet::Find)
             | Op::Web(_)

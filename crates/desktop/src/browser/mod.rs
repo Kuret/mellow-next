@@ -12,6 +12,7 @@ mod finder;
 mod frame;
 mod input;
 mod isolated;
+mod keep;
 mod keys;
 mod menus;
 mod panes;
