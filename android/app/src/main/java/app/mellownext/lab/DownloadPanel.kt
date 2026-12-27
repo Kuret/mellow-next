@@ -134,7 +134,7 @@ internal fun BoxWithConstraintsScope.DownloadPanel(state: BrowserState, file: Of
                 )
                 if (state.separate)
                     Text(
-                        "Saving writes the file outside this Space.",
+                        "The file will be saved outside this Space.",
                         Modifier.padding(bottom = 9.dp),
                         color = p.sub,
                         fontSize = 14.sp,

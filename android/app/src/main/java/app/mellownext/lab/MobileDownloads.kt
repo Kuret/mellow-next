@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import androidx.compose.runtime.*
+import androidx.core.net.toUri
 import androidx.webkit.URLUtilCompat
 import app.mellownext.core.DownloadDetails
 import app.mellownext.core.downloadDetails
@@ -78,7 +79,7 @@ private fun parse(response: WebResponse, page: MobileTab, body: InputStream): Of
             ?.takeIf { it.length <= 4096 }
             ?.let {
                 URLUtilCompat.getFilenameFromContentDisposition(it)
-            } ?: Uri.parse(response.uri).lastPathSegment.orEmpty()
+            } ?: response.uri.toUri().lastPathSegment.orEmpty()
     val info = downloadDetails(response.uri, hint) ?: return null
     val length =
         header("Content-Length")?.trim()?.let {
@@ -146,7 +147,7 @@ internal class MobileDownloads(
         if (!eligible(page)) return
         page.finished(false)
         state.message =
-            "Android WebView can’t save this response. Switch to Gecko and try the download again."
+            "Android WebView can’t pass this file to Mellow Next. Switch to Gecko and open the link again."
     }
 
     fun offer(page: MobileTab, response: WebResponse) {
@@ -215,7 +216,7 @@ internal class MobileDownloads(
                 } catch (_: FileTooLarge) {
                     "This file exceeds the 512 MiB download limit."
                 } catch (_: Exception) {
-                    "Couldn’t save the download. Check the folder and available space."
+                    "Couldn’t save the download. Check the location and available space."
                 }
             if (active === file && owns(file.page)) state.message = message
         } finally {
