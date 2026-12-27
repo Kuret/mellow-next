@@ -207,6 +207,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
   private var first: Task<Void, Never>?
   private var progress: NSKeyValueObservation?
+  private var addressChanges: NSKeyValueObservation?
+  private var titleChanges: NSKeyValueObservation?
+  private var documentToken: UUID?
+  private var documentCheckPending = false
   private var ready = false
   private var queued: URL?
   private var showing = true
@@ -241,6 +245,12 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     progress = view.observe(\.estimatedProgress, options: [.new]) { [weak page] web, _ in
       let amount = web.estimatedProgress
       Task { @MainActor in page?.progress = amount }
+    }
+    addressChanges = view.observe(\.url, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.scheduleDocumentCheck() }
+    }
+    titleChanges = view.observe(\.title, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.scheduleDocumentCheck() }
     }
     load(page.url)
     first = Task { @MainActor [weak self] in
@@ -293,6 +303,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     first?.cancel()
     first = nil
     progress = nil
+    addressChanges = nil
+    titleChanges = nil
+    documentToken = nil
     page = nil
     browser = nil
     view.navigationDelegate = nil
@@ -308,10 +321,43 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func failed(_ message: String) {
+    documentToken = nil
     cancelRequests()
     page?.failure = message
     page?.loading = false
     page?.committed = false
+  }
+
+  // WKWebView.url can also describe the start of an unrelated navigation.
+  // Read the live location in the app's isolated world. A replacement page
+  // has a different global object, even on a same-origin form submission.
+  private func observeDocument(install: Bool = false) {
+    guard let token = documentToken, page?.committed == true, page?.closed == false,
+      page?.failure == nil
+    else { return }
+    let script =
+      install
+      ? "globalThis.__mellowDocument = '\(token.uuidString)'; location.href"
+      : "globalThis.__mellowDocument === '\(token.uuidString)' ? location.href : null"
+    view.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+      guard let self, documentToken == token, let page, page.committed, !page.closed,
+        case .success(let value) = result, let raw = value as? String,
+        let url = webAddress(url: raw), let visible = view.url?.absoluteString,
+        webAddress(url: visible)?.url == url.url
+      else { return }
+      browser?.inPage(page, url: url.url, title: view.title)
+      history()
+    }
+  }
+
+  private func scheduleDocumentCheck() {
+    guard !documentCheckPending, documentToken != nil else { return }
+    documentCheckPending = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      documentCheckPending = false
+      observeDocument()
+    }
   }
 
   private func history() {
@@ -388,6 +434,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
     cancelRequests()
+    documentToken = nil
     page?.dialogsLeft = 3
     page?.loading = true
     page?.committed = false
@@ -397,6 +444,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func webView(_ webView: WKWebView, didCommit slot: WKNavigation!) {
     guard let page, let url = webView.url?.absoluteString else { return }
     browser?.commit(page, url: url, share: navigation.commit(url: url))
+    documentToken = UUID()
+    observeDocument(install: true)
     history()
   }
 
@@ -404,6 +453,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     guard let page else { return }
     history()
     browser?.finished(page, title: webView.title, success: true)
+    scheduleDocumentCheck()
   }
 
   func webView(_ webView: WKWebView, didFail slot: WKNavigation!, withError error: Error) {
