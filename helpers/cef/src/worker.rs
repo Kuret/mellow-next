@@ -26,6 +26,9 @@ mod download;
 mod edits;
 #[path = "files.rs"]
 mod files;
+#[cfg(target_os = "linux")]
+#[path = "graphics.rs"]
+mod graphics;
 #[path = "input.rs"]
 mod input;
 #[path = "inspector.rs"]
@@ -165,6 +168,62 @@ impl State {
     }
 }
 
+impl State {
+    fn accepts(&self, width: i32, height: i32) -> bool {
+        let size = Viewport::new(width as u32, height as u32);
+        size.pair() == (width, height) && self.size.lock().unwrap().accepts(size)
+    }
+
+    fn paint(
+        &self,
+        browser: Option<&mut Browser>,
+        kind: PaintElementType,
+        width: i32,
+        height: i32,
+        bytes: std::borrow::Cow<'_, [u8]>,
+    ) {
+        if kind == PaintElementType::POPUP {
+            let changed = self.popup.lock().unwrap().update(width as usize, &bytes);
+            if changed && let Some(host) = browser.and_then(|b| b.host()) {
+                host.invalidate(PaintElementType::VIEW);
+            }
+        } else if kind == PaintElementType::VIEW && self.accepts(width, height) {
+            let mut pixels = bytes.into_owned();
+            self.popup.lock().unwrap().draw(width as usize, &mut pixels);
+            self.output.frame(Pixels {
+                size: Viewport::new(width as u32, height as u32),
+                pixels,
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn accelerated(
+        &self,
+        browser: Option<&mut Browser>,
+        kind: PaintElementType,
+        info: &AcceleratedPaintInfo,
+    ) {
+        let size = &info.extra.coded_size;
+        if kind == PaintElementType::VIEW && !self.accepts(size.width, size.height) {
+            return;
+        }
+        match graphics::read(info) {
+            Ok(bytes) => self.paint(
+                browser,
+                kind,
+                size.width,
+                size.height,
+                std::borrow::Cow::Owned(bytes),
+            ),
+            Err(e) => {
+                eprintln!("Cannot import Chromium graphics. {e}");
+                self.failed.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
 wrap_render_handler! {
     struct Painter {
         state: Arc<State>,
@@ -216,6 +275,20 @@ wrap_render_handler! {
                 self.state.popup.lock().unwrap().place(rect.x,rect.y,scale);
             }
         }
+        fn on_accelerated_paint(
+            &self,
+            browser: Option<&mut Browser>,
+            kind: PaintElementType,
+            _dirty: Option<&[Rect]>,
+            info: Option<&AcceleratedPaintInfo>,
+        ) {
+            #[cfg(target_os = "linux")]
+            if let Some(info) = info {
+                self.state.accelerated(browser, kind, info);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (browser, kind, info);
+        }
         fn on_paint(
             &self,
             browser: Option<&mut Browser>,
@@ -231,21 +304,7 @@ wrap_render_handler! {
             // SAFETY: CEF provides a full BGRA buffer valid for this callback
             // only. Both extents are bounded above before computing its length.
             let bytes=unsafe {std::slice::from_raw_parts(buffer,(width*height*4) as usize)};
-            if kind==PaintElementType::POPUP {
-                let changed=self.state.popup.lock().unwrap().update(width as usize,bytes);
-                if changed && let Some(host)=browser.and_then(|b|b.host()) {
-                    host.invalidate(PaintElementType::VIEW);
-                }
-                return;
-            }
-            let view=*self.state.size.lock().unwrap();
-            let size=Viewport::new(width as u32,height as u32);
-            if kind != PaintElementType::VIEW || size.pair()!=(width,height) || !view.accepts(size) {
-                return;
-            }
-            let mut pixels=bytes.to_vec();
-            self.state.popup.lock().unwrap().draw(width as usize,&mut pixels);
-            self.state.output.frame(Pixels {size,pixels});
+            self.state.paint(browser, kind, width, height, std::borrow::Cow::Borrowed(bytes));
         }
     }
 }

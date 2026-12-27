@@ -34,6 +34,12 @@ impl View {
         let mut client = Page::new(state.clone());
         let info = WindowInfo {
             windowless_rendering_enabled: 1,
+            #[cfg(target_os = "linux")]
+            shared_texture_enabled: i32::from(
+                profile.is_some()
+                    && env::var("MELLOW_DMABUF").as_deref() == Ok("1")
+                    && graphics::available(),
+            ),
             runtime_style: RuntimeStyle::ALLOY,
             ..Default::default()
         };

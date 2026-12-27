@@ -463,8 +463,14 @@ fn command(
         {
             // Let Chromium check the driver and create its own sandboxed
             // GPU process. Never force a blocked driver or a software GL API.
-            if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("1") {
-                child.arg("--disable-gpu");
+            match std::env::var("MELLOW_ACCELERATED").as_deref() {
+                Ok("1") => {}
+                Ok("shared") => {
+                    child.env("MELLOW_DMABUF", "1");
+                }
+                _ => {
+                    child.arg("--disable-gpu");
+                }
             }
             child
                 .arg("--ozone-platform=wayland")
