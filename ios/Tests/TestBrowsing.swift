@@ -228,6 +228,7 @@ func exerciseBrowser() async throws {
   browser.dispose()
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
+  try exerciseUploadCopies()
   try await exerciseAddressMoves()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
@@ -569,4 +570,39 @@ private func exerciseSiteQuestions() async throws {
   browser.answer(last, value: "Stale")
   precondition(browser.question == nil && replies.count == 7 && replies.last! == nil)
   browser.dispose()
+}
+private func exerciseUploadCopies() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let original = directory.appendingPathComponent("雪.txt")
+  let other = directory.appendingPathComponent("b", isDirectory: true)
+  try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+  let second = other.appendingPathComponent("雪.txt")
+  try Data("snow".utf8).write(to: original)
+  try Data("ice".utf8).write(to: second)
+  let link = directory.appendingPathComponent("alias")
+  try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+  let hidden = directory.appendingPathComponent(".private")
+  try Data("draft".utf8).write(to: hidden)
+  let cloud = URL(string: "https://water.example/private")!
+  for files in [
+    [], [other], [cloud], [original, hidden], [link], Array(repeating: original, count: 17),
+  ] {
+    let choice = try? UploadCopies.prepare(files, remaining: 100)
+    precondition(choice == nil)
+  }
+  let large = try? UploadCopies.prepare([original, second], remaining: 6)
+  precondition(large == nil)
+  let copies = try UploadCopies.prepare([original, second], remaining: 7)
+  precondition(copies.entries.map(\.bytes) == [4, 3] && copies.size == 7)
+  try Data("later".utf8).write(to: original)
+  let urls = copies.entries.map(\.url)
+  precondition(urls[0] != urls[1] && !urls.contains(original) && !urls.contains(second))
+  precondition(urls.allSatisfy { $0.lastPathComponent == "雪.txt" })
+  let contents = try urls.map { try String(contentsOf: $0, encoding: .utf8) }
+  precondition(contents == ["snow", "ice"])
+  copies.remove()
+  precondition(urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+  precondition(FileManager.default.fileExists(atPath: original.path))
 }

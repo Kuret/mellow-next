@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */; };
 		0D534EC456783047235A7C5B /* ZenPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */; };
+		1DA5FC5A536BD5501E777287 /* UploadCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D63F300464E77DFD9A0AAE9 /* UploadCopies.swift */; };
 		208557C04DD6CC3CA1141E20 /* SiteQuestionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED03A9F9CF629A20ED59F70 /* SiteQuestionView.swift */; };
 		2606A98D8454ABEC34BF005A /* LoadedPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 243A6A51C5DB17A37ED18646 /* LoadedPane.swift */; };
 		263576B460937D1F07216B74 /* WebPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA00E121C650F08ED136874A /* WebPolicy.swift */; };
@@ -46,6 +47,7 @@
 		11C7266CD73A6915591E3C89 /* stillwater.jpg */ = {isa = PBXFileReference; includeInIndex = 1; name = stillwater.jpg; path = ../../artwork/stillwater.jpg; sourceTree = "<group>"; };
 		15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MellowNextApp.swift; sourceTree = "<group>"; };
 		243A6A51C5DB17A37ED18646 /* LoadedPane.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoadedPane.swift; sourceTree = "<group>"; };
+		3D63F300464E77DFD9A0AAE9 /* UploadCopies.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UploadCopies.swift; sourceTree = "<group>"; };
 		4ED03A9F9CF629A20ED59F70 /* SiteQuestionView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestionView.swift; sourceTree = "<group>"; };
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7869C499AD52823645875F58 /* easyprivacy.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easyprivacy.txt.gz; path = ../../crates/blocking/data/easyprivacy.txt.gz; sourceTree = "<group>"; };
@@ -152,6 +154,7 @@
 				C5C2A10D3E5D132D89962A1F /* DownloadView.swift */,
 				F600BF657134669335E3A392 /* SiteQuestion.swift */,
 				4ED03A9F9CF629A20ED59F70 /* SiteQuestionView.swift */,
+				3D63F300464E77DFD9A0AAE9 /* UploadCopies.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -277,6 +280,7 @@
 				4B49E5685AE6FF93CA5D0B12 /* DownloadView.swift in Sources */,
 				CA51FCCA043354133EF8F32C /* SiteQuestion.swift in Sources */,
 				208557C04DD6CC3CA1141E20 /* SiteQuestionView.swift in Sources */,
+				1DA5FC5A536BD5501E777287 /* UploadCopies.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
