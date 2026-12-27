@@ -17,6 +17,7 @@ extension Panel {
     case .keep: "Keep in a Space"
     case .sync: "Sync"
     case .protections: "Page protections"
+    case .copyLocal: "Copy local tabs"
     case .importZen: "Import from Zen"
     case .beforeImport: "Sidebar before import"
     case .move: "Move to"
@@ -417,6 +418,9 @@ struct BrowserPanels: View {
             .disabled(browser.hasLocalEdits)
         }
         if canSwitch {
+          if linked && browser.session.canCopyLocalTabs() {
+            Button("Copy local tabs") { browser.listLocalTabs() }
+          }
           if browser.hasLocalEdits {
             Text(
               "Finish downloads, save your edits and close recovery copies in every Space first.")
@@ -603,6 +607,7 @@ struct BrowserPanels: View {
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
     case .protections: ProtectionsView(browser: browser)
+    case .copyLocal: LocalCopyPanel(browser: browser)
     case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let id): destinations(id)
     case .confirmMove(let request): review(request)
@@ -675,7 +680,9 @@ struct BrowserPanels: View {
       bodyPanel.navigationTitle(panel.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button(panel == .keep ? "Cancel" : "Done") { browser.sheet = nil }
+            Button(panel == .keep || panel == .copyLocal ? "Cancel" : "Done") {
+              browser.sheet = nil
+            }
           }
         }
         .scrollContentBackground(.hidden).background(look.wash)

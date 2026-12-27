@@ -1121,6 +1121,53 @@ func exercisePersonalLink(directory: String) async throws {
   _ = try last.openUrl(space: "", url: "https://another.test/")
   try await seen("https://another.test/", on: owner)
   let window = Browsing(session: last)
+  precondition(last.canCopyLocalTabs())
+  window.listLocalTabs()
+  window.sheet = nil
+  await window.drain()
+  precondition(window.localCopy == nil && window.sheet == nil)
+
+  func reviewLocalTabs() async throws -> String {
+    window.listLocalTabs()
+    await window.drain()
+    guard case .choices(let index) = window.localCopy?.content else {
+      fatalError("Missing local Spaces")
+    }
+    precondition(index.groups.count == 1 && index.groups[0].tabs == 1)
+    window.reviewLocalGroup(0)
+    await window.drain()
+    guard case .review(let review) = window.localCopy?.content else { fatalError("Missing review") }
+    precondition(review.items.map(\.url) == ["https://local-swift.test/"])
+    return review.ticket
+  }
+  let cancelled = try await reviewLocalTabs()
+  window.sheet = nil
+  precondition((try? last.confirmLocalTabs(ticket: cancelled)) == nil)
+  precondition(owner.sidebar().spaces.count == 1)
+  _ = try await reviewLocalTabs()
+  window.confirmLocalCopy()
+  window.confirmLocalCopy()
+  await window.drain()
+  let destination = window.side.spaceId
+  precondition(window.sheet == nil && window.localCopy == nil)
+  precondition(window.side.rows.map(\.url) == ["https://local-swift.test/"])
+  precondition(window.pages.isEmpty && window.selected.isEmpty)
+  for _ in 0..<900 {
+    if owner.workspace(space: destination).spaceId == destination
+      && owner.workspace(space: destination).rows.count == 1
+    {
+      break
+    }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  precondition(owner.workspace(space: destination).rows.map(\.url) == ["https://local-swift.test/"])
+  window.listLocalTabs()
+  await window.drain()
+  guard case .choices(let again) = window.localCopy?.content else {
+    fatalError("Missing repeat review")
+  }
+  precondition(again.groups.first?.tabs == 0 && again.groups.first?.skipped == 1)
+  window.sheet = nil
   let original = try await window.switchProfile()
   precondition(original.sidebar().rows.map(\.url) == ["https://local-swift.test/"])
   precondition(!original.sidebar().paired && original.canSwitchProfile())

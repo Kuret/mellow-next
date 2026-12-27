@@ -4,7 +4,7 @@ import Observation
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, createIsolated, renameSpace
   case rename(String)
-  case settings, history, find, keep, sync, protections, importZen, beforeImport
+  case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
   case split(String)
   case move(String)
   case unfinished
@@ -168,6 +168,8 @@ final class Browsing {
     didSet { if reveal { cancelRequests() } }
   }
   var wide = false
+  var localCopy: LocalTabCopy?
+  var localRequest: UUID?
   var transfer: ZenTransfer?
   var zenSource: URL?
   var question: SiteQuestion?
@@ -176,6 +178,7 @@ final class Browsing {
   var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
+      if oldValue == .copyLocal && sheet != .copyLocal { cancelLocalCopy() }
       if oldValue == .keep && sheet != .keep { offered = nil }
       if sheet != nil { cancelRequests() }
       if oldValue != sheet && (oldValue == .importZen || oldValue == .beforeImport) {
