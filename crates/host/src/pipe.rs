@@ -1,3 +1,4 @@
+mod gecko;
 use crate::{Frame, Host, Input, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
@@ -63,17 +64,26 @@ impl Pending {
 pub enum Backend {
     Probe { filtering: bool },
     Chromium { filtering: bool },
+    Gecko,
 }
 
 impl Backend {
     fn label(self) -> &'static str {
         match self {
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
+            Self::Gecko => "Gecko",
         }
     }
 
-    fn connect(self, binary: &Path, home: &Path, probe: Option<&str>) -> Result<Connection> {
+    fn connect(
+        self,
+        binary: &Path,
+        home: &Path,
+        probe: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<Connection> {
         match self {
+            Self::Gecko => gecko::connect(binary, home, stop),
             Self::Probe { filtering } | Self::Chromium { filtering } => {
                 let mut child = Process(command(binary, home, probe, filtering).spawn()?);
                 let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
@@ -226,12 +236,10 @@ impl Drop for PipeHost {
 }
 
 fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> Command {
-    let mut child = Command::new(binary);
+    let mut child = isolated(binary, home);
     child
-        .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .env_clear()
         .env(
             "MELLOW_MODE",
             if probe.is_none() {
@@ -242,9 +250,6 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
         )
         .env("MELLOW_HOST_HOME", home)
         .env("MELLOW_FILTER", if filtering { "1" } else { "0" })
-        .env("HOME", home)
-        .env("TMPDIR", home)
-        .env("LANG", "C.UTF-8")
         .args([
             "--disable-background-networking",
             "--disable-gpu",
@@ -256,9 +261,22 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
     #[cfg(target_os = "linux")]
     child
         .arg("--ozone-platform=headless")
-        .env("PATH", "/usr/bin:/bin")
-        .env("XDG_RUNTIME_DIR", home)
         .env("LD_LIBRARY_PATH", binary.parent().unwrap());
+    child
+}
+
+fn isolated(binary: &Path, home: &Path) -> Command {
+    let mut child = Command::new(binary);
+    child
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("TMPDIR", home)
+        .env("LANG", "C.UTF-8");
+    #[cfg(target_os = "linux")]
+    child
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_RUNTIME_DIR", home);
     #[cfg(target_os = "macos")]
     child.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     #[cfg(target_os = "windows")]
@@ -286,7 +304,7 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
 
 struct TemporaryHome(tempfile::TempDir);
 
-// CEF's children can still hold files briefly after Windows signals that
+// Renderer children can still hold files briefly after Windows signals that
 // the browser process exited. Retry on the worker, never on the UI thread.
 #[cfg(target_os = "windows")]
 impl Drop for TemporaryHome {
@@ -336,7 +354,7 @@ fn serve(
         mut child,
         input,
         output,
-    } = backend.connect(binary, dir.0.path(), probe)?;
+    } = backend.connect(binary, dir.0.path(), probe, &target.stop)?;
     let frame_target = target.clone();
     let web = probe.is_none();
     let frames = thread::Builder::new()

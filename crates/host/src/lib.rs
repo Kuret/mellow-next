@@ -74,6 +74,34 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
         Backend::Chromium { filtering: shield },
     )?))
 }
+/// Only Mellow's chrome build speaks the typed control protocol.
+pub fn browse_gecko(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::Gecko,
+    )?))
+}
+
+pub fn gecko_helper() -> Option<PathBuf> {
+    use std::env;
+    if let Some(configured) = env::var_os("MELLOW_GECKO") {
+        return Some(configured.into());
+    }
+    let exe = env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    #[cfg(target_os = "macos")]
+    let helper = dir
+        .parent()?
+        .join("Helpers/Mellow Gecko.app/Contents/MacOS/firefox");
+    #[cfg(not(target_os = "macos"))]
+    let helper = dir
+        .join("gecko")
+        .join(format!("firefox{}", env::consts::EXE_SUFFIX));
+    helper.is_file().then_some(helper)
+}
+
 pub fn cef_helper() -> Option<PathBuf> {
     use std::env;
     if let Some(configured) = env::var_os("MELLOW_CEF_OSR") {

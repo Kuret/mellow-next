@@ -1,0 +1,136 @@
+//! Gecko's chrome process connects once at startup. The listener is dropped
+//! before the first navigation. No debugging or automation service is enabled.
+use super::{Connection, Process, isolated};
+use anyhow::{Result, bail, ensure};
+use rand::{Rng, distributions::Alphanumeric, rngs::OsRng};
+use std::{
+    fs,
+    io::{self, Read},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::Path,
+    process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+
+const TOKEN_LEN: usize = 48;
+const LIMIT: Duration = Duration::from_secs(18);
+
+fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
+    let mut bytes = [0; TOKEN_LEN];
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let mut rest = bytes.as_mut_slice();
+    while !rest.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        socket.set_read_timeout(Some(remaining))?;
+        let n = socket.read(rest)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        rest = &mut rest[n..];
+    }
+    socket.set_read_timeout(None)?;
+    Ok(bool::from(bytes.ct_eq(token.as_bytes())))
+}
+
+pub(super) fn connect(binary: &Path, home: &Path, stop: &AtomicBool) -> Result<Connection> {
+    let profile = home.join("profile");
+    fs::create_dir(&profile)?;
+    fs::write(
+        profile.join("user.js"),
+        include_bytes!("../../../../helpers/gecko/prefs.js"),
+    )?;
+    let token: String = OsRng
+        .sample_iter(Alphanumeric)
+        .take(TOKEN_LEN)
+        .map(char::from)
+        .collect();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let mut command = isolated(binary, home);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env("MOZ_HEADLESS", "1")
+        .env("MOZ_CRASHREPORTER_DISABLE", "1")
+        .env("MELLOW_SURFACE", format!("v1:{port}:{token}"))
+        .args(["--headless", "--no-remote"]);
+    #[cfg(target_os = "windows")]
+    command.arg("--wait-for-browser");
+    if cfg!(debug_assertions) && std::env::var_os("MELLOW_GECKO_LOG").is_some() {
+        command.stderr(Stdio::inherit()).stdout(Stdio::inherit());
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(profile.join("user.js"))?
+            .write_all(b"\nuser_pref(\"browser.dom.window.dump.enabled\",true);\n")?;
+    }
+    command
+        .arg("--profile")
+        .arg(profile)
+        .args(["--kiosk", "about:blank"]);
+    let mut child = Process(command.spawn()?);
+    let deadline = Instant::now() + LIMIT;
+    while !stop.load(Ordering::Acquire) {
+        ensure!(Instant::now() < deadline, "Gecko took too long to start.");
+        if let Some(status) = child.0.try_wait()? {
+            bail!("Gecko stopped ({status}).")
+        }
+        match listener.accept() {
+            Ok((mut stream, from)) => {
+                if !from.ip().is_loopback() || !authenticate(&mut stream, &token).unwrap_or(false) {
+                    continue;
+                }
+                drop(listener);
+                stream.set_nodelay(true)?;
+                stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+                return Ok(Connection {
+                    child,
+                    input: Box::new(stream.try_clone()?),
+                    output: Box::new(stream),
+                });
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(8))
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    bail!("Gecko startup cancelled.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn accept_only_a_complete_matching_handshake() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let credential = "k".repeat(TOKEN_LEN);
+        for (request, expected) in [
+            ("GET / HTTP/1.1\r\n\r\n".to_string(), false),
+            ("k".repeat(TOKEN_LEN - 1), false),
+            ("a".repeat(TOKEN_LEN), false),
+            (format!("{credential}MLE1"), true),
+        ] {
+            let mut writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            writer.write_all(request.as_bytes()).unwrap();
+            drop(writer);
+            let mut reader = listener.accept().unwrap().0;
+            assert_eq!(authenticate(&mut reader, &credential).unwrap(), expected);
+            if expected {
+                let mut next = [0; 4];
+                reader.read_exact(&mut next).unwrap();
+                assert_eq!(&next, b"MLE1");
+            }
+        }
+    }
+}
