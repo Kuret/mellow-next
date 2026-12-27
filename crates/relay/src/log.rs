@@ -52,6 +52,7 @@ impl Log {
         tx.execute_batch(include_str!("pairing.sql"))?;
         tx.execute_batch(include_str!("spent.sql"))?;
         tx.execute_batch(include_str!("keys.sql"))?;
+        tx.execute_batch(include_str!("recovery.sql"))?;
         let server = Id::new_v4();
         tx.execute("INSERT INTO server VALUES(1, ?)", [server.to_string()])?;
         tx.commit()?;
@@ -62,15 +63,15 @@ impl Log {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
         let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        ensure!(matches!(version, 1..=5), "Unsupported relay database.");
+        ensure!(matches!(version, 1..=6), "Unsupported relay database.");
         let server = db
             .query_row("SELECT id FROM server", [], |row| row.get::<_, String>(0))?
             .parse()?;
-        if version < 5 {
+        if version < 6 {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let version =
                 tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-            ensure!(matches!(version, 1..=5), "Unsupported relay database.");
+            ensure!(matches!(version, 1..=6), "Unsupported relay database.");
             if version == 1 {
                 tx.execute_batch(include_str!("scopes.sql"))?;
             }
@@ -82,6 +83,9 @@ impl Log {
             }
             if version < 5 {
                 tx.execute_batch(include_str!("keys.sql"))?;
+            }
+            if version < 6 {
+                tx.execute_batch(include_str!("recovery.sql"))?;
             }
             tx.commit()?;
         }
