@@ -32,6 +32,11 @@ impl Document {
             may_cache_icon: false,
         }
     }
+    pub fn navigation_id(&self) -> Option<&str> {
+        self.visit
+            .as_ref()
+            .map(|visit| visit.navigation_id.as_str())
+    }
     pub fn detached(&self) -> bool {
         self.visit.is_none()
     }

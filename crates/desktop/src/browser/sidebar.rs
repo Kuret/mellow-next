@@ -322,7 +322,11 @@ impl Browser {
 
     pub(super) fn site_icon(&self, id: &str, side: f32) -> AnyElement {
         let p = self.theme;
-        if let Some(imgref) = self.icons.get(id) {
+        if let Some((revision, imgref)) = self.icons.get(id)
+            && self
+                .row(id)
+                .is_some_and(|row| row.navigation_id == *revision)
+        {
             return img(imgref.clone())
                 .size(px(side))
                 .flex_none()

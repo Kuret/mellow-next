@@ -39,7 +39,7 @@ pub struct Page {
 
 pub enum Signal {
     Open(String, bool),
-    Icon(Arc<RenderImage>),
+    Icon(String, Arc<RenderImage>),
     Context {
         link: String,
         x: i32,
@@ -52,7 +52,7 @@ pub enum Signal {
     Preserve(Box<Page>),
 }
 
-fn image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub fn image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
     // GPUI's RenderImage stores BGRA data, including on the Windows D3D renderer.
     let pixels = RgbaImage::from_raw(width, height, bytes)?;
     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
@@ -345,9 +345,13 @@ impl Page {
                     width,
                     height,
                     bgra,
-                } if url == self.document.url => {
-                    if let Some(icon) = image(width, height, bgra) {
-                        out.push(Signal::Icon(icon));
+                } if url == self.document.url && !self.document.private_result => {
+                    self.document
+                        .remember_icon(core, &url, width, height, bgra.clone());
+                    if let Some(revision) = self.document.navigation_id()
+                        && let Some(icon) = image(width, height, bgra)
+                    {
+                        out.push(Signal::Icon(revision.to_owned(), icon));
                     }
                 }
                 WebEvent::Matches { index, total } => self.matches = (index, total),

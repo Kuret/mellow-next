@@ -163,6 +163,7 @@ impl Browser {
                         this.prefs = this.core.preferences();
                         this.sidebar = this.core.workspace(this.prefs.space_id.clone());
                         this.update_side(cx);
+                        this.restore_icons(cx);
                         this.tell("Device connected.");
                     }
                     Ok(None) => {}
@@ -304,12 +305,15 @@ impl Browser {
                 self.prefs.remember_history = !self.prefs.remember_history;
                 self.saved();
             }
-            Op::Clear => match self.core.clear_history() {
-                Ok(()) => {
-                    self.tell("Cleared recent pages and recently closed tabs on this device.")
+            Op::Clear => {
+                match self.core.clear_history() {
+                    Ok(()) => {
+                        self.forget_icons(cx);
+                        self.tell("Cleared recent pages, closed tabs and saved site icons on this device.")
+                    }
+                    Err(e) => self.tell(e.to_string()),
                 }
-                Err(e) => self.tell(e.to_string()),
-            },
+            }
             Op::Space(id) => self.switch_space(id, cx),
             Op::DeleteSpace(id) => {
                 if let Err(e) = self.core.remove_space(id) {
@@ -341,6 +345,7 @@ impl Browser {
                 if locked {
                     self.prefs = self.core.preferences();
                     self.sidebar = self.core.workspace(self.prefs.space_id.clone());
+                    self.restore_icons(cx);
                 }
                 self.update_side(cx);
             }

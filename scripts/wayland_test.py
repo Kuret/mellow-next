@@ -106,6 +106,7 @@ def private_display(directory, count, width, height=760):
         for path in (
             directory / "compositor",
             directory / "peer-1",
+            directory / "peer-restored",
             directory / "relay",
         ):
             if path.is_file():

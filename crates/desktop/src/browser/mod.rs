@@ -44,7 +44,8 @@ pub struct Browser {
     history: HashMap<String, String>,
     closed: HashSet<String>,
     pages: HashMap<String, Page>,
-    icons: HashMap<String, Arc<RenderImage>>,
+    icons: HashMap<String, (String, Arc<RenderImage>)>,
+    icon_generation: u64,
     wallpaper: Arc<Image>,
     theme: Theme,
     layout: Option<Layout>,
@@ -118,6 +119,7 @@ impl Browser {
             active,
             layout: None,
             icons: HashMap::new(),
+            icon_generation: 0,
             history: HashMap::new(),
             closed: HashSet::new(),
             pages: HashMap::new(),
@@ -145,6 +147,7 @@ impl Browser {
             this.active.clear();
         }
         this.layout = this.core.layout(this.active.clone());
+        this.restore_icons(cx);
         this
     }
 
@@ -259,17 +262,53 @@ impl Browser {
         if let Some(mut page) = self.pages.remove(id) {
             page.retire(cx);
         }
-        if let Some(icon) = self.icons.remove(id) {
+        if let Some((_, icon)) = self.icons.remove(id) {
             cx.drop_image(icon, None);
         }
     }
+    fn forget_icons(&mut self, cx: &mut Cx) {
+        self.icon_generation += 1;
+        for (_, (_, icon)) in self.icons.drain() {
+            cx.drop_image(icon, None);
+        }
+    }
+
+    fn restore_icons(&self, cx: &mut Cx) {
+        if self.sidebar.locked {
+            return;
+        }
+        let core = self.core.clone();
+        let generation = self.icon_generation;
+        cx.spawn(async move |entity, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move { core.saved_icons() })
+                .await;
+            let _ = entity.update(cx, |this, cx| {
+                // A lock, profile switch or history clear invalidates in-flight work.
+                if generation != this.icon_generation || this.sidebar.locked {
+                    return;
+                }
+                for entry in saved {
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        this.icons.entry(entry.tab)
+                        && let Some(icon) =
+                            mellow_desktop::page::image(entry.width, entry.height, entry.bgra)
+                    {
+                        slot.insert((entry.navigation_id, icon));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn drop_all(&mut self, cx: &mut Cx) {
         for (_, mut page) in self.pages.drain() {
             page.retire(cx);
         }
-        for (_, icon) in self.icons.drain() {
-            cx.drop_image(icon, None);
-        }
+        self.forget_icons(cx);
         self.history.clear();
         self.closed.clear();
         self.active.clear();
@@ -333,8 +372,8 @@ impl Browser {
         }
         for (id, signal) in signals {
             match signal {
-                Signal::Icon(image) => {
-                    if let Some(old) = self.icons.insert(id, image) {
+                Signal::Icon(revision, image) => {
+                    if let Some((_, old)) = self.icons.insert(id, (revision, image)) {
                         cx.drop_image(old, None);
                     }
                 }

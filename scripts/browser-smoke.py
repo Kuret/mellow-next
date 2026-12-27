@@ -5,8 +5,10 @@ import argparse
 import os
 import shlex
 import signal
+import struct
 import tempfile
 import time
+import zlib
 from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +27,7 @@ PLUM = "8251ab"
 DRAFT = "four swifts"
 JOURNAL = f"""<!doctype html>
 <title>Lake journal</title>
+<link rel="icon" type="image/png" href="/mark.png">
 <style>body {{background:#{BLUE}}}</style>
 <textarea id="draft" autofocus></textarea>
 <script>draft.addEventListener("input", () => document.body.style.background =
@@ -34,12 +37,40 @@ RIDGE = (
 )
 
 
+ICON = bytes.fromhex("e448a4")
+
+
+def site_icon():
+    def chunk(name, data):
+        return (
+            struct.pack(">I", len(data))
+            + name
+            + data
+            + struct.pack(">I", zlib.crc32(name + data))
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 24, 24, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\x00" + ICON * 24) * 24))
+        + chunk(b"IEND", b"")
+    )
+
+
 @contextmanager
 def site():
     visits = Counter()
+    requests = Counter()
 
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
+            requests[self.path] += 1
+            if self.path == "/mark.png":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(site_icon())
+                return
             body = {
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
@@ -64,7 +95,7 @@ def site():
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}", visits
+            yield f"http://127.0.0.1:{server.server_port}", visits, requests
         finally:
             server.shutdown()
             thread.join()
@@ -93,7 +124,9 @@ def key(command, shift=False, value=None):
 class Window:
     def __init__(self, process):
         self.pid = process.pid
-        wait("window launch", self.get)
+        wait("window launch", lambda: self.get() or process.poll() is not None)
+        if process.poll() is not None:
+            raise RuntimeError(f"Browser startup failed with exit status {process.returncode}")
         if self.get()["rect"]["width"] != WIDTH:
             raise RuntimeError("Unexpected window size")
 
@@ -107,6 +140,11 @@ class Window:
 
     def title(self, expected):
         wait(expected, lambda: self.get()["name"] == expected)
+
+    def has_site_icon(self):
+        origin = self.get()["rect"]["x"]
+        ppm = checked("grim", "-g", f"{origin + 8},79 44x422", "-t", "ppm", "-")
+        return ppm.count(ICON) >= 70
 
     def pixel(self, shade, x=550):
         origin = self.get()["rect"]["x"]
@@ -132,7 +170,10 @@ def default_engine(gecko):
 
 
 def exercise(root, mixed):
-    with site() as (base, visits), private_display(root, 2, WIDTH) as (start, db):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
         clients = []
         attempted = root / "failed-start"
         unavailable = root / "broken-helper"
@@ -164,11 +205,42 @@ def exercise(root, mixed):
         time.sleep(0.3)
         right.title(EMPTY)
         assert visits == {"/lake": 1}, visits
+        wait("local favicon", left.has_site_icon)
+        assert not right.has_site_icon()
         right.focus()
         key("1")
         right.title("Lake journal · Mellow Next")
         right.pixel(BLUE)
         assert visits == {"/lake": 2}, visits
+        wait("peer favicon", right.has_site_icon)
+        right.focus()
+        key("q")
+        clients[1].wait(timeout=8)
+        history = requests.copy()
+        # Seed Sway's virtual keyboard again for the new Wayland connection.
+        # With no physical inputs GPUI otherwise sees a seat with no keymap.
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        right = Window(
+            start(
+                "peer-restored",
+                BIN / "mellow-desktop",
+                "--data",
+                root / "db-2",
+                "--profile",
+                db / "peer-2.mellow.json",
+            )
+        )
+        wait("restored favicon", right.has_site_icon)
+        time.sleep(0.25)
+        assert requests == history, (requests, history)
+        right.focus()
+        key("1")
+        right.pixel(BLUE)
+        assert visits["/lake"] == 3, visits
+        print(
+            "A restart restores the local icon without requesting the site or its icon."
+        )
         print(
             "A remote open leaves the other window on its start page until selection."
         )
@@ -181,12 +253,12 @@ def exercise(root, mixed):
         right.title(EMPTY)
         left.title(EMPTY)
         left.pixel(GREEN)
-        assert visits["/lake"] == 2, visits
+        assert visits["/lake"] == 3, visits
         key("t", shift=True)
         right.title("Lake journal · Mellow Next")
         right.pixel(BLUE)
         left.pixel(GREEN)
-        assert visits["/lake"] == 3, visits
+        assert visits["/lake"] == 4, visits
         print(
             "A remote close keeps the local draft live. Reopening starts a clean document."
         )
@@ -215,12 +287,12 @@ def exercise(root, mixed):
         left.pixel(BLUE, x=375)
         left.pixel(PLUM, x=775)
         right.pixel(PLUM, x=WIDTH - 120)
-        assert visits["/lake"] == 5, visits
+        assert visits["/lake"] == 6, visits
         right.focus()
         key("1")
         right.pixel(BLUE, x=375)
         right.pixel(PLUM, x=775)
-        assert visits["/lake"] == 6, visits
+        assert visits["/lake"] == 7, visits
         print("Both panes render in both windows after a deliberate local selection.")
         if mixed:
             # Switch exactly the Lake document. The other peer's live Lake
@@ -232,19 +304,19 @@ def exercise(root, mixed):
             right.pixel(PLUM, x=775)
             left.pixel(BLUE, x=375)
             time.sleep(0.4)
-            assert visits == {"/lake": 7, "/ridge": 2}, visits
+            assert visits == {"/lake": 8, "/ridge": 2}, visits
             checked("wtype", "-s", "90", "-d", "25", DRAFT)
             right.pixel(GREEN, x=375)
             choose_engine(False)
             checked("wtype", "-s", "80", "-k", "Return")
             right.pixel(GREEN, x=375)
             time.sleep(0.3)
-            assert visits["/lake"] == 7, visits
+            assert visits["/lake"] == 8, visits
             choose_engine(False)
             checked("wtype", "-s", "80", "-k", "Down", "-s", "80", "-k", "Return")
             right.pixel(BLUE, x=375)
             right.pixel(PLUM, x=775)
-            assert visits == {"/lake": 8, "/ridge": 2}, visits
+            assert visits == {"/lake": 9, "/ridge": 2}, visits
             key("t", value="> recovered")
             right.pixel(GREEN)
             checked("wtype", "-s", "90", "x")
@@ -252,7 +324,7 @@ def exercise(root, mixed):
             key("2")
             right.pixel(BLUE, x=375)
             right.pixel(PLUM, x=775)
-            assert visits == {"/lake": 8, "/ridge": 2}, visits
+            assert visits == {"/lake": 9, "/ridge": 2}, visits
             print(
                 "Switching one pane keeps its neighbor live. The original draft stays editable in Recovered on this device."
             )
@@ -270,7 +342,7 @@ def exercise(root, mixed):
             left.pixel("ffdddd", x=375)
             left.pixel(PLUM, x=775)
             right.pixel(BLUE, x=375)
-            assert visits == {"/lake": 8, "/ridge": 2}, visits
+            assert visits == {"/lake": 9, "/ridge": 2}, visits
             print("A failed engine switch leaves the original draft editable.")
 
             right.focus()
@@ -286,28 +358,32 @@ def exercise(root, mixed):
             time.sleep(0.35)
             left.pixel("ffdddd", x=375)
             left.pixel(PLUM, x=775)
-            assert visits == {"/lake": 10, "/ridge": 2}, visits
-            print("Compare opens the same address in Gecko. The Chromium draft stays editable.")
+            assert visits == {"/lake": 11, "/ridge": 2}, visits
+            print(
+                "Compare opens the same address in Gecko. The Chromium draft stays editable."
+            )
             key("t", value=base + "/lake")
             right.pixel(BLUE)
             left.focus()
             default_engine(True)
             right.pixel(BLUE)
-            assert visits["/lake"] == 11, visits
+            assert visits["/lake"] == 12, visits
             right.focus()
             key("r")
             right.pixel(GECKO)
-            assert visits["/lake"] == 12, visits
+            assert visits["/lake"] == 13, visits
             left.focus()
             default_engine(False)
             right.pixel(GECKO)
-            assert visits["/lake"] == 12, visits
+            assert visits["/lake"] == 13, visits
             right.focus()
             key("l", value=base + "/lake?west")
             right.pixel(BLUE)
             right.title("West shore · Mellow Next")
             assert visits["/lake?west"] == 1, visits
-            print("A remote default changes the next local reload or address entry. It never refreshes a live page.")
+            print(
+                "A remote default changes the next local reload or address entry. It never refreshes a live page."
+            )
 
             left.focus()
             attempted.unlink()
@@ -317,7 +393,9 @@ def exercise(root, mixed):
             time.sleep(0.35)
             left.pixel("ffdddd", x=375)
             assert visits["/lake?west"] == 1, visits
-            print("An unavailable renderer keeps the draft open without publishing a new address.")
+            print(
+                "An unavailable renderer keeps the draft open without publishing a new address."
+            )
         for window in (right, left):
             window.focus()
             key("q")
