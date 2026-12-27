@@ -417,6 +417,32 @@ class MobileWindowTest {
         }
 
     @Test
+    fun replacingTheSpaceListKeepsTheSidebarOnTheSelectedSpace() = window {
+        compose.onNodeWithContentDescription("Show sidebar").performClick()
+        val original = side.spaceId
+        repeat(3) { i ->
+            val title = "Notebook $i"
+            val id = compose.runOnIdle {
+                val added = core.createSpace(title)
+                observe()
+                added
+            }
+            compose.waitForIdle()
+            assertEquals(original, side.spaceId)
+            compose.runOnIdle { changeSpace(id) }
+            compose.onNodeWithText(title).assertIsDisplayed()
+            compose.runOnIdle {
+                changeSpace(original)
+                core.removeSpace(id)
+                observe()
+            }
+            compose.waitForIdle()
+            assertEquals(original, side.spaceId)
+            assertFalse(side.spaces.any { it.id == id })
+        }
+    }
+
+    @Test
     fun otherEdgeHasTheSameAffordances() =
         window("Graphite", true) {
             compose.onNodeWithContentDescription("Show sidebar").performClick()
