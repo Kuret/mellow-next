@@ -360,6 +360,163 @@ class MobileWindowTest {
             }
         }
 
+    private fun row(name: String) =
+        compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.center
+
+    private fun drag(from: Offset, to: Offset, release: Boolean = true) {
+        compose.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(650)
+            moveTo(from, 16)
+            moveTo((from + to) / 2f, 64)
+            moveTo(to, 64)
+            if (release) up()
+        }
+    }
+
+    @Test
+    fun holdingALinkAndDraggingItIntoAFolderCommitsOnRelease() = window {
+        compose.runOnIdle { revealing = true }
+        val from = row("The Paris Review")
+        val to = row("Reading list")
+        val initial = side
+        val title = side.rows.single { it.title == "The Paris Review" }
+        drag(from, to, release = false)
+        compose.onRoot().saveScreen("drag")
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertNull(sheet)
+            assertEquals(initial.rows, side.rows)
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(initial.rows.first().id, side.item(title.id)?.parentId)
+            assertEquals(1u, side.item(title.id)?.depth)
+            assertTrue(revealing && selected.isEmpty())
+        }
+        compose.onRoot().saveScreen("dropped")
+    }
+
+    @Test
+    fun dragAcrossTheTileGridOrBetweenOrderedRows() =
+        window("Dusk") {
+            compose.runOnIdle { revealing = true }
+            val icon =
+                compose
+                    .onNodeWithContentDescription("Zen Browser")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            val docs = row("Firefox Source Docs")
+            drag(docs, icon.center - Offset(13f, 0f))
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals("Firefox Source Docs", side.essentials[1].title)
+            }
+            val tile =
+                compose
+                    .onNodeWithContentDescription("Firefox Source Docs")
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            drag(tile.center, row("The Paris Review") - Offset(0f, 17f))
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals("Firefox Source Docs", side.rows[side.rows.size - 2].title)
+                assertEquals("The Paris Review", side.rows.last().title)
+                assertEquals(4, side.essentials.size)
+            }
+        }
+
+    @Test
+    fun movingOutsideTheSheetCancelsADragWithoutOpeningTheTab() = window {
+        compose.runOnIdle { revealing = true }
+        val initial = side
+        drag(row("Firefox Source Docs"), Offset(405f, 345f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(initial.rows, side.rows)
+            assertNull(sheet)
+            assertTrue(revealing && selected.isEmpty())
+        }
+    }
+
+    @Test
+    fun edgeScrollingKeepsAHiddenSourceWhileTheFingerStaysDown() = window {
+        compose.runOnIdle {
+            repeat(30) {
+                val v = core.openUrl(side.spaceId, "https://field.test/note-$it")
+                core.describe(v.id, v.navigationId, "Field note $it")
+            }
+            observe()
+            revealing = true
+        }
+        val point = row("The Paris Review")
+        val end = row("New tab")
+        val edge = Offset(160f, end.y - 36f)
+        val before = side.rows
+        drag(point, edge, release = false)
+        compose.waitForIdle()
+        compose.onRoot().saveScreen("drag-scroll")
+        compose.onRoot().performTouchInput {
+            moveTo(Offset(120f, 350f), 24)
+            up()
+        }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            val index = side.rows.indexOfFirst { it.title == "The Paris Review" }
+            assertTrue("Dragged index $index", index > 10)
+            assertEquals(before.size, side.rows.size)
+            assertTrue(selected.isBlank() && sheet == null)
+        }
+    }
+
+    @Test
+    fun aPeerMoveCancelsTheHeldPositionEvenWithinThisSpace() = window {
+        compose.runOnIdle { revealing = true }
+        val title = side.rows.single { it.title == "The Paris Review" }
+        drag(row(title.title), row("Reading list"), release = false)
+        compose.runOnIdle {
+            core.relocate(
+                title.id,
+                DropTarget.INSIDE,
+                side.rows.first { it.title == "Inspiration" }.id,
+            )
+            observe()
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(
+                side.rows.first { it.title == "Inspiration" }.id,
+                side.item(title.id)?.parentId,
+            )
+            assertTrue(revealing && sheet == null && selected.isBlank())
+        }
+    }
+
+    @Test
+    fun ordinaryVerticalScrollingAndSpaceSwipesNeverMoveATab() = window {
+        compose.runOnIdle {
+            repeat(24) {
+                val v = core.openUrl(side.spaceId, "https://field.test/route-$it")
+                core.describe(v.id, v.navigationId, "Route $it")
+            }
+            observe()
+            revealing = true
+        }
+        val id = side.spaceId
+        val initial = side.rows
+        compose.onRoot().performTouchInput { swipe(Offset(150f, 490f), Offset(150f, 190f), 290) }
+        compose.onNodeWithText("Route 1").assertIsDisplayed()
+        compose.onRoot().performTouchInput { swipe(Offset(330f, 360f), Offset(20f, 360f), 250) }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals("Travel", side.spaceName)
+            assertEquals(initial, core.workspace(id).rows)
+            assertTrue(sheet == null && selected.isBlank())
+        }
+    }
+
     @Test
     fun oneHandedSidebarAndFinder() = window {
         compose.onRoot().saveScreen("locked-edge")

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,7 +93,7 @@ internal fun SiteSymbol(
 }
 
 @Composable
-private fun Tile(state: BrowserState, item: Item, modifier: Modifier) {
+private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabDrag) {
     val p = LocalShades.current
     val active = item.id == state.selected
     val shape = RoundedCornerShape(13.dp)
@@ -106,12 +107,8 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier) {
                 contentDescription = item.title
                 selected = active
             }
-            .combinedClickable(
-                role = Role.Button,
-                onClick = { state.select(item.id) },
-                onLongClick = { state.show(Card.Tab, item.id) },
-                onLongClickLabel = "Tab options",
-            ),
+            .dragSlot(drag, state, item, true)
+            .clickable(role = Role.Button) { state.select(item.id) },
         contentAlignment = Alignment.Center,
     ) {
         SiteSymbol(item.host, state.tabs[item.id], true, state.savedIcon(item))
@@ -119,7 +116,7 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier) {
 }
 
 @Composable
-private fun TabRow(state: BrowserState, id: String, row: Item?) {
+private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
     val p = LocalShades.current
     val page = state.tabs[id]
     val active = state.selected == id
@@ -134,11 +131,18 @@ private fun TabRow(state: BrowserState, id: String, row: Item?) {
             .clip(shape)
             .background(if (active) p.active else Color.Transparent)
             .semantics { selected = active }
-            .combinedClickable(
-                role = Role.Button,
-                onClick = { if (folder) state.collapse(id) else state.select(id) },
-                onLongClick = { state.show(Card.Tab, id) },
-                onLongClickLabel = if (folder) "Folder options" else "Tab options",
+            .then(
+                if (row != null)
+                    Modifier.dragSlot(drag, state, row).clickable(role = Role.Button) {
+                        if (folder) state.collapse(id) else state.select(id)
+                    }
+                else
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onClick = { state.select(id) },
+                        onLongClick = { state.show(Card.Tab, id) },
+                        onLongClickLabel = "Tab options",
+                    )
             )
             .drawBehind {
                 repeat(depth) { level ->
@@ -204,56 +208,62 @@ private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
     val p = LocalShades.current
     val rows = remember(side.rows, state.folded) { side.visibleRows(state.folded) }
     val recovered = state.recoveredIn(side.spaceId)
-    LazyColumn(
-        modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        contentPadding = PaddingValues(vertical = 4.dp),
-    ) {
-        if (side.essentials.isNotEmpty()) {
-            item("essentials") {
-                Column(
-                    Modifier.fillMaxWidth().padding(bottom = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    for (group in side.essentials.chunked(4)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            group.forEach { item ->
-                                key(item.id) { Tile(state, item, Modifier.weight(1f)) }
-                            }
-                            repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
+    val list = rememberLazyListState()
+    val drag = remember(side.spaceId, list) { TabDrag(side.spaceId, list) }
+    Box(modifier.dragList(drag, state)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(vertical = 4.dp),
+        ) {
+            if (side.essentials.isNotEmpty()) {
+                items((side.essentials.size + 3) / 4, key = { "tiles-$it" }) { index ->
+                    val group =
+                        side.essentials.subList(
+                            index * 4,
+                            minOf(side.essentials.size, index * 4 + 4),
+                        )
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        group.forEach { item ->
+                            key(item.id) { Tile(state, item, Modifier.weight(1f), drag) }
                         }
+                        repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    HorizontalDivider(Modifier.padding(top = 6.dp), color = p.line)
+                }
+                item("separator") {
+                    HorizontalDivider(Modifier.padding(vertical = 5.dp), color = p.line)
+                }
+            }
+            items(rows, key = { it.id }) { row -> TabRow(state, row.id, row, drag) }
+            if (recovered.isNotEmpty()) {
+                item("recovered") {
+                    Text(
+                        "Recovered",
+                        Modifier.padding(start = 12.dp, top = 14.dp, bottom = 3.dp),
+                        color = p.quiet,
+                        fontSize = 13.sp,
+                    )
+                }
+                items(recovered, key = { it }) { TabRow(state, it, null, drag) }
+            }
+            if (rows.isEmpty() && recovered.isEmpty()) {
+                item("empty") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 52.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Glyph(R.drawable.ic_layers, size = 29.dp, color = p.quiet)
+                        Spacer(Modifier.height(12.dp))
+                        Text("No tabs in this Space", fontSize = 15.sp, color = p.sub)
+                    }
                 }
             }
         }
-        items(rows, key = { it.id }) { row -> TabRow(state, row.id, row) }
-        if (recovered.isNotEmpty()) {
-            item("recovered") {
-                Text(
-                    "Recovered",
-                    Modifier.padding(start = 12.dp, top = 14.dp, bottom = 3.dp),
-                    color = p.quiet,
-                    fontSize = 13.sp,
-                )
-            }
-            items(recovered, key = { it }) { TabRow(state, it, null) }
-        }
-        if (rows.isEmpty() && recovered.isEmpty()) {
-            item("empty") {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 52.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Glyph(R.drawable.ic_layers, size = 29.dp, color = p.quiet)
-                    Spacer(Modifier.height(12.dp))
-                    Text("No tabs in this Space", fontSize = 15.sp, color = p.sub)
-                }
-            }
-        }
+        DragGuide(drag, state)
     }
 }
 
