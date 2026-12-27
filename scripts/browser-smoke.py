@@ -1113,6 +1113,12 @@ def exercise_isolated(root, mixed):
             choose_engine(True)
             left.pixel(GECKO)
         assert not requests["cookie"]
+        if not mixed:
+            checked("wtype", "-s", "200", "-k", "F12")
+            wait("isolated tools", lambda: len(tools_windows()) == 1)
+            key("w")
+            wait("isolated tools closed", lambda: not tools_windows())
+            left.focus()
         ordinary(left)
         left.pixel(GREEN)
         assert left.has_site_icon()

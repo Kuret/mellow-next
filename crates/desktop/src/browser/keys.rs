@@ -215,7 +215,7 @@ impl Browser {
                     || cfg!(target_os = "macos") && k.modifiers.platform && k.modifiers.alt);
         if tools
             && self.preview.is_none()
-            && !self.core.is_isolated()
+            && !self.core.is_protected()
             && self.page().is_some()
             && self.editing.is_none()
         {

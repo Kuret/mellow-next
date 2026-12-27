@@ -210,12 +210,12 @@ impl Browser {
                     return;
                 }
                 Op::Lock => return,
+                Op::Inspect(_) if self.core.is_protected() => return,
                 Op::Sheet(Sheet::NewSpace | Sheet::NewIsolated)
                 | Op::Isolated(_)
                 | Op::Online(_)
                 | Op::Pair
                 | Op::Protected(_)
-                | Op::Inspect(_)
                 | Op::ImportZen
                 | Op::BeforeImport => return,
                 _ => {}
