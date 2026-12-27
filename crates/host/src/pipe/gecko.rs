@@ -19,6 +19,9 @@ const TOKEN_LEN: usize = 48;
 const LIMIT: Duration = Duration::from_secs(18);
 
 fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
+    // Winsock can carry the nonblocking listener's mode onto the accepted
+    // stream. Both the bounded handshake and the packet reader need blocking I/O.
+    socket.set_nonblocking(false)?;
     let mut bytes = [0; TOKEN_LEN];
     let deadline = Instant::now() + Duration::from_millis(300);
     let mut rest = bytes.as_mut_slice();
@@ -133,6 +136,27 @@ pub(super) fn connect(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn renderer_can_pause_after_authenticating_on_a_nonblocking_listener() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let credential = "h".repeat(TOKEN_LEN);
+        let mut writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut reader = listener.accept().unwrap().0;
+        // Winsock inherits this property from the listener. Exercise it on all hosts.
+        reader.set_nonblocking(true).unwrap();
+        writer.write_all(credential.as_bytes()).unwrap();
+        assert!(authenticate(&mut reader, &credential).unwrap());
+        let next = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40));
+            writer.write_all(b"MLE1").unwrap();
+        });
+        let mut header = [0; 4];
+        reader.read_exact(&mut header).unwrap();
+        next.join().unwrap();
+        assert_eq!(&header, b"MLE1");
+    }
 
     #[test]
     fn accept_only_a_complete_matching_handshake() {
