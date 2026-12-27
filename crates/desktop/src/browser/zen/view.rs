@@ -178,8 +178,15 @@ fn review(
             p,
             "lock",
             format!(
-                "Private, locked or container data skipped · {} Spaces · {} tabs",
-                r.protected_spaces, r.protected_tabs
+                "Skipped private, locked or container data · {} {} · {} {}",
+                r.protected_spaces,
+                if r.protected_spaces == 1 {
+                    "Space"
+                } else {
+                    "Spaces"
+                },
+                r.protected_tabs,
+                if r.protected_tabs == 1 { "tab" } else { "tabs" }
             ),
         ));
     }
@@ -255,11 +262,21 @@ fn review(
         body = body.child(options);
     }
     if r.can_import {
-        body = body.child(note(p,if r.paired {"cloud"} else {"hard-drive"},if r.paired {
-            "Imported tabs sync to paired devices. Pages load when you select them."
-        } else {
-            "Imported tabs stay on this device. Pages load when you select them."
-        })).child(note(p,"history","Mellow replaces the last recovery copy with your current sidebar. Use test data only."));
+        body = body
+            .child(note(
+                p,
+                if r.paired { "cloud" } else { "hard-drive" },
+                if r.paired {
+                    "Imported tabs sync to paired devices. Pages load when you select them."
+                } else {
+                    "Imported tabs stay on this device. Pages load when you select them."
+                },
+            ))
+            .child(note(
+                p,
+                "history",
+                "Your current sidebar replaces the previous recovery copy. Use test data only.",
+            ));
     }
     panel = panel.child(body);
     panel.child(
@@ -379,9 +396,14 @@ fn backup(p: Theme, saved: &Sidebar, offset: usize, deleting: bool, max: f32, cx
             .px(px(22.))
             .py(px(15.))
             .gap(px(6.))
+            .when(deleting, |bar| bar.child(div().flex_1()))
             .child(
                 hbox()
-                    .id("delete-copy")
+                    .id(if deleting {
+                        "confirm-delete-copy"
+                    } else {
+                        "delete-copy"
+                    })
                     .px(px(7.))
                     .gap(px(8.))
                     .rounded(px(7.))
@@ -389,7 +411,7 @@ fn backup(p: Theme, saved: &Sidebar, offset: usize, deleting: bool, max: f32, cx
                     .cursor_pointer()
                     .text_color(p.danger)
                     .hover(|s| s.bg(p.hover))
-                    .child(icon("trash-2", 15.))
+                    .child(icon("trash-2", 15.).text_color(p.danger))
                     .child(if deleting {
                         "Delete permanently"
                     } else {
@@ -397,7 +419,7 @@ fn backup(p: Theme, saved: &Sidebar, offset: usize, deleting: bool, max: f32, cx
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.delete_copy(cx))),
             )
-            .child(div().flex_1())
+            .when(!deleting, |bar| bar.child(div().flex_1()))
             .when(count > PAGE && !deleting, |bar| {
                 bar.child(caption(
                     format!("{}–{} / {count}", offset + 1, (offset + PAGE).min(count)),
