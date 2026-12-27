@@ -1,39 +1,21 @@
 use super::*;
 
 impl Gate {
-    pub(in super::super) fn view(&self, browser: &Browser, cx: &mut Cx) -> Div {
+    fn secret_field(
+        &self,
+        browser: &Browser,
+        prompt: &'static str,
+        busy: bool,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
         let p = browser.theme;
-        let busy = self.ticket.is_some();
-        let confirm = self.first.is_some();
-        let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {
-            (
-                format!("Unlock {}", entry.label),
-                "Switching away or staying idle for five minutes locks the Space and discards unsaved edits.",
-                "Password",
-                "Unlock",
-            )
-        } else if confirm {
-            (
-                "Confirm password".into(),
-                "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked.",
-                "Repeat password",
-                "Create Space",
-            )
-        } else {
-            (
-                "New protected Space".into(),
-                "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security.",
-                "New password",
-                "Continue",
-            )
-        };
         let pass = self.password.read(cx);
         let mask = pass.mask();
         let error = pass.error.clone();
         let selected = pass.selected();
         let focus = browser.focus.clone();
         let entity = self.password.clone();
-        let input = hbox()
+        hbox()
             .id("space-password")
             .role(Role::PasswordInput)
             .aria_label(prompt)
@@ -63,7 +45,37 @@ impl Gate {
                         .absolute()
                         .inset_0(),
                     )
-            });
+            })
+    }
+
+    pub(in super::super) fn view(&self, browser: &Browser, cx: &mut Cx) -> Div {
+        let p = browser.theme;
+        let busy = self.ticket.is_some();
+        let confirm = self.first.is_some();
+        let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {
+            (
+                format!("Unlock {}", entry.label),
+                "Switching away or staying idle for five minutes locks the Space and discards unsaved edits.",
+                "Password",
+                "Unlock",
+            )
+        } else if confirm {
+            (
+                "Confirm password".into(),
+                "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked.",
+                "Repeat password",
+                "Create Space",
+            )
+        } else {
+            (
+                "New protected Space".into(),
+                "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security.",
+                "New password",
+                "Continue",
+            )
+        };
+        let input = self.secret_field(browser, prompt, busy, cx);
+        let error = self.password.read(cx).error.clone();
         let buttons = hbox()
             .w_full()
             .justify_end()
