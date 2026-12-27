@@ -652,6 +652,94 @@ def helper_binary(mixed):
     return binary
 
 
+def exercise_offline(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        peers = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            peers.append(process)
+        left, right = map(Window, peers)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(color)
+        time.sleep(0.3)
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        assert visits == {"/lake": 2}, visits
+
+        left.focus()
+        key("t", value="> work offline")
+        time.sleep(0.35)
+        key("l", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        key("l", value=base + "/lake?west")
+        left.title("West shore · Mellow Next")
+        left.pixel(color)
+        right.title("Lake journal · Mellow Next")
+        right.focus()
+        key("l", value=base + "/notes?step=3")
+        right.title("Review notes · Mellow Next")
+        right.pixel(PLUM)
+        time.sleep(0.3)
+        left.title("West shore · Mellow Next")
+        before = visits.copy()
+        print("Each window visited a different page while sync was paused.")
+
+        left.focus()
+        key("t", value="> resume sync")
+        left.title("Review notes · Mellow Next")
+        time.sleep(0.35)
+        assert before == visits, visits
+        key("t", value="> previous page")
+        left.pixel(color)
+        assert before == visits, visits
+        checked("wtype", "-s", "80", "-M", "alt", "-k", "Left", "-m", "alt")
+        left.pixel(PLUM)
+        right.title("Review notes · Mellow Next")
+        print(
+            "The losing window kept its local back stack. Sync fetched neither address."
+        )
+
+        before = visits.copy()
+        key("t", value="> offline addresses")
+        checked("wtype", "-s", "160", "-k", "Return")
+        left.title("West shore · Mellow Next")
+        left.pixel(color)
+        time.sleep(0.45)
+        right.title("Review notes · Mellow Next")
+        assert visits == before + Counter({"/lake?west": 1}), visits
+        right.focus()
+        key("2")
+        right.title("West shore · Mellow Next")
+        right.pixel(color)
+        key("1")
+        right.title("Review notes · Mellow Next")
+        right.pixel(PLUM)
+        assert visits == before + Counter({"/lake?west": 2}), visits
+        print(
+            "Restoring the final offline address made a fresh tab. The winning address is still open."
+        )
+
+
 def exercise_history(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -2493,6 +2581,11 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--offline",
+        action="store_true",
+        help="recover a navigation after an offline conflict",
+    )
+    mode.add_argument(
         "--history",
         action="store_true",
         help="keep drafts through page history changes",
@@ -2543,7 +2636,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_history
+            exercise_offline
+            if args.offline
+            else exercise_history
             if args.history
             else exercise_switcher
             if args.switcher
