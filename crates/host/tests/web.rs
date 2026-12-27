@@ -78,6 +78,18 @@ impl Site {
                             setInterval(observe,20);
                           </script>"#.to_vec(),
                         "/ads/cbr.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
+                        "/zoom" => br#"<!doctype html>
+                          <style>body{margin:0}button{position:absolute;top:70px;left:25px;height:28px;width:40px}</style>
+                          <button onclick="document.title='click '+Math.round(devicePixelRatio*100)">test</button>
+                          <script>
+                            function resize() {
+                              const ratio = Math.round(devicePixelRatio * 100);
+                              document.body.style.background = 'rgb(20,112,' + ratio % 251 + ')';
+                              document.title = 'zoom ' + ratio;
+                            }
+                            window.onresize = resize;
+                            resize();
+                          </script>"#.to_vec(),
                         "/screen"|"/screen?reset" => br#"<!doctype html>
                           <style>body{margin:0;background:#1470d0}
                           button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
@@ -532,6 +544,38 @@ fn gecko_dropdown() -> Result<()> {
             tab.title(&format!("Chosen {choice}"))?;
         }
         tab.paint(|f| !overlay(f))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_zoom() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/zoom", a.origin))?;
+    tab.painted([100, 112, 20, 255])?;
+    for (width, height, density) in [
+        (720, 460, 1.0f32),
+        (721, 461, 1.25),
+        (693, 451, 1.75),
+        (800, 520, 2.0),
+    ] {
+        let size = Size::new(width, height).scaled(density);
+        tab.host.send(Input::Resize(size));
+        for zoom in [125, 110, 90, 175, 50, 200, 25, 300, 400, 100] {
+            tab.host.web(A::Zoom(zoom));
+            // A device pixel has an integer number of Gecko app units.
+            let units = (60. / density).round();
+            let ratio = (6000. / (units / (zoom as f32 / 100.)).round()).round() as u16;
+            let f = tab.paint(|f| f.pixels.ends_with(&[(ratio % 251) as u8, 112, 20, 255]))?;
+            ensure!(size.accepts(f.size));
+            tab.click_at(
+                42. * zoom as f64 / 100.,
+                84. * zoom as f64 / 100.,
+                Button::Left,
+            );
+            tab.title(&format!("click {ratio}"))?;
+        }
     }
     Ok(())
 }

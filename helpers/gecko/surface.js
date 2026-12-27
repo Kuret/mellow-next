@@ -49,17 +49,22 @@ function makeSurface() {
     if (
       Math.abs(rect.width - width) > 1 ||
       Math.abs(rect.height - height) > 1 ||
-      Math.abs(window.devicePixelRatio - density) > 0.02
+      Math.abs(window.devicePixelRatio - 60 / Math.round(60 / density)) > 0.01
     ) {
       window.resizeTo(width, height);
       return false;
     }
+    // Gecko works in whole app units (60 per CSS pixel). A requested 110%
+    // zoom at 1x is actually 60/55. Use the committed scale for both axes.
+    const units = Math.round(60 / window.devicePixelRatio);
+    const target = 60 / Math.max(1, Math.round(Math.fround(units / active.fullZoom)));
+    zoom = target / window.devicePixelRatio;
     if (active !== browser) return true;
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
     return (
       Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
       Math.abs(h * zoom - height) <= Math.max(1, zoom) &&
-      Math.abs(ratio - density * zoom) < 0.02
+      Math.abs(ratio - target) < 0.01
     );
   }
   function schedule(ms) {
@@ -111,7 +116,7 @@ function makeSurface() {
         observed = source;
       }
       snapshot = await source.drawSnapshot(
-        new DOMRect(0, 0, width / zoom, height / zoom),
+        new DOMRect(0, 0, Math.ceil(width / zoom), Math.ceil(height / zoom)),
         density * zoom,
         "#ffffff",
         { drawView: true },
@@ -123,8 +128,12 @@ function makeSurface() {
         source !== active.browsingContext?.currentWindowGlobal
       )
         return;
-      if (canvas.width !== snapshot.width) canvas.width = snapshot.width;
-      if (canvas.height !== snapshot.height) canvas.height = snapshot.height;
+      // drawSnapshot rounds out in CSS pixels. Crop any excess physical
+      // pixels without scaling text or shifting the hit targets.
+      const columns = Math.min(Math.round(width * density), snapshot.width);
+      const rows = Math.min(Math.round(height * density), snapshot.height);
+      if (canvas.width !== columns) canvas.width = columns;
+      if (canvas.height !== rows) canvas.height = rows;
       ctx.drawImage(snapshot, 0, 0);
       menu.paint(ctx, density);
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
