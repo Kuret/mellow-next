@@ -1,6 +1,6 @@
 use crate::{LabError, Session};
 use mellow_address::{Destination, page, resolve, unsafe_text};
-use mellow_model::{Command, HOME, Id, Item, Parent, Placement};
+use mellow_model::{Command, Engine, HOME, Id, Item, Parent, Placement};
 use std::str::FromStr;
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -145,6 +145,72 @@ impl Session {
         self.open_in_folder(space, String::new(), url)
     }
 
+    /// A page link opens beside the tab it came from. An Essential is
+    /// shared by ordinary Spaces, so use the visible Space for its links.
+    /// Never publish a temporary tab with the wrong engine preference.
+    pub fn open_page_link(
+        &self,
+        space: String,
+        source: String,
+        revision: String,
+        link: String,
+        engine: String,
+    ) -> Result<Visit, LabError> {
+        if self.is_protected() && !self.protected_active() {
+            return Err(LabError::Locked);
+        }
+        let space = space_id(&space)?;
+        let source: Id = source.parse().map_err(|_| LabError::Tab)?;
+        let revision: Id = revision.parse().map_err(|_| LabError::Changed)?;
+        let dest = page(&link).ok_or(LabError::Address)?;
+        let engine = match engine.as_str() {
+            "Inherit" => None,
+            "Gecko" => Some(Engine::Gecko),
+            "Chromium" => Some(Engine::Chromium),
+            "WebKit" => Some(Engine::WebKit),
+            _ => return Err(LabError::Tab),
+        };
+        let id = Id::new_v4();
+        let mut error = LabError::Changed;
+        let operation = self
+            .client
+            .edit_batch(|model, push| {
+                // Validate against the same snapshot used for the write. A
+                // delayed menu action cannot follow a tab into another Space.
+                anyhow::ensure!(
+                    model.spaces.contains_key(&space)
+                        && model
+                            .tab(source)
+                            .is_some_and(|tab| tab.url.revision == revision)
+                );
+                let parent = model.nodes[&source].parent.value;
+                let mut at = Placement::end(space);
+                if parent != Parent::Essentials {
+                    anyhow::ensure!(model.space_of(source) == Some(space));
+                    if !matches!(parent, Parent::Recovered(_)) {
+                        at.parent = parent;
+                        at.after = Some(source);
+                    }
+                }
+                error = LabError::Save;
+                push(Command::Reopen {
+                    id,
+                    at,
+                    title: dest.host,
+                    url: dest.url.clone(),
+                    renamed: false,
+                    engine,
+                });
+                Ok(())
+            })
+            .map_err(|_| error)?;
+        Ok(Visit {
+            id: id.to_string(),
+            navigation_id: operation.to_string(),
+            url: dest.url,
+        })
+    }
+
     /// Keep a link by opening just its URL in the chosen destination. No
     /// temporary tab in another Space, preview identifier or engine state.
     pub fn open_in_folder(
@@ -260,6 +326,102 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn page_links_are_new_neighbours_with_one_explicit_engine_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let folder = s
+            .perform(Action::NewFolder, "".into(), "Trails".into())
+            .unwrap();
+        let open = |name: &str| {
+            s.open_in_folder(
+                "".into(),
+                folder.clone(),
+                format!("https://example.test/{name}"),
+            )
+            .unwrap()
+        };
+        let a = open("lake");
+        let b = open("ridge");
+        let before = s.client.snapshot().pending;
+        let linked = s
+            .open_page_link(
+                "".into(),
+                a.id.clone(),
+                a.navigation_id.clone(),
+                "https://other.test/map#bridge".into(),
+                "Gecko".into(),
+            )
+            .unwrap();
+        let after = s.sidebar();
+        assert_eq!(s.client.snapshot().pending, before + 1);
+        assert_eq!(
+            after.rows.iter().map(|r| &r.id).collect::<Vec<_>>(),
+            [&folder, &a.id, &linked.id, &b.id]
+        );
+        assert_eq!(after.rows[1].tab_engine, "Inherit");
+        assert_eq!(after.rows[2].tab_engine, "Gecko");
+        assert_eq!(after.rows[2].navigation_id, linked.navigation_id);
+        assert_eq!(after.rows[2].url, "https://other.test/map#bridge");
+        assert_eq!(after.rows[2].depth, 1);
+        s.relocate(a.id.clone(), crate::DropTarget::Essentials, String::new())
+            .unwrap();
+        let space = s.create_space("Other".into()).unwrap();
+        let child = s
+            .open_page_link(
+                space.clone(),
+                a.id,
+                a.navigation_id,
+                "https://other.test/".into(),
+                "Inherit".into(),
+            )
+            .unwrap();
+        let other = s.workspace(space);
+        assert_eq!(other.essentials.len(), 1);
+        assert_eq!(other.rows.len(), 1);
+        assert_eq!(other.rows[0].id, child.id);
+        assert_eq!(other.rows[0].tab_engine, "Inherit");
+    }
+
+    #[test]
+    fn page_links_refuse_stale_menus_and_non_web_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let a = s.open_url("".into(), "https://a.test/".into()).unwrap();
+        let follow = |url: &str, engine: &str| {
+            s.open_page_link(
+                "".into(),
+                a.id.clone(),
+                a.navigation_id.clone(),
+                url.into(),
+                engine.into(),
+            )
+        };
+        let target = "https://b.test/";
+        for bad in [
+            "query",
+            "file:///tmp/test",
+            "javascript:void(0)",
+            "https://user@site.test/",
+            "https://a.test/#mellow-link-v1:key",
+        ] {
+            assert!(matches!(follow(bad, "Inherit"), Err(LabError::Address)));
+        }
+        assert!(matches!(follow(target, "Unknown"), Err(LabError::Tab)));
+        let away = s.create_space("Away".into()).unwrap();
+        s.relocate(a.id.clone(), crate::DropTarget::Space, away.clone())
+            .unwrap();
+        assert!(matches!(follow(target, "Chromium"), Err(LabError::Changed)));
+        s.relocate(a.id.clone(), crate::DropTarget::Space, HOME.to_string())
+            .unwrap();
+        s.navigate(a.id.clone(), a.navigation_id.clone(), target.into())
+            .unwrap();
+        assert!(matches!(follow(target, "Gecko"), Err(LabError::Changed)));
+        s.close_tab(a.id.clone()).unwrap();
+        assert!(matches!(follow(target, "Inherit"), Err(LabError::Changed)));
+        assert!(s.sidebar().rows.is_empty() && s.workspace(away).rows.is_empty());
+    }
 
     #[test]
     fn keeping_a_url_never_transits_another_space() {
