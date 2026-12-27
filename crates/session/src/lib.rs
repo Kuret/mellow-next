@@ -22,7 +22,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Instant,
 };
 use tokio::runtime::{Builder, Runtime};
@@ -94,7 +94,7 @@ pub struct Session {
     client: Client,
     paired: bool,
     source: PathBuf,
-    probe: Probe,
+    probe: OnceLock<Option<Probe>>,
     started: Instant,
     _runtime: Runtime,
     // Outlive the network runtime. A second writer could otherwise project
@@ -158,6 +158,13 @@ fn private_directory(dir: &Path) -> Result<()> {
 }
 
 impl Session {
+    fn test_server(&self) -> Result<&Probe, LabError> {
+        self.probe
+            .get_or_init(|| self._runtime.block_on(Probe::start()).ok())
+            .as_ref()
+            .ok_or(LabError::Profile)
+    }
+
     pub fn desktop(dir: &Path, explicit: Option<PathBuf>) -> Result<Self> {
         let saved = dir.join("paired.mellow.json");
         let source = if explicit.is_none() && saved.try_exists()? {
@@ -223,14 +230,14 @@ impl Session {
             .enable_all()
             .thread_name("mellow-network")
             .build()?;
-        let probe = runtime.block_on(Probe::start())?;
+
         let client = {
             let _guard = runtime.enter();
             Client::start_with_network(&db, profile, paired)?
         };
         Ok(Self {
             client,
-            probe,
+            probe: OnceLock::new(),
             source,
             started,
             paired,
@@ -355,7 +362,9 @@ impl Session {
 
     pub fn lock(&self) -> Result<(), LabError> {
         self.client.lock().map_err(|_| LabError::Save)?;
-        self.probe.clear();
+        if let Some(Some(server)) = self.probe.get() {
+            server.clear();
+        }
         Ok(())
     }
 
@@ -369,7 +378,7 @@ impl Session {
         if self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
-        let (id, url) = self.probe.open(isolated);
+        let (id, url) = self.test_server()?.open(isolated);
         Ok(Page {
             id: id.to_string(),
             url,
@@ -380,7 +389,7 @@ impl Session {
         if self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
-        let (id, url) = self.probe.guarded();
+        let (id, url) = self.test_server()?.guarded();
         Ok(Page {
             id: id.to_string(),
             url,
@@ -389,7 +398,7 @@ impl Session {
 
     pub fn evidence(&self, id: String) -> Option<Evidence> {
         self.client.snapshot().model.as_ref()?;
-        let counters = self.probe.counters(id.parse().ok()?)?;
+        let counters = self.probe.get()?.as_ref()?.counters(id.parse().ok()?)?;
         Some(Evidence {
             controls: counters.control,
             direct_hits: counters.direct,
@@ -525,7 +534,9 @@ mod tests {
             .unwrap();
         assert_eq!(s.sidebar().rows[1].requested, "Gecko");
         assert_eq!(s.sidebar().rows.iter().filter(|r| r.split).count(), 2);
+        assert!(s.probe.get().is_none());
         let page = s.page(false).unwrap();
+        assert!(s.probe.get().is_some());
         assert!(s.evidence(page.id.clone()).is_some());
         let edit = s.sidebar().trace;
         assert_eq!(edit.len(), 6);
