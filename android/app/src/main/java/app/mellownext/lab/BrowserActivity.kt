@@ -224,7 +224,7 @@ class BrowserActivity : ComponentActivity() {
                             state.side.spaceId,
                         )
                     KeyEvent.KEYCODE_COMMA -> state.show(Card.Settings)
-                    KeyEvent.KEYCODE_R -> state.current?.refresh()
+                    KeyEvent.KEYCODE_R -> state.reload()
                     KeyEvent.KEYCODE_B ->
                         if (state.wide) state.preferences { it.copy(compact = !it.compact) }
                         else state.revealing = !state.revealing

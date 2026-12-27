@@ -23,6 +23,7 @@ internal enum class Card {
     GlobalEngine,
     SpaceEngine,
     TabEngine,
+    ConfirmEngine,
     Sync,
     Split,
     Move,
@@ -34,7 +35,20 @@ internal enum class Card {
     Clear,
 }
 
-internal data class Sheet(val card: Card, val id: String = "", val hint: String = "")
+internal data class Sheet(
+    val card: Card,
+    val id: String = "",
+    val hint: String = "",
+    val switch: EngineRequest? = null,
+)
+
+internal data class EngineRequest(
+    val id: String,
+    val revision: String,
+    val engine: Engine,
+    val choice: String? = null,
+    val destination: String? = null,
+)
 
 internal fun Sidebar.item(id: String): Row? =
     essentials.firstOrNull { it.id == id } ?: rows.firstOrNull { it.id == id }
@@ -161,6 +175,10 @@ internal class BrowserState(
             }
         }
         update()
+        replacement?.let { candidate ->
+            if (candidate.id != selected || row?.requested?.let(::engineFor) != candidate.engine)
+                cancelSwitch()
+        }
         if (side.locked) clearPages()
     }
 
@@ -184,7 +202,9 @@ internal class BrowserState(
     fun trim(limit: Int = 8) {
         if (tabs.size <= limit) return
         tabs.entries
-            .filter { (id, tab) -> id !in panes && !tab.edited && !tab.recovered && !tab.visible }
+            .filter { (id, tab) ->
+                id !in panes && !tab.edited && !tab.localResult && !tab.recovered && !tab.visible
+            }
             .sortedBy { it.value.lastUsed }
             .take(tabs.size - limit)
             .map { it.key }
@@ -266,16 +286,93 @@ internal class BrowserState(
         tabs[id]?.lastUsed = ++generation
     }
 
-    private fun changeEngine(id: String) {
+    private fun targetEngine(entry: Row, choice: String?): Engine {
+        val requested =
+            when {
+                choice == null -> entry.requested
+                choice != "Inherit" -> choice
+                side.essentials.none { it.id == entry.id } && side.spaceEngine != "Inherit" ->
+                    side.spaceEngine
+                else -> side.globalEngine
+            }
+        return engineFor(requested)
+    }
+
+    fun requestEngine(id: String, choice: String) {
+        val entry = side.item(id) ?: return
+        if (!switchIfNeeded(entry, choice = choice)) action(Action.TAB_ENGINE, id, choice)
+    }
+
+    fun reload(id: String = selected) {
+        val page = tabs[id]
+        if (page == null) {
+            select(id)
+            return
+        }
+        val entry = side.item(id)
+        if (entry != null && switchIfNeeded(entry)) return
+        unobstruct()
+        page.refresh()
+    }
+
+    // A changed default never reloads a live document by itself. A local
+    // reload or address entry offers the new engine without setting an override.
+    private fun switchIfNeeded(
+        entry: Row,
+        choice: String? = null,
+        destination: String? = null,
+    ): Boolean {
+        val old = tabs[entry.id] ?: return false
+        if (old.recovered || entry.id != selected) return false
+        val engine = targetEngine(entry, choice)
+        if (old.engine == engine) return false
+        val request = EngineRequest(entry.id, entry.navigationId, engine, choice, destination)
+        unobstruct()
+        if (old.edited || old.localResult)
+            sheet = Sheet(Card.ConfirmEngine, entry.id, switch = request)
+        else applyEngine(request)
+        return true
+    }
+
+    fun applyEngine(request: EngineRequest) {
+        unobstruct()
+        queue {
+            observe()
+            val entry = row ?: return@queue
+            if (
+                entry.id != request.id ||
+                    entry.navigationId != request.revision ||
+                    targetEngine(entry, request.choice) != request.engine ||
+                    !foreground
+            )
+                return@queue
+            if (request.choice != null) {
+                withContext(io) { core.perform(Action.TAB_ENGINE, entry.id, request.choice) }
+                update()
+                if (selected != entry.id || row?.navigationId != entry.navigationId) return@queue
+            }
+            changeEngine(entry.id, request.destination)
+        }
+    }
+
+    private fun changeEngine(id: String, destination: String? = null) {
         select(id)
         val old = tabs[id] ?: return
         val row = side.item(id) ?: return
         if (old.engine == engineFor(row.requested)) return
-        if (old.failure != null || (old.driver == null && !old.edited && !old.localResult)) {
+        if (
+            destination == null &&
+                (old.failure != null || (old.driver == null && !old.edited && !old.localResult))
+        ) {
             discard(id)
             stage(id)
         } else {
-            replacement = newPage(row)
+            val target = destination?.let(::webAddress)
+            replacement =
+                newPage(
+                    if (target == null) row
+                    else row.copy(url = target.url, host = target.host, title = target.host)
+                )
         }
     }
 
@@ -374,6 +471,8 @@ internal class BrowserState(
         val entry = side.item(inTab)
         val space = side.spaceId
         val engine = page?.driver
+        if (entry != null && page?.failure == null && switchIfNeeded(entry, destination = dest))
+            return
         unobstruct()
         if (page != null && !page.recovered && page.failure == null && engine != null) {
             engine.go(dest)

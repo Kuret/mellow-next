@@ -317,11 +317,7 @@ private fun Tools(state: BrowserState) {
         if (tab?.loading == true) Tool(R.drawable.ic_x, "Stop loading") { tab.driver?.stop() }
         else
             Tool(R.drawable.ic_rotate_cw, "Reload", state.row != null || tab != null) {
-                if (tab == null) state.select(state.selected)
-                else {
-                    tab.refresh()
-                    state.revealing = false
-                }
+                state.reload()
             }
         Tool(
             R.drawable.ic_code_xml,

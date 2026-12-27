@@ -117,6 +117,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Sync -> "Sync"
         Card.SpaceEngine -> "Engine for " + side.spaceName
         Card.TabEngine -> "Tab engine"
+        Card.ConfirmEngine -> "Switch engines?"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
         Card.Hide -> "Hide this session?"
@@ -318,6 +319,19 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.TabEngine,
                 Card.SpaceEngine,
                 Card.GlobalEngine -> EngineOptions(state, sheet)
+                Card.ConfirmEngine ->
+                    sheet.switch?.let { request ->
+                        Note(
+                            if (request.destination != null)
+                                "The new address will open in ${request.engine}. The original page will stay in Recovered on this device."
+                            else
+                                "Mellow will open the last shared address in ${request.engine} without resubmitting forms. The original page will stay in Recovered on this device."
+                        )
+                        Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                        Option(R.drawable.ic_code_xml, "Switch engine") {
+                            state.applyEngine(request)
+                        }
+                    }
                 Card.Shield -> Protections(state, actions)
                 Card.Close -> {
                     val folder = item?.folder == true
@@ -516,7 +530,8 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
             if (engine == "WebKit") "Other devices" else "",
             selected == engine,
         ) {
-            state.action(action, sheet.id, engine)
+            if (action == Action.TAB_ENGINE) state.requestEngine(sheet.id, engine)
+            else state.action(action, sheet.id, engine)
         }
     }
     if (action == Action.TAB_ENGINE && row != null) {

@@ -135,6 +135,106 @@ class BrowserStateTest {
     }
 
     @Test
+    fun reloadFollowsTheSpaceDefaultOnlyAfterProtectingMyWork() = runBrowser {
+        open("lake.test")
+        drain()
+        val id = selected
+        val old = requireNotNull(current)
+        old.userInput()
+        drain()
+        core.perform(Action.SPACE_ENGINE, side.spaceId, "Chromium")
+        observe()
+        assertSame(old, current)
+        assertNull(replacement)
+        reload()
+        assertEquals(Card.ConfirmEngine, sheet?.card)
+        dismiss()
+        drain()
+        assertSame(old, current)
+        assertNull(replacement)
+        reload()
+        applyEngine(requireNotNull(sheet?.switch))
+        drain()
+        val next = requireNotNull(replacement)
+        assertEquals(Engine.Chromium, next.engine)
+        assertEquals(old.url, next.url)
+        next.committed(next.url, true)
+        next.finished(true)
+        settleSwitch(next)
+        drain()
+        assertSame(next, current)
+        assertEquals(id, selected)
+        assertEquals("Inherit", row?.tabEngine)
+        assertSame(old, tabs[recovered.single()])
+    }
+
+    @Test
+    fun typedAddressUsesTheNewDefaultAndOnlyCommitsAfterTheCandidateLoads() = runBrowser {
+        open("lake.test")
+        drain()
+        val old = requireNotNull(current)
+        val id = selected
+        core.perform(Action.GLOBAL_ENGINE, "", "Chromium")
+        observe()
+        open("ridge.test/trail", id)
+        drain()
+        val next = requireNotNull(replacement)
+        assertEquals("https://ridge.test/trail", next.url)
+        assertEquals("ridge.test", next.title)
+        assertEquals(Engine.Chromium, next.engine)
+        assertSame(old, current)
+        assertEquals("lake.test", row?.host)
+        next.committed(next.url, true)
+        next.finished(true)
+        settleSwitch(next)
+        drain()
+        assertSame(next, current)
+        assertEquals(id, selected)
+        assertFalse(old.alive)
+        assertEquals("ridge.test", row?.host)
+        assertEquals("Inherit", row?.tabEngine)
+    }
+
+    @Test
+    fun staleEngineConfirmationCannotLoadOrChangeTheNewDocument() = runBrowser {
+        open("lake.test")
+        drain()
+        val old = requireNotNull(current)
+        val id = selected
+        old.userInput()
+        drain()
+        requestEngine(id, "Chromium")
+        val request = requireNotNull(sheet?.switch)
+        assertEquals("Inherit", row?.tabEngine)
+        core.navigate(id, requireNotNull(row).navigationId, "https://other.test/")
+        applyEngine(request)
+        drain()
+        assertNull(replacement)
+        assertSame(old, tabs[recovered.single()])
+        assertEquals("Inherit", side.item(id)?.tabEngine)
+        assertEquals("other.test", side.item(id)?.host)
+    }
+
+    @Test
+    fun pendingDefaultSwitchIsCancelledIfTheRequestedEngineChangesAgain() = runBrowser {
+        open("lake.test")
+        drain()
+        val old = requireNotNull(current)
+        core.perform(Action.GLOBAL_ENGINE, "", "Chromium")
+        observe()
+        open("ridge.test", selected)
+        drain()
+        val next = requireNotNull(replacement)
+        core.perform(Action.GLOBAL_ENGINE, "", "Gecko")
+        observe()
+        assertFalse(next.alive)
+        assertNull(replacement)
+        assertSame(old, current)
+        assertEquals("lake.test", row?.host)
+        assertTrue(core.recent().isEmpty())
+    }
+
+    @Test
     fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
         wide = true
         open("one.test")

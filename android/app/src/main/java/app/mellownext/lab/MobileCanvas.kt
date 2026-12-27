@@ -149,7 +149,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(onClick = { if (page == null) state.select(id) else page.refresh() }) {
+                TextButton(onClick = { state.reload(id) }) {
                     Text(if (page == null) "Open page" else "Try again")
                 }
             }
