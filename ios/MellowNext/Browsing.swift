@@ -375,6 +375,31 @@ final class Browsing {
     write { document.commit(session: $0, url: dest.url, share: share) }
   }
 
+  /// Only the driver that verified the current top-level document may call this.
+  func inPage(_ page: BrowserPage, url: String, title: String?) {
+    guard !page.closed, page.committed, page.failure == nil, let dest = webAddress(url: url),
+      sameWebOrigin(first: page.url, second: dest.url)
+    else { return }
+    let changed = page.url != dest.url
+    let label = title.flatMap { $0.isEmpty ? nil : $0 }
+    guard changed || (label != nil && label != page.title) else { return }
+    if changed { cancelRequests(from: page) }
+    page.url = dest.url
+    if let label { page.title = label }
+    guard let document = page.document else { return }
+    let canShare = page.shareable
+    if page.local {
+      if changed { document.recoveredCommit(url: dest.url, share: canShare) }
+      return
+    }
+    let finished = !page.loading
+    write { core in
+      if changed { document.historyChanged(session: core, url: dest.url, share: canShare) }
+      if let label, canShare { document.title(session: core, url: dest.url, title: label) }
+      if changed && finished { document.finish(session: core, success: true) }
+    }
+  }
+
   func finished(_ page: BrowserPage, title: String?, success: Bool) {
     guard !page.closed else { return }
     page.loading = false

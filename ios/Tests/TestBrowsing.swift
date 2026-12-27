@@ -226,6 +226,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseInPageHistory()
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
   try exerciseUploadCopies()
@@ -234,6 +235,53 @@ func exerciseBrowser() async throws {
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
+}
+
+@MainActor
+private func exerciseInPageHistory() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let root = "https://lake.test/new"
+  let next = "https://lake.test/notes?step=2"
+  browser.submit(root)
+  await browser.drain()
+  let draft = browser.active!
+  browser.inPage(draft, url: next, title: "Not committed")
+  precondition(draft.url == root)
+  browser.commit(draft, url: root, share: true)
+  browser.finished(draft, title: "Editor", success: true)
+  await browser.drain()
+  draft.input()
+  for url in [next, "\(next)#review", root, next] {
+    browser.inPage(draft, url: url, title: "Notes")
+    await browser.drain()
+    precondition(draft.canReopen && draft.edited)
+    precondition(browser.row?.url == url && browser.row?.title == "Notes")
+    precondition(session.recent().first?.url == url)
+  }
+  browser.inPage(draft, url: "https://lake.test:8443/new", title: "Wrong origin")
+  await browser.drain()
+  precondition(browser.row?.url == next && draft.url == next)
+  try session.closeTab(tab: draft.tab)
+  browser.refresh()
+  precondition(browser.recovered.count == 1 && draft.local && draft.edited)
+  browser.inPage(draft, url: root, title: "Still local")
+  await browser.drain()
+  precondition(browser.side.rows.isEmpty && session.recent().first?.url == next)
+  browser.submit(root)
+  await browser.drain()
+  let post = browser.active!
+  browser.commit(post, url: root, share: false)
+  browser.finished(post, title: "Posted", success: true)
+  post.input()
+  browser.inPage(post, url: next, title: "Private")
+  await browser.drain()
+  precondition(post.edited && !post.canReopen && post.url == next)
+  precondition(browser.row?.url == root && browser.row?.title != "Private")
+  precondition(session.recent().first?.title == "Notes")
 }
 
 @MainActor
