@@ -63,10 +63,7 @@ impl Store {
     }
 
     pub fn recorded(data: &Path, owner: Uuid, id: Uuid) -> Result<Self> {
-        ensure!(
-            !id.is_nil() && !owner.is_nil(),
-            "Invalid site data record."
-        );
+        ensure!(!id.is_nil() && !owner.is_nil(), "Invalid site data record.");
         let sites = std::path::absolute(data)?.join("sites");
         Ok(Self { sites, owner, id })
     }
@@ -207,10 +204,7 @@ fn open_control(path: &Path, create: bool) -> Result<File> {
         }
     }
     let meta = fs::symlink_metadata(path)?;
-    ensure!(
-        meta.is_file() && plain(&meta),
-        "Invalid site data marker."
-    );
+    ensure!(meta.is_file() && plain(&meta), "Invalid site data marker.");
     Ok(File::options().read(true).write(true).open(path)?)
 }
 
