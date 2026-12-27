@@ -66,7 +66,7 @@ impl Site {
                             status=format!("302 Found\r\nLocation: {remote}/second");
                             Vec::new()
                         }
-                        "/second" => b"<title>Cliffs</title><p>Off the coast</p>".to_vec(),
+                        "/second" => b"<title>Cliffs</title><body style='background:#b3ca81'>Off the coast</body>".to_vec(),
                         "/save" if request.starts_with("POST ") => b"<title>Private form</title>".to_vec(),
                         "/download" => {mime="application/octet-stream"; b"file".to_vec()}
                         _ => {status="404 Not Found".into(); b"<title>Not found</title>".to_vec()}
@@ -139,6 +139,26 @@ impl Tab {
     fn address(&mut self, value: &str, shared: bool) -> Result<()> {
         self.wait(|e| matches!(e,E::Address{url,share} if url==value && *share==shared))
     }
+    #[track_caller]
+    fn painted(&mut self, corner: [u8; 4]) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            if let Some(f) = self.host.take_frame()
+                && f.pixels.ends_with(&corner)
+            {
+                return Ok(());
+            }
+            if let Some(reason) = self.host.error() {
+                bail!("{reason}")
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "No matching page paint at {}",
+                std::panic::Location::caller()
+            );
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
     fn press(&mut self, y: f64, button: Button) {
         self.host.send(Input::Motion(30., y));
         for down in [true, false] {
@@ -168,19 +188,8 @@ fn browser_navigation() -> Result<()> {
     tab.wait(|e| matches!(e, E::Blocked))?;
     tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
     tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
-    let start = Instant::now();
-    loop {
-        if let Some(f) = tab.host.take_frame()
-            && f.pixels.ends_with(&[208, 112, 20, 255])
-        {
-            break;
-        }
-        ensure!(
-            start.elapsed() < Duration::from_secs(3),
-            "The page never painted."
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    let blue = [208, 112, 20, 255];
+    tab.painted(blue)?;
     tab.host.web(A::Find {
         text: "puffin".into(),
         forward: true,
@@ -237,9 +246,14 @@ fn browser_navigation() -> Result<()> {
     })?;
     tab.host.web(A::Forward);
     tab.address(&next, true)?;
+    // Chromium can announce its URL or title before the hit-test tree
+    // switches to the new document. Wait for the round trip in pixels.
+    tab.painted([129, 202, 179, 255])?;
+    tab.seen.clear();
     tab.host.web(A::Load(root.clone()));
     tab.address(&root, true)?;
     tab.title("Seabirds")?;
+    tab.painted(blue)?;
     tab.click(170.);
     tab.address(&format!("{}/save", a.origin), false)?;
     tab.title("Private form")?;
