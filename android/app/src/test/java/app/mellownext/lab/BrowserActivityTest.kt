@@ -3,6 +3,8 @@ package app.mellownext.lab
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import app.mellownext.core.LinkCommand
+import app.mellownext.core.LinkStep
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +25,49 @@ class BrowserActivityTest {
         compose.waitUntil(7500) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             condition()
+        }
+    }
+
+    @Test
+    fun personalSetupRetainsTheRequestAcrossRecreation() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val owner = screen.get().owner
+            val app = screen.get().application as LabApplication
+            waitForCore { owner.partitions != null && !owner.busy }
+            val local = app.profiles.open()
+            withPersonalRelay(screen.get().cacheDir) { secret ->
+                compose.runOnIdle {
+                    owner.welcome = false
+                    owner.openLink()
+                    val first = checkNotNull(owner.link)
+                    assertEquals(LinkStep.ENTER, first.step)
+                    owner.changeLink(first, LinkCommand.REVIEW, secret)
+                }
+                waitForCore { owner.link?.step == LinkStep.FIRST && !owner.busy }
+                val page = checkNotNull(owner.link)
+                assertFalse(local.sidebar().paired)
+                screen.recreate()
+                compose.waitForIdle()
+                assertSame(owner, screen.get().owner)
+                assertSame(page, owner.link)
+                compose.runOnIdle { owner.changeLink(page, LinkCommand.NEXT, "") }
+                waitForCore { owner.link == null && !owner.busy }
+                val next = app.profiles.open()
+                assertNotSame(local, next)
+                assertSame(next, owner.partitions?.root?.core)
+                assertEquals(LinkStep.LINKED, next.deviceLink().step)
+                waitForCore { next.sidebar().connected }
+                compose.runOnIdle {
+                    owner.openLink()
+                    owner.changeLink(page, LinkCommand.NEXT, "")
+                    assertFalse(owner.busy)
+                    assertEquals(LinkStep.LINKED, owner.link?.step)
+                    owner.dismissLink()
+                }
+            }
+        } finally {
+            screen.pause().stop().destroy()
         }
     }
 
