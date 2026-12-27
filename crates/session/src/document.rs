@@ -1,7 +1,7 @@
 //! One live top-level document. Its renderer can describe only the tab revision
 //! it was opened for. Detaching preserves unsaved input without restoring a
 //! deleted ID or sending any more changes to peers.
-use mellow_session::{Session, Visit};
+use crate::{Session, Visit};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
