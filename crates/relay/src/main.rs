@@ -16,6 +16,10 @@ async fn main() -> Result<()> {
                 "The setup code is in the file you chose. Use it within one hour, then delete the file."
             );
         }
+        #[cfg(unix)]
+        [cmd, db, address] if cmd == "serve" && address.starts_with("unix:") => {
+            serve_socket(Path::new(db), Path::new(&address[5..])).await?;
+        }
         [cmd, db, address] if cmd == "serve" => {
             let address: SocketAddr = address.parse()?;
             ensure!(
@@ -60,8 +64,35 @@ async fn main() -> Result<()> {
             );
         }
         _ => bail!(
-            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB IP:PORT, devices DB, revoke DB DEVICE, backup DB DESTINATION or verify BACKUP."
+            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB ADDRESS, devices DB, revoke DB DEVICE, backup DB DESTINATION or verify BACKUP."
         ),
     }
+    Ok(())
+}
+#[cfg(unix)]
+async fn serve_socket(db: &Path, path: &Path) -> Result<()> {
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+    use tokio::net::UnixListener;
+    let Some(parent) = path
+        .parent()
+        .filter(|_| path.is_absolute() && path.file_name().is_some())
+    else {
+        bail!("Use an absolute socket path in a private directory.");
+    };
+    let dir = fs::symlink_metadata(parent)?;
+    ensure!(
+        dir.is_dir() && dir.mode() & 0o077 == 0 && dir.uid() == fs::metadata(db)?.uid(),
+        "Choose a private socket directory owned by the relay user."
+    );
+    // Never unlink an existing socket, even when it looks stale. Each
+    // foreground proxy gets a fresh directory that it cleans up on exit.
+    let socket = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    let log = Log::open(db)?;
+    println!("Mellow relay listening on a private socket.");
+    axum::serve(socket, router(log)).await?;
     Ok(())
 }
