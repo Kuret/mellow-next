@@ -24,6 +24,8 @@ internal class BrowserProfiles(private val context: Context) {
             settings.edit { putBoolean("localOnly", value) }
         }
 
+    @Synchronized fun currentSession(): Session? = current
+
     @Synchronized
     fun open(): Session {
         current?.let {
