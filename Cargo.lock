@@ -3561,6 +3561,7 @@ name = "mellow-session"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "mellow-address",
  "mellow-blocking",
  "mellow-model",

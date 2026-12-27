@@ -11,6 +11,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 mellow-address.workspace = true
 mellow-blocking.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 mellow-model.workspace = true
 mellow-probe.workspace = true
 mellow-sync.workspace = true
