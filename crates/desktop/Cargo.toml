@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 jiff = "0.2"
+tempfile.workspace = true
 unicode-segmentation = "1"
 mellow-address.workspace = true
 gpui = "0.3.0"
@@ -19,7 +20,6 @@ image = { version = "0.25", default-features = false }
 rustix = { version = "1", features = ["time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+uds_windows = "1.2"
 [build-dependencies]
 embed-resource = "3"
-[dev-dependencies]
-tempfile.workspace = true

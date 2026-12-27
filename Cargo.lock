@@ -3476,6 +3476,7 @@ dependencies = [
  "mellow-session",
  "rustix",
  "tempfile",
+ "uds_windows",
  "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
