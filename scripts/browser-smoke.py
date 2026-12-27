@@ -551,6 +551,87 @@ def helper_binary(mixed):
     return binary
 
 
+def exercise_storage(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        def launch(i, name):
+            return start(
+                name,
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1, "first")
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2, "second")
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        key("t", value=base + "/entry")
+        left.pixel(BLUE)
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
+        assert requests["cookie"] == 1
+        assert visits == Counter({"/entry": 1, "/article": 1})
+        right.focus()
+        key("2")
+        right.pixel(PLUM)
+        assert requests["cookie"] == 1
+        left.focus()
+        key("n", shift=True, value="Camera club")
+        left.title(EMPTY)
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
+        print("Two ordinary Spaces share local site data. Their peer has a separate session.")
+
+        key("t", value="> new isolated")
+        checked("wtype", "-s", "150", "-d", "10", "Delta", "-s", "70", "-k", "Return")
+        left.title("Delta · Isolated Space · Mellow Next")
+        key("t", value=base + "/article")
+        left.pixel(PLUM)
+        key("t", value=base + "/entry")
+        left.pixel(BLUE)
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
+        key("l", shift=True)
+        left.title("Loose stone · Mellow Next")
+        left.pixel(GREEN)
+        print("An isolated Space starts clean, then shares data within its own tabs.")
+
+        if mixed:
+            choose_engine(True)
+            left.pixel(PLUM)
+            choose_engine(False)
+            left.pixel(GREEN)
+            print("Switching engines keeps each engine’s existing site data separate.")
+
+        key("q")
+        first.wait(timeout=8)
+        before = visits.copy()
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        first = launch(1, "restored")
+        left = Window(first)
+        left.focus()
+        time.sleep(0.35)
+        assert visits == before
+        key("1")
+        left.pixel(PLUM)
+        assert visits == before + Counter({"/article": 1})
+        print("A restart restores the tab list without loading pages or retaining a test login.")
+        for window in (right, left):
+            window.focus()
+            key("q")
+        first.wait(timeout=8)
+        second.wait(timeout=8)
+
+
 def exercise_stall(root, mixed):
     binary = helper_binary(mixed)
     with (
@@ -1432,6 +1513,9 @@ if __name__ == "__main__":
     mode.add_argument(
         "--stall", action="store_true", help="suspend a page helper on Linux"
     )
+    mode.add_argument(
+        "--storage", action="store_true", help="check site data across Spaces"
+    )
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
         "--isolated", action="store_true", help="exercise isolated Spaces"
@@ -1458,6 +1542,8 @@ if __name__ == "__main__":
         run = (
             exercise_stall
             if args.stall
+            else exercise_storage
+            if args.storage
             else exercise_tools
             if args.tools
             else exercise_isolated
