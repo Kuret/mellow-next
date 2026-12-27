@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Action
 import app.mellownext.core.Recent
+import app.mellownext.core.SavedTab
 import app.mellownext.core.address
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -167,6 +168,74 @@ internal fun BrowserState.suggestions(
     }
 }
 
+private enum class HistoryGroup(val label: String) {
+    Visits("Visits"),
+    Closed("Closed"),
+    Offline("Offline"),
+}
+
+@Composable
+private fun HistoryBar(
+    state: BrowserState,
+    entries: List<SavedTab>,
+    group: HistoryGroup,
+    select: (HistoryGroup) -> Unit,
+    canClear: Boolean,
+) {
+    val p = LocalShades.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (entries.isEmpty())
+                Text(
+                    "On this device",
+                    fontSize = 13.sp,
+                    color = p.quiet,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+            else
+                for (item in HistoryGroup.entries) {
+                    if (item == HistoryGroup.Offline && entries.none { it.offline }) continue
+                    if (item == HistoryGroup.Closed && entries.none { !it.offline }) continue
+                    val active = item == group
+                    Box(
+                        Modifier.heightIn(min = 46.dp)
+                            .semantics { selected = active }
+                            .clickable(role = Role.Tab) { select(item) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            item.label,
+                            color = if (active) p.ink else p.sub,
+                            fontSize = 13.sp,
+                            modifier =
+                                Modifier.clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (active) p.accent.copy(alpha = .14f)
+                                        else androidx.compose.ui.graphics.Color.Transparent
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+        }
+        if (canClear)
+            Tool(R.drawable.ic_trash_2, "Clear history", size = 18.dp) { state.show(Card.Clear) }
+    }
+    if (group == HistoryGroup.Offline)
+        Text(
+            "Another device changed the same tab. Choose an offline address to open it in a new tab.",
+            fontSize = 13.sp,
+            color = p.sub,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+        )
+}
+
 @Composable
 internal fun MobileFinder(
     state: BrowserState,
@@ -197,16 +266,36 @@ internal fun MobileFinder(
     val input = remember(sheet) { TextFieldState(initial, TextRange(0, initial.length)) }
     val query = input.text.toString()
     val requester = remember { FocusRequester() }
-    var pointer by remember(query) { mutableIntStateOf(0) }
+    val space = state.side.spaceId
+    var group by remember(sheet, space) { mutableStateOf(HistoryGroup.Visits) }
+    var pointer by remember(query, group) { mutableIntStateOf(0) }
     if (find) LaunchedEffect(query) { state.current?.driver?.find(query, false) }
     val recent by
         produceState<List<Recent>>(emptyList(), state, kind) {
             if (kind in listOf(Card.New, Card.Address, Card.History))
                 value = withContext(Dispatchers.IO) { state.core.recent() }
         }
+    val saved by
+        produceState<List<SavedTab>>(emptyList(), state, kind, space, state.side.sequence) {
+            if (kind == Card.History)
+                value = withContext(Dispatchers.IO) { state.core.savedTabs(space) }
+        }
     val choices =
-        remember(sheet, state.side, query, recent, actions) {
-            state.suggestions(sheet, query, recent, actions)
+        remember(sheet, state.side, query, recent, actions, saved, group) {
+            if (kind != Card.History || group == HistoryGroup.Visits)
+                state.suggestions(sheet, query, recent, actions)
+            else
+                saved
+                    .filter {
+                        it.offline == (group == HistoryGroup.Offline) &&
+                            (it.url.contains(query.trim(), true) ||
+                                it.title.contains(query.trim(), true))
+                    }
+                    .map { tab ->
+                        Suggestion(tab.title, tab.url, R.drawable.ic_undo_2) {
+                            state.restore(tab.token)
+                        }
+                    }
         }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     fun submit() {
@@ -317,21 +406,13 @@ internal fun MobileFinder(
         if (choices.isNotEmpty() || kind == Card.History)
             HorizontalDivider(Modifier.padding(horizontal = 7.dp), color = p.line)
         if (kind == Card.History) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "On this device",
-                    fontSize = 13.sp,
-                    color = p.quiet,
-                    modifier = Modifier.weight(1f),
-                )
-                if (recent.isNotEmpty())
-                    Tool(R.drawable.ic_trash_2, "Clear history", size = 18.dp) {
-                        state.show(Card.Clear)
-                    }
-            }
+            HistoryBar(
+                state,
+                saved,
+                group,
+                { group = it },
+                recent.isNotEmpty() || saved.isNotEmpty(),
+            )
         }
         if (choices.isEmpty() && (kind == Card.History || input.text.isNotBlank())) {
             Text(

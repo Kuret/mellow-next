@@ -642,11 +642,14 @@ internal class BrowserState(
         }
     }
 
-    fun restore() {
+    fun restore(token: String? = null) {
         val space = side.spaceId
         dismiss()
         queue {
-            val visit = withContext(io) { core.reopen(space) }
+            val visit =
+                withContext(io) {
+                    if (token == null) core.reopen(space) else core.restoreTab(space, token)
+                }
             update()
             if (side.spaceId == space) select(visit.id)
         }

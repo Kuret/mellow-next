@@ -335,6 +335,32 @@ class MobileWindowTest {
         }
 
     @Test
+    fun chooseAnOlderClosedTabInHistory() =
+        window(factory = { Surface() }) {
+            val notes = core.openUrl(side.spaceId, "https://hike.example/notes")
+            core.closeTab(notes.id)
+            val newer = core.openUrl(side.spaceId, "https://hike.example/weather")
+            core.closeTab(newer.id)
+            compose.runOnIdle {
+                observe()
+                show(Card.History)
+            }
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("Closed").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Closed").performClick()
+            compose.onNodeWithText(notes.url).assertIsDisplayed()
+            compose.onRoot().saveScreen("closed")
+            compose.onNodeWithText(notes.url).performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals(notes.url, current?.url)
+                assertNotEquals(notes.id, selected)
+                assertEquals(newer.url, core.savedTabs(side.spaceId).single().url)
+            }
+        }
+
+    @Test
     fun oneHandedSidebarAndFinder() = window {
         compose.onRoot().saveScreen("locked-edge")
         compose.onNodeWithContentDescription("Show sidebar").performTouchInput {
