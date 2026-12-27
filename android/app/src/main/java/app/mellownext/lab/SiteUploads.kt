@@ -20,6 +20,7 @@ internal class FileRequest(
 ) {
     var stage by mutableStateOf(UploadStage.Request)
     var copies: UploadCopies? = null
+    var count = 0
 }
 
 // File requests are local to one renderer and one live document. A
@@ -77,6 +78,7 @@ internal class SiteUploads(private val page: MobileTab) {
         open: (Int) -> OpenedFile,
     ): Boolean {
         if (!active(request) || request.stage != UploadStage.Picking) return false
+        request.count = count
         request.stage = UploadStage.Reading
         var pending: UploadCopies? = null
         try {

@@ -64,7 +64,7 @@ internal fun UploadPanel(state: BrowserState, files: SiteUploads, request: FileR
                         }
                     if (!read)
                         state.message =
-                            "Couldn’t read these files. Choose local files up to 256 MiB in total."
+                            "Couldn’t read the selection. Choose files with usable names, up to 256 MiB in total."
                 }
         }
     DisposableEffect(request) { onDispose { files.cancel(request) } }
@@ -102,7 +102,7 @@ internal fun UploadPanel(state: BrowserState, files: SiteUploads, request: FileR
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "File request on this page",
+                        "File request",
                         fontSize = 13.sp,
                         color = p.accent,
                         fontWeight = FontWeight.Medium,
@@ -150,23 +150,27 @@ internal fun UploadPanel(state: BrowserState, files: SiteUploads, request: FileR
                         }
                     }
                     Text(
-                        "This page or a site embedded in it can read and keep a copy of everything you share.",
+                        "This page or a site embedded in it can read and keep a copy of your selection.",
                         color = p.ink,
                         fontSize = 15.sp,
                     )
                 } else if (choose) {
                     val howMany =
-                        if (plural) "Choose up to ${uploadLimits.maxFiles} files."
-                        else "Choose one file."
+                        if (plural)
+                            "Choose up to ${uploadLimits.maxFiles} files. You can check the names and sizes before sharing."
+                        else "Choose one file. You can check the name and size before sharing."
                     Text(
-                        "$howMany You can review your selection before sharing.",
+                        howMany,
                         color = p.ink,
                         fontSize = 15.sp,
                     )
                 } else {
                     Text(
-                        if (stage == UploadStage.Reading) "Preparing copies…"
-                        else "Waiting for the file picker…",
+                        when {
+                            stage != UploadStage.Reading -> "Waiting for the file picker…"
+                            request.count == 1 -> "Preparing a temporary copy…"
+                            else -> "Preparing temporary copies…"
+                        },
                         color = p.quiet,
                         fontSize = 15.sp,
                     )
