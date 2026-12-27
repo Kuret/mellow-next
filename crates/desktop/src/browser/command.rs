@@ -19,6 +19,10 @@ pub(super) enum Panel {
     Provider,
     Sync,
     SwitchProfile,
+    CheckingDevices(Instant, bool),
+    Devices(Arc<Vec<mellow_session::SyncDevice>>),
+    RemoveDevice(Box<mellow_session::SyncDevice>),
+    DevicesError(String),
     Spaces,
     History,
     SavedTabs(bool),
@@ -91,6 +95,7 @@ pub(super) enum Op {
     ToggleFolder(String),
     Pair,
     LinkDevice,
+    ManageDevices(Option<Box<mellow_session::SyncDevice>>),
     ChangeProfile,
     Isolated(String),
     ReturnToSpaces,
@@ -292,6 +297,7 @@ impl Browser {
                 | Op::Online(_)
                 | Op::Pair
                 | Op::LinkDevice
+                | Op::ManageDevices(_)
                 | Op::ChangeProfile
                 | Op::Protected(_)
                 | Op::ImportZen
@@ -549,6 +555,7 @@ impl Browser {
             }
             Op::Pair => self.pair(cx),
             Op::LinkDevice => self.prompt_link(cx),
+            Op::ManageDevices(remove) => self.manage_devices(remove.map(|d| *d), at, cx),
             Op::ChangeProfile => self.change_profile(cx),
             Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),
             Op::ReturnToSpaces => self.return_to_main(cx),

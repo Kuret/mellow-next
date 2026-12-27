@@ -867,12 +867,51 @@ def exercise_link(root, mixed):
         time.sleep(0.24)
         left.title(EMPTY)
         assert visits == {"/lake": 2, "/ridge": 2}, visits
+
+        def next_row():
+            checked(
+                "wtype",
+                "-s",
+                "180",
+                "-k",
+                "Down",
+                "-s",
+                "120",
+                "-k",
+                "Return",
+                "-s",
+                "300",
+            )
+
+        assert checked(relay, "devices", db).count(b"Active") == 2
+        key("l", value=">linked devices")
+        time.sleep(0.7)
+        next_row()
+        # The safe default cancels the removal. Confirm on the next visit.
+        enter()
+        time.sleep(0.55)
+        assert b"Revoked" not in checked(relay, "devices", db)
+        next_row()
+        next_row()
+        wait(
+            "removed second device",
+            lambda: checked(relay, "devices", db).count(b"Revoked") == 1,
+        )
+        checked("wtype", "-s", "350", "-k", "Escape")
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GECKO if mixed else BLUE)
+        right.focus()
+        key("1")
+        time.sleep(0.45)
+        right.title(EMPTY)
+        assert visits == {"/lake": 3, "/ridge": 2}, visits
         for peer, client in zip([right, left], reversed(clients), strict=True):
             peer.focus()
             key("q")
             assert client.wait(timeout=8) == 0
         print(
-            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close, local profile restart."
+            "PASS Personal sync: first device, QR, incorrect digits, approval, lazy open, remote close, local profile restart, removal and key change."
         )
 
 

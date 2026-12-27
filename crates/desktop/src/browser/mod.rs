@@ -2,6 +2,7 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod address_move;
 mod command;
+mod devices;
 mod dialog;
 mod downloads;
 mod drag;

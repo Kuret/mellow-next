@@ -69,7 +69,10 @@ impl Browser {
                 .chain(self.items(&Panel::Sync).into_iter().filter(|entry| {
                     matches!(
                         entry.op,
-                        Op::Online(_) | Op::LinkDevice | Op::Menu(Panel::SwitchProfile)
+                        Op::Online(_)
+                            | Op::LinkDevice
+                            | Op::ManageDevices(None)
+                            | Op::Menu(Panel::SwitchProfile)
                     )
                 }))
                 .chain(self.saved_menus())

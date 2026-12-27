@@ -633,6 +633,12 @@ impl Browser {
                         },
                         Op::LinkDevice,
                     ));
+                    if s.paired {
+                        v.push(
+                            Item::new("monitor", "Linked devices", Op::ManageDevices(None))
+                                .hint("›"),
+                        );
+                    }
                 }
                 if can_switch {
                     v.push(Item::new(
@@ -647,6 +653,39 @@ impl Browser {
                 }
                 v.push(Item::new("eye-off", "Hide this session…", Menu(Hide)));
             }
+            CheckingDevices(..) => v.push(Item::new("corner-left-up", "Close", Op::Disabled)),
+            Devices(list) => {
+                for peer in list.iter() {
+                    let entry = if peer.current {
+                        Item::new("monitor", &peer.title, Op::Copy(peer.id.clone())).hint("Copy ID")
+                    } else {
+                        Item::new(
+                            "link",
+                            &peer.title,
+                            Menu(RemoveDevice(Box::new(peer.clone()))),
+                        )
+                        .hint("Remove…")
+                    };
+                    v.push(entry.note(&peer.detail));
+                }
+                v.push(Item::new("refresh-cw", "Refresh", Op::ManageDevices(None)).gap());
+            }
+            RemoveDevice(peer) => {
+                v.push(Item::new(
+                    "corner-left-up",
+                    "Cancel",
+                    Op::ManageDevices(None),
+                ));
+                v.push(
+                    Item::new(
+                        "trash-2",
+                        "Remove device",
+                        Op::ManageDevices(Some(peer.clone())),
+                    )
+                    .danger(),
+                );
+            }
+            DevicesError(_) => v.push(Item::new("refresh-cw", "Refresh", Op::ManageDevices(None))),
             SwitchProfile => {
                 v.push(Item::new("corner-left-up", "Cancel", Op::Disabled));
                 if !self.has_local_edits() && self.core.can_switch_profile() {
@@ -908,6 +947,13 @@ impl Browser {
                 "Hide this session?",
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
             ),
+            CheckingDevices(_, true) => ("Removing device…", ""),
+            CheckingDevices(_, false) => ("Checking linked devices…", ""),
+            Devices(_) => ("Linked devices", ""),
+            RemoveDevice(peer) => {
+                return (format!("Remove {}?", peer.title), peer.confirmation.clone());
+            }
+            DevicesError(reason) => ("Linked devices", reason.as_str()),
             SwitchProfile if self.has_local_edits() => (
                 "Before switching profiles",
                 "Finish downloads, save your edits and close recovery copies in every Space first.",
@@ -1095,14 +1141,15 @@ impl Browser {
             History | About | Interrupted | Downloads | Sites | ConfirmSites(_) | SwitchProfile => {
                 346.
             }
-            SavedTabs(_) => 396.,
+            SavedTabs(_) | Devices(_) => 396.,
+            RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
             Protection => 316.,
             _ => 278.,
         };
         let view = window.viewport_size();
-        let row_height = if matches!(panel, SavedTabs(_)) {
+        let row_height = if matches!(panel, SavedTabs(_) | Devices(_)) {
             50.
         } else {
             32.
@@ -1205,15 +1252,17 @@ impl Browser {
                     } else {
                         p.sub
                     }))
-                    .child(if matches!(panel, SavedTabs(_)) && !item.note.is_empty() {
-                        vbox()
-                            .flex_1()
-                            .min_w_0()
-                            .child(ellipsis(item.label).flex_none())
-                            .child(caption(item.note, p.sub).w_full().truncate())
-                    } else {
-                        ellipsis(item.label)
-                    })
+                    .child(
+                        if matches!(panel, SavedTabs(_) | Devices(_)) && !item.note.is_empty() {
+                            vbox()
+                                .flex_1()
+                                .min_w_0()
+                                .child(ellipsis(item.label).flex_none())
+                                .child(caption(item.note, p.sub).w_full().truncate())
+                        } else {
+                            ellipsis(item.label)
+                        },
+                    )
                     .when(!item.shortcut.is_empty(), |r| {
                         r.child(caption(item.shortcut, p.quiet).max_w(px(125.)).truncate())
                     })
