@@ -33,6 +33,7 @@ internal class SiteQuestions(private val page: MobileTab) {
     private fun eligible() =
         page.alive &&
             page.visible &&
+            page.links.current == null &&
             page.focused &&
             page.hasCommit &&
             page.uploads.current == null &&

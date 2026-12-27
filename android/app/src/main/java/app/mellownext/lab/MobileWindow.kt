@@ -158,12 +158,15 @@ internal fun MobileWindow(
         SideEffect { state.wide = wide }
         val docked = wide && !state.prefs.compact
         LaunchedEffect(docked) { if (docked) state.revealing = false }
+        val links = state.current?.links
+        val link = links?.current
         val prompts = state.current?.questions
         val question = prompts?.current
         val uploads = state.current?.uploads
         val request = uploads?.current
         val hidden =
-            question != null ||
+            link != null ||
+                question != null ||
                 request != null ||
                 sheet != null ||
                 (!docked && state.revealing) ||
@@ -226,6 +229,11 @@ internal fun MobileWindow(
                     }
                 }
             }
+        if (
+            links != null && link != null && sheet == null && !state.side.locked && state.foreground
+        ) {
+            key(link) { LinkMenu(state, link) { links.dismiss(link) } }
+        }
         if (!state.localCopy.showing && prompts != null && question != null) {
             key(question) { SiteQuestionDialog(prompts, question) }
         }

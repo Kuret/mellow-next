@@ -145,6 +145,15 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     }
 
     private inner class Content : GeckoSession.ContentDelegate {
+        override fun onContextMenu(
+            session: GeckoSession,
+            screenX: Int,
+            screenY: Int,
+            element: GeckoSession.ContentDelegate.ContextElement,
+        ) {
+            if (session.valid()) page.links.offer(element.linkUri)
+        }
+
         override fun onTitleChange(session: GeckoSession, title: String?) {
             if (!session.valid()) return
             name = title
@@ -315,6 +324,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     override fun close() {
         if (closed) return
         closed = true
+        page.links.reset()
         page.questions.cancel()
         page.uploads.close()
         session.promptDelegate = null

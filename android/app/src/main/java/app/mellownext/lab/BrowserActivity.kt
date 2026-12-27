@@ -229,6 +229,7 @@ class BrowserActivity : ComponentActivity() {
                                     owner.link == null &&
                                     owner.devices == null &&
                                     !state.reviewing &&
+                                    state.current?.links?.current == null &&
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null
                             )

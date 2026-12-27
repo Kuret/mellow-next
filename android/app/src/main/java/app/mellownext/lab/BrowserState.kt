@@ -379,11 +379,15 @@ internal class BrowserState(
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
         if (separate && kind in listOf(Card.NewSpace, Card.NewIsolated)) return
-        if (!reviewing) sheet = Sheet(kind, id, hint)
+        if (!reviewing) {
+            current?.links?.reset()
+            sheet = Sheet(kind, id, hint)
+        }
     }
 
     fun dismiss() {
         if (imports.saving || localCopy.saving) return
+        current?.links?.reset()
         if (localCopy.showing) localCopy.clear()
         if (imports.showing) imports.clear()
         if (sheet?.card == Card.Find) current?.driver?.find("", false)
@@ -430,7 +434,7 @@ internal class BrowserState(
                                 withContext(io) { page.document.event(core) }
                         }
                 },
-                { source, url -> if (foreground && source === current) open(url) },
+                { source, url -> openPageLink(source, url, null, false) },
                 sites = sites,
                 partition = partition,
                 downloads = if (protectedSpace) null else downloads,
@@ -640,6 +644,63 @@ internal class BrowserState(
         select(match.id)
     }
 
+    private fun ownsLink(page: MobileTab): Boolean {
+        return active &&
+            foreground &&
+            !side.locked &&
+            !revealing &&
+            sheet == null &&
+            replacement == null &&
+            current === page &&
+            page.visible &&
+            page.focused &&
+            page.alive &&
+            !page.recovered &&
+            page.failure == null &&
+            page.questions.current == null &&
+            page.uploads.current == null &&
+            downloads.active == null &&
+            (!protectedSpace || core.protectedActive())
+    }
+
+    fun takeLink(link: SiteLink): String? {
+        val page = current ?: return null
+        val address = page.links.take(link) ?: return null
+        if (!ownsLink(page)) return null
+        val source = row ?: return null
+        return address.takeIf { source.navigationId == core.currentVisit(source.id)?.navigationId }
+    }
+
+    fun follow(link: SiteLink, engine: Engine? = null, background: Boolean = false) {
+        val page = current ?: return
+        val url = takeLink(link) ?: return
+        openPageLink(page, url, engine, background)
+    }
+
+    private fun openPageLink(page: MobileTab, url: String, engine: Engine?, background: Boolean) {
+        if (!ownsLink(page) || (engine == Engine.Chromium && !canUseChromium)) return
+        val entry = row ?: return
+        val space = side.spaceId
+        queue {
+            if (!ownsLink(page) || side.spaceId != space || page.id != entry.id) return@queue
+            val visit =
+                withContext(io) {
+                    core.openPageLink(
+                        space,
+                        entry.id,
+                        entry.navigationId,
+                        url,
+                        engine?.name ?: "Inherit",
+                    )
+                }
+            update()
+            if (side.spaceId == space && current === page && foreground && !side.locked) {
+                if (background) message = "Opened in the background."
+                else if (sheet == null && !revealing) select(visit.id)
+            }
+        }
+    }
+
     fun open(value: String, inTab: String = "") {
         val request = address(value, prefs.search)
         if (request == null) {
@@ -821,6 +882,7 @@ internal class BrowserState(
 
     fun back(): Boolean {
         when {
+            current?.links?.current != null -> current?.links?.reset()
             sheet != null -> dismiss()
             revealing -> revealing = false
             replacement != null -> cancelSwitch()

@@ -20,6 +20,58 @@ class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun longPressUsesTheAnchorAndNeverTheImageSource() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://walks.test/")
+            val opened = mutableListOf<String>()
+            val tab =
+                MobileTab(
+                    core.sidebar().rows.single(),
+                    Engine.Chromium,
+                    { page, action -> page.document.action(core) },
+                    { _, url -> opened.add(url) },
+                    sites = MobileSites(core.mobileSiteId()),
+                )
+            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            tab.driver = adapter
+            val view = adapter.attach(screen.get()) as WebView
+            tab.lifecycle(true, true)
+            view.webViewClient.onPageStarted(view, start.url, null)
+            view.webViewClient.onPageCommitVisible(view, start.url)
+            val web = org.robolectric.Shadows.shadowOf(view)
+            fun hit(type: Int, raw: String) {
+                web.setHitTestResult(
+                    org.robolectric.shadows.ShadowWebView.createHitTestResult(type, raw)
+                )
+            }
+            val url = "https://walks.test/next?trail=1#heading"
+            hit(WebView.HitTestResult.SRC_ANCHOR_TYPE, url)
+            // ShadowView.performLongClick() drops the callback's Boolean.
+            val listener = checkNotNull(web.onLongClickListener)
+            assertTrue(listener.onLongClick(view))
+            assertEquals(url, tab.links.current?.url)
+            assertTrue(opened.isEmpty())
+            tab.links.reset()
+            val chrome = checkNotNull(view.webChromeClient)
+            assertFalse(chrome.onCreateWindow(view, false, false, android.os.Message.obtain()))
+            assertTrue(opened.isEmpty())
+            assertFalse(chrome.onCreateWindow(view, false, true, android.os.Message.obtain()))
+            assertEquals(listOf(url), opened)
+            hit(WebView.HitTestResult.IMAGE_TYPE, "https://walks.test/photo.jpg")
+            listener.onLongClick(view)
+            assertNull(tab.links.current)
+            hit(WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "https://walks.test/photo.jpg")
+            listener.onLongClick(view)
+            assertNull(tab.links.current)
+            chrome.onCreateWindow(view, false, true, android.os.Message.obtain())
+            assertEquals(listOf(url), opened)
+            tab.destroy()
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
     fun fileInputReceivesOnlyPrivateReviewedCopies() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->

@@ -153,6 +153,9 @@ internal class ChromiumPage(
             builtInZoomControls = true
             displayZoomControls = false
         }
+        view.setOnLongClickListener {
+            !closed && browser === view && page.links.fromWebView(view)
+        }
         workers.serviceWorkerWebSettings.allowFileAccess = false
         workers.serviceWorkerWebSettings.allowContentAccess = false
         workers.setServiceWorkerClient(WorkerFilter)
@@ -411,10 +414,8 @@ internal class ChromiumPage(
             isUserGesture: Boolean,
             resultMsg: Message,
         ): Boolean {
-            val hit = view.hitTestResult
-            if (!closed && isUserGesture && hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
-                hit.extra?.let(page::openLink)
-            }
+            if (!closed && isUserGesture && view === browser)
+                page.links.fromWebView(view, popup = true)
             return false
         }
     }
@@ -496,6 +497,7 @@ internal class ChromiumPage(
 
     override fun close() {
         closed = true
+        page.links.reset()
         page.questions.cancel()
         page.uploads.close()
         val old = browser ?: return

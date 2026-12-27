@@ -140,6 +140,7 @@ internal class MobileDownloads(
             page.uploads.current == null &&
             state.foreground &&
             page.visible &&
+            page.links.current == null &&
             state.sheet == null &&
             !state.revealing
     }

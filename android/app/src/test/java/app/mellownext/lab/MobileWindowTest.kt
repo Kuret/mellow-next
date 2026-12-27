@@ -313,6 +313,40 @@ class MobileWindowTest {
         }
 
     @Test
+    fun aLongPressOffersLinkActionsOnTheCurrentPageOnly() =
+        window(factory = { Surface(it) }) {
+            val link = "https://developer.mozilla.org/en-US/docs/Web/API/URL?tab=overview#examples"
+            compose.runOnIdle {
+                open("https://example.test/guide")
+                runBlocking { drain() }
+            }
+            val source = compose.runOnIdle {
+                val tab = current!!
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                runBlocking { drain() }
+                assertTrue(tab.links.offer(link))
+                tab
+            }
+            compose.onNodeWithText("https://developer.mozilla.org").assertIsDisplayed()
+            compose
+                .onNodeWithText("/en-US/docs/Web/API/URL?tab=overview#examples")
+                .assertIsDisplayed()
+            compose.onNode(isDialog()).saveScreen("link-menu")
+            compose.onNodeWithText("Open in background").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertSame(current, source)
+                val child = side.rows.single { it.url == link }
+                assertNull(tabs[child.id])
+                assertTrue(source.links.offer(link))
+            }
+            compose.onNodeWithText("Open link in Gecko").assertIsDisplayed()
+            compose.runOnIdle { source.started() }
+            compose.onNodeWithText("Open link in Gecko").assertDoesNotExist()
+        }
+
+    @Test
     fun autofillNeedsAnEnabledService() =
         window(factory = { Surface(it, form = false) }) {
             compose.runOnIdle {

@@ -48,7 +48,7 @@ internal class MobileActions(
 )
 
 @Composable
-private fun Option(
+internal fun Option(
     @DrawableRes glyph: Int,
     label: String,
     value: String = "",

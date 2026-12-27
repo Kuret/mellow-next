@@ -92,6 +92,7 @@ internal class MobileTab(
         private set
 
     val forms = PageAutofill(this, formOwner)
+    val links = SiteLinks(this)
     val questions = SiteQuestions(this)
     val uploads = SiteUploads(this)
     var hasCommit = false
@@ -150,6 +151,7 @@ internal class MobileTab(
     fun started() {
         if (!alive) return
         forms.invalidate()
+        links.reset()
         hasCommit = false
         uploads.reset()
         questions.cancel()
@@ -163,6 +165,7 @@ internal class MobileTab(
     fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
         if (!alive) return
         val dest = webAddress(value) ?: return
+        if (!sameDocument || dest.url != url) links.reset()
         val allowed =
             share && (!sameDocument || (hasCommit && !localResult && sameWebOrigin(url, dest.url)))
         if (!sameDocument || dest.url != url || !allowed) forms.invalidate()
@@ -212,6 +215,7 @@ internal class MobileTab(
     fun finished(success: Boolean) {
         if (!alive) return
         if (!success) {
+            links.reset()
             questions.cancel()
             uploads.reset()
         }
@@ -223,7 +227,16 @@ internal class MobileTab(
     }
 
     fun openLink(link: String) {
-        if (alive && visible && !recovered) webAddress(link)?.let { newTab(this, it.url) }
+        if (
+            alive &&
+                visible &&
+                focused &&
+                !recovered &&
+                links.current == null &&
+                questions.current == null &&
+                uploads.current == null
+        )
+            webAddress(link)?.let { newTab(this, it.url) }
     }
 
     fun reconcile(session: Session): Change {
@@ -239,6 +252,7 @@ internal class MobileTab(
 
     fun recover(previous: Boolean = false) {
         this.previous = previous
+        links.reset()
         forms.invalidate()
         uploads.reset()
         questions.cancel()
@@ -256,7 +270,10 @@ internal class MobileTab(
         focused = visible && select
         forms.update()
         syncSound()
-        if (!focused) questions.cancel()
+        if (!focused) {
+            links.reset()
+            questions.cancel()
+        }
         if (show && !focused) uploads.reset()
         driver?.present(show, focused)
     }
@@ -277,6 +294,7 @@ internal class MobileTab(
         if (!alive) return
         forms.invalidate()
         alive = false
+        links.reset()
         questions.cancel()
         downloads?.release(this)
         driver?.close()

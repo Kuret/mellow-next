@@ -22,6 +22,87 @@ class BrowserStateTest {
     }
 
     @Test
+    fun pageLinksRespectTheSourceAndOnlyLoadOnSelection() = runBrowser {
+        val tab = core.openUrl("", "https://walks.test/")
+        observe()
+        select(tab.id)
+        val page = requireNotNull(current)
+        page.lifecycle(true, true)
+        page.committed(tab.url, true)
+        page.finished(true)
+        drain()
+        assertTrue(page.links.offer("https://lake.test/"))
+        assertFalse(page.links.offer("https://other.test/"))
+        val chosen = checkNotNull(page.links.current)
+        assertFalse(chosen.toString().contains("lake.test"))
+        follow(chosen, background = true)
+        follow(chosen, background = true)
+        drain()
+        assertEquals(tab.id, selected)
+        assertEquals(listOf(tab.url, chosen.url), side.rows.map { it.url })
+        assertNull(tabs[side.rows[1].id])
+        assertTrue(page.links.offer("https://ridge.test/"))
+        follow(checkNotNull(page.links.current), Engine.Chromium)
+        drain()
+        assertEquals("https://ridge.test/", current?.url)
+        assertEquals(Engine.Chromium, current?.engine)
+        assertEquals("Chromium", row?.tabEngine)
+        assertSame(page, tabs[tab.id])
+        assertEquals("Inherit", side.rows.first().tabEngine)
+    }
+
+    @Test
+    fun lateImageHitsAndOldMenusDisappearWithTheirDocument() = runBrowser {
+        val tab = core.openUrl("", "https://walks.test/")
+        observe()
+        select(tab.id)
+        val page = requireNotNull(current)
+        val links = page.links
+        val target = "https://lake.test/"
+        assertFalse(links.offer(target))
+        page.lifecycle(true, true)
+        page.committed(tab.url, true)
+        page.finished(true)
+        drain()
+        for (raw in
+            listOf(
+                null,
+                "file:///data",
+                "javascript:alert(1)",
+                "https://user@site.test/",
+                "data:bad",
+            )) assertFalse(links.offer(raw))
+        val stale = checkNotNull(links.imageAnchor { fail("A late image tap was used") })
+        page.committed("https://walks.test/#later", true, sameDocument = true)
+        stale(target)
+        val next = checkNotNull(links.imageAnchor { assertTrue(links.offer(it)) })
+        next(target)
+        next("https://other.test/")
+        val address = checkNotNull(links.current)
+        assertEquals(target, address.url)
+        page.lifecycle(true, false)
+        assertNull(links.current)
+        page.lifecycle(true, true)
+        assertTrue(links.offer(target))
+        assertNull(takeLink(address))
+        val fresh = checkNotNull(links.current)
+        page.started()
+        assertNull(links.current)
+        follow(fresh)
+        drain()
+        assertEquals(1, side.rows.size)
+        page.committed(page.url, true)
+        page.finished(true)
+        drain()
+        assertTrue(links.offer(target))
+        val before = checkNotNull(links.current)
+        core.closeTab(tab.id)
+        assertNull(takeLink(before))
+        drain()
+        assertTrue(side.rows.isEmpty())
+    }
+
+    @Test
     fun aPeerCloseDuringAPendingEditKeepsOnlyTheLiveLocalCopy() = runBrowser {
         val link = core.openUrl("", "https://sample.test")
         observe()
