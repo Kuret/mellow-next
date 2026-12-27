@@ -14,6 +14,7 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Promp
 <button onclick="alert('bad\u202eabc');document.title='Filtered'">Direction</button>
 "#;
 
+#[track_caller]
 fn ask(page: &mut Tab, at: f64, kind: DialogKind, source: &str) -> Result<PageDialog> {
     page.click(at);
     let next = std::cell::RefCell::new(None);
@@ -106,6 +107,9 @@ fn exercise(
     left.host.freeze(true);
     left.wait(|e| matches!(e,E::Dialog(Event::Closed(id)) if *id==prompt.id))?;
     left.host.freeze(false);
+    // Closed retires the native request. Wait for the suspended page's
+    // prompt() to return too, before sending a click to the document.
+    left.title("Canceled")?;
     assert!(!left.host.answer_dialog(DialogReply {
         id: prompt.id,
         value: Some("later".into())
