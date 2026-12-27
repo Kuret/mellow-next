@@ -98,7 +98,8 @@ final class FileDownload: Identifiable {
 extension Browsing {
   func acceptsFile(from page: BrowserPage) -> Bool {
     !protectedSpace && !side.locked && !page.closed && !page.local && !page.preview
-      && preview == nil && sheet == nil && !reveal && download == nil && pages[page.tab] === page
+      && question == nil && preview == nil && sheet == nil && !reveal && download == nil
+      && pages[page.tab] === page
       && panes.contains(page.tab) && access?.isolated == nil && access?.child == nil
       && access?.prompt == nil
   }

@@ -29,6 +29,7 @@
 		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
 		ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B341F59C6A8444F3157B6AF /* WebDownloads.swift */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
+		CA51FCCA043354133EF8F32C /* SiteQuestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F600BF657134669335E3A392 /* SiteQuestion.swift */; };
 		D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */; };
 		D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8799C54A20D4B2BCADD8E7 /* ZenTransfer.swift */; };
 		E3C007A9266FECA0263D8DF7 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5C4ACB2B2504500455B582 /* SidebarView.swift */; };
@@ -66,6 +67,7 @@
 		DB0FBCA6E8B83701AA1A53AE /* easylist.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easylist.txt.gz; path = ../../crates/blocking/data/easylist.txt.gz; sourceTree = "<group>"; };
 		E09845C3164BABC9BDD4401D /* AddressTransfers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddressTransfers.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F600BF657134669335E3A392 /* SiteQuestion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestion.swift; sourceTree = "<group>"; };
 		FA6F1209074308187210A50C /* AppleBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleBrowser.swift; sourceTree = "<group>"; };
 		FF19DC2BE381F7DC305F262E /* WebSurface.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebSurface.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -146,6 +148,7 @@
 				CE196C2C9FC55C53FAA6991F /* FileDownload.swift */,
 				9B341F59C6A8444F3157B6AF /* WebDownloads.swift */,
 				C5C2A10D3E5D132D89962A1F /* DownloadView.swift */,
+				F600BF657134669335E3A392 /* SiteQuestion.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -269,6 +272,7 @@
 				955B69538BB56F02E2EA43CA /* FileDownload.swift in Sources */,
 				ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */,
 				4B49E5685AE6FF93CA5D0B12 /* DownloadView.swift in Sources */,
+				CA51FCCA043354133EF8F32C /* SiteQuestion.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

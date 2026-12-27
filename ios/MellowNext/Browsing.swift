@@ -45,6 +45,7 @@ final class BrowserPage {
   var local = false
   var closed = false
   var lastUse: UInt64 = 0
+  @ObservationIgnored var dialogsLeft = 3
   @ObservationIgnored var driver: PageDriver?
 
   init(row: Row) {
@@ -116,7 +117,9 @@ final class Browsing {
   let dataStore: UUID?
   @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
-  private(set) var selected: String
+  private(set) var selected: String {
+    didSet { if oldValue != selected { cancelQuestion() } }
+  }
   private(set) var layout: Layout?
   private(set) var prefs: Preferences
   private(set) var pages: [String: BrowserPage] = [:]
@@ -127,19 +130,25 @@ final class Browsing {
     copies.filter { pages[$0]?.document?.recoverySpace(session: session) == space }
   }
   var folded = Set<String>()
-  var reveal = false
+  var reveal = false {
+    didSet { if reveal { cancelQuestion() } }
+  }
   var wide = false
   var transfer: ZenTransfer?
+  var question: SiteQuestion?
   var download: FileDownload?
   var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
+      if sheet != nil { cancelQuestion() }
       if oldValue != sheet && (oldValue == .importZen || oldValue == .beforeImport) {
         cancelTransfer()
       }
     }
   }
-  var message: String?
+  var message: String? {
+    didSet { if message != nil { cancelQuestion() } }
+  }
   var preview: BrowserPage?
   var offered: Address?
   var offline = false
@@ -213,6 +222,7 @@ final class Browsing {
       switch page.document?.change(session: session) {
       case .retire: drop(id)
       case .preserve:
+        cancelQuestion(from: page)
         if download?.owner == page.key { dismissDownload() }
         pages[id] = nil
         let key = page.key.uuidString
@@ -346,6 +356,7 @@ final class Browsing {
 
   func commit(_ page: BrowserPage, url: String, share: Bool) {
     guard !page.closed, let dest = webAddress(url: url) else { return }
+    if page.url != dest.url { cancelQuestion(from: page) }
     if page.url.split(separator: "#").first != dest.url.split(separator: "#").first {
       page.edited = false
     }
@@ -363,6 +374,7 @@ final class Browsing {
   func finished(_ page: BrowserPage, title: String?, success: Bool) {
     guard !page.closed else { return }
     page.loading = false
+    if !success { cancelQuestion(from: page) }
     page.shareable = page.shareable && success
     if let title, !title.isEmpty { page.title = title }
     guard !page.local, page.committed, let document = page.document else { return }
@@ -388,6 +400,7 @@ final class Browsing {
 
   private func drop(_ id: String) {
     if let page = pages[id], download?.owner == page.key { dismissDownload() }
+    if let page = pages[id] { cancelQuestion(from: page) }
     pages.removeValue(forKey: id)?.close()
     copies.removeAll { $0 == id }
   }
@@ -410,6 +423,7 @@ final class Browsing {
 
   func incoming(_ url: String) {
     guard live, !protectedSpace, !side.locked, let link = webAddress(url: url) else { return }
+    cancelQuestion()
     dismissDownload()
     sheet = nil
     offered = nil
@@ -441,6 +455,7 @@ final class Browsing {
   }
 
   private func clear() {
+    cancelQuestion()
     dismissDownload()
     sheet = nil
     reveal = false

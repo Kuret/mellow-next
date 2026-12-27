@@ -226,6 +226,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
   try await exerciseAddressMoves()
   try await exerciseIsolatedWindow()
@@ -490,5 +491,82 @@ private func exerciseFileDownloads() async throws {
   browser.dismissPreview()
   browser.refresh()
   precondition(browser.side.sequence == received)
+  browser.dispose()
+}
+@MainActor
+private func exerciseSiteQuestions() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: root)
+  let site = SiteQuestion.source(scheme: "https", host: "lake.test", port: 8443)!
+  precondition(site == "https://lake.test:8443/")
+  precondition(
+    SiteQuestion.source(scheme: "https", host: "lake.test", port: 0) == "https://lake.test/")
+  precondition(
+    SiteQuestion.source(scheme: "https", host: "2001:db8::1", port: 443) == "https://[2001:db8::1]/"
+  )
+  precondition(SiteQuestion.source(scheme: "file", host: "lake.test", port: 0) == nil)
+  precondition(SiteQuestion.source(scheme: "https", host: "other@lake.test", port: 0) == nil)
+  browser.submit(site + "start")
+  await browser.drain()
+  let page = browser.active!
+  var replies = [String?]()
+  func prompt(_ origin: String, _ kind: SiteQuestion.Kind = .prompt) {
+    browser.ask(
+      kind, from: page, source: origin, message: "Map name", initial: kind == .prompt ? "Hill" : ""
+    ) {
+      replies.append($0)
+    }
+  }
+  prompt(site)
+  browser.commit(page, url: page.url, share: true)
+  browser.finished(page, title: "Trail", success: true)
+  await browser.drain()
+  let revision = root.revision()
+  prompt("https://lake.test")
+  prompt("https://lake.test.evil:8443")
+  prompt("http://lake.test:8443")
+  precondition(replies == [nil, nil, nil, nil] && browser.question == nil)
+  replies.removeAll()
+  prompt(site)
+  let ask = browser.question!
+  precondition(ask.text.origin == "https://lake.test:8443" && ask.text.initial == "Hill")
+  precondition(!browser.acceptsFile(from: page))
+  browser.answer(ask, value: "invalid\nanswer")
+  browser.answer(ask, value: String(repeating: "☁️", count: 1024))
+  precondition(replies.isEmpty && browser.question === ask)
+  browser.answer(ask, value: "Willow pass")
+  browser.answer(ask, value: "Late")
+  prompt(site, .confirm)
+  let confirm = browser.question!
+  browser.answer(confirm, value: "Arbitrary value")
+  precondition(browser.question === confirm)
+  browser.answer(confirm, value: "")
+  prompt(site, .alert)
+  browser.answer(browser.question!, value: "")
+  prompt(site)
+  precondition(browser.question == nil && replies == ["Willow pass", "", "", nil])
+  precondition(root.revision() == revision && root.recent().map(\.title) == ["Trail"])
+  page.dialogsLeft = 3
+  prompt(site)
+  let hidden = browser.question!
+  browser.home()
+  browser.answer(hidden, value: "Stale")
+  precondition(browser.question == nil && replies.count == 5 && replies.last! == nil)
+  browser.select(page.tab)
+  page.dialogsLeft = 3
+  prompt(site)
+  browser.incoming("https://ridge.test/")
+  precondition(browser.question == nil && replies.count == 6)
+  browser.dismissPreview()
+  page.dialogsLeft = 3
+  prompt(site)
+  let last = browser.question!
+  await browser.drain()
+  try root.closeTab(tab: page.tab)
+  browser.refresh()
+  browser.answer(last, value: "Stale")
+  precondition(browser.question == nil && replies.count == 7 && replies.last! == nil)
   browser.dispose()
 }
