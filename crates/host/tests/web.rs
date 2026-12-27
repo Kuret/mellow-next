@@ -183,6 +183,9 @@ fn browser_navigation() -> Result<()> {
     let root = format!("{}/", a.origin);
     let next = format!("{}/second", b.origin);
     let mut tab = Tab::open(&root)?;
+    for i in 0..10000 {
+        tab.host.send(Input::Motion((i % 700) as f64, 340.));
+    }
     tab.address(&root, true)?;
     tab.title("Seabirds")?;
     tab.wait(|e| matches!(e, E::Blocked))?;

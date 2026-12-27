@@ -2,6 +2,7 @@ use crate::{Frame, Host, Input, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use std::{
+    collections::VecDeque,
     io::{BufReader, BufWriter},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -23,9 +24,45 @@ struct State {
     frozen: AtomicBool,
 }
 
+/// Consecutive motion or resize samples supersede each other. Preserve the
+/// sample on either side of every click, wheel event or keyboard command.
+#[derive(Default)]
+struct Pending(Mutex<VecDeque<Control>>);
+impl Pending {
+    fn push(&self, message: Control) -> bool {
+        let mut fifo = self.0.lock().unwrap();
+        if message == Control::Close {
+            fifo.clear();
+        } else if let Some(last) = fifo.back_mut() {
+            if matches!(
+                (&*last, &message),
+                (
+                    Control::Input(Input::Motion(..)),
+                    Control::Input(Input::Motion(..))
+                ) | (
+                    Control::Input(Input::Resize(_)),
+                    Control::Input(Input::Resize(_))
+                )
+            ) {
+                *last = message;
+                return true;
+            }
+            if fifo.len() >= 256 {
+                return false;
+            }
+        }
+        fifo.push_back(message);
+        true
+    }
+    fn pop(&self) -> Option<Control> {
+        self.0.lock().unwrap().pop_front()
+    }
+}
+
 pub struct Cef {
     state: Arc<State>,
-    control: SyncSender<Control>,
+    control: Arc<Pending>,
+    wake: SyncSender<()>,
     worker: Option<JoinHandle<()>>,
     size: Size,
     web: bool,
@@ -46,23 +83,32 @@ impl Cef {
         }
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a CEF host executable.");
-        let (control, reader) = mpsc::sync_channel(256);
-        control.try_send(Control::Input(Input::Resize(size)))?;
+        let control = Arc::new(Pending::default());
+        let (wake, reader) = mpsc::sync_channel(1);
+        control.push(Control::Input(Input::Resize(size)));
         // The first address travels through the private input pipe. Child processes
         // never inherit a user's URL in their environment or argument list.
         let probe = if web {
-            control.try_send(Control::Web(WebAction::Load(url)))?;
+            control.push(Control::Web(WebAction::Load(url)));
             None
         } else {
             Some(url)
         };
         let state = Arc::new(State::default());
         let target = state.clone();
+        let pending = control.clone();
+        wake.try_send(())?;
         let worker = thread::Builder::new()
             .name("mellow-cef".into())
             .spawn(move || {
-                if let Err(e) = serve(&target, reader, &binary, probe.as_deref(), filtering)
-                    && !target.stop.load(Ordering::Acquire)
+                if let Err(e) = serve(
+                    &target,
+                    pending,
+                    reader,
+                    &binary,
+                    probe.as_deref(),
+                    filtering,
+                ) && !target.stop.load(Ordering::Acquire)
                 {
                     *target.error.lock().unwrap() = Some(e.to_string());
                 }
@@ -70,13 +116,22 @@ impl Cef {
         Ok(Self {
             state,
             control,
+            wake,
             worker: Some(worker),
             size,
             web,
         })
     }
     fn post(&self, message: Control) {
-        if !self.state.stop.load(Ordering::Acquire) && self.control.try_send(message).is_err() {
+        if self.state.stop.load(Ordering::Acquire) {
+            return;
+        }
+        if !self.control.push(message)
+            || matches!(
+                self.wake.try_send(()),
+                Err(mpsc::TrySendError::Disconnected(_))
+            )
+        {
             *self.state.error.lock().unwrap() = Some("The engine stopped accepting input.".into());
             self.stop();
         }
@@ -130,7 +185,8 @@ impl Host for Cef {
     fn stop(&self) {
         if !self.state.stop.swap(true, Ordering::AcqRel) {
             self.state.frame.lock().unwrap().take();
-            let _ = self.control.try_send(Control::Close);
+            self.control.push(Control::Close);
+            let _ = self.wake.try_send(());
         }
     }
 }
@@ -215,7 +271,8 @@ impl Drop for Process {
 
 fn serve(
     target: &Arc<State>,
-    reader: Receiver<Control>,
+    pending: Arc<Pending>,
+    reader: Receiver<()>,
     binary: &Path,
     probe: Option<&str>,
     filtering: bool,
@@ -260,9 +317,11 @@ fn serve(
         .name("cef-controls".into())
         .spawn(move || {
             let mut out = BufWriter::new(input);
-            for command in reader {
-                if command.write(&mut out).is_err() || command == Control::Close {
-                    break;
+            for () in reader {
+                while let Some(command) = pending.pop() {
+                    if command.write(&mut out).is_err() || command == Control::Close {
+                        return;
+                    }
                 }
             }
         })?;
@@ -282,4 +341,33 @@ fn serve(
     }
     drop(child);
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pointer_floods_preserve_click_locations() {
+        let q = Pending::default();
+        for n in 0..15_000 {
+            assert!(q.push(Control::Input(Input::Motion(n as f64, 3.))));
+            if n == 9000 {
+                assert!(q.push(Control::Input(Input::Button(1, true))))
+            }
+        }
+        assert_eq!(q.pop(), Some(Control::Input(Input::Motion(9000., 3.))));
+        assert_eq!(q.pop(), Some(Control::Input(Input::Button(1, true))));
+        assert_eq!(q.pop(), Some(Control::Input(Input::Motion(14999., 3.))));
+        assert_eq!(q.pop(), None);
+    }
+    #[test]
+    fn bounded_queue_always_allows_shutdown() {
+        let q = Pending::default();
+        for _ in 0..256 {
+            assert!(q.push(Control::Web(WebAction::Back)))
+        }
+        assert!(!q.push(Control::Web(WebAction::Forward)));
+        assert!(q.push(Control::Close));
+        assert_eq!(q.pop(), Some(Control::Close));
+        assert_eq!(q.pop(), None);
+    }
 }
