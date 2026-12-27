@@ -9,6 +9,8 @@ anyhow.workspace = true
 mellow-model.workspace = true
 mellow-surface = {path="../surface"}
 tempfile.workspace = true
+rand.workspace = true
+subtle = "2.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mellow-wayland = {path="../wayland"}

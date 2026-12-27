@@ -3489,6 +3489,8 @@ dependencies = [
  "mellow-probe",
  "mellow-surface",
  "mellow-wayland",
+ "rand 0.8.8",
+ "subtle",
  "tempfile",
  "tokio",
 ]
