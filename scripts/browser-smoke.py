@@ -26,6 +26,7 @@ GREEN = "25ac82"
 GECKO = "dc6d26"
 PLUM = "8251ab"
 DRAFT = "four swifts"
+TRAIL = b"North ridge. 887 metres. Clear sky.\n"
 JOURNAL = f"""<!doctype html>
 <title>Lake journal</title>
 <link rel="icon" type="image/png" href="/mark.png">
@@ -108,6 +109,21 @@ def site():
 
         def do_GET(self):
             requests[self.path] += 1
+            if self.path == "/report":
+                if self.headers.get("Cookie") != "trail=lake":
+                    self.send_error(403)
+                    return
+                requests["session"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header(
+                    "Content-Disposition", 'attachment; filename="Trail notes.txt"'
+                )
+                self.send_header("Content-Length", str(len(TRAIL)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(TRAIL)
+                return
             if self.path == "/mark.png":
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
@@ -119,6 +135,8 @@ def site():
             body = {
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
+                "/files": f"""<!doctype html><title>Trail map</title>
+                    <body bgcolor='#{BLUE}'><a href="/report" autofocus>Download</a>""",
                 "/entry": ENTRY,
                 "/article": ARTICLE,
                 "/lake": JOURNAL,
@@ -134,6 +152,10 @@ def site():
                 body = body.replace("#" + BLUE, "#" + GECKO)
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            if self.path == "/files":
+                self.send_header(
+                    "Set-Cookie", "trail=lake; HttpOnly; SameSite=Strict; Path=/"
+                )
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body.encode())
@@ -549,6 +571,110 @@ def helper_binary(mixed):
     if mixed and binary.with_name("firefox-bin").exists():
         binary = binary.with_name("firefox-bin")
     return binary
+
+
+def exercise_downloads(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            home = root / f"home-{i}"
+            config = home / ".config"
+            config.mkdir(parents=True)
+            folder = home / "Downloads"
+            folder.mkdir()
+            (config / "user-dirs.dirs").write_text(
+                'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n'
+            )
+            env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(config))
+            return start(
+                f"device-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+                env=env,
+            ), folder
+
+        first, files = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second, other = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        existing = files / "Trail notes.txt"
+        existing.write_bytes(b"keep")
+        key("t", value=base + "/files")
+        left.pixel(GECKO if mixed else BLUE)
+        left.title("Trail map · Mellow Next")
+
+        def offer(count):
+            checked("wtype", "-s", "350", "-k", "Return")
+            wait("attachment request", lambda: requests["/report"] == count)
+            time.sleep(0.55)
+            assert requests["session"] == count, requests
+            assert not list(other.iterdir())
+            assert list(files.iterdir()) == [existing]
+            left.title("Trail map · Mellow Next")
+            key("j")
+
+        offer(1)
+        checked(
+            "wtype",
+            "-s",
+            "180",
+            "-k",
+            "Up",
+            "-s",
+            "80",
+            "-k",
+            "Up",
+            "-s",
+            "80",
+            "-k",
+            "Return",
+        )
+        time.sleep(0.45)
+        assert list(files.iterdir()) == [existing]
+        print("No files written before confirmation or after cancellation.")
+
+        key("r")
+        wait("source reload", lambda: requests["/files"] == 2)
+        left.pixel(GECKO if mixed else BLUE)
+        offer(2)
+        checked("wtype", "-s", "180", "-k", "Return")
+        saved = files / "Trail notes (2).txt"
+        wait("second download saved", saved.is_file)
+        assert saved.read_bytes() == TRAIL
+        assert existing.read_bytes() == b"keep"
+        assert set(files.iterdir()) == {existing, saved}
+        assert requests["/report"] == 2 and requests["session"] == 2
+        print(
+            "Saved the original response with session cookies. Preserved an existing file."
+        )
+
+        right.focus()
+        right.title(EMPTY)
+        assert visits == Counter({"/files": 2})
+        key("1")
+        right.title("Trail map · Mellow Next")
+        right.pixel(GECKO if mixed else BLUE)
+        assert requests["/report"] == 2 and requests["/files"] == 3, requests
+        assert not list(other.iterdir())
+        left.focus()
+        key("t", value="> downloads")
+        checked("wtype", "-s", "190", "-k", "Up", "-s", "80", "-k", "Return")
+        time.sleep(0.2)
+        assert saved.read_bytes() == TRAIL and existing.read_bytes() == b"keep"
+        print(
+            "The peer receives only the source tab. Clearing the list keeps both files."
+        )
 
 
 def exercise_storage(root, mixed):
@@ -1542,6 +1668,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--storage", action="store_true", help="check site data across Spaces"
     )
+    mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
         "--isolated", action="store_true", help="exercise isolated Spaces"
@@ -1568,6 +1695,8 @@ if __name__ == "__main__":
         run = (
             exercise_stall
             if args.stall
+            else exercise_downloads
+            if args.downloads
             else exercise_storage
             if args.storage
             else exercise_tools
