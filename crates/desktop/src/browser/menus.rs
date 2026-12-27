@@ -206,6 +206,15 @@ impl Browser {
                         .gap()
                         .hint(if pref.remember_history { "On" } else { "Off" }),
                 );
+                if !self.core.is_protected() {
+                    v.push(Item::new("hard-drive", "Site data", Menu(Sites)).hint(
+                        if self.storage.generation().is_some() {
+                            "Saved"
+                        } else {
+                            "Temporary"
+                        },
+                    ));
+                }
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
                 if !self.core.is_isolated() {
@@ -606,6 +615,8 @@ impl Browser {
                     v.push(Item::new("history", r.title, Op::Visit(r.url, false)).hint(r.host));
                 }
             }
+            Sites => return self.site_options(),
+            ConfirmSites(change) => return change.confirmation(),
             ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
             Keep(url) => {
                 let mut spaces: Vec<_> = s.spaces.iter().collect();
@@ -793,6 +804,8 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            Sites => return self.site_header(),
+            ConfirmSites(change) => return change.header(self.core.is_isolated()),
             Sync if self.importing => ("Connecting…", ""),
             Sync if self.core.is_isolated() => {
                 return (
@@ -958,7 +971,7 @@ impl Browser {
             }
             About => (
                 "Mellow Next",
-                "Experimental browser\nUse synthetic data only. Ordinary tabs share a temporary session per engine. Downloads require confirmation. Permission requests and external apps are blocked. Saved profiles use the device key store. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Ordinary Spaces share site data per engine. Desktop sessions are temporary by default. Downloads require confirmation. Permission requests and external apps are blocked. The device key store protects saved sync credentials. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };
@@ -975,7 +988,7 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About | Interrupted | Downloads => 346.,
+            History | About | Interrupted | Downloads | Sites | ConfirmSites(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) => 370.,
             Protection => 316.,

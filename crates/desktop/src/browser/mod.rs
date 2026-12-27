@@ -14,6 +14,7 @@ mod menus;
 mod panes;
 mod preview;
 mod sidebar;
+mod site_data;
 mod theme;
 mod vault;
 mod zen;
@@ -183,7 +184,7 @@ impl Browser {
         }
         this.tab_list.reveal(&this.active);
         this.layout = this.core.layout(this.active.clone());
-        this.restore_icons(cx);
+        this.restore_local(cx);
         if zen.is_some() {
             this.review_zen(zen, cx);
         }
@@ -335,11 +336,12 @@ impl Browser {
         }
     }
 
-    fn restore_icons(&mut self, cx: &mut Cx) {
+    fn restore_local(&mut self, cx: &mut Cx) {
         self.refresh_moves();
         if self.sidebar.locked {
             return;
         }
+        self.prepare_storage(Some(cx));
         let core = self.core.clone();
         let generation = self.icon_generation;
         cx.spawn(async move |entity, cx| {
@@ -571,6 +573,10 @@ impl Browser {
     }
     fn select(&mut self, id: String, cx: &mut Cx) {
         if !self.recovered_here(&id) && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty()) {
+            return;
+        }
+        if !self.prepare_storage(None) {
+            cx.notify();
             return;
         }
         if sidebar::expand_path(&self.sidebar.rows, &id, &mut self.closed) {

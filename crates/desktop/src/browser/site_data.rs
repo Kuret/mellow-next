@@ -1,0 +1,243 @@
+//! Site data is local to one encrypted browser profile and one device.
+//! Changing storage never sends close commands or replays page requests.
+use super::*;
+use mellow_model::Id;
+use std::sync::Weak;
+
+#[derive(Clone, Debug)]
+pub(super) struct Change {
+    owner: Weak<Session>,
+    previous: Option<Id>,
+    keep: bool,
+}
+
+impl Change {
+    fn enabling(&self) -> bool {
+        self.keep && self.previous.is_none()
+    }
+    fn disabling(&self) -> bool {
+        !self.keep && self.previous.is_some()
+    }
+
+    pub(super) fn confirmation(&self) -> Vec<Entry> {
+        let confirm = if self.enabling() {
+            Entry::new(
+                "hard-drive",
+                "Save site data",
+                Op::ChangeSites(self.clone()),
+            )
+        } else {
+            let label = if self.disabling() {
+                "Turn off and clear"
+            } else {
+                "Clear site data"
+            };
+            Entry::new("trash-2", label, Op::ChangeSites(self.clone())).danger()
+        };
+        vec![
+            Entry::new("arrow-left", "Cancel", Op::Menu(Panel::Sites)),
+            confirm,
+        ]
+    }
+
+    pub(super) fn header(&self, separate: bool) -> (String, String) {
+        let scope = if separate {
+            "this isolated Space"
+        } else {
+            "all ordinary Spaces"
+        };
+        let (title, details) = if self.enabling() {
+            (
+                "Keep site data after quitting?",
+                "You’ll start with a fresh session. Saved engine files rely on your operating system for protection.",
+            )
+        } else if self.disabling() {
+            (
+                "Stop saving site data?",
+                "Saved site data will be deleted from this device. Future sessions will be temporary.",
+            )
+        } else {
+            (
+                "Clear site data?",
+                "Local history and downloaded files won’t be deleted.",
+            )
+        };
+        (
+            title.into(),
+            format!(
+                "{details}\n\nThis signs you out of sites in {scope}, resets uBlock Origin and stops downloads. Tabs stay in the sidebar. Unsaved edits and recovery copies will be lost."
+            ),
+        )
+    }
+}
+
+impl Browser {
+    pub(super) fn site_options(&self) -> Vec<Entry> {
+        if self.core.is_protected() {
+            return vec![];
+        }
+        let previous = self.storage.generation();
+        let change = |keep| {
+            Op::Menu(Panel::ConfirmSites(Change {
+                owner: Arc::downgrade(&self.core),
+                previous,
+                keep,
+            }))
+        };
+        let saved = previous.is_some();
+        vec![
+            Entry::new(
+                if saved { "check" } else { "hard-drive" },
+                "Keep site data after quitting",
+                change(!saved),
+            )
+            .hint(if saved { "On" } else { "Off" }),
+            Entry::new("trash-2", "Clear site data…", change(saved)).danger(),
+            Entry::new("arrow-left", "Settings", Op::Menu(Panel::Settings)).gap(),
+        ]
+    }
+
+    pub(super) fn site_header(&self) -> (String, String) {
+        let scope = if self.core.is_isolated() {
+            "Only this isolated Space uses this site data."
+        } else {
+            "Ordinary Spaces share this site data."
+        };
+        let rule = if self.storage.generation().is_some() {
+            "Saved files rely on your operating system for protection."
+        } else {
+            "Quitting clears this data."
+        };
+        (
+            "Site data".into(),
+            format!(
+                "{scope} Chromium and Gecko keep separate sign-ins, cookies and storage on this device. {rule}"
+            ),
+        )
+    }
+
+    pub(super) fn prepare_storage(&mut self, retry: Option<&mut Cx>) -> bool {
+        if self.storage.in_use() || self.core.is_protected() {
+            return true;
+        }
+        let Ok(state) = self.core.site_storage() else {
+            self.tell("Couldn’t open site data on this device.");
+            return false;
+        };
+        if let Some(store) = state.saved {
+            self.storage = mellow_host::SiteData::saved(store);
+        }
+        if state.needs_cleanup
+            && let Some(cx) = retry
+        {
+            let core = self.core.clone();
+            cx.spawn(async move |entity, cx| {
+                let owner = core.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { core.clear_retired_sites() })
+                    .await;
+                if result.is_err() {
+                    let _ = entity.update(cx, |this, cx| {
+                        if Arc::ptr_eq(&owner, &this.core) && !this.sidebar.locked {
+                            this.tell(
+                                "Some old site data is still on disk. Quit and reopen to retry.",
+                            );
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        true
+    }
+
+    fn stop_site_pages(&mut self, cx: &mut Cx) -> mellow_host::SiteData {
+        self.mouse_page = None;
+        self.resize = None;
+        for (id, mut page) in self.pages.drain() {
+            if page.document.detached()
+                && let Some((_, icon)) = self.icons.remove(&id)
+            {
+                cx.drop_image(icon, None);
+            }
+            page.retire(cx);
+        }
+        if self.row(&self.active).is_none() {
+            self.active.clear();
+            self.layout = None;
+            self.saved();
+        }
+        self.history.retain(|_, id| !id.starts_with("local-"));
+        self.tab_list.invalidate();
+        std::mem::take(&mut self.storage)
+    }
+
+    pub(super) fn change_sites(&mut self, change: Change, cx: &mut Cx) {
+        if self.preview.is_some()
+            || self.core.is_protected()
+            || self.importing
+            || self.sidebar.locked
+            || !change.owner.ptr_eq(&Arc::downgrade(&self.core))
+            || change.previous != self.storage.generation()
+        {
+            return;
+        }
+        self.dismiss();
+        self.importing = true;
+        let core = self.core.clone();
+        cx.spawn(async move |entity, cx| {
+            let owner = core.clone();
+            // Commit the new policy before touching a single live tab.
+            let result = cx
+                .background_executor()
+                .spawn(async move { owner.change_site_storage(change.previous, change.keep) })
+                .await;
+            let Ok(Some(retired)) = entity.update(cx, |this, cx| {
+                if !Arc::ptr_eq(&core, &this.core) || this.sidebar.locked {
+                    return None;
+                }
+                if result.is_err() {
+                    this.importing = false;
+                    this.tell("Couldn’t change site data. Your pages are still open.");
+                    cx.notify();
+                    return None;
+                }
+                let storage = this.stop_site_pages(cx);
+                this.tell("Closing pages…");
+                cx.notify();
+                Some(storage)
+            }) else {
+                return;
+            };
+            let owner = core.clone();
+            let clean = cx
+                .background_executor()
+                .spawn(async move {
+                    drop(retired);
+                    owner.clear_retired_sites()
+                })
+                .await;
+            let _ = entity.update(cx, |this, cx| {
+                this.importing = false;
+                if !Arc::ptr_eq(&core, &this.core) || this.sidebar.locked {
+                    return;
+                }
+                if this.prepare_storage(None) {
+                    this.tell(if clean.is_err() {
+                        "Some old site data is still on disk. Quit and reopen to retry."
+                    } else if change.enabling() {
+                        "Site data will stay on this device after you quit."
+                    } else if change.disabling() {
+                        "Site data cleared. Future sessions are temporary."
+                    } else {
+                        "Site data cleared."
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

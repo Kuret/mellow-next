@@ -127,7 +127,7 @@ impl Browser {
         self.sidebar.space_id = self.prefs.space_id.clone();
         self.update_side(cx);
         self.tab_list.reveal(&self.active);
-        self.restore_icons(cx);
+        self.restore_local(cx);
         self.retire_idle(cx);
         cx.notify();
     }

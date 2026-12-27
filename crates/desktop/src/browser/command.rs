@@ -32,6 +32,8 @@ pub(super) enum Panel {
     Protection,
     About,
     ClearHistory,
+    Sites,
+    ConfirmSites(site_data::Change),
     Hide,
     Discard(String),
     ConfirmRestart(String, Instant),
@@ -72,6 +74,7 @@ pub(super) enum Op {
     Search(String),
     Remember,
     Clear,
+    ChangeSites(site_data::Change),
     Download(downloads::Action),
     Space(String),
     DeleteSpace(String),
@@ -184,7 +187,7 @@ impl Browser {
                         this.prefs = this.core.preferences();
                         this.sidebar = this.core.workspace(this.prefs.space_id.clone());
                         this.update_side(cx);
-                        this.restore_icons(cx);
+                        this.restore_local(cx);
                         this.tell("Device connected.");
                     }
                     Ok(None) => {}
@@ -419,6 +422,7 @@ impl Browser {
                 self.prefs.search = t;
                 self.saved();
             }
+            Op::ChangeSites(change) => self.change_sites(change, cx),
             Op::Remember => {
                 self.prefs.remember_history = !self.prefs.remember_history;
                 self.saved();
@@ -469,7 +473,7 @@ impl Browser {
                 if locked {
                     self.prefs = self.core.preferences();
                     self.sidebar = self.core.workspace(self.prefs.space_id.clone());
-                    self.restore_icons(cx);
+                    self.restore_local(cx);
                 }
                 self.update_side(cx);
             }
