@@ -1,0 +1,290 @@
+package app.mellownext.lab
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.os.Message
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.webkit.*
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.mellownext.core.blockedRequest
+import app.mellownext.core.webAddress
+
+private fun WebResourceRequest.filtered(): WebResourceResponse? {
+    if (!isForMainFrame && blockedRequest(url.toString())) {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            byteArrayOf().inputStream(),
+        )
+    }
+    return null
+}
+
+private object WorkerFilter : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest) = request.filtered()
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+internal class ChromiumPage(private val page: MobileTab) : NativePage {
+    private var browser: WebView? = null
+    private val navigation = NavigationPolicy()
+    private var committed: String? = null
+    private var closed = false
+    private var visible = false
+
+    private fun create(context: Context): WebView {
+        val view =
+            object : WebView(context) {
+                override fun onCreateInputConnection(outAttrs: EditorInfo) =
+                    super.onCreateInputConnection(outAttrs).observeInput(page)
+
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    event.observeInput(page)
+                    return super.dispatchKeyEvent(event)
+                }
+            }
+        val workers =
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                WebViewCompat.setProfile(view, "Browser")
+                WebViewCompat.getProfile(view).serviceWorkerController
+            } else ServiceWorkerController.getInstance()
+        view.settings.apply {
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            safeBrowsingEnabled = true
+            mediaPlaybackRequiresUserGesture = true
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportMultipleWindows(true)
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        workers.serviceWorkerWebSettings.allowFileAccess = false
+        workers.serviceWorkerWebSettings.allowContentAccess = false
+        workers.setServiceWorkerClient(WorkerFilter)
+        view.setDownloadListener { _, _, _, _, _ -> }
+        view.webViewClient = Navigation()
+        view.webChromeClient = Chrome()
+        return view
+    }
+
+    private fun history(view: WebView) {
+        page.back = view.canGoBack()
+        page.forward = view.canGoForward()
+    }
+
+    private fun commit(view: WebView, url: String?) {
+        if (
+            closed ||
+                page.failure != null ||
+                url == null ||
+                committed == url ||
+                view.url != url ||
+                webAddress(url) == null
+        )
+            return
+        committed = url
+        page.committed(url, navigation.canShare(url))
+        history(view)
+    }
+
+    private inner class Navigation : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            if (!request.isForMainFrame)
+                return request.url.scheme !in listOf("https", "http", "about", "data", "blob")
+            if (webAddress(url) == null) return true
+            navigation.request(url, request.method == "GET", request.isRedirect)
+            return false
+        }
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse? {
+            if (request.isForMainFrame) {
+                navigation.request(
+                    request.url.toString(),
+                    request.method == "GET",
+                    request.isRedirect,
+                )
+            }
+            return request.filtered()
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (closed) return
+            page.started()
+            committed = null
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            commit(view, url)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            if (closed) return
+            history(view)
+            if (!page.loading && page.failure == null && url != null && url != committed) {
+                commit(view, url)
+                page.named(url, view.title)
+                page.finished(true)
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (closed || url == null || view.url != url) return
+            commit(view, url)
+            if (page.failure == null && url == committed) page.named(url, view.title)
+            page.finished(page.failure == null && url == committed)
+            history(view)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (!closed && request.isForMainFrame) {
+                page.failure =
+                    if (error.errorCode == ERROR_HOST_LOOKUP) "Couldn’t find this site."
+                    else "This page couldn’t load."
+                page.finished(false)
+            }
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (!closed && error.url == view.url) {
+                page.failure = "The site’s certificate is invalid."
+                page.finished(false)
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (!closed) {
+                page.failure = "Chromium stopped."
+                page.finished(false)
+            }
+            close()
+            return true
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (!closed) page.progress = newProgress
+        }
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            val where = committed ?: return
+            if (!closed && view.url == where && page.failure == null) page.named(where, title)
+        }
+
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            if (
+                !closed &&
+                    view.url == committed &&
+                    icon != null &&
+                    icon.width <= 512 &&
+                    icon.height <= 512
+            )
+                page.icon = icon
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback,
+        ) {
+            callback.invoke(origin, false, false)
+        }
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message,
+        ): Boolean {
+            val hit = view.hitTestResult
+            if (!closed && isUserGesture && hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+                hit.extra?.let(page::openLink)
+            }
+            return false
+        }
+    }
+
+    override fun attach(context: Context): View {
+        browser?.let {
+            return it
+        }
+        check(!closed)
+        val native = create(context)
+        browser = native
+        go(page.url)
+        return native
+    }
+
+    override fun present(visible: Boolean, focused: Boolean) {
+        if (this.visible == visible || closed) return
+        this.visible = visible
+        if (visible) browser?.onResume() else browser?.onPause()
+    }
+
+    override fun release(view: View) {
+        if (view === browser) present(false, false)
+    }
+
+    override fun go(url: String) {
+        val dest = webAddress(url) ?: return
+        page.started()
+        navigation.request(dest.url, true)
+        browser?.loadUrl(dest.url)
+    }
+
+    override fun stop() {
+        browser?.stopLoading()
+        page.loading = false
+    }
+
+    override fun reload() {
+        browser?.reload()
+    }
+
+    override fun back() {
+        browser?.goBack()
+    }
+
+    override fun forward() {
+        browser?.goForward()
+    }
+
+    override fun find(text: String, backward: Boolean) {
+        if (text.isEmpty()) browser?.clearMatches()
+        else if (page.findText == text) browser?.findNext(!backward)
+        else browser?.findAllAsync(text)
+        page.findText = text
+    }
+
+    override fun close() {
+        closed = true
+        val old = browser ?: return
+        browser = null
+        (old.parent as? android.view.ViewGroup)?.removeView(old)
+        old.destroy()
+    }
+}

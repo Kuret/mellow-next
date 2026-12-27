@@ -55,7 +55,7 @@ internal fun palette(choice: String, dark: Boolean) =
             else MellowColors(false, Color(0xffe9ecf3), Color(0xffe2e4ef), Color(0xff495995))
     }
 
-internal val Shades = staticCompositionLocalOf { palette("System", false) }
+internal val LocalShades = staticCompositionLocalOf { palette("System", false) }
 
 @Composable
 internal fun MellowTheme(appearance: String, content: @Composable () -> Unit) {
@@ -81,7 +81,7 @@ internal fun MellowTheme(appearance: String, content: @Composable () -> Unit) {
                 error = p.error,
             )
         }
-    CompositionLocalProvider(Shades provides p, LocalContentColor provides p.ink) {
+    CompositionLocalProvider(LocalShades provides p, LocalContentColor provides p.ink) {
         MaterialTheme(colorScheme = colors, content = content)
     }
 }
@@ -91,7 +91,7 @@ internal fun Glyph(
     @DrawableRes image: Int,
     label: String? = null,
     size: Dp = 20.dp,
-    color: Color = Shades.current.sub,
+    color: Color = LocalShades.current.sub,
 ) {
     Icon(painterResource(image), label, Modifier.size(size), tint = color)
 }
@@ -101,7 +101,7 @@ internal fun Tool(
     @DrawableRes image: Int,
     label: String,
     enabled: Boolean = true,
-    color: Color = Shades.current.sub,
+    color: Color = LocalShades.current.sub,
     size: Dp = 20.dp,
     click: () -> Unit,
 ) {
@@ -112,7 +112,7 @@ internal fun Tool(
 
 @Composable
 internal fun StartPage(artwork: Boolean, newTab: () -> Unit, customize: () -> Unit) {
-    val p = Shades.current
+    val p = LocalShades.current
     var clock by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
