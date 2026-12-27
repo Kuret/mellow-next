@@ -406,6 +406,9 @@ impl Browser {
         self.scale = w.scale_factor();
         for (id, page) in &mut self.pages {
             let shown = rects.iter().find(|(key, _)| key == id).map(|v| v.1);
+            if id != &self.active {
+                page.decline_capture();
+            }
             let focused = shown.is_some()
                 && id == &self.active
                 && self.editing.is_none()

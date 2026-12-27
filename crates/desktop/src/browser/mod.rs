@@ -1,6 +1,7 @@
 //! Browser chrome for Windows, Linux and macOS. The page owns the whole
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod address_move;
+mod capture;
 mod command;
 mod devices;
 mod dialog;
@@ -50,6 +51,7 @@ pub struct Browser {
     focus: FocusHandle,
     inbox: Inbox,
     activated: bool,
+    releasing_media: bool,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
     core: Arc<Session>,
@@ -146,6 +148,7 @@ impl Browser {
             core,
             inbox,
             activated: window.is_window_active(),
+            releasing_media: false,
             gate: None,
             parked: isolated::Parked::default(),
             preview: None,
@@ -454,7 +457,7 @@ impl Browser {
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.clock_tick = Instant::now();
             for space in self.parked.values_mut() {
-                space.poll(cx);
+                change |= space.poll(cx);
             }
             let now = jiff::Zoned::now();
             let time = now.strftime("%H:%M").to_string();
@@ -499,6 +502,7 @@ impl Browser {
             change |= page.poll(&self.core, &mut queue, cx);
             signals.extend(queue.into_iter().map(|s| (id.clone(), s)));
         }
+        change |= self.update_media();
         if let Some((Panel::ConfirmRestart(id, at), _)) = &self.menu
             && self.pages.get(id).and_then(Page::stalled) != Some(*at)
         {
@@ -729,6 +733,7 @@ impl Browser {
         }
     }
     fn dismiss(&mut self) {
+        self.dismiss_media();
         self.switcher = None;
         self.cancel_question();
         self.cancel_picker();

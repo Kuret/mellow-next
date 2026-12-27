@@ -100,6 +100,8 @@ impl Browser {
     /// Apply this at command dispatch too, including keyboard shortcuts.
     pub(super) fn preview_op(&self, op: &Op) -> bool {
         match op {
+            Op::Menu(Panel::Media(state)) => state.stopping(),
+            Op::Media(capture::Action::Stop(_)) => true,
             Op::Mute(id, _) | Op::Close(id) | Op::Retry(id) | Op::Edit(Edit::Close, id, _) => {
                 id == KEY
             }

@@ -36,6 +36,7 @@ pub(super) enum Panel {
     Engine(Edit, String),
     Page(String, bool, bool, (u32, u32)),
     Protection,
+    Media(capture::PanelState),
     About,
     ClearHistory,
     Sites,
@@ -112,6 +113,7 @@ pub(super) enum Op {
     Split(String, String, bool),
     FindNext(bool),
     Inspect(Option<(u32, u32)>),
+    Media(capture::Action),
     Mute(String, bool),
     ResetZoom,
     Zoom(i16),
@@ -629,6 +631,7 @@ impl Browser {
                 forward,
                 next: true,
             }),
+            Op::Media(action) => self.run_media(action, w, cx),
             Op::Mute(id, muted) => {
                 if self.pages.contains_key(&id) || self.row(&id).is_some_and(|r| !r.folder) {
                     if muted {

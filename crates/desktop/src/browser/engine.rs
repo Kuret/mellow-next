@@ -115,6 +115,13 @@ impl Browser {
             self.tell("This tab changed elsewhere. Choose the engine again.");
             return;
         }
+        if let Some(page) = self.pages.get(&id)
+            && page.engine != engine
+            && page.capture().is_some()
+        {
+            self.tell("End camera or microphone access before switching engines.");
+            return;
+        }
         if let EngineChange::Set(value) = &change
             && row.tab_engine != *value
         {

@@ -101,6 +101,9 @@ impl Browser {
     }
 
     fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
+        if let Some(page) = self.page_mut() {
+            page.decline_capture();
+        }
         self.switcher = None;
         if self.gate.is_some() {
             self.cancel_gate(cx);

@@ -277,6 +277,10 @@ impl Browser {
             if matches!(keyname, "down" | "up" | "tab" | "enter") && !entries.is_empty() {
                 let n = entries.len();
                 if keyname == "enter" {
+                    if e.is_held && matches!(panel, Panel::Media(_)) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     self.run(entries[self.pointer.min(n - 1)].op.clone(), w, cx);
                     return;
                 }
@@ -302,6 +306,9 @@ impl Browser {
                 "l" | "k" => Some(Op::Sheet(Sheet::Go)),
                 "r" => Some(Op::Web(Web::Reload { fresh: shift })),
                 "b" => Some(Op::Compact),
+                "m" if shift && self.editing.is_none() => self
+                    .media_panel()
+                    .map(|state| Op::Menu(Panel::Media(state))),
                 "m" if k.modifiers.control
                     && !shift
                     && self.editing.is_none()

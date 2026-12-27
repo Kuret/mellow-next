@@ -13,8 +13,8 @@ pub(super) struct Partition {
     muted: HashSet<String>,
     tab_list: sidebar::TabList,
     recents: mellow_desktop::switcher::Recents,
-    pages: HashMap<String, Page>,
-    storage: mellow_host::SiteData,
+    pub(super) pages: HashMap<String, Page>,
+    pub(super) storage: mellow_host::SiteData,
     files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
 }
@@ -69,11 +69,14 @@ impl Partition {
 
     // Drain in-flight callbacks against the *original* session. A hidden
     // renderer can finish a navigation but cannot open a tab or show a menu.
-    pub(super) fn poll(&mut self, cx: &mut App) {
+    pub(super) fn poll(&mut self, cx: &mut App) -> bool {
         let _ = self.files.poll();
+        let mut changed = false;
         for (id, page) in &mut self.pages {
             let mut queue = Vec::new();
+            let previous = page.capture().cloned();
             page.poll(&self.core, &mut queue, cx);
+            changed |= previous.as_ref() != page.capture();
             for signal in queue {
                 if let Signal::Saving(job) = signal {
                     self.files.saving(job);
@@ -84,6 +87,7 @@ impl Partition {
                 }
             }
         }
+        changed
     }
 }
 

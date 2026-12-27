@@ -876,6 +876,7 @@ impl Browser {
                     v.push(Item::new("mouse-pointer-2", "Inspect", Op::Inspect(Some(*at))).gap());
                 }
             }
+            Media(state) => return state.entries(),
             Protection => {
                 if let Some(page) = self.page().filter(|p| p.engine == "Gecko") {
                     if page.panel != BlockerPanel::Closed {
@@ -922,6 +923,9 @@ impl Browser {
                 }
                 if self.page().is_some() {
                     v.push(self.sound_item(&self.active));
+                    if let Some(state) = self.media_panel() {
+                        v.push(state.entry());
+                    }
                 }
                 if !self.core.is_protected()
                     && self.preview.is_none()
@@ -972,6 +976,7 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            Media(state) => return state.header(),
             Sites => return self.site_header(),
             ConfirmSites(change) => return change.header(self.core.is_isolated()),
             Sync if self.importing => ("Connecting…", ""),
@@ -1186,6 +1191,7 @@ impl Browser {
             File(_) => 374.,
             ConfirmMove(_) => 370.,
             Protection => 336.,
+            Media(_) => 370.,
             _ => 278.,
         };
         let view = window.viewport_size();
@@ -1198,6 +1204,11 @@ impl Browser {
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
             + if !title.is_empty() { 38. } else { 0. }
+            + if let Media(state) = panel {
+                state.origin_height()
+            } else {
+                0.
+            }
             + origin
                 .as_ref()
                 .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 54.)
@@ -1266,6 +1277,9 @@ impl Browser {
                     ),
             );
         }
+        if let Media(state) = panel {
+            menu = menu.child(state.origin_row(p));
+        }
         if !detail.is_empty() {
             menu = menu.child(
                 div()
@@ -1299,7 +1313,8 @@ impl Browser {
                     .when(self.pointer == i, |row| row.bg(p.hover))
                     .hover(|row| row.bg(p.hover))
                     .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
-                        if *inside && this.pointer != i {
+                        if *inside && this.pointer != i && !matches!(this.menu, Some((Media(_), _)))
+                        {
                             this.pointer = i;
                             cx.notify();
                         }

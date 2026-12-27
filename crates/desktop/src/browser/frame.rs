@@ -307,6 +307,9 @@ impl Render for Browser {
                     ),
             );
         }
+        if let Some(indicator) = self.media_indicator(cx) {
+            root = root.child(indicator);
+        }
         self.sync_question();
         self.sync_picker();
         if let Some(card) = self.picker_view(cx) {
