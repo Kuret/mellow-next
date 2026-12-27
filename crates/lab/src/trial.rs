@@ -395,7 +395,7 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             );
             (
                 include_str!("trial/apple.html"),
-                r#"<a href="/personal/apple">Apple build instructions</a>"#,
+                r#"<a href="/personal/apple">Apple test guide</a>"#,
             )
         } else {
             ("", "")

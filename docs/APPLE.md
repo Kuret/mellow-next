@@ -1,24 +1,24 @@
 # Test Mellow Next on Apple devices
 
-The personal downloads include a self-contained Xcode project for iPhone and iPad and a source archive for the Mac. Both use the personal relay. Keep this preview separate from your usual browser. Use test pages and a disposable password. The Apple builds still need a native run.
+The personal downloads include a self-contained Xcode project for iPhone and iPad and a source archive for the Mac. Both use the personal relay. Keep this preview separate from your usual browser. Use test pages and a disposable password. These Apple builds have not been run on a Mac, iPhone or iPad yet.
 
 ## iPhone or iPad
 
 1. On a Mac, extract `Mellow-Next-iOS.zip`. Keep `Core`, `Resources` and `MellowNext` next to `MellowNext.xcodeproj`.
 2. Open that project in Xcode 16.3 or later with the iOS 18.4 SDK or newer. Choose the **MellowNext** scheme and an iOS 17 or newer simulator. Press **⌘R**.
-3. For an [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. Use a unique bundle identifier. Select your connected device and press **⌘R**.
+3. For a physical [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. Use a unique bundle identifier. Select your connected device and press **⌘R**.
 4. Start with a local tab. Check the sidebar and open a test page in WebKit. When your relay is ready, choose **Sync → Link this device**.
 
-The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 devices and Apple Silicon and Intel simulators. It has no build scripts and needs no Rust installation. Xcode compiles the interface and signs the app on your Mac.
+The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 devices and for Apple Silicon and Intel simulators. It has no build scripts and needs no Rust installation. Xcode compiles the interface and signs the app on your Mac.
 
 ## Mac
 
 1. Extract `Mellow-Next-Apple-source.zip`. Open Terminal in the extracted `Mellow-Next` folder. Use macOS 14 or newer with Xcode, the command line tools, CMake and Rustup.
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
-3. Open the **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
+3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
 
 ## Check the connection
 
-Use the personal relay setup guide on the download page. The Windows and Android two-device test uses its own relay. To join a Mac or an iPhone, use the personal builds on all devices. Open a tab on one, verify the other sidebar changes without fetching the page, then select that tab on the other device. Try closing it, going offline and reconnecting.
+Use the personal relay setup guide on the download page. The Windows and Android two-device test uses its own relay. To sync a Mac, iPhone or iPad with the other devices, use the personal builds on every device. Open a tab on one, verify the other sidebar changes without fetching the page, then select that tab on the other device. Try closing it, going offline and reconnecting.
 
 The source archive includes the Rust code, the original Xcode project and the desktop builder. See `docs/BUILD.md` in that archive to build the iOS library from source. Use the `REVISION` file in the Xcode kit to identify the matching source commit.

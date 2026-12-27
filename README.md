@@ -4,7 +4,7 @@ Open a page on one device. The tab appears in the other sidebars without taking 
 
 **Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep personal browsing, real credentials and existing profiles out of this build. The browser uses the [device key store](docs/BROWSER.md#saved-device-credentials). Disposable lab profiles and the test host still hold ordinary sync credentials in plain text. **Hide session** only covers the screen. [Protected Spaces](docs/BROWSER.md#test-a-protected-space) have their own passwords and separate encrypted data.
 
-[Try Windows and Android](docs/TWO-DEVICE.md) · [Run your own relay](docs/PERSONAL-SYNC.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
+[Try Windows and Android](docs/TWO-DEVICE.md) · [Try Mac, iPhone or iPad](docs/APPLE.md) · [Run your own relay](docs/PERSONAL-SYNC.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
 
 ## Try personal sync
 

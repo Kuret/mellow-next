@@ -139,6 +139,10 @@ The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `a
 
 **iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
 
+**Prepare the Apple downloads** · The [Xcode kit](APPLE.md) uses the same Swift sources as the development project. Install all three Rust iOS targets, the native compilers for those targets, Python 3.10+ and Ruby with the `xcodeproj` gem. Run `scripts/apple-kit.py` from a Git checkout. On macOS, install the command line tools. On Linux, provide Darwin headers for Clang and install LLVM’s `llvm-objdump`, `llvm-lipo` and `llvm-nm`.
+
+The script packages the current commit. It compiles each static library from that same source, [checks its platform and architecture](https://developer.apple.com/documentation/xcode/creating-a-multiplatform-binary-framework-bundle) and checks the exported Swift bindings. The project selects the device or simulator library at build time. The two simulator slices share an archive. Look in `target/dist/apple` for both ZIPs. To include them in the personal downloads, pass that directory as the fifth argument to `scripts/prepare-personal.sh`. Restart the trial server between sessions so the download page offers the new files.
+
 **Check both bindings on one host** · With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses two Kotlin sessions and a Swift peer against one real relay. This exercises the language bindings separately from the native views.
 
 ## Reproduce the checks
