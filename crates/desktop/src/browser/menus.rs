@@ -793,7 +793,7 @@ impl Browser {
             }
             About => (
                 "Mellow Next",
-                "Experimental browser\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Saved profiles use the device key store. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };
