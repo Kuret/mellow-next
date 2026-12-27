@@ -110,8 +110,12 @@ impl Scene {
     }
 
     fn configure(&self, surface: &ToplevelSurface) {
+        Self::configure_size(surface, self.size);
+    }
+
+    fn configure_size(surface: &ToplevelSurface, size: Size) {
         surface.with_pending_state(|state| {
-            state.size = Some(self.size.pair().into());
+            state.size = Some(size.pair().into());
             state.states.set(xdg_toplevel::State::Activated);
             state.states.set(xdg_toplevel::State::Fullscreen);
         });
@@ -214,19 +218,10 @@ impl Scene {
         let Some(top) = self.surface.as_ref() else {
             return Ok(None);
         };
-        let surface = top.wl_surface();
-        let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-            render_elements_from_surface_tree(renderer, surface, (0, 0), 1., 1., Kind::Unspecified);
-        let size = self.size.pair().into();
-        let damage = [Rectangle::from_size(size)];
-        let format = Fourcc::Argb8888;
-        let mut image: Image<'static, 'static> =
-            renderer.create_buffer(format, self.size.pair().into())?;
-        let mut fb = renderer.bind(&mut image)?;
-        let mut frame = renderer.render(&mut fb, size, Transform::Normal)?;
-        frame.clear(Color32F::new(1., 1., 1., 1.), &damage)?;
-        draw_render_elements(&mut frame, 1., &elements, &damage)?;
-        let _ = frame.finish()?;
+        Self::compose(top, self.size, renderer, time)
+    }
+
+    fn presented(surface: &WlSurface, time: u32) {
         with_surface_tree_downward(
             surface,
             (),
@@ -244,21 +239,40 @@ impl Scene {
             },
             |_, _, _| true,
         );
+    }
+
+    fn compose(
+        top: &ToplevelSurface,
+        extent: Size,
+        renderer: &mut PixmanRenderer,
+        time: u32,
+    ) -> Result<Option<Frame>> {
+        let surface = top.wl_surface();
+        let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
+            render_elements_from_surface_tree(renderer, surface, (0, 0), 1., 1., Kind::Unspecified);
+        let size = extent.pair().into();
+        let damage = [Rectangle::from_size(size)];
+        let format = Fourcc::Argb8888;
+        let mut image: Image<'static, 'static> =
+            renderer.create_buffer(format, extent.pair().into())?;
+        let mut fb = renderer.bind(&mut image)?;
+        let mut frame = renderer.render(&mut fb, size, Transform::Normal)?;
+        frame.clear(Color32F::new(1., 1., 1., 1.), &damage)?;
+        draw_render_elements(&mut frame, 1., &elements, &damage)?;
+        let _ = frame.finish()?;
+        Self::presented(surface, time);
         // A native select menu can extend beyond the page by a few pixels.
         // Validate the root buffer for stale resizes and clip subsurfaces to
         // the page, including any overhanging menu shadows.
         let root = with_renderer_surface_state(surface, |state| state.surface_size()).flatten();
-        if elements.is_empty() || root != Some(self.size.pair().into()) {
+        if elements.is_empty() || root != Some(extent.pair().into()) {
             return Ok(None);
         }
-        let mapping = renderer.copy_framebuffer(
-            &fb,
-            Rectangle::from_size(self.size.pair().into()),
-            format,
-        )?;
+        let mapping =
+            renderer.copy_framebuffer(&fb, Rectangle::from_size(extent.pair().into()), format)?;
         let pixels = renderer.map_texture(&mapping)?.to_vec();
         Ok(Some(Frame {
-            size: self.size,
+            size: extent,
             pixels,
         }))
     }
