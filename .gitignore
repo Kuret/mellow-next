@@ -13,3 +13,4 @@ xcuserdata/
 *.mellow.json
 *.sqlite
 *.sqlite-*
+__pycache__/
