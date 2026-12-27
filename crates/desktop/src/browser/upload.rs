@@ -39,6 +39,7 @@ impl Browser {
 
     pub(super) fn sync_picker(&mut self) -> bool {
         let eligible = self.editing.is_none()
+            && self.switcher.is_none()
             && self.menu.is_none()
             && !self.sidebar.locked
             && self.preview.is_none()

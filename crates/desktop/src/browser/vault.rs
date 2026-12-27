@@ -96,6 +96,7 @@ impl Browser {
     }
 
     fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
+        self.switcher = None;
         if self.gate.is_some() {
             self.cancel_gate(cx);
         }

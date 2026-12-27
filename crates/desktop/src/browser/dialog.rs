@@ -72,6 +72,7 @@ impl Browser {
             return changed;
         };
         if self.editing.is_some()
+            || self.switcher.is_some()
             || self.picker.is_some()
             || self.menu.is_some()
             || self.sidebar.locked

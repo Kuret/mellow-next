@@ -16,6 +16,7 @@ mod panes;
 mod preview;
 mod sidebar;
 mod site_data;
+mod switcher;
 mod theme;
 mod upload;
 mod vault;
@@ -54,6 +55,8 @@ pub struct Browser {
     preview: Option<preview::Preview>,
     sidebar: Sidebar,
     tab_list: sidebar::TabList,
+    recents: mellow_desktop::switcher::Recents,
+    switcher: Option<switcher::Switcher>,
     prefs: Preferences,
     revision: u64,
     active: String,
@@ -148,6 +151,8 @@ impl Browser {
             prefs,
             sidebar,
             tab_list: Default::default(),
+            recents: Default::default(),
+            switcher: None,
             revision,
             theme,
             wallpaper,
@@ -221,6 +226,7 @@ impl Browser {
             return;
         }
         self.prefs.space_id = self.sidebar.space_id.clone();
+        self.recents.remember(&self.active);
         self.prefs.selected_tab = self.active.clone();
         if let Err(e) = self.core.save_preferences(self.prefs.clone()) {
             self.tell(e.to_string());
@@ -266,6 +272,7 @@ impl Browser {
             if let Some(page) = self.pages.remove(&id) {
                 let owner = page.document.recovery_space(&self.core);
                 let kept = self.preserve(&id, page);
+                self.recents.replace(&id, &kept);
                 if let Some(space) = owner
                     && self.history.get(&space) == Some(&id)
                 {
@@ -288,6 +295,7 @@ impl Browser {
         {
             self.active.clear();
         }
+        self.refresh_switcher();
         self.layout = self.core.layout(self.active.clone());
         if let Some(Resize::Divider { layout, .. }) = &self.resize
             && self
@@ -391,6 +399,7 @@ impl Browser {
         self.history.clear();
         self.closed.clear();
         self.tab_list = Default::default();
+        self.recents = Default::default();
         self.active.clear();
         self.layout = None;
         self.message = None;
@@ -413,7 +422,7 @@ impl Browser {
             self.update_side(cx);
         }
         self.receive_link(cx);
-        let mut change = false;
+        let mut change = self.reveal_switcher();
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.clock_tick = Instant::now();
             for space in self.parked.values_mut() {
@@ -692,6 +701,7 @@ impl Browser {
         }
     }
     fn dismiss(&mut self) {
+        self.switcher = None;
         self.cancel_question();
         self.cancel_picker();
         self.editing = None;

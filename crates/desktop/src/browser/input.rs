@@ -298,6 +298,7 @@ impl EntityInputHandler for Browser {
             self.field.line.insert(r, s, None);
             self.changed(w, cx);
         } else if self.question.is_none()
+            && self.switcher.is_none()
             && self.picker.is_none()
             && self.gate.is_none()
             && self.menu.is_none()

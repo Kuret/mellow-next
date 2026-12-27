@@ -209,6 +209,10 @@ impl Browser {
             }
             return;
         }
+        if self.switcher_key(k, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let tools = keyname == "f12"
             || keyname == "i"
                 && (cmd && shift
@@ -328,9 +332,16 @@ impl Browser {
                 "+" | "=" => Some(Op::Zoom(10)),
                 "-" => Some(Op::Zoom(-10)),
                 "0" => Some(Op::ResetZoom),
-                "tab" => {
+                "[" | "]" | "{" | "}" if shift || matches!(keyname, "{" | "}") => {
                     if self.preview.is_none() {
-                        self.cycle(shift, cx);
+                        self.cycle(matches!(keyname, "[" | "{"), cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "pageup" | "page-up" | "pagedown" | "page-down" if !shift => {
+                    if self.preview.is_none() {
+                        self.cycle(matches!(keyname, "pageup" | "page-up"), cx);
                     }
                     cx.stop_propagation();
                     return;
@@ -460,7 +471,8 @@ impl Browser {
         cx.notify();
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
-        if !system_key(&e.keystroke, cfg!(target_os = "windows"))
+        if self.switcher.is_none()
+            && !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()
             && self.question.is_none()
             && self.picker.is_none()

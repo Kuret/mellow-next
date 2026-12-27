@@ -40,7 +40,7 @@ impl Browser {
         self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
-        if self.gate.is_some() || self.transfer.is_some() {
+        if self.gate.is_some() || self.transfer.is_some() || self.switcher.is_some() {
             return;
         }
         let distance = if self.prefs.right_side {
@@ -222,6 +222,7 @@ impl Render for Browser {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::keydown))
             .on_key_up(cx.listener(Self::keyup))
+            .on_modifiers_changed(cx.listener(Self::switcher_modifiers))
             .on_mouse_move(cx.listener(Self::motion))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
@@ -319,6 +320,9 @@ impl Render for Browser {
         }
         if self.menu.is_some() {
             root = root.child(self.render_menu(w, cx));
+        }
+        if let Some(overlay) = self.switcher_view(w, cx) {
+            root = root.child(overlay);
         }
         if let Some(gate) = &self.gate {
             return root.child(

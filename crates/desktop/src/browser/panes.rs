@@ -383,6 +383,7 @@ impl Browser {
             let focused = shown.is_some()
                 && id == &self.active
                 && self.editing.is_none()
+                && self.switcher.is_none()
                 && self.menu.is_none()
                 && self.gate.is_none()
                 && self.transfer.is_none()

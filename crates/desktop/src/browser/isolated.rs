@@ -11,6 +11,7 @@ pub(super) struct Partition {
     history: HashMap<String, String>,
     closed: HashSet<String>,
     tab_list: sidebar::TabList,
+    recents: mellow_desktop::switcher::Recents,
     pages: HashMap<String, Page>,
     storage: mellow_host::SiteData,
     files: downloads::Files,
@@ -38,6 +39,7 @@ impl Partition {
             history: Default::default(),
             closed: Default::default(),
             tab_list: Default::default(),
+            recents: Default::default(),
             pages: Default::default(),
             storage: Default::default(),
             files: Default::default(),
@@ -119,6 +121,7 @@ impl Browser {
         swap(&mut self.history, &mut other.history);
         swap(&mut self.closed, &mut other.closed);
         swap(&mut self.tab_list, &mut other.tab_list);
+        swap(&mut self.recents, &mut other.recents);
         swap(&mut self.active, &mut other.active);
         other.poll(cx);
         self.parked.insert(other.core.isolated_id(), other);

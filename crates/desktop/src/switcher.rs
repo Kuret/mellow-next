@@ -103,7 +103,15 @@ impl Cycle {
             .map(|(i, target)| (i, target.id.as_str()))
     }
 
-    pub fn pick(&self, index: usize) -> Option<&str> {
+    pub fn includes(&self, id: &str) -> bool {
+        self.targets.iter().any(|target| target.id == id)
+    }
+
+    pub fn highlighted(&self) -> Option<&str> {
+        self.pick(self.index)
+    }
+
+    fn pick(&self, index: usize) -> Option<&str> {
         self.targets
             .get(index)
             .map(|target| target.id.as_str())
