@@ -69,12 +69,17 @@ impl Document {
     /// A shared Essential has no single owner. Remember the Space where the
     /// person last selected it. Ordinary tabs follow moves while attached.
     pub fn viewed_in(&mut self, core: &Session, space: &str) {
-        if self.visit.is_none() || self.origin.as_ref().is_some_and(|o| o.scope != core.scope) {
+        if self.visit.is_none()
+            || self
+                .origin
+                .as_ref()
+                .is_some_and(|o| o.scope != core.files.binding.stream.scope)
+        {
             return;
         }
         let Ok(space) = space.parse() else { return };
         self.origin = Some(Origin {
-            scope: core.scope,
+            scope: core.files.binding.stream.scope,
             space,
         });
     }
@@ -83,7 +88,7 @@ impl Document {
     /// peer removed an emptied Space. A Preview never has an origin.
     pub fn recovery_space(&self, core: &Session) -> Option<String> {
         let origin = self.origin.as_ref()?;
-        if !self.detached() || origin.scope != core.scope {
+        if !self.detached() || origin.scope != core.files.binding.stream.scope {
             return None;
         }
         let snapshot = core.client.snapshot();
@@ -124,7 +129,11 @@ impl Document {
         let Some(model) = snapshot.model.as_ref() else {
             return Change::Retire;
         };
-        if self.origin.as_ref().is_some_and(|o| o.scope != core.scope) {
+        if self
+            .origin
+            .as_ref()
+            .is_some_and(|o| o.scope != core.files.binding.stream.scope)
+        {
             return Change::Retire;
         }
         if let Ok(id) = visit.id.parse()
@@ -135,7 +144,7 @@ impl Document {
                 && let Some(space) = model.space_of(id)
             {
                 self.origin = Some(Origin {
-                    scope: core.scope,
+                    scope: core.files.binding.stream.scope,
                     space,
                 });
             }

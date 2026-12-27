@@ -110,16 +110,21 @@ pub struct Evidence {
 #[derive(uniffi::Object)]
 pub struct Session {
     client: Client,
-    scope: Id,
+    files: Files,
     zen: std::sync::Mutex<Option<import::Draft>>,
     paired: bool,
-    source: PathBuf,
     probe: OnceLock<Option<Probe>>,
     started: Instant,
-    _runtime: Runtime,
+    _runtime: Arc<Runtime>,
     // Outlive the network runtime. A second writer could otherwise project
     // an outdated local counter or replay cursor over this database.
     _writer: fs::File,
+}
+
+struct Files {
+    directory: PathBuf,
+    source: PathBuf,
+    binding: Binding,
 }
 
 // Synthetic lab profiles only. The key stays on disk for re-opening a test session.
@@ -201,9 +206,9 @@ impl Session {
             "Choose an unlocked local profile."
         );
         let dir = self
-            .source
-            .parent()
-            .and_then(Path::to_str)
+            .files
+            .directory
+            .to_str()
             .context("Invalid data directory.")?;
         let mut bytes = profile_bytes(path)?;
         Ok(Self::import_profile(
@@ -213,7 +218,6 @@ impl Session {
     }
 
     pub fn from_path(dir: &Path, source: Option<PathBuf>) -> Result<Self> {
-        let started = Instant::now();
         private_directory(dir)?;
         let paired = source.is_some();
         let source = source.unwrap_or_else(|| dir.join("local.mellow.json"));
@@ -235,7 +239,31 @@ impl Session {
                 "Invalid device profile."
             );
         }
-        let db = dir.join(format!("{}.sqlite", profile.binding.device));
+        let files = Files {
+            directory: dir.to_owned(),
+            source,
+            binding: profile.binding,
+        };
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("mellow-network")
+            .build()?;
+        Self::with_client(files, paired, Arc::new(runtime), |db| {
+            Client::start_with_network(db, profile, paired)
+        })
+    }
+
+    fn with_client(
+        files: Files,
+        paired: bool,
+        runtime: Arc<Runtime>,
+        start: impl FnOnce(&Path) -> Result<Client>,
+    ) -> Result<Self> {
+        let started = Instant::now();
+        let db = files
+            .directory
+            .join(format!("{}.sqlite", files.binding.device));
         let writer = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -245,23 +273,15 @@ impl Session {
         writer
             .try_lock()
             .context("This profile is already open or unavailable.")?;
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .thread_name("mellow-network")
-            .build()?;
-
-        let scope = profile.binding.stream.scope;
         let client = {
             let _guard = runtime.enter();
-            Client::start_with_network(&db, profile, paired)?
+            start(&db)?
         };
         Ok(Self {
             client,
-            scope,
+            files,
             zen: Default::default(),
             probe: OnceLock::new(),
-            source,
             started,
             paired,
             _runtime: runtime,
@@ -295,7 +315,7 @@ impl Session {
             temp.as_file().sync_all()?;
             let mut client = Self::from_path(dir, Some(temp.path().to_path_buf()))?;
             temp.persist_noclobber(&target)?;
-            client.source = target;
+            client.files.source = target;
             Ok(client)
         };
         incoming().map(Arc::new).map_err(|_| LabError::Profile)
@@ -315,12 +335,12 @@ impl Session {
                 "This profile cannot join the test."
             );
             let dir = self
-                .source
-                .parent()
-                .and_then(Path::to_str)
+                .files
+                .directory
+                .to_str()
                 .context("Invalid data directory.")?;
             let target = option_env!("MELLOW_TRIAL").context("No test configured.")?;
-            let installation = read_profile(&self.source)?.binding.device;
+            let installation = read_profile(&self.files.source)?.binding.device;
             let data = self
                 ._runtime
                 .block_on(mellow_sync::join_trial(target, installation))?;
@@ -394,7 +414,7 @@ impl Session {
     }
 
     pub fn unlock(&self) -> Result<(), LabError> {
-        let profile = read_profile(&self.source).map_err(|_| LabError::Profile)?;
+        let profile = read_profile(&self.files.source).map_err(|_| LabError::Profile)?;
         let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
         self.client.unlock(key).map_err(|_| LabError::Profile)
     }

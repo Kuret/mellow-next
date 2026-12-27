@@ -141,13 +141,16 @@ impl Session {
         *active = None;
         let snap = self.client.snapshot();
         let base = snap.model.as_ref().ok_or(LabError::Locked)?;
-        let plan = mellow_zen::prepare(std::mem::take(&mut *bytes), self.scope, base).map_err(
-            |e| match e {
-                Error::Size => LabError::ZenSize,
-                Error::Format | Error::Compression => LabError::ZenFormat,
-                Error::Limit => LabError::ZenLimit,
-            },
-        )?;
+        let plan = mellow_zen::prepare(
+            std::mem::take(&mut *bytes),
+            self.files.binding.stream.scope,
+            base,
+        )
+        .map_err(|e| match e {
+            Error::Size => LabError::ZenSize,
+            Error::Format | Error::Compression => LabError::ZenFormat,
+            Error::Limit => LabError::ZenLimit,
+        })?;
         let draft = Draft {
             ticket: Id::new_v4().to_string(),
             base: base.clone(),
