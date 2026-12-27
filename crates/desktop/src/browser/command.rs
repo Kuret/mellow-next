@@ -6,6 +6,7 @@ pub(super) enum Sheet {
     Rename(String),
     NewFolder,
     NewSpace,
+    NewIsolated,
     RenameSpace(String),
     Split(String, bool),
     Find,
@@ -68,6 +69,8 @@ pub(super) enum Op {
     DeleteSpace(String),
     ToggleFolder(String),
     Pair,
+    Isolated(String),
+    ReturnToSpaces,
     Protected(Option<mellow_session::ProtectedEntry>),
     ImportZen,
     BeforeImport,
@@ -200,13 +203,16 @@ impl Browser {
         if self.gate.is_some() {
             return;
         }
-        if self.core.is_protected() {
+        if self.core.is_isolated() {
             match op {
-                Op::Lock | Op::Exit => {
+                Op::Lock | Op::Exit if self.core.is_protected() => {
                     self.close_protected(w, cx);
                     return;
                 }
-                Op::Sheet(Sheet::NewSpace)
+                Op::Lock => return,
+                Op::Sheet(Sheet::NewSpace | Sheet::NewIsolated)
+                | Op::Isolated(_)
+                | Op::Online(_)
                 | Op::Pair
                 | Op::Protected(_)
                 | Op::Inspect(_)
@@ -418,6 +424,8 @@ impl Browser {
                 }
             }
             Op::Pair => self.pair(cx),
+            Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),
+            Op::ReturnToSpaces => self.return_to_main(cx),
             Op::Protected(entry) => self.prompt(entry, cx),
             Op::ImportZen => self.review_zen(None, cx),
             Op::BeforeImport => self.recovery_copy(String::new(), cx),

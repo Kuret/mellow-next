@@ -727,8 +727,12 @@ impl Browser {
                 cx,
             )
         };
-        let controls = hbox().when(self.core.is_protected(), |el| {
-            el.child(self.tool("lock-space", "lock", "Lock Space", Op::Lock, cx))
+        let controls = hbox().when(self.core.is_isolated(), |el| {
+            el.child(if self.core.is_protected() {
+                self.tool("lock-space", "lock", "Lock Space", Op::Lock, cx)
+            } else {
+                self.tool("return", "layers", "Back to Spaces", Op::ReturnToSpaces, cx)
+            })
         });
         row.child(controls.child(sync).child(menu))
     }
@@ -765,6 +769,8 @@ impl Browser {
                         icon(
                             if self.core.is_protected() {
                                 "lock"
+                            } else if self.core.is_isolated() {
+                                "box"
                             } else {
                                 space_icon(&self.sidebar.space_name, idx)
                             },

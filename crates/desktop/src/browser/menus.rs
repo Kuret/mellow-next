@@ -28,16 +28,23 @@ impl Browser {
             .then_some((row, other))
     }
 
-    pub(super) fn protected_entries(&self) -> Vec<Entry> {
-        if self.core.is_protected() {
+    pub(super) fn partition_entries(&self) -> Vec<Entry> {
+        if self.core.is_isolated() {
             return vec![];
         }
         let mut entries: Vec<_> = self
             .core
-            .protected_spaces()
+            .isolated_spaces()
             .into_iter()
-            .map(|entry| Item::new("lock", entry.label.clone(), Op::Protected(Some(entry))))
+            .map(|entry| Item::new("box", entry.label, Op::Isolated(entry.id)).hint("Isolated"))
             .collect();
+        entries.extend(
+            self.core
+                .protected_spaces()
+                .into_iter()
+                .map(|entry| Item::new("lock", entry.label.clone(), Op::Protected(Some(entry)))),
+        );
+        entries.push(Item::new("box", "New isolated Space", Show(Sheet::NewIsolated)).gap());
         entries.push(Item::new(
             "key-round",
             "New protected Space",
@@ -60,6 +67,11 @@ impl Browser {
                 );
                 if self.core.is_protected() {
                     v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
+                } else if self.core.is_isolated() {
+                    v.push(
+                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
+                            .hint("Ctrl Shift L"),
+                    );
                 } else {
                     v.push(
                         Item::new("layers", "New Space", Show(Sheet::NewSpace))
@@ -190,8 +202,12 @@ impl Browser {
                 );
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
-                if !self.core.is_protected() {
-                    v.push(Item::new("lock", "Protected Spaces", Menu(Spaces)));
+                if !self.core.is_isolated() {
+                    v.push(Item::new(
+                        "layers",
+                        "Isolated and protected Spaces",
+                        Menu(Spaces),
+                    ));
                     v.push(Item::new("file-up", "Import from Zen…", Op::ImportZen).gap());
                     v.push(Item::new(
                         "history",
@@ -239,8 +255,14 @@ impl Browser {
                             .gap()
                             .hint("Ctrl Shift L"),
                     );
+                } else if self.core.is_isolated() {
+                    v.push(
+                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
+                            .hint("Ctrl Shift L")
+                            .gap(),
+                    );
                 } else {
-                    v.extend(self.protected_entries());
+                    v.extend(self.partition_entries());
                     v.push(Item::new("plus", "New Space", Show(Sheet::NewSpace)).gap());
                 }
                 v.push(Item::new(
@@ -277,6 +299,12 @@ impl Browser {
                         Item::new("lock", "Lock Space", Op::Lock)
                             .gap()
                             .hint("Ctrl Shift L"),
+                    );
+                } else if self.core.is_isolated() {
+                    v.push(
+                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
+                            .hint("Ctrl Shift L")
+                            .gap(),
                     );
                 } else {
                     v.push(Item::new("layers", "Switch Space", Menu(Spaces)).gap());
@@ -464,6 +492,11 @@ impl Browser {
             }
             Sync if self.core.is_protected() => {
                 v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
+            }
+            Sync if self.core.is_isolated() => {
+                v.push(
+                    Item::new("layers", "Back to Spaces", Op::ReturnToSpaces).hint("Ctrl Shift L"),
+                );
             }
             Sync => {
                 if s.paired {
@@ -695,11 +728,11 @@ impl Browser {
         let (title, details) = match panel {
             Settings => ("Settings", ""),
             Sync if self.importing => ("Connecting…", ""),
-            Sync if self.core.is_protected() => {
+            Sync if self.core.is_isolated() => {
                 return (
                     s.status.clone(),
                     format!(
-                        "{} pending · {} conflicts · Revision {}\nManage sync in the main window.",
+                        "{} pending · {} conflicts · Revision {}\nManage sync outside this Space.",
                         s.pending, s.conflicts, s.sequence
                     ),
                 );
@@ -709,10 +742,11 @@ impl Browser {
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
             ),
             Sync if !s.paired
-                && self
-                    .pages
-                    .values()
-                    .any(|page| page.document.dirty || page.document.detached()) =>
+                && (self.parked.values().any(isolated::Partition::has_drafts)
+                    || self
+                        .pages
+                        .values()
+                        .any(|page| page.needs_recovery() || page.document.detached())) =>
             {
                 (
                     "Switch profiles?",

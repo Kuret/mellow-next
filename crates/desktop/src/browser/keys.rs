@@ -179,8 +179,16 @@ impl Browser {
             self.gate_key(keyname, cmd, w, cx);
             return;
         }
-        if cmd && shift && keyname == "l" && self.core.is_protected() {
-            self.run(Op::Lock, w, cx);
+        if cmd && shift && keyname == "l" && self.core.is_isolated() && self.preview.is_none() {
+            self.run(
+                if self.core.is_protected() {
+                    Op::Lock
+                } else {
+                    Op::ReturnToSpaces
+                },
+                w,
+                cx,
+            );
             return;
         }
         if keyname == "f11" {
@@ -207,7 +215,7 @@ impl Browser {
                     || cfg!(target_os = "macos") && k.modifiers.platform && k.modifiers.alt);
         if tools
             && self.preview.is_none()
-            && !self.core.is_protected()
+            && !self.core.is_isolated()
             && self.page().is_some()
             && self.editing.is_none()
         {

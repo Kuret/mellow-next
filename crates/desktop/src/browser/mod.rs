@@ -6,6 +6,7 @@ mod engine;
 mod finder;
 mod frame;
 mod input;
+mod isolated;
 mod keys;
 mod menus;
 mod panes;
@@ -43,6 +44,7 @@ pub struct Browser {
     inbox: Inbox,
     activated: bool,
     gate: Option<vault::Gate>,
+    parked: isolated::Parked,
     core: Arc<Session>,
     preview: Option<preview::Preview>,
     sidebar: Sidebar,
@@ -130,6 +132,7 @@ impl Browser {
             inbox,
             activated: window.is_window_active(),
             gate: None,
+            parked: isolated::Parked::default(),
             preview: None,
             focus,
             prefs,
@@ -350,6 +353,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.leave_partitions(cx);
         self.gate = None;
         self.preview = None;
         while self.inbox.receive().is_some() {}
@@ -386,6 +390,9 @@ impl Browser {
         let mut change = false;
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.clock_tick = Instant::now();
+            for space in self.parked.values_mut() {
+                space.poll(cx);
+            }
             let now = jiff::Zoned::now();
             let time = now.strftime("%H:%M").to_string();
             if time != self.time {
@@ -500,7 +507,10 @@ impl Browser {
     }
     fn retire_idle(&mut self, cx: &mut Cx) {
         // Keep local back stacks warm. Never evict a draft to make room.
-        while self.pages.len() > 8 {
+        while self.page_count() > 8 {
+            if self.evict_parked(cx) {
+                continue;
+            }
             let Some(id) = self
                 .pages
                 .iter()

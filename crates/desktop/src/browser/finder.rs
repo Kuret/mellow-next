@@ -59,7 +59,7 @@ impl Browser {
             return self
                 .items(&Panel::App)
                 .into_iter()
-                .chain(self.protected_entries())
+                .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))
                 .chain(
                     self.items(&Panel::Protection)
@@ -197,6 +197,10 @@ impl Browser {
                 .map(|_| ()),
             Sheet::Rename(id) => self.core.perform(Edit::Rename, id, text).map(|_| ()),
             Sheet::RenameSpace(id) => self.core.rename_space(id, text),
+            Sheet::NewIsolated => {
+                self.open_isolated(None, text, cx);
+                return;
+            }
             Sheet::NewSpace => self
                 .core
                 .create_space(text)
@@ -267,6 +271,7 @@ impl Browser {
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
             Sheet::NewFolder => ("folder-plus", "Name this folder"),
             Sheet::NewSpace => ("layers", "Name this Space"),
+            Sheet::NewIsolated => ("box", "Name this isolated Space"),
             Sheet::RenameSpace(_) => ("pencil", "Rename Space"),
             Sheet::Rename(_) => ("pencil", "Rename tab or folder"),
             Sheet::Split(_, false) => ("columns-2", "Choose a tab for the other side"),
@@ -306,6 +311,10 @@ impl Browser {
                         ),
                     ),
             );
+        if matches!(kind, Sheet::NewIsolated) {
+            panel = panel.child(div().px(px(18.)).pb(px(16.)).text_size(px(12.)).text_color(p.sub)
+                .child("Tabs, history and site data stay separate. Anyone using this profile can open this Space without a password."));
+        }
         if !entries.is_empty() {
             let mut rows = vbox()
                 .id("options")

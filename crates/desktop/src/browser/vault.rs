@@ -84,13 +84,12 @@ impl Browser {
         cx.on_release(|this, cx| {
             // Invalidate a password task even if the request outlives the window.
             let _ = this.core.lock_protected_spaces();
-            if this.core.is_protected() {
-                for (_, mut page) in this.pages.drain() {
-                    page.retire(cx);
-                }
-                for (_, (_, icon)) in this.icons.drain() {
-                    cx.drop_image(icon, None);
-                }
+            this.leave_partitions(cx);
+            for (_, mut page) in this.pages.drain() {
+                page.retire(cx);
+            }
+            for (_, (_, icon)) in this.icons.drain() {
+                cx.drop_image(icon, None);
             }
         })
         .detach();
@@ -152,7 +151,7 @@ impl Browser {
     }
 
     pub(super) fn prompt(&mut self, entry: Option<ProtectedEntry>, cx: &mut Cx) {
-        if self.core.is_protected() || self.gate.is_some() {
+        if self.core.is_isolated() || self.gate.is_some() {
             return;
         }
         self.dismiss();

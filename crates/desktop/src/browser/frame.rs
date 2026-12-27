@@ -173,6 +173,9 @@ impl Browser {
         if self.preview.is_some() {
             return "Preview · Mellow Next".into();
         }
+        if self.core.is_isolated() {
+            return format!("{} · Isolated Space · Mellow Next", self.sidebar.space_name);
+        }
         let label = self
             .row(&self.active)
             .map(|row| row.title.as_str())
@@ -233,6 +236,9 @@ impl Render for Browser {
                 return root;
             }
             root = root.child(self.guard_input());
+        } else if self.core.is_isolated() && self.sidebar.locked {
+            w.remove_window();
+            return root;
         }
         for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             root = root

@@ -139,7 +139,7 @@ impl Page {
             &row.requested,
             bounds,
             scale,
-            !core.is_protected(),
+            !core.is_isolated(),
         )
     }
 
