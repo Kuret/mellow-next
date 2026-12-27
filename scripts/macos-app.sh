@@ -45,6 +45,28 @@ if [[ -n ${MELLOW_CEF_OSR:-} ]]; then
     done
     codesign --force --sign - "$nested"
 fi
+if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then
+    python3 helpers/gecko/build.py macos
+    python3 helpers/gecko/build.py macos --copy-macos "$contents"
+    nested="$contents/Helpers/Mellow Gecko.app"
+    bin="$nested/Contents/MacOS"
+    # Sign the leaves before the apps that seal them. The original Mozilla
+    # distribution signatures no longer describe our own bundle or resources.
+    for library in "$bin"/*.dylib "$bin/XUL" "$bin/crashhelper"; do
+        lipo "$library" -verify_arch x86_64 arm64
+        codesign --force --sign - "$library"
+    done
+    for child in "$bin"/*.app; do
+        executable=$(plutil -extract CFBundleExecutable raw "$child/Contents/Info.plist")
+        test -x "$child/Contents/MacOS/$executable"
+        lipo "$child/Contents/MacOS/$executable" -verify_arch x86_64 arm64
+        codesign --force --sign - "$child"
+    done
+    test -x "$bin/firefox"
+    lipo "$bin/firefox" -verify_arch x86_64 arm64
+    codesign --force --sign - "$nested"
+    codesign --verify --deep --strict "$nested"
+fi
 # Local ad hoc signatures only. Verify each layer before handing over the app.
 for tool in mellow-lab mellow-relay; do
     codesign --force --sign - "$contents/MacOS/$tool"
