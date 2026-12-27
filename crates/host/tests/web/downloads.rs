@@ -112,3 +112,38 @@ fn gecko_downloads() -> Result<()> {
     let binary = env::var("MELLOW_GECKO")?;
     exercise(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_saved_downloads() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    let site = Site::new(String::new())?;
+    let saved = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(saved.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store);
+    let host = profile.gecko(
+        binary.into(),
+        format!("{}/files", site.origin),
+        Size::new(720, 460),
+    )?;
+    let mut tab = Tab { host, seen: vec![] };
+    tab.title("Transfers")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(22.);
+    let ticket = offer(&mut tab)?;
+    ensure!(tab.host.download(Command::Accept(ticket.id)));
+    tab.wait(|e| matches!(e,E::Download(Event::Complete{id,received:31}) if *id==ticket.id))?;
+    let mut data = String::new();
+    tab.host
+        .take_download(ticket.id)?
+        .read_to_string(&mut data)?;
+    assert_eq!(data, "ticket from the current session");
+    ensure!(
+        !saved
+            .path()
+            .join("sites")
+            .read_dir()?
+            .flatten()
+            .any(|item| item.path().join("transfers").exists())
+    );
+    Ok(())
+}

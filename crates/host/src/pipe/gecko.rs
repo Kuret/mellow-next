@@ -105,6 +105,7 @@ pub(super) fn connect(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
+        .env("MELLOW_HOST_HOME", home)
         .env("MELLOW_SURFACE", format!("{version}:{port}:{token}"))
         .arg("--no-remote");
     if inspector {

@@ -2,9 +2,13 @@
 // download never makes a second HTTP request or sees the user's file path.
 async function installDownloads(owners) {
   const transfers = new Map();
-  // Native temporary files also stay in the disposable profile tree.
-  const directory = Services.dirsvc.get("ProfD", Ci.nsIFile).parent;
+  // ProfD may be persistent. All temporary files must share the host's
+  // disposable root, even when the profile lives on a different volume.
+  const directory = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+  directory.initWithPath(Services.env.get("MELLOW_HOST_HOME"));
+  Services.env.set("MELLOW_HOST_HOME", "");
   if (manager) directory.append("transfers");
+  if (!directory.isDirectory()) throw new Error("Missing transfer directory.");
   Services.prefs.setIntPref("browser.download.folderList", 2);
   Services.prefs.setStringPref("browser.download.dir", directory.path);
   function launch(launcher) {
@@ -56,10 +60,10 @@ async function installDownloads(owners) {
       onDownloadChanged: changed,
     });
   }
-  return transfers;
+  return { directory, transfers };
 }
 
-function downloadController(transfers) {
+function downloadController({ directory, transfers }) {
   const limit = 512 * 1024 * 1024;
   let next = 0;
   let pending = null;
@@ -137,8 +141,7 @@ function downloadController(transfers) {
       )
         return false;
       const id = ++next;
-      const file = Services.dirsvc.get("ProfD", Ci.nsIFile).parent;
-      file.append("transfers");
+      const file = directory.clone();
       file.append(attached.id + "-" + id + ".pending");
       const url = channel.URI.spec;
       let name = "";
