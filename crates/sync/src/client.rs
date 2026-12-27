@@ -149,12 +149,27 @@ impl Client {
     }
 
     pub fn edit(&self, command: Command) -> Result<Id> {
+        self.commit(|db| db.local(command))
+    }
+
+    pub fn edit_with<T: Serialize + serde::de::DeserializeOwned + Default>(
+        &self,
+        slot: u32,
+        prepare: impl FnOnce(&Model, &mut T) -> Result<Command>,
+    ) -> Result<Id> {
+        self.commit(|db| db.local_with(slot, prepare))
+    }
+
+    fn commit(
+        &self,
+        edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,
+    ) -> Result<Id> {
         let mut db = self
             .shared
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
-        let envelope = db.local(command)?;
+        let envelope = edit(&mut db)?;
         let op = envelope.header.op;
         self.shared.publish(&db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);

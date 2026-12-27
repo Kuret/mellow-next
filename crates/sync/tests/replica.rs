@@ -321,3 +321,32 @@ fn local_records_never_enter_the_outbox_or_cross_the_lock_boundary() {
     assert!(r.read_local::<String>(3).is_err());
     assert!(r.pending().unwrap().is_empty());
 }
+#[test]
+fn the_recovery_record_and_pending_edit_commit_together() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("ui.db");
+    let binding = peer(stream());
+    let key = Key::generate().encode();
+    let open = || Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+    let id = Id::new_v4();
+    let mut r = open();
+    r.local(page(id)).unwrap();
+    let close = |r: &mut Replica| {
+        r.local_with(5, |_, prior: &mut String| {
+            *prior = "closed".into();
+            Ok(Command::Close { id })
+        })
+    };
+    let sqlite = rusqlite::Connection::open(&path).unwrap();
+    sqlite.execute_batch("CREATE TRIGGER reject_close BEFORE INSERT ON journal BEGIN SELECT RAISE(FAIL,'test'); END;").unwrap();
+    assert!(close(&mut r).is_err());
+    assert_eq!(r.read_local::<String>(5).unwrap(), "");
+    assert!(r.view().unwrap().tab(id).is_some());
+    sqlite.execute_batch("DROP TRIGGER reject_close").unwrap();
+    close(&mut r).unwrap();
+    drop(r);
+    let r = open();
+    assert_eq!(r.read_local::<String>(5).unwrap(), "closed");
+    assert_eq!(r.pending_count().unwrap(), 2);
+    assert!(r.view().unwrap().tab(id).is_none());
+}

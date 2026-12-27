@@ -241,12 +241,17 @@ impl Replica {
         }
     }
 
-    pub fn write_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
+    fn seal_local(&self, slot: u32, value: &impl Serialize) -> Result<String> {
         let state = self.state.as_ref().context("Locked.")?;
         let sealed = state
             .key
             .seal(("local", VERSION, self.binding, slot), value)?;
         ensure!(sealed.len() <= 8 * 1024 * 1024, "Local record too large.");
+        Ok(sealed)
+    }
+
+    pub fn write_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
+        let sealed = self.seal_local(slot, value)?;
         self.db.execute(
             "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
             params![slot, sealed],
@@ -307,6 +312,24 @@ impl Replica {
     }
 
     pub fn local(&mut self, command: Command) -> Result<Envelope> {
+        self.local_transaction(command, None)
+    }
+
+    pub fn local_with<T: Serialize + serde::de::DeserializeOwned + Default>(
+        &mut self,
+        slot: u32,
+        prepare: impl FnOnce(&Model, &mut T) -> Result<Command>,
+    ) -> Result<Envelope> {
+        let mut record: T = self.read_local(slot)?;
+        let command = prepare(self.view().context("Locked.")?, &mut record)?;
+        self.local_transaction(command, Some((slot, self.seal_local(slot, &record)?)))
+    }
+
+    fn local_transaction(
+        &mut self,
+        command: Command,
+        record: Option<(u32, String)>,
+    ) -> Result<Envelope> {
         let state = self.state.as_mut().context("Locked.")?;
         let op = Id::new_v4();
         let mut view = state.view().as_ref().clone();
@@ -326,6 +349,12 @@ impl Replica {
         ensure!(sealed.len() <= MAX_PAYLOAD, "Edit too large.");
         let envelope = Envelope { header, sealed };
         let tx = self.db.transaction()?;
+        if let Some((slot, sealed)) = record {
+            tx.execute(
+                "INSERT OR REPLACE INTO local_state(slot,sealed) VALUES(?,?)",
+                params![slot, sealed],
+            )?;
+        }
         tx.execute(
             "INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)",
             params![op.to_string(), counter, serde_json::to_vec(&envelope)?],
