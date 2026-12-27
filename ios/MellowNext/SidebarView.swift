@@ -208,7 +208,10 @@ struct SidebarView: View {
   private var structure: some View {
     HStack(spacing: 0) {
       Menu {
-        Button("New Space", systemImage: "plus") { browser.sheet = .createSpace }
+        if !browser.protectedSpace {
+          Button("New Space", systemImage: "plus") { browser.sheet = .createSpace }
+        }
+        AccessControls(browser: browser)
         Button("Rename Space", systemImage: "pencil") { browser.sheet = .renameSpace }
         EngineChoice(
           browser: browser, action: .spaceEngine, target: browser.side.spaceId,
@@ -234,7 +237,8 @@ struct SidebarView: View {
         }
       } label: {
         HStack(spacing: 8) {
-          Image(systemName: "square.stack.3d.up").foregroundStyle(look.accent)
+          Image(systemName: browser.protectedSpace ? "lock" : "square.stack.3d.up").foregroundStyle(
+            look.accent)
           Text(browser.side.spaceName).font(.headline.weight(.semibold)).lineLimit(1)
           Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(look.sub)
         }.padding(.leading, 9).frame(minHeight: 44)
@@ -301,7 +305,7 @@ struct SidebarView: View {
         Button("History", systemImage: "clock") { browser.sheet = .history }
         if let active {
           Button("Find on page", systemImage: "magnifyingglass") { browser.sheet = .find }
-          if let link = URL(string: active.url) { ShareLink(item: link) }
+          if !browser.protectedSpace, let link = URL(string: active.url) { ShareLink(item: link) }
           Button("Close tab", systemImage: "xmark") { browser.close(browser.selected) }
         }
         if !browser.docked && browser.wide {
@@ -310,6 +314,7 @@ struct SidebarView: View {
             browser.settings { $0.compact = false }
           }
         }
+        if browser.protectedSpace { AccessControls(browser: browser) }
         Button("Settings", systemImage: "gearshape") { browser.sheet = .settings }
       } label: {
         Image(systemName: "ellipsis").font(.title3.weight(.medium))

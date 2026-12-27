@@ -215,17 +215,22 @@ private struct PreferencesView: View {
       }
       Section {
         Button("Sync") { browser.sheet = .sync }
-        Button("Hide session") { browser.hide() }
+        if !browser.protectedSpace { Button("Hide session") { browser.hide() } }
       }
-      Section("Import") {
-        Button("Import from Zen…") { chooseZen = true }
-        Button("Sidebar before import") { browser.showBeforeImport() }
+      Section("Protected Spaces") { AccessControls(browser: browser) }
+      if !browser.protectedSpace {
+        Section("Import") {
+          Button("Import from Zen…") { chooseZen = true }
+          Button("Sidebar before import") { browser.showBeforeImport() }
+        }
       }
       Section("Experimental build") {
         Text("Use test pages and synthetic data. Site permissions and downloads are unavailable.")
-        Button("Open engine tests") {
-          browser.sheet = nil
-          lab()
+        if !browser.protectedSpace {
+          Button("Open engine tests") {
+            browser.sheet = nil
+            lab()
+          }
         }
       }
     }
@@ -257,7 +262,9 @@ struct BrowserPanels: View {
         LabeledContent("Status", value: browser.side.status)
         LabeledContent("Pending", value: String(browser.side.pending))
         LabeledContent("Conflicts", value: String(browser.side.conflicts))
-        if browser.side.paired {
+        if browser.protectedSpace {
+          Text("Manage sync in the main window.")
+        } else if browser.side.paired {
           Button(browser.offline ? "Reconnect" : "Work offline") {
             browser.offline.toggle()
             browser.session.setOnline(online: !browser.offline)

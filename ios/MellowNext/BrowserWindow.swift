@@ -276,6 +276,7 @@ struct BrowserWindow: View {
     }
     .sheet(item: $browser.sheet, onDismiss: { browser.offered = nil }) { panel in
       BrowserPanels(browser: browser, panel: panel, pair: pair, lab: lab)
+        .trackInput(in: browser)
     }
     .alert(
       "Mellow Next",

@@ -19,6 +19,7 @@
 		71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6F1209074308187210A50C /* AppleBrowser.swift */; };
 		81E864A2F88FE8FA97763E53 /* MellowNextApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */; };
 		86251337F2C1C3EBA1C409FB /* easylist.txt.gz in Resources */ = {isa = PBXBuildFile; fileRef = DB0FBCA6E8B83701AA1A53AE /* easylist.txt.gz */; };
+		9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E968E31E1C87A716085E1B0 /* PasswordView.swift */; };
 		9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */; };
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
@@ -42,6 +43,7 @@
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7869C499AD52823645875F58 /* easyprivacy.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easyprivacy.txt.gz; path = ../../crates/blocking/data/easyprivacy.txt.gz; sourceTree = "<group>"; };
 		9383CE8D4C245648D16F6761 /* NOTICE.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = NOTICE.txt; path = ../../crates/blocking/data/NOTICE.txt; sourceTree = "<group>"; };
+		9E968E31E1C87A716085E1B0 /* PasswordView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordView.swift; sourceTree = "<group>"; };
 		A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ZenPanel.swift; sourceTree = "<group>"; };
 		A9C6C903BED3C91C29A2DB11 /* EngineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngineView.swift; sourceTree = "<group>"; };
 		AA873D9B59317B380988ADAA /* Appearance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
@@ -131,6 +133,7 @@
 				A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */,
 				0E8799C54A20D4B2BCADD8E7 /* ZenTransfer.swift */,
 				C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */,
+				9E968E31E1C87A716085E1B0 /* PasswordView.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -249,6 +252,7 @@
 				0D534EC456783047235A7C5B /* ZenPanel.swift in Sources */,
 				D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */,
 				D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */,
+				9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

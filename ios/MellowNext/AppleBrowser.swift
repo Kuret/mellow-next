@@ -108,11 +108,21 @@ struct AppleBrowser: View {
   }
 
   var body: some View {
-    let look = Appearance(profile.browser?.prefs.appearance ?? "System", scheme)
+    let current = profile.browser?.access?.child ?? profile.browser
+    let look = Appearance(current?.prefs.appearance ?? "System", scheme)
     ZStack {
       look.wash.ignoresSafeArea()
       if let browser = profile.browser {
-        if browser.side.locked {
+        if let access = browser.access, let prompt = access.prompt {
+          PasswordView(access: access, request: prompt)
+        } else if let child = browser.access?.child {
+          if phase == .active, !child.side.locked {
+            BrowserWindow(browser: child, pair: { _ in }, lab: {})
+              .id(ObjectIdentifier(child))
+              .background { keyboard(child) }
+              .trackInput(in: child)
+          }
+        } else if browser.side.locked {
           VStack(spacing: 20) {
             Image(systemName: "eye.slash").font(.largeTitle)
             Button("Resume browsing") { browser.resume() }.buttonStyle(.borderedProminent)
@@ -138,6 +148,18 @@ struct AppleBrowser: View {
     .preferredColorScheme(look.scheme)
     .onOpenURL { profile.preview($0) }
     .onReceive(
+      NotificationCenter.default.publisher(
+        for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+    ) { _ in
+      profile.browser?.access?.close()
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+    ) { _ in
+      profile.browser?.access?.close()
+    }
+    .onDisappear { profile.browser?.access?.close() }
+    .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
     ) { _ in
       profile.browser?.trim(2)
@@ -145,6 +167,7 @@ struct AppleBrowser: View {
     .onChange(of: phase) { _, state in
       guard let browser = profile.browser else { return }
       if state != .active {
+        browser.access?.close()
         browser.sheet = nil
         browser.reveal = false
         browser.offered = nil
@@ -161,6 +184,7 @@ struct AppleBrowser: View {
     .task(id: phase) {
       guard phase == .active else { return }
       while !Task.isCancelled {
+        profile.browser?.access?.poll()
         profile.browser?.refresh()
         do { try await Task.sleep(for: .milliseconds(16)) } catch { break }
       }
