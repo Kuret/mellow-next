@@ -153,7 +153,8 @@ async fn access(
         }
         req.extensions_mut().insert(peer);
     }
-    let download = req.uri().path().starts_with("/Mellow-Next");
+    let download =
+        req.uri().path().starts_with("/Mellow-Next") || req.uri().path() == "/zen-sessions.jsonlz4";
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -250,6 +251,16 @@ fn journal(ridge: bool) -> Html<String> {
     )
 }
 
+// The only variable is the configured HTTPS host, independent of the
+// request, any paired profiles and any saved browsing data.
+async fn zen_example(State(trial): State<Arc<Trial>>) -> Response {
+    let source = include_str!("trial/zen.json")
+        .replace("@ORIGIN@", &format!("https://{}", trial.owner.host));
+    let mut buffer = b"mozLz40\0".to_vec();
+    buffer.extend(lz4_flex::block::compress_prepend_size(source.as_bytes()));
+    ([(header::CONTENT_TYPE, "application/octet-stream")], buffer).into_response()
+}
+
 fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
     let mut app = Router::new()
         .route(
@@ -268,6 +279,7 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             "/mark.svg",
             get(|| async { asset("image/svg+xml", include_str!("../../../artwork/dusk.svg")) }),
         )
+        .route("/zen-sessions.jsonlz4", get(zen_example))
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))
         .route(

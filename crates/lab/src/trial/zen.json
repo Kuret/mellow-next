@@ -1,0 +1,37 @@
+{
+  "spaces": [
+    {"uuid": "sample-alps", "name": "Travel journal"}
+  ],
+  "folders": [
+    {"id": "sample-trips", "workspaceId": "sample-alps", "name": "Day trips"},
+    {"id": "sample-notes", "workspaceId": "sample-alps", "parentId": "sample-trips", "name": "Field notes"},
+    {"id": "sample-view", "parentId": "sample-notes", "splitViewGroup": true}
+  ],
+  "tabs": [
+    {
+      "zenSyncId": "sample-tile", "zenEssential": true,
+      "_zenPinnedInitialState": {"entry": {"url": "@ORIGIN@/ridge", "title": "Marble Ridge"}},
+      "entries": [{"url": "@ORIGIN@/lake?west", "title": "West shore"}]
+    },
+    {
+      "zenSyncId": "sample-lake", "zenWorkspace": "sample-alps", "groupId": "sample-view",
+      "entries": [{"url": "@ORIGIN@/lake", "title": "Stillwater Lake"}]
+    },
+    {
+      "zenSyncId": "sample-ridge", "zenWorkspace": "sample-alps", "groupId": "sample-view",
+      "entries": [{"url": "@ORIGIN@/ridge", "title": "Marble Ridge"}]
+    }
+  ],
+  "splitViewData": [
+    {
+      "groupId": "sample-view", "tabs": ["sample-lake", "sample-ridge"], "gridType": "hsep",
+      "layoutTree": {
+        "type": "splitter", "direction": "row",
+        "children": [
+          {"type": "leaf", "tabId": "sample-lake", "sizeInParent": 56},
+          {"type": "leaf", "tabId": "sample-ridge", "sizeInParent": 44}
+        ]
+      }
+    }
+  ]
+}

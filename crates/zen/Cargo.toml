@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-lz4_flex = { version = "1", default-features = false, features = ["std"] }
+lz4_flex.workspace = true
 mellow-address.workspace = true
 mellow-model.workspace = true
 serde.workspace = true
