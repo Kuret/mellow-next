@@ -66,6 +66,13 @@ pub(super) enum Op {
     Compare(String, String, String),
     Keep(String, String, String),
     Move(String, DropTarget, String),
+    Place {
+        id: String,
+        position: String,
+        space: String,
+        placement: DropTarget,
+        anchor: String,
+    },
     ReviewMove(String, String),
     MoveAddress(Box<mellow_session::AddressMove>),
     StopMove(String, String),
@@ -394,6 +401,29 @@ impl Browser {
             Op::Edit(action, id, value) => {
                 if let Err(e) = self.core.perform(action, id, value) {
                     self.tell(e.to_string());
+                }
+                self.update_side(cx);
+            }
+            Op::Place {
+                id,
+                position,
+                space,
+                placement,
+                anchor,
+            } => {
+                if space != self.sidebar.space_id {
+                    return;
+                }
+                match self
+                    .core
+                    .place_row(id, position, space, placement, anchor.clone())
+                {
+                    Ok(()) if matches!(placement, DropTarget::Inside) => {
+                        self.closed.remove(&anchor);
+                        self.tab_list.invalidate();
+                    }
+                    Ok(()) => {}
+                    Err(e) => self.tell(e.to_string()),
                 }
                 self.update_side(cx);
             }

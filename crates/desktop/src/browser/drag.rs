@@ -4,10 +4,24 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Clone)]
 struct Drag {
     id: String,
+    position: String,
+    space: String,
     title: String,
     folder: bool,
     theme: Theme,
 }
+impl Drag {
+    fn place(&self, placement: DropTarget, anchor: &str) -> Op {
+        Op::Place {
+            id: self.id.clone(),
+            position: self.position.clone(),
+            space: self.space.clone(),
+            placement,
+            anchor: anchor.to_owned(),
+        }
+    }
+}
+
 struct Ghost(Drag, Pos);
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -79,6 +93,8 @@ impl Browser {
             .on_drag(
                 Drag {
                     id: id.clone(),
+                    position: row.position_id.clone(),
+                    space: self.sidebar.space_id.clone(),
                     title: row.title.clone(),
                     folder,
                     theme,
@@ -103,11 +119,7 @@ impl Browser {
                     return;
                 }
                 let target = placement(bounds.get(), w.mouse_position(), tile, folder);
-                if matches!(target, DropTarget::Inside) {
-                    this.closed.remove(&id);
-                    this.tab_list.invalidate();
-                }
-                this.run(Op::Move(d.id.clone(), target, id.clone()), w, cx);
+                this.run(d.place(target, &id), w, cx);
             }))
     }
     pub(super) fn destination(
@@ -131,7 +143,7 @@ impl Browser {
         })
         .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
             if allowed(d) {
-                this.run(Op::Move(d.id.clone(), target, anchor.clone()), w, cx);
+                this.run(d.place(target, &anchor), w, cx);
             }
         }))
     }
