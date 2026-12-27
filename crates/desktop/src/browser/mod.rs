@@ -247,6 +247,7 @@ impl Browser {
         }
         let mut retire = vec![];
         let mut detach = vec![];
+        let mut previous = vec![];
         for (id, page) in &mut self.pages {
             if let Some(engine) = page.switching()
                 && self
@@ -260,6 +261,13 @@ impl Browser {
                 page.cancel_switch(cx);
             }
             match page.reconcile(&self.core) {
+                Change::Retire
+                    if page.document.was_replaced()
+                        && (page.visible || *id == self.active)
+                        && !page.crashed() =>
+                {
+                    previous.push(id.clone())
+                }
                 Change::Retire => retire.push(id.clone()),
                 Change::Preserve => detach.push(id.clone()),
                 _ => {}
@@ -267,6 +275,14 @@ impl Browser {
         }
         for id in retire {
             self.retire(&id, cx);
+        }
+        // Keep the new address in the selected tab without fetching it. A
+        // live back stack is still reachable even if the user was offline.
+        for id in previous {
+            if let Some(page) = self.pages.remove(&id) {
+                self.preserve(&id, page);
+                self.tell("Another device changed this tab. The previous page is in Recovered on this device.");
+            }
         }
         for id in detach {
             if let Some(page) = self.pages.remove(&id) {
@@ -571,19 +587,15 @@ impl Browser {
             let Some(id) = self
                 .pages
                 .iter()
-                .filter(|(id, p)| {
-                    !p.visible
-                        && p.download.is_none()
-                        && !p.needs_recovery()
-                        && !p.document.detached()
-                        && **id != self.active
-                })
+                .filter(|(id, p)| !p.visible && p.can_evict() && **id != self.active)
                 .min_by_key(|(_, p)| p.touched)
                 .map(|(id, _)| id.clone())
             else {
                 break;
             };
-            if let Some(mut page) = self.pages.remove(&id) {
+            if self.recovered_here(&id) {
+                self.retire(&id, cx);
+            } else if let Some(mut page) = self.pages.remove(&id) {
                 page.retire(cx);
             }
         }

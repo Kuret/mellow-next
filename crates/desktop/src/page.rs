@@ -299,6 +299,13 @@ impl Page {
         self.guard_edits() || self.document.private_result
     }
 
+    pub fn can_evict(&self) -> bool {
+        self.download.is_none()
+            && self.switching().is_none()
+            && !self.needs_recovery()
+            && (!self.document.detached() || self.document.was_replaced())
+    }
+
     pub fn reconcile(&mut self, core: &Session) -> Change {
         match self.document.reconcile(core) {
             Change::Retire if self.document.detached() && self.guard_edits() => Change::Preserve,

@@ -177,14 +177,40 @@ impl Browser {
             .overflow_hidden()
             .when(!self.full, |c| c.shadow(vec![p.subtle()]));
         let Some(page) = self.pages.get(&id) else {
-            return card.child(self.panel_message(
+            let previous = self.recovered().into_iter().find(|(_, page)| {
+                page.document.replaced_tab() == Some(id.as_str()) && !page.crashed()
+            });
+            let mut message = self.panel_message(
                 &id,
-                "This page hasn’t loaded on this device yet.",
+                if previous.is_some() {
+                    "Another device changed this tab’s address."
+                } else {
+                    "This page hasn’t loaded on this device yet."
+                },
                 "arrow-up-right",
                 "Open page",
                 Op::Select(id.clone()),
                 cx,
-            ));
+            );
+            if let Some((local, _)) = previous {
+                let key = local.clone();
+                message = message.child(
+                    hbox()
+                        .id("previous-page")
+                        .role(Role::Button)
+                        .aria_label("Return to previous page")
+                        .h(px(32.))
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .hover(|r| r.bg(p.hover))
+                        .child("Return to previous page")
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.run(Op::Select(key.clone()), w, cx)
+                        })),
+                );
+            }
+            return card.child(message);
         };
         if let Some(at) = page.stalled() {
             let (glyph, action, op) = if self.preview.is_some() {

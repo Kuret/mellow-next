@@ -77,7 +77,11 @@ impl Browser {
                 .chain(self.recovered().into_iter().map(|(id, page)| {
                     Entry::new(
                         "hard-drive",
-                        format!("Recovered · {}", page.document.title),
+                        if page.document.was_replaced() && !page.needs_recovery() {
+                            format!("Previous page · {}", page.document.title)
+                        } else {
+                            format!("Recovered · {}", page.document.title)
+                        },
                         Op::Select(id.clone()),
                     )
                     .note("On this device")

@@ -181,19 +181,20 @@ impl Browser {
             .parked
             .iter()
             .flat_map(|(id, p)| p.pages.iter().map(move |(key, page)| (id, key, page)))
-            .filter(|(_, _, page)| {
-                !page.needs_recovery() && !page.document.detached() && page.download.is_none()
-            })
+            .filter(|(_, _, page)| page.can_evict())
             .min_by_key(|(_, _, page)| page.touched)
             .map(|(id, key, _)| (id.clone(), key.clone()))
         else {
             return false;
         };
-        if let Some(mut page) = self
-            .parked
-            .get_mut(&space)
-            .and_then(|p| p.pages.remove(&tab))
+        if let Some(partition) = self.parked.get_mut(&space)
+            && let Some(mut page) = partition.pages.remove(&tab)
         {
+            if page.document.detached()
+                && let Some((_, icon)) = partition.icons.remove(&tab)
+            {
+                cx.drop_image(icon, None);
+            }
             page.retire(cx);
             return true;
         }

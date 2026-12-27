@@ -428,6 +428,13 @@ def exercise(root, mixed):
         time.sleep(0.2)
         assert visits["/ridge"] == 1, visits
         left.focus()
+        key("t", value="> previous page")
+        left.pixel(BLUE)
+        time.sleep(0.25)
+        assert visits == {"/lake": 5, "/ridge": 1}, visits
+        print(
+            "The prior page stayed live after a peer navigation. Returning made no request."
+        )
         key("1")
         left.pixel(PLUM)
         assert visits["/ridge"] == 2, visits
