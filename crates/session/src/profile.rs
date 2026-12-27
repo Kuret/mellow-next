@@ -3,24 +3,23 @@ use crate::{Binding, Client, Files, Id, Key, LabError, Profile, Session, Stream,
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Instant,
 };
 use tokio::runtime::{Builder, Runtime};
 
-// Synthetic lab profiles only. The key stays on disk for re-opening a test session.
-// Production key enrollment and password recovery are intentionally outside this API.
-fn local_profile(path: &Path) -> Result<()> {
-    let mut options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.create_new(true).write(true).open(path)?;
-    let profile = Profile {
+use crate::{
+    DeviceStorage,
+    storage::{self, Storage},
+};
+use zeroize::Zeroizing;
+
+const PAIRED: &str = "paired.mellow.json";
+const LOCAL: &str = "local.mellow.json";
+
+fn local_profile() -> Profile {
+    Profile {
         endpoint: "ws://127.0.0.1:1/v1/live".into(),
         token: String::new(),
         key: Key::generate().encode(),
@@ -32,26 +31,12 @@ fn local_profile(path: &Path) -> Result<()> {
                 epoch: Id::new_v4(),
             },
         },
-    };
-    serde_json::to_writer(&file, &profile)?;
-    file.sync_all()?;
-    Ok(())
+    }
 }
 
-fn profile_bytes(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
-    const LIMIT: u64 = 16 * 1024;
-    ensure!(path.metadata()?.is_file(), "Choose a regular file.");
-    let mut bytes = zeroize::Zeroizing::new(Vec::new());
-    fs::File::open(path)?.take(LIMIT).read_to_end(&mut bytes)?;
-    ensure!(
-        !bytes.is_empty() && bytes.len() < LIMIT as usize,
-        "Invalid profile size."
-    );
-    Ok(bytes)
-}
-
+#[cfg(test)]
 pub(super) fn read_profile(path: &Path) -> Result<Profile> {
-    Ok(serde_json::from_slice(&profile_bytes(path)?)?)
+    storage::parse(&storage::incoming(path)?)
 }
 
 pub(super) fn private_directory(dir: &Path) -> Result<()> {
@@ -67,70 +52,128 @@ pub(super) fn private_directory(dir: &Path) -> Result<()> {
 
 impl Session {
     pub fn desktop(dir: &Path, explicit: Option<PathBuf>) -> Result<Self> {
-        let saved = dir.join("paired.mellow.json");
-        let source = if explicit.is_none() && saved.try_exists()? {
-            Some(saved)
-        } else {
-            explicit
-        };
-        Self::from_path(dir, source)
+        if let Some(source) = explicit {
+            return Self::from_path(dir, Some(source));
+        }
+        Self::saved(dir, Storage::Test)
+    }
+
+    /// The installed browser always supplies a device store. A legacy app
+    /// profile is upgraded only after validating its key against the database.
+    pub fn managed(dir: &Path, vault: Arc<dyn DeviceStorage>) -> Result<Self> {
+        Self::saved(dir, Storage::Device(vault))
+    }
+
+    fn saved(dir: &Path, storage: Storage) -> Result<Self> {
+        let saved = dir.join(PAIRED);
+        let source = saved.try_exists()?.then_some(saved);
+        Self::load(dir, source, storage)
     }
 
     pub fn import_file(&self, path: &Path) -> Result<Arc<Self>> {
-        ensure!(
-            !self.is_protected() && !self.paired && self.client.snapshot().model.is_some(),
-            "Choose an unlocked local profile."
-        );
-        let dir = self
-            .files
-            .directory
-            .to_str()
-            .context("Invalid data directory.")?;
-        let mut bytes = profile_bytes(path)?;
-        Ok(Self::import_profile(
-            dir.to_owned(),
-            std::mem::take(&mut *bytes),
-        )?)
+        let mut bytes = storage::incoming(path)?;
+        Ok(self.pair_profile(std::mem::take(&mut *bytes))?)
     }
 
     pub fn from_path(dir: &Path, source: Option<PathBuf>) -> Result<Self> {
+        Self::load(dir, source, Storage::Test)
+    }
+
+    fn load(dir: &Path, source: Option<PathBuf>, storage: Storage) -> Result<Self> {
         private_directory(dir)?;
         let paired = source.is_some();
-        let source = source.unwrap_or_else(|| dir.join("local.mellow.json"));
+        let source = source.unwrap_or_else(|| dir.join(LOCAL));
         if !paired && !source.try_exists()? {
-            local_profile(&source)?;
+            storage.save(&source, false, &local_profile(), None)?;
         }
-        let profile = read_profile(&source)?;
-        if paired {
-            let b = profile.binding;
-            ensure!(
-                ![b.device, b.stream.scope, b.stream.epoch, b.stream.server]
-                    .iter()
-                    .any(Id::is_nil)
-                    && profile.token.len() == 43
-                    && profile
-                        .token
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
-                "Invalid device profile."
-            );
+        let loaded = storage.load(&source, paired, true)?;
+        let session = Self::prepare(dir, source, storage, paired, &loaded.profile)?;
+        if let Some(original) = loaded.original {
+            session.files.storage.save(
+                &session.files.source,
+                paired,
+                &loaded.profile,
+                Some(&original),
+            )?;
         }
+        // Paired installs from early builds may also retain an independent
+        // local profile. Migrate it without joining either database.
+        if paired && session.files.storage.legacy_local(&dir.join(LOCAL)) {
+            Self::load(dir, None, session.files.storage.clone())?;
+        }
+        session.set_online(paired);
+        Ok(session)
+    }
+
+    fn import(dir: &Path, storage: Storage, data: Zeroizing<Vec<u8>>) -> Result<Self> {
+        private_directory(dir)?;
+        let target = dir.join(PAIRED);
+        ensure!(!target.try_exists()?, "Already paired.");
+        let profile = storage::parse(&data)?;
+        let session = Self::prepare(dir, target, storage, true, &profile)?;
+        session
+            .files
+            .storage
+            .save(&session.files.source, true, &profile, None)?;
+        session.set_online(true);
+        Ok(session)
+    }
+
+    pub(super) fn device_profile(&self) -> Result<Profile> {
+        ensure!(!self.is_protected(), "Choose an ordinary profile.");
+        let profile = self
+            .files
+            .storage
+            .load(&self.files.source, self.paired, false)?
+            .profile;
+        ensure!(
+            profile.binding == self.files.binding,
+            "The device profile changed."
+        );
+        Ok(profile)
+    }
+
+    fn prepare(
+        dir: &Path,
+        source: PathBuf,
+        storage: Storage,
+        paired: bool,
+        profile: &Profile,
+    ) -> Result<Self> {
+        let b = profile.binding;
+        let token_valid = if paired {
+            profile.token.len() == 43
+                && profile
+                    .token
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        } else {
+            profile.token.is_empty()
+        };
+        ensure!(
+            ![b.device, b.stream.scope, b.stream.epoch, b.stream.server]
+                .iter()
+                .any(Id::is_nil)
+                && token_valid,
+            "Invalid device profile."
+        );
         let files = Files {
             directory: dir.to_owned(),
             source,
-            binding: profile.binding,
+            binding: b,
+            storage,
         };
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .thread_name("mellow-network")
             .build()?;
-        let credential = paired.then(|| profile.credential());
+        // Never send a credential or upload edits until its file is durable.
         let session = Self::with_client(files, paired, Arc::new(runtime), |db| {
-            Client::start_with_network(db, profile, paired)
+            Client::start_borrowed(db, profile, false)
         })?;
-        if let Some(credential) = credential {
-            session.resume_locked_children(&credential);
+        if paired {
+            session.resume_locked_children(&profile.credential());
         }
         Ok(session)
     }
@@ -179,26 +222,33 @@ impl Session {
             .map_err(|_| LabError::Profile)
     }
 
-    /// Import exactly once. A failed parse, open or rename cannot replace a
-    /// working profile. Local-only edits stay in their original database.
+    #[uniffi::constructor]
+    pub fn open_browser(
+        directory: String,
+        storage: Box<dyn DeviceStorage>,
+    ) -> Result<Arc<Self>, LabError> {
+        Self::managed(Path::new(&directory), Arc::from(storage))
+            .map(Arc::new)
+            .map_err(|_| LabError::Profile)
+    }
+
+    /// The standalone lab retains its original plain test-file format.
     #[uniffi::constructor]
     pub fn import_profile(directory: String, data: Vec<u8>) -> Result<Arc<Self>, LabError> {
-        let data = zeroize::Zeroizing::new(data);
-        let incoming = || -> Result<Self> {
-            ensure!(data.len() < 16 * 1024, "Invalid profile size.");
-            let dir = Path::new(&directory);
-            private_directory(dir)?;
-            let target = dir.join("paired.mellow.json");
-            ensure!(!target.try_exists()?, "Already paired.");
-            let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-            temp.write_all(&data)?;
-            temp.as_file().sync_all()?;
-            let mut client = Self::from_path(dir, Some(temp.path().to_path_buf()))?;
-            temp.persist_noclobber(&target)?;
-            client.files.source = target;
-            Ok(client)
-        };
-        incoming().map(Arc::new).map_err(|_| LabError::Profile)
+        Self::import(Path::new(&directory), Storage::Test, Zeroizing::new(data))
+            .map(Arc::new)
+            .map_err(|_| LabError::Profile)
+    }
+
+    /// An installed browser pairs exactly once, through its current store.
+    pub fn pair_profile(&self, data: Vec<u8>) -> Result<Arc<Self>, LabError> {
+        let data = Zeroizing::new(data);
+        if self.is_protected() || self.paired || self.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        Self::import(&self.files.directory, self.files.storage.clone(), data)
+            .map(Arc::new)
+            .map_err(|_| LabError::Profile)
     }
 
     /// Only builds explicitly made for a test offer network enrollment.
@@ -214,17 +264,12 @@ impl Session {
                 self.has_trial() && self.client.snapshot().model.is_some(),
                 "This profile cannot join the test."
             );
-            let dir = self
-                .files
-                .directory
-                .to_str()
-                .context("Invalid data directory.")?;
             let target = option_env!("MELLOW_TRIAL").context("No test configured.")?;
-            let installation = read_profile(&self.files.source)?.binding.device;
+            let installation = self.device_profile()?.binding.device;
             let data = self
                 ._runtime
                 .block_on(mellow_sync::join_trial(target, installation))?;
-            Ok(Self::import_profile(dir.to_owned(), data)?)
+            Ok(self.pair_profile(data)?)
         };
         join().map_err(|_| LabError::Profile)
     }
@@ -233,7 +278,7 @@ impl Session {
         if self.is_protected() {
             return Err(LabError::Locked);
         }
-        let profile = read_profile(&self.files.source).map_err(|_| LabError::Profile)?;
+        let profile = self.device_profile().map_err(|_| LabError::Profile)?;
         let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
         self.client.unlock(key).map_err(|_| LabError::Profile)
     }

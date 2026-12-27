@@ -3,10 +3,7 @@
 mod idle;
 #[cfg(test)]
 mod tests;
-use crate::{
-    Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory,
-    read_profile,
-};
+use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};
 use idle::Grant;
 use mellow_model::{Command, Id, ProtectedSpace};
 use std::collections::BTreeMap;
@@ -90,6 +87,7 @@ impl Session {
         Files {
             // There is no child credentials file, including for a local-only Space.
             source: PathBuf::new(),
+            storage: Default::default(),
             directory,
             binding: Binding {
                 stream,
@@ -176,7 +174,7 @@ impl Session {
                 .map_err(|_| LabError::SpacePassword)?;
             Arc::clone(parked)
         } else {
-            let profile = read_profile(&self.files.source).map_err(|_| LabError::Profile)?;
+            let profile = self.device_profile().map_err(|_| LabError::Profile)?;
             let child = Arc::new(
                 self.make_child(self.child_files(&entry), profile, Some(key))
                     .map_err(|_| LabError::Save)?,

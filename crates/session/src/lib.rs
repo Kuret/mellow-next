@@ -7,8 +7,12 @@ mod profile;
 mod protected;
 pub use icons::SiteIcon;
 pub use import::{ZenPin, ZenReport, zen_file_limit};
-use profile::{private_directory, read_profile};
+mod storage;
+use profile::private_directory;
+#[cfg(test)]
+use profile::read_profile;
 pub use protected::ProtectedEntry;
+pub use storage::DeviceStorage;
 mod local;
 pub use local::{Preferences, Recent};
 mod layout;
@@ -134,6 +138,7 @@ pub struct Session {
 struct Files {
     directory: PathBuf,
     source: PathBuf,
+    storage: storage::Storage,
     binding: Binding,
 }
 
