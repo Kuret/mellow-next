@@ -1,4 +1,7 @@
+import java.util.Properties
 import java.util.UUID
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 plugins {
     id("com.android.application") version "9.4.1"
@@ -9,6 +12,39 @@ val repository = rootDir.parentFile
 val trial = providers.environmentVariable("MELLOW_TRIAL").orNull
 val generated = repository.resolve(if (trial == null) "target/generated/android" else "target/generated/android-pair")
 if (trial != null) layout.buildDirectory.set(file("build/pair"))
+// GeckoView identifies a JavaScript prompt's principal in a localized
+// heading. Extract the exact templates from the pinned runtime. The app
+// compares the whole heading, never a URL substring in a site's message.
+val gecko = "org.mozilla.geckoview:geckoview-omni:162.0.20261218144139"
+val promptTemplates = generated.resolve("prompts")
+val geckoArchive by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val buildPromptTemplates = tasks.register("buildPromptTemplates") {
+    inputs.files(geckoArchive)
+    outputs.dir(promptTemplates)
+    doLast {
+        val headings = sortedSetOf<String>()
+        ZipFile(geckoArchive.singleFile).use { aar ->
+            ZipInputStream(aar.getInputStream(aar.getEntry("assets/omni.ja"))).use { files ->
+                while (true) {
+                    val entry = files.nextEntry ?: break
+                    if (!entry.name.endsWith("/commonDialogs.properties")) continue
+                    val labels = Properties()
+                    labels.load(files.readBytes().inputStream().reader(Charsets.UTF_8))
+                    val format = labels.getProperty("ScriptDlgHeading") ?: continue
+                    check(format.split("%S").size == 2 && '\n' !in format && '\r' !in format)
+                    headings += format
+                }
+            }
+        }
+        check(headings.isNotEmpty())
+        promptTemplates.mkdirs()
+        promptTemplates.resolve("gecko-site-prompts.txt").writeText(headings.joinToString("\n"))
+    }
+}
+
 val art = generated.resolve("art")
 val buildArtwork = tasks.register<Exec>("buildArtwork") {
     workingDir = repository
@@ -49,13 +85,14 @@ android {
     sourceSets["main"].apply {
         res.directories.add(art.resolve("res").absolutePath)
         assets.directories.add(art.resolve("assets").absolutePath)
+        assets.directories.add(promptTemplates.absolutePath)
         kotlin.directories.add(generated.resolve("kotlin").absolutePath)
         jniLibs.directories.add(generated.resolve("jniLibs").absolutePath)
     }
     packaging.jniLibs.keepDebugSymbols += "**/libjnidispatch.so"
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/{AL2.0,LGPL2.1}")
 }
-tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork) }
+tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork, buildPromptTemplates) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
@@ -67,7 +104,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
-    implementation("org.mozilla.geckoview:geckoview-omni:162.0.20261218144139")
+    implementation(gecko)
+    geckoArchive("$gecko@aar")
 }
 val buildTestRelay = tasks.register<Exec>("buildTestRelay") {
     workingDir = repository
