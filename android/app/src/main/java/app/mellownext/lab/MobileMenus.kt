@@ -39,6 +39,7 @@ internal class MobileActions(
     val zen: () -> Unit = {},
     val lock: () -> Unit = {},
     val protect: (String?) -> Unit = {},
+    val protectImport: (String?) -> Unit = {},
     val isolate: (String?, String) -> Unit = { _, _ -> },
     val leave: () -> Unit = {},
     val otherEdits: () -> Boolean = { false },

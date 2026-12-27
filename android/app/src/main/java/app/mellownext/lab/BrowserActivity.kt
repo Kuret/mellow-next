@@ -75,10 +75,7 @@ class BrowserActivity : ComponentActivity() {
             LaunchedEffect(snapshot, state, welcome) {
                 val uri = snapshot
                 if (uri != null && state != null && !welcome) {
-                    state.imports.review {
-                        require(uri.scheme == android.content.ContentResolver.SCHEME_CONTENT)
-                        contentResolver.openInputStream(uri)
-                    }
+                    state.imports.reviewDocument(uri, contentResolver)
                     snapshot = null
                 }
             }
@@ -146,16 +143,15 @@ class BrowserActivity : ComponentActivity() {
                                                     state.message = "No file picker is available."
                                                 }
                                         },
-                                        protect = { id ->
-                                            addon?.dismiss()
-                                            val intent =
-                                                Intent(
-                                                    this@BrowserActivity,
-                                                    ProtectedActivity::class.java,
-                                                )
-                                            if (id != null)
-                                                intent.putExtra(ProtectedActivity.SPACE, id)
-                                            startActivity(intent)
+                                        protect = { id -> openProtected(id) },
+                                        protectImport = { id ->
+                                            state.imports.takeForProtected()?.let { document ->
+                                                app.profiles
+                                                    .offerZen(state.core, id, document)
+                                                    ?.let { token ->
+                                                        openProtected(id, token)
+                                                    }
+                                            }
                                         },
                                         isolate = { id, title ->
                                             if (!owner.busy && !state.separate) {
@@ -246,6 +242,14 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun openProtected(id: String?, review: String? = null) {
+        addon?.dismiss()
+        val intent = Intent(this, ProtectedActivity::class.java)
+        if (id != null) intent.putExtra(ProtectedActivity.SPACE, id)
+        if (review != null) intent.putExtra(ProtectedActivity.REVIEW, review)
+        startActivity(intent)
     }
 
     override fun onResume() {

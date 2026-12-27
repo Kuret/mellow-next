@@ -34,6 +34,97 @@ class ProtectedActivityTest {
     }
 
     @Test
+    fun onlyTheUnlockedDestinationCanReadTheLockedSpace() {
+        val root = app.profiles.open()
+        val document = android.net.Uri.parse("content://test.mellownext/zen-review")
+        val provider = org.robolectric.Shadows.shadowOf(app.contentResolver)
+        val snapshot =
+            zenSource
+                .replace("\"locked\":true", "\"name\":\"Field itinerary\",\"locked\":true")
+                .replace(
+                    "\"zenWorkspace\":\"trip\"",
+                    "\"zenWorkspace\":\"trip\",\"userContextId\":4",
+                )
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val launch: Intent
+        try {
+            val owner = screen.get().owner
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                owner.partitions != null && !owner.busy
+            }
+            provider.registerInputStream(document, snapshot.byteInputStream())
+            compose.runOnIdle {
+                owner.welcome = false
+                val flow = requireNotNull(owner.partitions).root.imports
+                kotlinx.coroutines.runBlocking {
+                    flow.reviewDocument(document, app.contentResolver)
+                }
+            }
+            compose.onNodeWithText("Field itinerary", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Review in a protected Space…").performScrollTo().performClick()
+            compose.onNodeWithText("New protected Space").performClick()
+            launch = org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity
+            assertEquals(ProtectedActivity::class.java.name, launch.component?.className)
+            assertNull(launch.data)
+            assertEquals(setOf(ProtectedActivity.REVIEW), launch.extras?.keySet())
+            assertFalse(launch.getStringExtra(ProtectedActivity.REVIEW)!!.contains("content:"))
+            assertNull(owner.partitions?.root?.imports?.report)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+        val fresh = snapshot.byteInputStream()
+        provider.registerInputStream(document, fresh)
+        val child = Robolectric.buildActivity(ProtectedActivity::class.java, launch).setup()
+        try {
+            val initial = fresh.available()
+            assertTrue(initial > 0)
+            submit(phrase)
+            assertEquals(initial, fresh.available())
+            compose.onNodeWithText("Field itinerary", substring = true).assertDoesNotExist()
+            submit(phrase)
+            waitFor("Container 4")
+            assertEquals(0, fresh.available())
+            compose.onRoot().saveScreen("zen-choices")
+            compose.onNodeWithText("Locked Space 1 · Field itinerary").performClick()
+            waitFor("Import")
+            assertTrue(root.sidebar().rows.isEmpty())
+            compose.onNodeWithText("Import").performClick()
+            waitFor("Field itinerary")
+        } finally {
+            child.pause().stop().destroy()
+        }
+        val stale = Robolectric.buildActivity(ProtectedActivity::class.java, launch).create()
+        assertTrue(stale.get().isFinishing)
+        stale.destroy()
+        assertTrue(root.sidebar().rows.isEmpty())
+        val id = root.protectedSpaces().single().id
+        root.openProtected(root.beginProtected(), id, phrase).use { space ->
+            assertEquals("https://private.test/", space.sidebar().rows.single { !it.folder }.url)
+            assertTrue(space.sidebar().essentials.isEmpty())
+            assertNotNull(space.beforeImport(""))
+            space.lock()
+        }
+        assertNull(root.beforeImport(""))
+    }
+
+    @Test
+    fun reviewIntentIsBoundToOneDestinationAndSession() {
+        val root = app.profiles.open()
+        val uri = android.net.Uri.parse("content://test.mellownext/journal")
+        assertNull(app.profiles.offerZen(root, "first", android.net.Uri.parse("file:///snapshot")))
+        val key = requireNotNull(app.profiles.offerZen(root, "first", uri))
+        assertNull(app.profiles.takeZen(root, null, key))
+        assertNull(app.profiles.takeZen(root, "second", key))
+        assertNull(app.profiles.takeZen(root, "first", "different"))
+        assertEquals(uri, app.profiles.takeZen(root, "first", key))
+        assertNull(app.profiles.takeZen(root, "first", key))
+        val next = requireNotNull(app.profiles.offerZen(root, null, uri))
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31))
+        assertNull(app.profiles.takeZen(root, null, next))
+    }
+
+    @Test
     fun creationAndResumeRequireSeparatePasswordChecks() {
         val root = app.profiles.open()
         val screen = Robolectric.buildActivity(ProtectedActivity::class.java).setup()

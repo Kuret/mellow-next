@@ -28,6 +28,7 @@ class ProtectedActivity : ComponentActivity() {
 
     private var parentSession: Session? = null
     private var entry: ProtectedEntry? = null
+    private var snapshot: android.net.Uri? = null
     private var browser: BrowserState? by mutableStateOf(null)
     private var working by mutableStateOf(false)
     private var failure by mutableStateOf<String?>(null)
@@ -48,6 +49,14 @@ class ProtectedActivity : ComponentActivity() {
         intent.getStringExtra(SPACE)?.let { id ->
             entry =
                 root.protectedSpaces().firstOrNull { it.id == id }
+                    ?: run {
+                        finish()
+                        return
+                    }
+        }
+        intent.getStringExtra(REVIEW)?.let { key ->
+            snapshot =
+                app.profiles.takeZen(root, entry?.id, key)
                     ?: run {
                         finish()
                         return
@@ -121,6 +130,10 @@ class ProtectedActivity : ComponentActivity() {
                 browser = state
                 opened = null
                 serving = lifecycleScope.launch { state.serve() }
+                snapshot?.let { uri ->
+                    snapshot = null
+                    lifecycleScope.launch { state.imports.reviewDocument(uri, contentResolver) }
+                }
                 lifecycleScope.launch {
                     while (!closed && state.core.protectedActive()) delay(250)
                     lockAndFinish()
@@ -148,6 +161,7 @@ class ProtectedActivity : ComponentActivity() {
         window.decorView.visibility = View.INVISIBLE
         val state = browser
         browser = null
+        snapshot = null
         val job = serving
         serving = null
         job?.cancel()
@@ -200,5 +214,6 @@ class ProtectedActivity : ComponentActivity() {
 
     internal companion object {
         const val SPACE = "space"
+        const val REVIEW = "review"
     }
 }

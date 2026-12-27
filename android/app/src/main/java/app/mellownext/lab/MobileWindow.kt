@@ -219,7 +219,7 @@ internal fun MobileWindow(
                     color = p.panel,
                 ) {
                     when {
-                        state.imports.showing -> MobileImport(state)
+                        state.imports.showing -> MobileImport(state, actions)
                         entry -> MobileFinder(state, sheet, actions)
                         else -> MobileMenu(state, sheet, actions)
                     }

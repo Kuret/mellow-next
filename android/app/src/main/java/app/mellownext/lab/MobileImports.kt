@@ -1,5 +1,7 @@
 package app.mellownext.lab
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.compose.runtime.*
 import app.mellownext.core.*
 import java.io.InputStream
@@ -50,7 +52,19 @@ internal class MobileImports(
     val showing
         get() = state.sheet?.card == Card.ImportZen || state.sheet?.card == Card.BeforeImport
 
+    private var document: Uri? = null
+    val canProtect
+        get() = document != null && !state.separate && !saving && report?.protectedNote != null
+
+    fun takeForProtected(): Uri? {
+        if (!canProtect || !showing || state.side.locked) return null
+        val uri = document
+        state.dismiss()
+        return uri
+    }
+
     fun clear() {
+        document = null
         generation++
         selecting = false
         report?.let { state.core.cancelZen(it.ticket) }
@@ -58,10 +72,17 @@ internal class MobileImports(
         copy = null
     }
 
+    suspend fun reviewDocument(uri: Uri, resolver: ContentResolver) {
+        review(uri) {
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+            resolver.openInputStream(uri)
+        }
+    }
+
     /**
      * The picker can point to slow storage. Keep the browser event queue running during the read.
      */
-    suspend fun review(open: () -> InputStream?) {
+    suspend fun review(source: Uri? = null, open: () -> InputStream?) {
         if (state.side.locked || showing) return
         state.dismiss()
         state.show(Card.ImportZen)
@@ -80,6 +101,7 @@ internal class MobileImports(
                 }
             }
             if (token == generation && !state.side.locked) {
+                if (!state.separate && draft?.protectedNote != null) document = source
                 report = draft
                 draft = null
             }

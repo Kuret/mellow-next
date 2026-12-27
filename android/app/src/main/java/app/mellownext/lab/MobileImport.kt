@@ -24,14 +24,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun MobileImport(state: BrowserState) {
+internal fun MobileImport(state: BrowserState, actions: MobileActions) {
     val flow = state.imports
     val p = LocalShades.current
     val report = flow.report
     val backup = flow.copy
+    var chooseDestination by remember(report?.ticket) { mutableStateOf(false) }
     val title =
         when {
             state.sheet?.card == Card.BeforeImport -> "Sidebar before import"
+            chooseDestination -> "Choose a protected Space"
             !report?.sources.isNullOrEmpty() -> "Choose what to import"
             report?.canImport == false && report.protectedNote == null -> "Nothing new to import"
             else -> "Import from Zen"
@@ -58,6 +60,30 @@ internal fun MobileImport(state: BrowserState) {
         }
         when {
             backup != null -> PreviousSidebar(state, backup)
+            chooseDestination && flow.canProtect -> {
+                val destinations = remember(report?.ticket) { state.core.protectedSpaces() }
+                InfoLine(R.drawable.ic_lock, "Only the selected Space can receive this import.")
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    itemsIndexed(destinations) { _, entry ->
+                        ImportChoice(
+                            R.drawable.ic_lock,
+                            entry.label,
+                            "Unlock to review the snapshot",
+                        ) {
+                            actions.protectImport(entry.id)
+                        }
+                    }
+                    item {
+                        ImportChoice(
+                            R.drawable.ic_plus,
+                            "New protected Space",
+                            "Create a password before you review the snapshot",
+                        ) {
+                            actions.protectImport(null)
+                        }
+                    }
+                }
+            }
             report != null && !flow.selecting && report.sources.isNotEmpty() -> {
                 InfoLine(R.drawable.ic_layers, "Destination · ${report.destination}")
                 LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -68,7 +94,8 @@ internal fun MobileImport(state: BrowserState) {
                     }
                 }
             }
-            report != null && !flow.selecting && !flow.saving -> Review(state, report)
+            report != null && !flow.selecting && !flow.saving ->
+                Review(state, report) { chooseDestination = true }
             else ->
                 Box(Modifier.fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(27.dp), color = p.accent)
@@ -153,7 +180,7 @@ private fun AddressChoice(label: String, url: String, chosen: Boolean, choose: (
 }
 
 @Composable
-private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
+private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () -> Unit) {
     val p = LocalShades.current
     var which by remember(r.ticket) { mutableIntStateOf(0) }
     val current = remember(r.ticket) { mutableStateMapOf<String, Boolean>() }
@@ -207,7 +234,17 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport) {
         Spacer(Modifier.height(6.dp))
         if (r.existing > 0u)
             InfoLine(R.drawable.ic_check, "Already imported or closed here · ${r.existing}")
-        r.protectedNote?.let { InfoLine(R.drawable.ic_lock, it) }
+        r.protectedNote?.let {
+            InfoLine(R.drawable.ic_lock, it)
+            if (r.destination == null) {
+                InfoLine(
+                    R.drawable.ic_layers,
+                    "For containers, open an isolated Space and choose Import from Zen there.",
+                )
+                if (state.imports.canProtect)
+                    TextButton(onClick = protect) { Text("Review in a protected Space…") }
+            }
+        }
         r.skippedNote?.let { InfoLine(R.drawable.ic_circle_alert, it) }
         if (r.onlyPins)
             InfoLine(
