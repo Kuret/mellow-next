@@ -2,6 +2,7 @@
 """Package the Windows browser with the CEF sandbox bootstrap and its runtime."""
 
 import argparse
+import hashlib
 import os
 import re
 import runpy
@@ -14,6 +15,15 @@ WEB = re.search(
     rb'pub const WEB_PROTOCOL: &str = "([a-zA-Z0-9._-]+)"',
     (ROOT / "crates/surface/src/web.rs").read_bytes(),
 )[1]
+# The bootstrap requires the same signer on chrome_elf and the host DLL.
+# The unsigned preview uses one complete x64 minimal distribution. The
+# separately signed runtime is incompatible even at the same ABI version.
+MINIMAL = {
+    name: digest
+    for digest, name in (
+        line.split() for line in (ROOT / "scripts/windows-cef.sha256").read_text().splitlines()
+    )
+}
 EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
 RUNTIME = (
     "mellowcef.exe",
@@ -50,6 +60,16 @@ SHADERS = [
 ]
 
 
+def verify_runtime(bundle):
+    for name, expected in MINIMAL.items():
+        digest = hashlib.sha256()
+        with (bundle / name).open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"{name} doesn’t match the CEF 158.0.7 x64 minimal distribution.")
+
+
 def verify_shaders(desktop, folder):
     """Match the pinned GPUI D3D11 renderer's eight vertex + pixel programs."""
     executable = desktop.read_bytes()
@@ -84,8 +104,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
     for name, path in files.items():
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing package file {name}")
-    if b"289b33a8be8a12a3" not in files["cef/mellowcef.exe"].read_bytes():
-        raise ValueError("Use the CEF 158.0.7 sandbox bootstrap.")
+    verify_runtime(bundle)
     helper = files["cef/mellowcef.dll"].read_bytes()
     if b"RunWinMain" not in helper:
         raise ValueError("The sandbox entry point is missing.")

@@ -18,6 +18,14 @@ try {
     if ($LASTEXITCODE) { throw 'CEF host build failed.' }
     & (Join-Path $tools 'bin\bundle-cef-app.exe') mellowcef -o $bundle
     if ($LASTEXITCODE) { throw 'CEF sandbox bundle failed.' }
+    # Keep the native build on the same CEF SDK as the cross-built ZIP.
+    foreach ($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-cef.sha256')) {
+        $digest, $name = $line -split '\s+', 2
+        $file = Join-Path $bundle $name
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $digest) {
+            throw "$name doesn't match the CEF 158.0.7 x64 minimal distribution."
+        }
+    }
     $env:MELLOW_CEF_OSR = (Resolve-Path (Join-Path $bundle 'mellowcef.exe')).Path
     $env:CARGO_TARGET_DIR = $previousTarget
     Set-Location '..\..'

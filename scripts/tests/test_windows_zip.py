@@ -1,7 +1,9 @@
+import hashlib
 import runpy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 windows = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows-zip.py"))
@@ -27,7 +29,33 @@ class WindowsZip(unittest.TestCase):
         (self.root / "mellowcef.exe").write_bytes(b"289b33a8be8a12a3")
         (self.root / "mellowcef.dll").write_bytes(b"RunWinMain" + windows["WEB"])
         (self.root / "mellow-desktop.exe").write_bytes(windows["WEB"])
+        expected = {
+            name: hashlib.sha256((self.root / name).read_bytes()).hexdigest()
+            for name in windows["MINIMAL"]
+        }
+        hashes = patch.dict(windows["MINIMAL"], expected)
+        hashes.start()
+        self.addCleanup(hashes.stop)
         self.output = self.root / "app.zip"
+
+    def test_rejects_mixed_cef_distributions_before_replacing_a_working_zip(self):
+        expected = {
+            name for name in windows["RUNTIME"]
+            if name.endswith((".dll", ".exe")) and name != "mellowcef.dll"
+        }
+        self.assertEqual(set(windows["MINIMAL"]), expected)
+        self.output.write_bytes(b"previous")
+        for name in ("chrome_elf.dll", "mellowcef.exe", "libcef.dll"):
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"same version, different signature")
+                with self.assertRaisesRegex(ValueError, "minimal distribution"):
+                    windows["package"](
+                        self.root, self.root, self.root, self.output, trial=True
+                    )
+                self.assertEqual(self.output.read_bytes(), b"previous")
+                path.write_bytes(original)
 
     def test_cross_build_needs_the_compiled_shaders_in_its_executable(self):
         binary = self.root / "mellow-desktop.exe"
