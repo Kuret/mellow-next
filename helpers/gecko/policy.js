@@ -1,7 +1,7 @@
 // One browsing context, no platform downloads and no external handlers.
 // Parent-process checks also cover server redirects and navigations a
 // content event listener cannot see.
-function enforcePolicy() {
+function enforcePolicy(protection) {
   const policy = Ci.nsIContentPolicy;
   const owner = () => browser.browsingContext;
   function page(info) {
@@ -127,7 +127,7 @@ function enforcePolicy() {
 
   gBrowser.tabContainer.addEventListener("TabOpen", (event) => {
     const tab = event.target;
-    if (tab.linkedBrowser === browser) return;
+    if (tab.linkedBrowser === browser || protection.creating) return;
     tab.linkedBrowser?.stop();
     queueMicrotask(() => {
       if (tab.isConnected)

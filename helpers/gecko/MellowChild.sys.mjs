@@ -159,6 +159,7 @@ export class MellowChild extends JSWindowActorChild {
       case "input":
       case "select":
       case "selectionchange":
+        if (event.type === "input") this.sendAsyncMessage("Edited");
         if (this.document.hasFocus())
           this.sendAsyncMessage("Selection", this.selection());
         break;
@@ -187,5 +188,14 @@ export class MellowChild extends JSWindowActorChild {
       }
     }
     return false;
+  }
+}
+// The extension receives keyboard events only for its own focused controls.
+// Never forward its URLs, clicks, text or title to the shell.
+export class MellowAddonChild extends JSWindowActorChild {
+  receiveMessage({ name, data }) {
+    if (name !== "Keyboard" || !this.document?.hasFocus()) return;
+    this.keys ??= keyboard(this.contentWindow);
+    this.keys(data);
   }
 }

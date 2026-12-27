@@ -105,7 +105,14 @@ async function runBrowser() {
   const icon = siteIcon();
   const find = findInPage(view);
   const protection = await prepareBrowser(view);
-  enforcePolicy();
+  ChromeUtils.registerWindowActor("MellowAddon", {
+    child: { esModuleURI: "chrome://browser/content/MellowChild.sys.mjs" },
+    matches: [protection.origin + "*"],
+    allFrames: true,
+    messageManagerGroups: ["browsers"],
+    safeForUntrustedWebProcess: true,
+  });
+  enforcePolicy(protection);
   if (closed) return;
   let navigation = 0;
   let previousTitle = "";
@@ -151,7 +158,12 @@ async function runBrowser() {
   const wp = Ci.nsIWebProgressListener;
   const progress = {
     async onLocationChange(prog, request, uri, flags) {
-      if (!prog?.isTopLevel || !web(uri?.spec)) return;
+      if (
+        !prog?.isTopLevel ||
+        gBrowser.selectedBrowser !== browser ||
+        !web(uri?.spec)
+      )
+        return;
       const observed = ++navigation;
       if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
         emit({ Failure: { url: uri.spec, code: -2 } });
@@ -182,7 +194,12 @@ async function runBrowser() {
       reportTitle();
     },
     onStateChange(prog, request, flags) {
-      if (!prog?.isTopLevel || !(flags & wp.STATE_IS_NETWORK)) return;
+      if (
+        !prog?.isTopLevel ||
+        gBrowser.selectedBrowser !== browser ||
+        !(flags & wp.STATE_IS_NETWORK)
+      )
+        return;
       if (flags & wp.STATE_START) {
         loading = true;
         loadStatus();
@@ -209,10 +226,36 @@ async function runBrowser() {
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
       view.suspend(data.Freeze);
-      browser.docShellIsActive = !data.Freeze;
+      view.active.docShellIsActive = !data.Freeze;
     } else if (data.Web) {
       const action = data.Web;
       view.wake();
+      if (action.Blocker) {
+        protection.show(action.Blocker);
+        return;
+      }
+      if (view.active !== browser) {
+        if (
+          action.Click ||
+          action.Key ||
+          action.Text ||
+          action.Edit ||
+          typeof action.Focus === "boolean" ||
+          action === "Leave"
+        ) {
+          input.web(action);
+          return;
+        }
+        if (
+          !action.Load &&
+          action !== "Back" &&
+          action !== "Forward" &&
+          !action.Reload
+        )
+          return;
+        protection.show("Closed");
+        if (action === "Back" || action === "Forward") return;
+      }
       if (action.Load && web(action.Load)) {
         browser.focus();
         browser.loadURI(Services.io.newURI(action.Load), {

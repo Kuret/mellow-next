@@ -28,6 +28,8 @@ function makeInput(view) {
           selection: data?.selection === true,
         },
       });
+    } else if (name === "Edited") {
+      emit("Edited");
     } else if (name === "Refused") {
       emit("Refused");
     } else if (
@@ -62,7 +64,7 @@ function makeInput(view) {
     }
   });
   function mouse(type, button = 0, clickCount = 0, modifiers = 0) {
-    const rect = browser.getBoundingClientRect();
+    const rect = view.active.getBoundingClientRect();
     const flags =
       (modifiers & 8 ? 1 : 0) |
       (modifiers & 4 ? 2 : 0) |
@@ -95,7 +97,7 @@ function makeInput(view) {
         mouse("mousemove");
       } else if (input.Scroll) {
         const [dx, dy] = input.Scroll;
-        const rect = browser.getBoundingClientRect();
+        const rect = view.active.getBoundingClientRect();
         window.windowUtils.sendWheelEvent(
           rect.left + x,
           rect.top + y,
@@ -112,17 +114,19 @@ function makeInput(view) {
       view.wake();
     },
     web(action) {
-      if (action.Focus) browser.focus();
+      if (action.Focus) view.active.focus();
       else if (action.Key || action.Text) {
         const target =
           Services.focus.focusedContentBrowsingContext ??
-          browser.browsingContext;
-        if (
-          target.top === browser.browsingContext &&
-          web(target.currentWindowGlobal?.documentURI?.spec)
-        ) {
+          view.active.browsingContext;
+        const url = target.currentWindowGlobal?.documentURI?.spec;
+        const addon = view.active !== browser;
+        const allowed = addon
+          ? view.origin && url?.startsWith(view.origin)
+          : web(url);
+        if (target.top === view.active.browsingContext && allowed) {
           target.currentWindowGlobal
-            .getActor("Mellow")
+            .getActor(addon ? "MellowAddon" : "Mellow")
             .sendAsyncMessage("Keyboard", action);
         }
       } else if (action.Click) {
@@ -130,7 +134,7 @@ function makeInput(view) {
         const number = { Left: 0, Middle: 1, Right: 2 }[button];
         const bit = [1, 4, 2][number];
         buttons = down ? buttons | bit : buttons & ~bit;
-        if (down) browser.focus();
+        if (down) view.active.focus();
         else if (number === 2) contextUntil = performance.now() + 900;
         else permittedUntil = performance.now() + 900;
         mouse(down ? "mousedown" : "mouseup", number, count, modifiers);

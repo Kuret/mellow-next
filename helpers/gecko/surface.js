@@ -6,16 +6,21 @@ function makeSurface() {
   // Its negative margins are measured in the previous monitor's pixels.
   document.documentElement.style.setProperty("min-width", "0", "important");
   document.documentElement.style.setProperty("min-height", "0", "important");
-  for (const [key, value] of Object.entries({
-    position: "fixed",
-    inset: "0",
-    width: "100vw",
-    height: "100vh",
-    margin: "0",
-    "min-width": "0",
-    "min-height": "0",
-  }))
-    browser.style.setProperty(key, value, "important");
+  let active = browser;
+  let extensionOrigin = "";
+  function prepare() {
+    for (const [key, value] of Object.entries({
+      position: "fixed",
+      inset: "0",
+      width: "100vw",
+      height: "100vh",
+      margin: "0",
+      "min-width": "0",
+      "min-height": "0",
+    }))
+      active.style.setProperty(key, value, "important");
+  }
+  prepare();
   const canvas = document.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "canvas",
@@ -39,7 +44,7 @@ function makeSurface() {
   let attempts = 0;
   async function ready(source) {
     if (source === observed) return true;
-    const rect = browser.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
     if (
       Math.abs(rect.width - width) > 1 ||
       Math.abs(rect.height - height) > 1 ||
@@ -48,6 +53,7 @@ function makeSurface() {
       window.resizeTo(width, height);
       return false;
     }
+    if (active !== browser) return true;
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
     return (
       Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
@@ -73,8 +79,14 @@ function makeSurface() {
       return;
     }
     const before = generation;
-    const source = browser.browsingContext?.currentWindowGlobal;
-    if (!source || !web(browser.currentURI?.spec)) {
+    const source = active.browsingContext?.currentWindowGlobal;
+    const url = active.currentURI?.spec;
+    const allowed =
+      active === browser
+        ? web(url)
+        : url?.startsWith(extensionOrigin) &&
+          source?.documentURI?.spec?.startsWith(extensionOrigin);
+    if (!source || !allowed) {
       schedule(120);
       return;
     }
@@ -86,7 +98,7 @@ function makeSurface() {
         const matched = await ready(source);
         if (
           before !== generation ||
-          source !== browser.browsingContext?.currentWindowGlobal
+          source !== active.browsingContext?.currentWindowGlobal
         )
           return;
         if (!matched) {
@@ -107,7 +119,7 @@ function makeSurface() {
         closed ||
         frozen ||
         before !== generation ||
-        source !== browser.browsingContext?.currentWindowGlobal
+        source !== active.browsingContext?.currentWindowGlobal
       )
         return;
       if (canvas.width !== snapshot.width) canvas.width = snapshot.width;
@@ -139,6 +151,22 @@ function makeSurface() {
   }
   return {
     wake,
+    get origin() {
+      return extensionOrigin;
+    },
+    get active() {
+      return active;
+    },
+    show(next, origin = "") {
+      ++generation;
+      observed = null;
+      active = next;
+      extensionOrigin = origin;
+      attempts = 0;
+      zoom = active.fullZoom;
+      prepare();
+      wake();
+    },
     zoom(percent) {
       ++generation;
       observed = null;

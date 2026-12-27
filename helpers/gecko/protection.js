@@ -46,18 +46,95 @@ async function prepareBrowser(view) {
     else if (loading && path?.endsWith("/icon_16.png")) {
       browser.focus();
       view.wake();
-      return {
-        check() {
-          if (
-            !WebExtensionPolicy.getByID(id)?.active ||
-            extension.hasShutdown
-          ) {
-            quit(new Error("uBlock Origin stopped."));
-          }
-        },
-      };
+      return controls(extension, action, view);
     }
     await pause(13);
   }
   throw new Error("uBlock Origin did not finish loading its filters.");
+}
+
+// Use the extension's own in-tab toolbar page. Its tab ID belongs to this
+// ephemeral renderer. Extension addresses, titles and navigation never
+// enter shared data or the local browsing history.
+function controls(extension, action, view) {
+  const page = gBrowser.getTabForBrowser(browser);
+  const tabId = extension.tabManager.getWrapper(page).id;
+  const origin = extension.getURL("");
+  let overlay = null;
+  let creating = false;
+  let panel = "Closed";
+  let last = "";
+  function report() {
+    const icon = action.getIcon({ tabId })?.[16];
+    const text = action.getPropertyFromDetails({ tabId }, "badgeText");
+    const badge =
+      typeof text === "string" && /^[\d kKM.>+,]{1,12}$/.test(text) ? text : "";
+    const enabled = !icon?.endsWith("-off.png");
+    const status = panel + enabled + badge;
+    if (last !== status) {
+      last = status;
+      emit({ Protection: { enabled, badge, panel } });
+    }
+  }
+  function close() {
+    if (!overlay) return;
+    const old = overlay;
+    overlay = null;
+    panel = "Closed";
+    gBrowser.selectedTab = page;
+    view.show(browser);
+    if (old.isConnected && !old.closing)
+      gBrowser.removeTab(old, { animate: false, skipPermitUnload: true });
+    browser.focus();
+  }
+  function show(kind) {
+    if (kind === panel) return;
+    close();
+    if (kind !== "Closed") {
+      const resource =
+        kind === "Controls"
+          ? "popup-fenix.html?tabId=" + tabId + "&intab=1"
+          : "dashboard.html";
+      creating = true;
+      try {
+        overlay = gBrowser.addTab(extension.getURL(resource), {
+          triggeringPrincipal: extension.principal,
+          skipAnimation: true,
+          inBackground: false,
+        });
+      } finally {
+        creating = false;
+      }
+      gBrowser.selectedTab = overlay;
+      const target = overlay.linkedBrowser;
+      target.focus();
+      view.show(target, origin);
+      panel = kind;
+    }
+    report();
+  }
+  return {
+    show,
+    origin,
+    get creating() {
+      return creating;
+    },
+    check() {
+      if (
+        !WebExtensionPolicy.getByID(extension.id)?.active ||
+        extension.hasShutdown
+      ) {
+        quit(new Error("uBlock Origin stopped."));
+        return;
+      }
+      if (
+        overlay &&
+        (!overlay.isConnected ||
+          overlay.closing ||
+          gBrowser.selectedTab !== overlay)
+      )
+        close();
+      report();
+    },
+  };
 }

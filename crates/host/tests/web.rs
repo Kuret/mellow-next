@@ -430,8 +430,27 @@ fn gecko_navigation() -> Result<()> {
 fn gecko_blocking() -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let mut tab = Tab::gecko(&format!("{origin}/protection"))?;
+    let url = format!("{origin}/protection");
+    let mut tab = Tab::gecko(&url)?;
     tab.title("blocked hidden")?;
+    use mellow_host::BlockerPanel::*;
+    tab.wait(|e| matches!(e,E::Protection{panel:Closed,enabled:true,badge} if badge=="1"))?;
+    for state in [Controls, Dashboard, Closed] {
+        tab.host.web(A::Blocker(state));
+        tab.wait(|e| matches!(e,E::Protection{panel,..} if *panel==state))?;
+        if state == Closed {
+            tab.painted([255, 255, 255, 255])?;
+        } else {
+            // The test site is completely white, both uBO pages have
+            // foreground controls. A stale web frame cannot satisfy this.
+            tab.paint(|f| f.pixels.chunks_exact(4).filter(|p| p[0] < 180).count() > 1500)?;
+        }
+    }
+    ensure!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e, E::Refused | E::Open { .. } | E::Failure { .. }))
+    );
     Ok(())
 }
 
