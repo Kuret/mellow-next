@@ -27,6 +27,10 @@ pub(super) fn personal(db: &Connection, server: Id) -> Result<Option<Stream>> {
 }
 
 impl Log {
+    pub fn is_personal(&self) -> bool {
+        matches!(personal(&self.db, self.server), Ok(Some(_)))
+    }
+
     pub fn first_device(&mut self, endpoint: &str, reissue: bool) -> Result<LinkCode> {
         let tx = self
             .db

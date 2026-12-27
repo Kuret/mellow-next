@@ -1,5 +1,6 @@
 mod log;
 mod presence;
+mod register;
 pub use log::{Commit, Log, credential_digest};
 pub use presence::Presence;
 
@@ -42,13 +43,15 @@ pub fn router(db: Log) -> Router {
 /// The optional observer is for the in-process lab. Never let it delay a real write.
 pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>) -> Router {
     let (events, _) = broadcast::channel(128);
-    Router::new()
-        .route("/v1/live", get(upgrade))
-        .with_state(Relay {
-            db: Arc::new(Mutex::new(db)),
-            events,
-            trace,
-        })
+    let mut routes = Router::new().route("/v1/live", get(upgrade));
+    if db.is_personal() {
+        routes = routes.route("/v1/link", get(register::upgrade));
+    }
+    routes.with_state(Relay {
+        db: Arc::new(Mutex::new(db)),
+        events,
+        trace,
+    })
 }
 
 impl Relay {
