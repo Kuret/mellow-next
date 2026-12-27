@@ -42,6 +42,12 @@ impl View {
                     && matches!(env::var("MELLOW_DMABUF").as_deref(), Ok("1" | "2"))
                     && graphics::available(),
             ),
+            #[cfg(target_os = "windows")]
+            shared_texture_enabled: i32::from(
+                profile.is_some()
+                    && env::var("MELLOW_D3D11").as_deref() == Ok("1")
+                    && state.output.graphics.available(),
+            ),
             runtime_style: RuntimeStyle::ALLOY,
             ..Default::default()
         };

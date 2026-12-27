@@ -33,6 +33,9 @@ mod files;
 #[cfg(target_os = "linux")]
 #[path = "graphics.rs"]
 mod graphics;
+#[cfg(target_os = "windows")]
+#[path = "direct3d.rs"]
+mod graphics;
 #[path = "input.rs"]
 mod input;
 #[path = "inspector.rs"]
@@ -209,7 +212,7 @@ impl State {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn accelerated(
         &self,
         browser: Option<&mut Browser>,
@@ -224,7 +227,11 @@ impl State {
         // use the existing clipped, premultiplied software composition path.
         let export = kind == PaintElementType::VIEW && !self.popup.lock().unwrap().visible();
         let extent = export.then(|| Viewport::new(size.width as u32, size.height as u32));
-        match graphics::capture(info, extent) {
+        #[cfg(target_os = "linux")]
+        let frame = graphics::capture(info, extent);
+        #[cfg(target_os = "windows")]
+        let frame = self.output.graphics.capture(info, extent);
+        match frame {
             Ok(graphics::Capture::Texture(frame)) => {
                 self.output.present(mellow_surface::Surface::Texture(frame))
             }
@@ -301,11 +308,11 @@ wrap_render_handler! {
             _dirty: Option<&[Rect]>,
             info: Option<&AcceleratedPaintInfo>,
         ) {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if let Some(info) = info {
                 self.state.accelerated(browser, kind, info);
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let _ = (browser, kind, info);
         }
         fn on_paint(

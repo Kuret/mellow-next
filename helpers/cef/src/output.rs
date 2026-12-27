@@ -30,6 +30,8 @@ pub(super) struct Writer {
     send: mpsc::Sender<Ready>,
     #[cfg(target_os = "windows")]
     pub(super) frames: Arc<Mutex<mellow_surface::direct3d::Exports>>,
+    #[cfg(target_os = "windows")]
+    graphics: Arc<super::graphics::Graphics>,
 }
 impl Writer {
     pub fn start() -> Self {
@@ -76,6 +78,8 @@ impl Writer {
             send,
             #[cfg(target_os = "windows")]
             frames: Arc::default(),
+            #[cfg(target_os = "windows")]
+            graphics: Arc::default(),
         }
     }
 
@@ -86,6 +90,8 @@ impl Writer {
             ready: self.send.clone(),
             #[cfg(target_os = "windows")]
             frames: self.frames.clone(),
+            #[cfg(target_os = "windows")]
+            graphics: self.graphics.clone(),
         })
     }
 
@@ -104,6 +110,8 @@ pub(super) struct Output {
     ready: mpsc::Sender<Ready>,
     #[cfg(target_os = "windows")]
     frames: Arc<Mutex<mellow_surface::direct3d::Exports>>,
+    #[cfg(target_os = "windows")]
+    pub(super) graphics: Arc<super::graphics::Graphics>,
 }
 impl Output {
     fn next(self: &Arc<Self>) -> anyhow::Result<Option<Packet>> {

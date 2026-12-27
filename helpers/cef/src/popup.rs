@@ -9,7 +9,7 @@ pub(super) struct Popup {
 }
 
 impl Popup {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn visible(&self) -> bool {
         !self.pixels.is_empty()
     }

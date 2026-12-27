@@ -533,7 +533,17 @@ fn command(
     } else if inspector {
         child.env("MELLOW_INSPECTABLE", "1");
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    if !inspector
+        || probe.is_some()
+        || !matches!(
+            std::env::var("MELLOW_ACCELERATED").as_deref(),
+            Ok("1" | "shared")
+        )
+    {
+        child.arg("--disable-gpu");
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     child.arg("--disable-gpu");
     #[cfg(target_os = "linux")]
     {
