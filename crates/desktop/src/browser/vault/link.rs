@@ -16,7 +16,7 @@ impl LinkSheet {
         if page.step == LinkStep::Unavailable {
             return None;
         }
-        let qr = (page.step == LinkStep::Share)
+        let qr = matches!(page.step, LinkStep::Share | LinkStep::BackupCode)
             .then(|| {
                 let buffer = Zeroizing::new(core.device_link_qr(page.id.clone()).ok()?);
                 let bitmap =
@@ -70,7 +70,7 @@ impl LinkSheet {
 }
 
 impl Browser {
-    pub(in super::super) fn prompt_link(&mut self, cx: &mut Cx) {
+    pub(in super::super) fn prompt_link(&mut self, backup: bool, cx: &mut Cx) {
         if self.importing || self.sidebar.locked || self.core.is_isolated() || self.gate.is_some() {
             return;
         }
@@ -79,9 +79,13 @@ impl Browser {
         if !self.sidebar.paired && self.has_local_edits() {
             self.tell("Save your edits and close recovery copies before linking this device.");
         } else if let Some(link) = LinkSheet::load(&self.core) {
+            let start = backup && link.page.step == LinkStep::Linked;
             let mut gate = Gate::new(None, cx);
             gate.link = Some(Box::new(link));
             self.gate = Some(gate);
+            if start {
+                self.act_link(Some(LinkCommand::Backup), cx);
+            }
         } else {
             self.tell("Couldn’t open device setup.");
         }
@@ -98,8 +102,10 @@ impl Browser {
         match key {
             "escape" => self.cancel_gate(cx),
             _ if self.importing => {}
-            "enter" => self.act_link(false, cx),
-            "c" if cmd && link.page.step == LinkStep::Share => self.copy_link(cx),
+            "enter" => self.act_link(None, cx),
+            "c" if cmd && matches!(link.page.step, LinkStep::Share | LinkStep::BackupCode) => {
+                self.copy_link(cx)
+            }
             _ if link.input().is_none() => {}
             "a" if cmd => gate.password.update(cx, |p, _| p.select()),
             "backspace" => gate.password.update(cx, |p, _| p.backspace()),
@@ -142,7 +148,7 @@ impl Browser {
         let Some(link) = &mut gate.link else {
             return;
         };
-        if self.importing || link.page.step != LinkStep::Share {
+        if self.importing || !matches!(link.page.step, LinkStep::Share | LinkStep::BackupCode) {
             return;
         }
         match self.core.device_link_text(link.page.id.clone()) {
@@ -159,7 +165,7 @@ impl Browser {
         cx.notify();
     }
 
-    fn act_link(&mut self, cancel: bool, cx: &mut Cx) {
+    fn act_link(&mut self, explicit: Option<LinkCommand>, cx: &mut Cx) {
         if self.importing || self.sidebar.locked || self.core.is_isolated() {
             return;
         }
@@ -178,11 +184,8 @@ impl Browser {
             return;
         }
         let id = link.page.id.clone();
-        let command = if cancel {
-            LinkCommand::Cancel
-        } else {
-            link.primary()
-        };
+        let command = explicit.unwrap_or_else(|| link.primary());
+        let saved = link.page.step == LinkStep::BackupCode;
         let value = gate.password.update(cx, |p, _| p.take());
         let core = self.core.clone();
         self.importing = true;
@@ -220,7 +223,11 @@ impl Browser {
                         .as_ref()
                         .is_some_and(|l| l.page.step == LinkStep::Linked)
                 {
-                    this.tell("Device connected.");
+                    if saved {
+                        this.message = None;
+                    } else {
+                        this.tell("Device connected.");
+                    }
                 } else if let Some(link) = next.filter(|_| visible) {
                     let mut gate = Gate::new(None, cx);
                     if let Err(error) = result {
@@ -282,8 +289,8 @@ impl LinkSheet {
                             Dismiss => this.cancel_gate(cx),
                             Paste => this.paste_link(cx),
                             Copy => this.copy_link(cx),
-                            Submit => this.act_link(false, cx),
-                            Cancel => this.act_link(true, cx),
+                            Submit => this.act_link(None, cx),
+                            Cancel => this.act_link(Some(LinkCommand::Cancel), cx),
                         }))
                 })
                 .child(label)
@@ -297,18 +304,23 @@ impl LinkSheet {
                     .when(self.input().is_some(), |b| {
                         b.child(button("Paste code".into(), Paste, cx))
                     })
-                    .when(card.step == LinkStep::Share, |b| {
-                        b.child(button(
-                            if self.copied {
-                                "Code copied"
-                            } else {
-                                "Copy link code"
-                            }
-                            .into(),
-                            Copy,
-                            cx,
-                        ))
-                    }),
+                    .when(
+                        matches!(card.step, LinkStep::Share | LinkStep::BackupCode),
+                        |b| {
+                            b.child(button(
+                                if self.copied {
+                                    "Code copied"
+                                } else if card.step == LinkStep::BackupCode {
+                                    "Copy recovery code"
+                                } else {
+                                    "Copy link code"
+                                }
+                                .into(),
+                                Copy,
+                                cx,
+                            ))
+                        },
+                    ),
             )
             .child(button(
                 if busy {
@@ -390,10 +402,16 @@ impl LinkSheet {
             })
             .child(buttons)
             .when(
-                !card.id.is_empty() && card.step != LinkStep::Install,
+                !card.id.is_empty()
+                    && !matches!(card.step, LinkStep::Install | LinkStep::BackupCode),
                 |el| {
-                    let label = if matches!(card.step, LinkStep::First | LinkStep::Review) {
+                    let label = if matches!(
+                        card.step,
+                        LinkStep::First | LinkStep::Review | LinkStep::Restore
+                    ) {
                         "Use a different code"
+                    } else if card.step == LinkStep::BeforeBackup {
+                        "Cancel"
                     } else {
                         "Cancel link"
                     };

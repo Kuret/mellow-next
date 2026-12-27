@@ -688,7 +688,12 @@ def exercise_link(root, mixed):
         def capture(peer):
             r = peer.get()["rect"]
             return checked(
-                "grim", "-s", "2", "-g", f"{r['x'] + WIDTH // 2 - 235},42 470x670", "-"
+                "grim",
+                "-s",
+                "2",
+                "-g",
+                f"{r['x'] + r['width'] // 2 - 235},42 470x670",
+                "-",
             )
 
         def read(peer):
@@ -702,7 +707,8 @@ def exercise_link(root, mixed):
             return " ".join(raw.stdout.decode().lower().split())
 
         def expect(peer, what):
-            wait(what, lambda: what in read(peer))
+            # OCR can join short words at fractional display scales.
+            wait(what, lambda: what.replace(" ", "") in read(peer).replace(" ", ""))
 
         def enter():
             checked("wtype", "-s", "75", "-k", "Return", "-s", "140")
@@ -906,12 +912,57 @@ def exercise_link(root, mixed):
         time.sleep(0.45)
         right.title(EMPTY)
         assert visits == {"/lake": 3, "/ridge": 2}, visits
+        left.focus()
+        key("l", value=">recovery code")
+        expect(left, "create a recovery code")
+        assert b"Recovery" not in checked(relay, "devices", db)
+        enter()
+        expect(left, "save your recovery code")
+        saved = sp.run(
+            ["zbarimg", "-q", "--raw", "-"],
+            input=capture(left),
+            capture_output=True,
+            timeout=4,
+            check=True,
+        ).stdout.rstrip()
+        assert saved.startswith(b"mellow-recovery-v1:")
+        key("c")
+        wait("copied the recovery code", lambda: clipboard() == saved)
+        checked("wl-copy", "--clear")
+        enter()
+        time.sleep(0.35)
+        assert b"Recovery" in checked(relay, "devices", db)
         for peer, client in zip([right, left], reversed(clients), strict=True):
             peer.focus()
             key("q")
             assert client.wait(timeout=8) == 0
+        # Both paired browsers are gone. Use the one-time code on an
+        # empty installation. The restored profile must not fetch a page.
+        start("keymap-recover", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        replacement = launch(3)
+        new = Window(replacement, 2 * WIDTH)
+        new.focus()
+        key("l", value=">link this device")
+        expect(new, "link this device")
+        paste(saved)
+        expect(new, "recover personal sync")
+        assert not (root / "db-3" / "paired.mellow.json").exists()
+        enter()
+        wait(
+            "recovered personal account",
+            lambda: (root / "db-3" / "paired.mellow.json").exists(),
+        )
+        time.sleep(0.55)
+        assert b"Recovery" not in checked(relay, "devices", db)
+        assert visits == {"/lake": 3, "/ridge": 2}, visits
+        key("1")
+        new.title("Lake journal · Mellow Next")
+        new.pixel(GECKO if mixed else BLUE)
+        key("q")
+        assert replacement.wait(timeout=8) == 0
         print(
-            "PASS Personal sync: first device, QR, incorrect digits, approval, open on select, remote close, local tabs after restart, removal and key change."
+            "PASS Personal sync. QR approval, open on selection, remote close, local tabs after restart, removal, key change and recovery from a fresh install."
         )
 
 

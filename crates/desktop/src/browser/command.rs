@@ -95,6 +95,7 @@ pub(super) enum Op {
     ToggleFolder(String),
     Pair,
     LinkDevice,
+    RecoveryCode,
     ManageDevices(Option<Box<mellow_session::SyncDevice>>),
     ChangeProfile,
     Isolated(String),
@@ -297,6 +298,7 @@ impl Browser {
                 | Op::Online(_)
                 | Op::Pair
                 | Op::LinkDevice
+                | Op::RecoveryCode
                 | Op::ManageDevices(_)
                 | Op::ChangeProfile
                 | Op::Protected(_)
@@ -554,7 +556,8 @@ impl Browser {
                 }
             }
             Op::Pair => self.pair(cx),
-            Op::LinkDevice => self.prompt_link(cx),
+            Op::LinkDevice => self.prompt_link(false, cx),
+            Op::RecoveryCode => self.prompt_link(true, cx),
             Op::ManageDevices(remove) => self.manage_devices(remove.map(|d| *d), at, cx),
             Op::ChangeProfile => self.change_profile(cx),
             Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),

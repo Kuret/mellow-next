@@ -618,21 +618,31 @@ impl Browser {
                         Op::Pair,
                     ));
                 }
+                use mellow_session::LinkStep;
                 if !self.importing
-                    && self
-                        .core
-                        .device_link()
-                        .is_ok_and(|page| page.step != mellow_session::LinkStep::Unavailable)
+                    && let Ok(link) = self.core.device_link()
+                    && link.step != LinkStep::Unavailable
                 {
-                    v.push(Item::new(
-                        "link",
-                        if s.paired {
-                            "Add a device"
-                        } else {
-                            "Link this device"
-                        },
-                        Op::LinkDevice,
-                    ));
+                    let recovery =
+                        matches!(link.step, LinkStep::BeforeBackup | LinkStep::BackupCode);
+                    if !recovery {
+                        v.push(Item::new(
+                            "link",
+                            if s.paired {
+                                "Add a device"
+                            } else {
+                                "Link this device"
+                            },
+                            Op::LinkDevice,
+                        ));
+                    }
+                    if recovery || link.step == LinkStep::Linked {
+                        v.push(Item::new(
+                            "shield-check",
+                            "Recovery code…",
+                            Op::RecoveryCode,
+                        ));
+                    }
                     if s.paired {
                         v.push(
                             Item::new("monitor", "Linked devices", Op::ManageDevices(None))
@@ -679,7 +689,11 @@ impl Browser {
                 v.push(
                     Item::new(
                         "trash-2",
-                        "Remove device",
+                        if peer.recovery {
+                            "Remove recovery code"
+                        } else {
+                            "Remove device"
+                        },
                         Op::ManageDevices(Some(peer.clone())),
                     )
                     .danger(),

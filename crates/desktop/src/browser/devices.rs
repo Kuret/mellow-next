@@ -12,24 +12,39 @@ impl Browser {
         let removing = remove.is_some();
         self.popup(Panel::CheckingDevices(started, removing), at);
         let worker = cx.background_executor().clone();
-        cx.spawn(async move |this,cx| {
-            let session=core.clone();
-            let (removed,result)=worker.spawn(async move {
-                if let Some(peer)=remove && let Err(error)=session.remove_linked_device(peer) {
-                    return (false,Err(error))
-                }
-                (removing,session.linked_devices())
-            }).await;
-            let _=this.update(cx,|this,cx|{
+        let recovery = remove.as_ref().is_some_and(|device| device.recovery);
+        cx.spawn(async move |this, cx| {
+            let session = core.clone();
+            let (removed, result) = worker
+                .spawn(async move {
+                    if let Some(peer) = remove
+                        && let Err(error) = session.remove_linked_device(peer)
+                    {
+                        return (false, Err(error));
+                    }
+                    (removing, session.linked_devices())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
                 // Opening a different panel, profile or Space retires this response.
-                if this.sidebar.locked || !Arc::ptr_eq(&core,&this.core) ||
-                   !matches!(&this.menu,Some((Panel::CheckingDevices(marker,_),_)) if *marker==started) {return}
-                let panel=match result {
-                    Ok(devices)=>Panel::Devices(Arc::new(devices)),
-                    Err(error)=>Panel::DevicesError(error.to_string()),
+                if this.sidebar.locked
+                    || !Arc::ptr_eq(&core, &this.core)
+                    || !matches!(&this.menu, Some((Panel::CheckingDevices(marker, _), _)) if *marker == started)
+                {
+                    return;
+                }
+                let panel = match result {
+                    Ok(devices) => Panel::Devices(Arc::new(devices)),
+                    Err(error) => Panel::DevicesError(error.to_string()),
                 };
-                this.popup(panel,at);
-                if removed {this.tell("Device removed. Remaining devices will use new sync keys.");}
+                this.popup(panel, at);
+                if removed {
+                    this.tell(if recovery {
+                        "Recovery code removed."
+                    } else {
+                        "Device removed. Remaining devices will use new sync keys."
+                    });
+                }
                 cx.notify();
             });
         }).detach();
