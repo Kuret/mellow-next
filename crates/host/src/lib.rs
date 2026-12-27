@@ -6,9 +6,10 @@ pub use mellow_model::Engine;
 #[cfg(target_os = "linux")]
 pub use mellow_surface::graphics;
 pub use mellow_surface::{
-    BlockerPanel, Button, DOWNLOAD_LIMIT, DownloadCommand, DownloadEvent, DownloadFailure,
-    DownloadId, DownloadOffer, Edit, Frame, Input, InspectorCommand, InspectorEvent, MAX_TEXT,
-    Pointer, Size, Surface, WebAction, WebEvent, download_name,
+    BlockerPanel, Button, DOWNLOAD_LIMIT, DialogEvent, DialogId, DialogKind, DialogReply,
+    DownloadCommand, DownloadEvent, DownloadFailure, DownloadId, DownloadOffer, Edit, Frame, Input,
+    InspectorCommand, InspectorEvent, MAX_TEXT, PageDialog, Pointer, Size, Surface, WebAction,
+    WebEvent, download_name,
 };
 pub use pipe::SiteData;
 use pipe::{Backend, PipeHost};
@@ -18,6 +19,9 @@ pub trait Host: Send {
     fn web(&self, _action: WebAction) {}
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
+        false
+    }
+    fn answer_dialog(&self, _reply: DialogReply) -> bool {
         false
     }
     fn download(&self, _command: DownloadCommand) -> bool {

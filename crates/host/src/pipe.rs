@@ -1,3 +1,4 @@
+mod dialog;
 mod download;
 mod gecko;
 mod process;
@@ -25,6 +26,7 @@ use std::{
 struct State {
     frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
+    dialogs: Mutex<dialog::Inbox>,
     transfer: Mutex<download::Transfer>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
@@ -289,6 +291,18 @@ impl Host for PipeHost {
             self.post(Control::Pulse { id, document });
         }
     }
+    fn answer_dialog(&self, reply: crate::DialogReply) -> bool {
+        if self.view.is_none()
+            || self.state.stop.load(Ordering::Acquire)
+            || self.frozen() && reply.value.is_some()
+            || !self.state.dialogs.lock().unwrap().answer(&reply)
+        {
+            return false;
+        }
+        self.post(Control::Dialog(reply));
+        !self.state.stop.load(Ordering::Acquire)
+    }
+
     fn download(&self, command: crate::DownloadCommand) -> bool {
         if self.view.is_none()
             || self.state.stop.load(Ordering::Acquire)

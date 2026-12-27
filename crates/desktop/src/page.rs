@@ -453,7 +453,13 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
-                WebEvent::Dialog(_) => {}
+                WebEvent::Dialog(event) => {
+                    if let mellow_host::DialogEvent::Show(prompt) = event
+                        && let Some(host) = &self.host
+                    {
+                        host.answer_dialog(mellow_host::DialogReply::dismiss(prompt.id));
+                    }
+                }
                 WebEvent::Download(event) => {
                     self.receive_download(event, core.is_protected(), out, cx)
                 }

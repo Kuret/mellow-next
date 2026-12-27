@@ -319,6 +319,11 @@ impl Hub {
                     {
                         output.present.store(true, Ordering::Release);
                     }
+                    if let WebEvent::Dialog(message) = &event
+                        && !target.dialogs.lock().unwrap().record(message)
+                    {
+                        continue;
+                    }
                     if let WebEvent::Download(message) = &event
                         && !target.transfer.lock().unwrap().record(message)
                     {
