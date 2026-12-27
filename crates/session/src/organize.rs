@@ -1,0 +1,275 @@
+use crate::{LabError, Session, navigation::space_id};
+use mellow_address::unsafe_text;
+use mellow_model::{Command, HOME, Id, Item, Parent, Placement};
+
+#[derive(Debug, Copy, Clone, uniffi::Enum)]
+pub enum DropTarget {
+    Before,
+    After,
+    Inside,
+    Space,
+    Essentials,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TabMatch {
+    pub id: String,
+    pub space_id: String,
+    pub space_name: String,
+    pub title: String,
+    pub url: String,
+    pub host: String,
+    pub essential: bool,
+}
+
+fn name(raw: &str) -> Result<String, LabError> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().any(unsafe_text) {
+        return Err(LabError::Name);
+    }
+    if name.len() > 128 {
+        return Err(LabError::LongSpace);
+    }
+    Ok(name.into())
+}
+
+#[uniffi::export]
+impl Session {
+    pub fn create_space(&self, title: String) -> Result<String, LabError> {
+        let id = Id::new_v4();
+        self.client
+            .edit(Command::CreateSpace {
+                id,
+                name: name(&title)?,
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(id.to_string())
+    }
+
+    pub fn rename_space(&self, space: String, title: String) -> Result<(), LabError> {
+        let id = space_id(&space)?;
+        let snap = self.client.snapshot();
+        let prior = snap
+            .model
+            .as_ref()
+            .ok_or(LabError::Locked)?
+            .spaces
+            .get(&id)
+            .ok_or(LabError::Space)?
+            .name
+            .revision;
+        self.client
+            .edit(Command::RenameSpace {
+                id,
+                prior,
+                name: name(&title)?,
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(())
+    }
+
+    pub fn remove_space(&self, space: String) -> Result<(), LabError> {
+        let id = space_id(&space)?;
+        let snap = self.client.snapshot();
+        let target = snap
+            .model
+            .as_ref()
+            .ok_or(LabError::Locked)?
+            .spaces
+            .get(&id)
+            .ok_or(LabError::Space)?;
+        if id == HOME {
+            return Err(LabError::Destination);
+        }
+        if !target.roots.is_empty() || !target.recovered.is_empty() {
+            return Err(LabError::NotEmpty);
+        }
+        self.client
+            .edit(Command::RemoveEmptySpace {
+                id,
+                prior: target.name.revision,
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(())
+    }
+
+    /// Convert a user gesture into one placement with stable neighbor IDs.
+    /// The model enforces cycle, membership and split invariants on every replay.
+    pub fn relocate(
+        &self,
+        item: String,
+        placement: DropTarget,
+        anchor: String,
+    ) -> Result<(), LabError> {
+        let snap = self.client.snapshot();
+        let model = snap.model.as_ref().ok_or(LabError::Locked)?;
+        let id: Id = item.parse().map_err(|_| LabError::Select)?;
+        let node = model.nodes.get(&id).ok_or(LabError::Select)?;
+        let at = match placement {
+            DropTarget::Essentials => Placement {
+                parent: Parent::Essentials,
+                ..Placement::end(HOME)
+            },
+            DropTarget::Space => Placement::end(space_id(&anchor)?),
+            DropTarget::Inside | DropTarget::Before | DropTarget::After => {
+                let other: Id = anchor.parse().map_err(|_| LabError::Destination)?;
+                if id == other {
+                    return Err(LabError::Destination);
+                }
+                let target = model.nodes.get(&other).ok_or(LabError::Destination)?;
+                let space = model.space_of(other).ok_or(LabError::Destination)?;
+                if matches!(placement, DropTarget::Inside) {
+                    if !matches!(target.item, Item::Folder(_)) {
+                        return Err(LabError::Destination);
+                    }
+                    Placement {
+                        parent: Parent::Folder(other),
+                        ..Placement::end(space)
+                    }
+                } else {
+                    let parent = target.parent.value;
+                    let neighbors = model.children(parent);
+                    let index = neighbors
+                        .iter()
+                        .position(|v| *v == other)
+                        .ok_or(LabError::Destination)?
+                        + usize::from(matches!(placement, DropTarget::After));
+                    let after = neighbors[..index].iter().rev().find(|v| **v != id).copied();
+                    let before = neighbors[index..].iter().find(|v| **v != id).copied();
+                    Placement {
+                        space,
+                        parent,
+                        after,
+                        before,
+                    }
+                }
+            }
+        };
+        self.client
+            .edit(Command::Move {
+                id,
+                prior: node.parent.revision,
+                at,
+            })
+            .map_err(|_| LabError::Destination)?;
+        Ok(())
+    }
+
+    /// Finder only inspects the unlocked projection. A typed query never triggers a network request.
+    pub fn find_tabs(&self, space: String, query: String, limit: u32) -> Vec<TabMatch> {
+        let snap = self.client.snapshot();
+        let Some(model) = snap.model.as_ref() else {
+            return vec![];
+        };
+        let current = space_id(&space).unwrap_or(HOME);
+        let q = query.trim().to_lowercase();
+        let words: Vec<_> = q.split_whitespace().collect();
+        let mut matches = Vec::new();
+        for (&id, node) in &model.nodes {
+            let Item::Tab(tab) = &node.item else { continue };
+            let essential = node.parent.value == Parent::Essentials;
+            let Some(owner) = model.space_of(id) else {
+                continue;
+            };
+            let sid = if essential && model.spaces.contains_key(&current) {
+                current
+            } else {
+                owner
+            };
+            let space = &model.spaces[&sid].name.value;
+            let title = model.label(id).unwrap_or_default();
+            let url = &tab.url.value;
+            let haystack = format!("{title} {url} {space}").to_lowercase();
+            if !words.iter().all(|w| haystack.contains(w)) {
+                continue;
+            }
+            let Some(dest) = mellow_address::page(url) else {
+                continue;
+            };
+            let prefix = title.to_lowercase().starts_with(&q) || dest.host.starts_with(&q);
+            let exact = !q.is_empty() && (url == &q || dest.host == q);
+            let score = (
+                !exact,
+                !prefix,
+                sid != current,
+                !essential,
+                title.to_lowercase(),
+            );
+            matches.push((
+                score,
+                TabMatch {
+                    id: id.to_string(),
+                    space_id: sid.to_string(),
+                    space_name: space.clone(),
+                    title: title.into(),
+                    url: url.clone(),
+                    host: dest.host,
+                    essential,
+                },
+            ));
+        }
+        matches.sort_by(|a, b| a.0.cmp(&b.0));
+        matches
+            .into_iter()
+            .take(limit.min(100) as usize)
+            .map(|p| p.1)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Action;
+    #[test]
+    fn move_a_tree_through_spaces_without_losing_tabs_or_focus_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let folder = s
+            .perform(Action::NewFolder, work.clone(), "Manuals".into())
+            .unwrap();
+        let a = s
+            .open_url(home.clone(), "https://docs.example.test/".into())
+            .unwrap()
+            .id;
+        let b = s
+            .open_url(home.clone(), "https://example.test/".into())
+            .unwrap()
+            .id;
+        s.relocate(a.clone(), DropTarget::Inside, folder.clone())
+            .unwrap();
+        assert_eq!(s.workspace(work.clone()).rows[1].depth, 1);
+        assert!(
+            s.relocate(folder.clone(), DropTarget::Inside, folder.clone())
+                .is_err()
+        );
+        assert!(
+            s.relocate(folder.clone(), DropTarget::Essentials, "".into())
+                .is_err()
+        );
+        assert!(s.remove_space(work.clone()).is_err());
+        let hit = s.find_tabs(home.clone(), "docs woRk".into(), 10);
+        assert_eq!(hit[0].space_id, work);
+        s.relocate(folder.clone(), DropTarget::Before, b.clone())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[0].title, "Manuals");
+        assert_eq!(s.sidebar().rows[1].id, a);
+        s.relocate(a.clone(), DropTarget::Essentials, "".into())
+            .unwrap();
+        assert_eq!(s.workspace(work.clone()).essentials[0].id, a);
+        assert_eq!(
+            s.find_tabs(work.clone(), "docs".into(), 1)[0].space_id,
+            work
+        );
+        s.relocate(a.clone(), DropTarget::After, b.clone()).unwrap();
+        assert_eq!(s.sidebar().rows[2].id, a);
+        s.rename_space(work.clone(), "Studio".into()).unwrap();
+        assert_eq!(s.workspace(work.clone()).space_name, "Studio");
+        s.remove_space(work.clone()).unwrap();
+        assert_eq!(s.workspace(work).space_id, home);
+        s.lock().unwrap();
+        assert!(s.find_tabs(home, "".into(), 5).is_empty());
+    }
+}

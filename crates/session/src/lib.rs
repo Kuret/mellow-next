@@ -1,5 +1,7 @@
 //! Native shells share the model and its durable edits. Only the local UI can open
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
+mod organize;
+pub use organize::{DropTarget, TabMatch};
 mod navigation;
 pub use navigation::{Address, Visit, address, search_engines, web_address};
 mod sidebar;
@@ -49,6 +51,12 @@ pub enum LabError {
     Changed,
     #[error("This Space is no longer available.")]
     Space,
+    #[error("Move the tabs and folders out of this Space first.")]
+    NotEmpty,
+    #[error("Choose a shorter Space name.")]
+    LongSpace,
+    #[error("Choose another location for this item.")]
+    Destination,
 }
 
 #[derive(uniffi::Record)]
