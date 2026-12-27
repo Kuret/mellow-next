@@ -28,28 +28,7 @@ pub(super) struct Choice {
     pub filtering: bool,
 }
 
-fn cef_helper() -> Option<PathBuf> {
-    if let Some(configured) = env::var_os("MELLOW_CEF_OSR") {
-        return Some(configured.into());
-    }
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if let Some(dir) = env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(|path| path.parent())
-    {
-        #[cfg(target_os = "windows")]
-        let helper = dir.join("cef").join("mellowcef.exe");
-        #[cfg(target_os = "macos")]
-        let helper = dir
-            .parent()?
-            .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef");
-        if helper.is_file() {
-            return Some(helper);
-        }
-    }
-    None
-}
+use mellow_host::cef_helper;
 
 impl Choice {
     pub fn new(engine: Engine, isolated: bool) -> Self {
