@@ -169,10 +169,7 @@ export class MellowChild extends JSWindowActorChild {
         )
           return;
         const background = event.button === 1 || event.ctrlKey || event.metaKey;
-        if (
-          element?.closest?.('input[type="file"]') ||
-          (anchor && !/^https?:\/\//i.test(url))
-        ) {
+        if (anchor && !/^https?:\/\//i.test(url)) {
           event.preventDefault();
           this.sendAsyncMessage("Refused");
         } else if (

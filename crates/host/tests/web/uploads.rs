@@ -194,3 +194,12 @@ fn browser_uploads() -> Result<()> {
         Tab::open,
     )
 }
+#[test]
+#[ignore = "Requires Gecko with the local file chooser"]
+fn gecko_uploads() -> Result<()> {
+    let path = env::var("MELLOW_GECKO")?;
+    exercise(
+        |profile, url, size| profile.gecko(path.clone().into(), url, size),
+        Tab::gecko,
+    )
+}

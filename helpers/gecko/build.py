@@ -42,6 +42,7 @@ ACTORS = ("MellowParent.sys.mjs", "MellowChild.sys.mjs")
 SCRIPTS = (
     "dialog.js",
     "download.js",
+    "upload.js",
     "dropdown.js",
     "surface.js",
     "input.js",

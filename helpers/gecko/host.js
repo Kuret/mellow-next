@@ -165,6 +165,7 @@ async function runBrowser() {
   });
   const owners = new Map();
   installPageDialogs(owners);
+  installFilePicker(owners);
   const transfers = await installDownloads(owners);
   enforcePolicy(owners);
   listenForCommands(
@@ -182,7 +183,10 @@ function startView({ extension, action }, owners) {
   const protection = controls(extension, action, view);
   const files = attached ? downloadController(attached.transfers) : null;
   const dialogs = attached ? pageDialogs(view) : null;
-  owners.set(browser, { protection, emit, files, dialogs });
+  const uploads = attached
+    ? fileChooser(view, attached.transfers.directory)
+    : null;
+  owners.set(browser, { protection, emit, files, dialogs, uploads });
   guardTabs(protection);
   browser.focus();
   view.wake();
@@ -273,6 +277,7 @@ function startView({ extension, action }, owners) {
         return;
       if (flags & wp.STATE_START) {
         dialogs?.navigate();
+        uploads?.cancel();
         loading = true;
         loadStatus();
       } else if (flags & wp.STATE_STOP) {
@@ -324,9 +329,12 @@ function startView({ extension, action }, owners) {
 
   function control(data) {
     if (data === "Close") {
+      uploads?.cancel();
       quit();
     } else if (data.Pulse) {
       pulse(data.Pulse);
+    } else if (data.Upload) {
+      uploads?.answer(data.Upload);
     } else if (data.Dialog) {
       dialogs?.answer(data.Dialog);
     } else if (data.Download) {
@@ -339,6 +347,7 @@ function startView({ extension, action }, owners) {
     } else if (typeof data.Freeze === "boolean") {
       dialogs?.freeze(data.Freeze);
       files?.freeze(data.Freeze);
+      uploads?.freeze(data.Freeze);
       tools.suspend(data.Freeze);
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;
@@ -352,6 +361,7 @@ function startView({ extension, action }, owners) {
         action = { Text: action.Paste };
       }
       if (action.Blocker) {
+        uploads?.cancel();
         tools.close();
         protection.show(action.Blocker);
         return;
@@ -386,8 +396,16 @@ function startView({ extension, action }, owners) {
         action.Reload ||
         action === "Back" ||
         action === "Forward"
-      )
+      ) {
         dialogs?.navigate();
+        uploads?.cancel();
+      }
+      if (
+        !tools.focused &&
+        ((action.Click?.down && action.Click.button === "Left") ||
+          (action.Key?.down && [13, 32].includes(action.Key.code)))
+      )
+        uploads?.input();
       if (
         action.Click?.down ||
         action.Key?.down ||
