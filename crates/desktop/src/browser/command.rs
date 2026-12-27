@@ -232,6 +232,16 @@ impl Browser {
             cx.notify();
             return;
         }
+        // A chosen result has already captured its arguments. Clear the
+        // overlay for clicks and keyboard submissions, including actions
+        // which stay on this tab (copying, toggling a setting or uBO).
+        if matches!(
+            self.editing,
+            Some(Sheet::Go | Sheet::New | Sheet::Split(..))
+        ) && !matches!(op, Op::Submit | Op::Disabled)
+        {
+            self.dismiss();
+        }
         match op {
             Op::Keep(url, space, folder) => self.keep_preview(url, space, folder, cx),
             Op::Retry(_) | Op::Web(Web::Reload { .. })

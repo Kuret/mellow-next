@@ -136,7 +136,7 @@ impl Browser {
         }
         let result = match kind {
             Sheet::New | Sheet::Go => {
-                if text.starts_with('>') && self.preview.is_none() {
+                if text.starts_with('>') {
                     // An unmatched local command must never turn into a web search.
                     return;
                 }
