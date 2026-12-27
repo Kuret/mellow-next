@@ -6,6 +6,17 @@ root=$(cd -P "$(dirname "$0")" && pwd)
 export MELLOW_FIREFOX="$root/firefox/firefox"
 export MELLOW_CEF="$root/cef/cefsimple"
 export MELLOW_CEF_OSR="$root/cef/mellowcef"
+# The managed kiosk is used only by the synthetic lab. A normal browser
+# launch, including a URL handed to an existing window, needs no writes here.
+lab=0
+for arg in "$@"; do
+    case "$arg" in
+        --lab|--trace) lab=1 ;;
+    esac
+done
+if [[ $lab == 0 && ${1:-} != demo ]]; then
+    exec "$root/mellow-desktop" "$@"
+fi
 # Use a private policy directory per launch. The package can move without
 # leaving an absolute path to the extension on the machine that built it.
 run=$(mktemp -d "$root/.run.XXXXXXXX")
