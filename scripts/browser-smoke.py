@@ -746,6 +746,151 @@ def exercise_large(root, mixed):
         )
 
 
+def exercise_protected(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        protected = "Protected Space · Mellow Next"
+        phrase = "pines along the western ridge"
+
+        def password(text=phrase):
+            checked("wtype", "-s", "150", "-d", "5", text, "-s", "100", "-k", "Return")
+
+        def panel(peer):
+            return next(
+                (
+                    w
+                    for w in windows(APP_ID)
+                    if w["pid"] == peer.pid and w["name"] == protected and w["focused"]
+                ),
+                None,
+            )
+
+        class PrivateWindow(Window):
+            def __init__(self, peer):
+                self.parent = peer
+                wait("protected window", self.get)
+                time.sleep(0.3)
+
+            def get(self):
+                return panel(self.parent)
+
+        def unlock(peer, wrong_first=False):
+            peer.focus()
+            key("t", value="> protected space 1")
+            if wrong_first:
+                password("another phrase for the wrong device")
+                time.sleep(0.5)
+                assert len(windows(APP_ID)) == 2
+            password()
+            return PrivateWindow(peer)
+
+        def locked():
+            wait("two ordinary windows", lambda: len(windows(APP_ID)) == 2)
+            assert all(w["name"] != protected for w in windows(APP_ID))
+
+        left.focus()
+        key("t", value="> new protected")
+        password()
+        password("different password for confirmation")
+        time.sleep(0.35)
+        locked()
+        password()
+        password()
+        child = PrivateWindow(left)
+        assert not requests, requests
+        key("t", value=base + "/entry")
+        child.pixel(BLUE, x=420)
+        if mixed:
+            choose_engine(True)
+            child.pixel(GECKO, x=420)
+        child.title(protected)
+        left.title(EMPTY)
+        right.title(EMPTY)
+        assert not requests["cookie"]
+        key("l", shift=True)
+        locked()
+        before = requests.copy()
+        right.focus()
+        key("1")
+        key("t", shift=True)
+        time.sleep(0.35)
+        right.title(EMPTY)
+        assert requests == before, requests
+        print(
+            "Creation checks both passwords. The protected title stays private and the ordinary sidebar cannot reopen the page."
+        )
+
+        child = unlock(right, wrong_first=True)
+        time.sleep(0.3)
+        assert requests == before, requests
+        key("1")
+        child.pixel(GECKO if mixed else BLUE, x=420)
+        key("t", value=base + "/ridge")
+        child.pixel(PLUM, x=420)
+        child.title(protected)
+        left.focus()
+        locked()
+        assert visits["/ridge"] == 1
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE)
+        time.sleep(0.3)
+        print(
+            "Wrong passwords leave the Space locked. Unlocking alone makes no page requests. Focus loss closes the protected window."
+        )
+
+        child = unlock(left)
+        assert visits["/ridge"] == 1
+        key("2")
+        child.pixel(PLUM, x=420)
+        key("1")
+        child.pixel(GECKO if mixed else BLUE, x=420)
+        child.title(protected)
+        assert not requests["cookie"], requests
+        key("l", shift=True)
+        locked()
+        left.title("Lake journal · Mellow Next")
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(BLUE)
+        assert visits["/ridge"] == 2
+        assert visits["/lake"] == 2
+        assert visits["/entry"] == (4 if mixed else 3), visits
+        for path in [*db.rglob("*.sqlite*"), *root.glob("db-*/**/*.sqlite*")]:
+            raw = path.read_bytes()
+            for secret in [
+                phrase,
+                "An outside link",
+                "Marble Ridge",
+                "/entry",
+                "/ridge",
+            ]:
+                assert secret.encode() not in raw, path.name
+        print(
+            "The encrypted stream catches up while locked. Cookies disappear with the window. Ordinary tabs still sync independently."
+        )
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -756,6 +901,9 @@ if __name__ == "__main__":
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--protected", action="store_true", help="exercise password-protected Spaces"
+    )
     mode.add_argument(
         "--large", action="store_true", help="navigate 10,000 imported tabs"
     )
@@ -773,7 +921,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_large
+            exercise_protected
+            if args.protected
+            else exercise_large
             if args.large
             else exercise_zen
             if args.zen
