@@ -92,7 +92,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
                 {
                     inspectionFailed = true
                     inspected = true
-                    message = "Could not check installed extensions."
+                    message = "Couldn’t check installed extensions."
                     busy = false
                 },
             )
@@ -200,7 +200,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
                 if (addon != null && addon.trusted() && addon.metaData.version == UBO_VERSION) {
                     configure(addon)
                     message = "uBlock Origin is installed. Reload open pages to apply its filters."
-                } else message = "Couldn’t install the signed add-on."
+                } else message = "Couldn’t install uBlock Origin."
             }
             runCatching {
                 controller
@@ -250,7 +250,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
                     busy = false
                 },
                 {
-                    message = "Could not update the add-on."
+                    message = "Couldn’t update uBlock Origin."
                     busy = false
                 },
             )
@@ -278,7 +278,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
                     busy = false
                 },
                 {
-                    message = "Could not remove the add-on."
+                    message = "Couldn’t remove uBlock Origin."
                     busy = false
                 },
             )
@@ -292,7 +292,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         val specific = actions[tab]
         val action = if (global == null) specific else specific?.withDefault(global) ?: global
         if (action == null || action.enabled == false)
-            message = "The extension action is unavailable."
+            message = "uBlock Origin isn’t available on this tab."
         else action.click()
     }
 

@@ -276,7 +276,7 @@ internal fun WelcomeScreen(
                     busy -> CircularProgressIndicator(color = Color(0xffc7d4ff))
                     joining -> {
                         Text(
-                            "Open the same test Space on this device and Windows over Tailscale.",
+                            "Join the same test Space on this device and your Windows PC over Tailscale.",
                             textAlign = TextAlign.Center,
                             lineHeight = 21.sp,
                             fontSize = 15.sp,

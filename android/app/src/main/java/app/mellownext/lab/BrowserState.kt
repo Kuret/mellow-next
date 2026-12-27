@@ -118,9 +118,9 @@ internal class BrowserState(
         } catch (e: CancellationException) {
             throw e
         } catch (e: LabException) {
-            message = e.message ?: "Could not save this edit."
+            message = e.message ?: "Couldn’t save this edit."
         } catch (_: Exception) {
-            message = "Could not save this edit."
+            message = "Couldn’t save this edit."
         }
         observe()
     }

@@ -81,7 +81,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                     try {
                         connect(driver)
                     } catch (_: Exception) {
-                        page.failure = "The page view couldn’t open."
+                        page.failure = "This page couldn’t open."
                     } catch (_: LinkageError) {
                         page.failure = "This rendering engine is unavailable."
                     }

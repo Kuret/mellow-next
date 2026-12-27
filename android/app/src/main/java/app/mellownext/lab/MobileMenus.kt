@@ -99,7 +99,8 @@ private fun Divider() {
     )
 }
 
-private fun engineLabel(value: String) = if (value == "Inherit") "Automatic" else value
+private fun engineLabel(value: String, fallback: String) =
+    if (value == "Inherit") fallback else value
 
 private fun status(enabled: Boolean) = if (enabled) "On" else "Off"
 
@@ -244,7 +245,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             }
                     }
                     Note(
-                        "Tab URLs, names and layout sync. Page history and sign-ins stay on this device."
+                        "Tab addresses, names and layout sync. Page history and sign-ins stay on this device."
                     )
                 }
                 Card.Tab -> TabActions(state, id)
@@ -259,7 +260,11 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_pencil, "Rename Space") {
                         state.show(Card.RenameSpace, side.spaceId)
                     }
-                    Option(R.drawable.ic_code_xml, "Space engine", engineLabel(side.spaceEngine)) {
+                    Option(
+                        R.drawable.ic_code_xml,
+                        "Space engine",
+                        engineLabel(side.spaceEngine, "Use global default"),
+                    ) {
                         state.show(Card.SpaceEngine, side.spaceId)
                     }
                     val space = side.spaces.firstOrNull { it.id == side.spaceId }
@@ -270,7 +275,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                 }
                 Card.Move -> {
-                    Option(R.drawable.ic_corner_left_up, "Outside folders") {
+                    Option(R.drawable.ic_corner_left_up, "Top level of ${side.spaceName}") {
                         state.mutate { relocate(id, DropTarget.SPACE, side.spaceId) }
                     }
                     for (row in side.rows) {
@@ -298,7 +303,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         Option(
                             if (stack) R.drawable.ic_rows_2 else R.drawable.ic_columns_2,
                             if (stack) "Stack vertically" else "Side by side",
-                            "Change",
+                            "Switch",
                         ) {
                             stack = !stack
                         }
@@ -340,7 +345,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.Clear -> {
                     Note(
-                        "This removes recent visits from this device. Open tabs and site data will stay."
+                        "This clears recent visits on this device. It leaves open tabs and site data intact."
                     )
                     Option(R.drawable.ic_trash_2, "Clear history", danger = true) {
                         state.mutate { clearHistory() }
@@ -393,7 +398,11 @@ private fun Settings(state: BrowserState) {
         state.dismiss()
     }
     Option(R.drawable.ic_search, "Search engine", prefs.search) { state.show(Card.SearchEngine) }
-    Option(R.drawable.ic_code_xml, "Default engine", engineLabel(state.side.globalEngine)) {
+    Option(
+        R.drawable.ic_code_xml,
+        "Default engine",
+        engineLabel(state.side.globalEngine, "Platform default"),
+    ) {
         state.show(Card.GlobalEngine)
     }
     Option(R.drawable.ic_layers, "Spaces", state.side.spaceName) {
