@@ -27,16 +27,37 @@ fn plain(info: &fs::Metadata) -> bool {
     }
 }
 
+#[cfg(unix)]
+fn unix_root(temp: &Path) -> PathBuf {
+    temp.join(format!(
+        "mellow-next-{}",
+        rustix::process::geteuid().as_raw()
+    ))
+}
+
+fn helper_parent(temp: &Path) -> &Path {
+    #[cfg(unix)]
+    {
+        // Chromium creates a socket under the helper's private TMPDIR and
+        // aborts the browser process if the *byte* path won't fit in sun_path.
+        // Leave the full name and terminator available. This also covers
+        // Gecko's shorter wayland-0 socket. Never shorten a saved profile.
+        let capacity = if cfg!(target_os = "linux") { 108 } else { 104 };
+        let suffix = "/cef-".len() + RANDOM + "/org.chromium.Chromium.XXXXXX/SingletonSocket".len();
+        if !temp.is_absolute() || unix_root(temp).as_os_str().len() + suffix >= capacity {
+            return Path::new("/tmp");
+        }
+    }
+    temp
+}
+
 fn root_in(temp: &Path) -> io::Result<PathBuf> {
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     let path = {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
-        temp.join(format!(
-            "mellow-next-{}",
-            rustix::process::geteuid().as_raw()
-        ))
+        unix_root(temp)
     };
     #[cfg(windows)]
     let path = temp.join("MellowNextTemp");
@@ -127,7 +148,15 @@ fn sweep(base: &Path) -> io::Result<usize> {
 
 /// Run on a background worker at startup, even if no tabs have loaded yet.
 pub fn cleanup_temporary_profiles() -> io::Result<usize> {
-    sweep(&root_in(&std::env::temp_dir())?)
+    let temp = std::env::temp_dir();
+    let parent = helper_parent(&temp);
+    let count = sweep(&root_in(parent)?)?;
+    // A previous build may have crashed while using the long path.
+    #[cfg(unix)]
+    if parent != temp && temp.is_absolute() && unix_root(&temp).is_dir() {
+        return Ok(count + sweep(&root_in(&temp)?)?);
+    }
+    Ok(count)
 }
 
 pub(super) struct TemporaryHome {
@@ -138,7 +167,7 @@ pub(super) struct TemporaryHome {
 
 impl TemporaryHome {
     pub(super) fn new(label: &str) -> io::Result<Self> {
-        Self::create(&root_in(&std::env::temp_dir())?, label)
+        Self::create(&root_in(helper_parent(&std::env::temp_dir()))?, label)
     }
 
     fn create(root: &Path, label: &str) -> io::Result<Self> {
@@ -202,6 +231,18 @@ impl Drop for TemporaryHome {
 mod tests {
     use super::*;
     use std::{process::Command, thread};
+
+    #[test]
+    #[cfg(unix)]
+    fn fit_sockets_without_truncating_the_path() {
+        let short = Path::new("/tmp/mellow-test");
+        assert_eq!(helper_parent(short), short);
+        let long = short.join("ä".repeat(26));
+        assert_eq!(helper_parent(&long), Path::new("/tmp"));
+        let deep = Path::new("/var/folders/11/long-profile-selected-by-the-system/T");
+        assert_eq!(helper_parent(deep), Path::new("/tmp"));
+        assert_eq!(helper_parent(Path::new("tmp")), Path::new("/tmp"));
+    }
 
     #[test]
     fn a_new_launch_reclaims_only_abandoned_homes() -> io::Result<()> {
