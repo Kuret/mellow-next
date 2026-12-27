@@ -24,6 +24,26 @@ fn shifted_digit(key: &str) -> Option<u16> {
         .map(|digit| b'0' as u16 + digit as u16)
 }
 
+// On Windows GPUI delivers printable key metadata before WM_CHAR carries
+// the composed text. Dispatch one key event with both pieces. An empty
+// keydown followed by text would type two spaces in Gecko.
+pub(super) fn commit_char(pending: &mut Option<(u16, u32)>, text: &str) -> Web {
+    if let Some((code, modifiers)) = pending.take()
+        && code != 0
+        && text.chars().count() == 1
+        && !text.chars().any(char::is_control)
+    {
+        Web::Key {
+            code,
+            modifiers,
+            text: text.into(),
+            down: true,
+        }
+    } else {
+        Web::Text(text.into())
+    }
+}
+
 fn key(k: &Keystroke, down: bool) -> Option<Web> {
     let mut text = String::new();
     let mut modifiers = flags(k.modifiers);
@@ -137,6 +157,11 @@ impl Browser {
             self.close_protected(w, cx);
             cx.stop_propagation();
             return;
+        }
+        if cfg!(target_os = "windows")
+            && let Some(page) = self.page_mut()
+        {
+            page.char_key = None;
         }
         let k = &e.keystroke;
         if system_key(k, cfg!(target_os = "windows")) || e.prefer_character_input {
@@ -379,18 +404,17 @@ impl Browser {
             "z" if cmd => self.web(Web::Edit(if shift { WebEdit::Redo } else { WebEdit::Undo })),
             "y" if cmd => self.web(Web::Edit(WebEdit::Redo)),
             _ if self.page().is_some() => {
-                if let Some(mut event) = key(k, true) {
+                if let Some(event) = key(k, true) {
                     if cfg!(target_os = "windows")
                         && !cmd
                         && !k.modifiers.alt
                         && k.key_char.is_some()
+                        && let Web::Key {
+                            code, modifiers, ..
+                        } = &event
+                        && let Some(page) = self.page_mut()
                     {
-                        // TranslateMessage must still run so WM_CHAR delivers
-                        // composed text through EntityInputHandler exactly once.
-                        if let Web::Key { text, .. } = &mut event {
-                            text.clear();
-                        }
-                        self.web(event);
+                        page.char_key = Some((*code, *modifiers));
                         return;
                     }
                     self.web(event);
@@ -449,6 +473,28 @@ mod tests {
             assert_eq!(modifiers & 2, 2);
             assert_eq!(text, c.to_string());
         }
+    }
+
+    #[test]
+    fn windows_printable_keys_commit_once_with_the_composed_character() {
+        for (code, modifiers, text) in [(32, 0, " "), (69, 0, "é"), (53, 2, "%")] {
+            let mut pending = Some((code, modifiers));
+            let Web::Key {
+                code: vk,
+                modifiers: flags,
+                down: true,
+                text: typed,
+            } = super::commit_char(&mut pending, text)
+            else {
+                panic!()
+            };
+            assert_eq!((code, modifiers, text), (vk, flags, typed.as_str()));
+            assert!(pending.is_none());
+            assert!(matches!(super::commit_char(&mut pending, "あ"), Web::Text(t) if t == "あ"));
+        }
+        let mut pending = Some((65, 0));
+        assert!(matches!(super::commit_char(&mut pending, "かな"), Web::Text(t) if t == "かな"));
+        assert!(pending.is_none());
     }
 
     #[test]

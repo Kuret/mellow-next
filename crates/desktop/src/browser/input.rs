@@ -301,8 +301,10 @@ impl EntityInputHandler for Browser {
             && !self.sidebar.locked
             && !self.importing
             && self.transfer.is_none()
+            && let Some(page) = self.page_mut()
         {
-            self.web(Web::Text(s.to_owned()));
+            let action = keys::commit_char(&mut page.char_key, s);
+            page.action(action);
         }
     }
     fn replace_and_mark_text_in_range(

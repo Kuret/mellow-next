@@ -33,6 +33,7 @@ pub struct Page {
     preview: bool,
     version: String,
     focused: bool,
+    pub char_key: Option<(u16, u32)>,
     size: Size,
     host: Option<Box<dyn Host>>,
     inspector: inspector::Inspector,
@@ -213,6 +214,7 @@ impl Page {
             inspector: Default::default(),
             visible: true,
             focused: true,
+            char_key: None,
             size,
             started: Instant::now(),
             replacement: None,
@@ -260,6 +262,7 @@ impl Page {
             self.visible = visible;
         }
         if self.focused != focused {
+            self.char_key = None;
             host.web(WebAction::Focus(focused));
             self.focused = focused;
             if focused {
