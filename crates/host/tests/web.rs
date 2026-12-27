@@ -17,7 +17,7 @@ use std::{
 mod dialogs;
 #[path = "web/downloads.rs"]
 mod downloads;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "web/graphics.rs"]
 mod graphics;
 #[path = "web/history.rs"]
@@ -88,7 +88,7 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
-                        #[cfg(target_os = "linux")]
+                        #[cfg(any(target_os = "linux",target_os = "windows"))]
                         "/animation" => graphics::ANIMATION.to_vec(),
                         "/signed-in" => {
                             status.push_str("\r\nCache-Control: no-store");

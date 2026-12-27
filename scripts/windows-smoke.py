@@ -105,6 +105,8 @@ def run(archive, executable, directory, pattern):
                 "--test-threads=1",
                 "--skip",
                 "https_document",
+                "--skip",
+                "graphics::browser_animation",
             ],
             cwd=folder,
             env=env,

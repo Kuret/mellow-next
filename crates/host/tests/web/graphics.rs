@@ -32,8 +32,9 @@ pub(super) const ANIMATION: &[u8] = br#"<!doctype html>
 </script>"#;
 
 #[test]
-#[ignore = "requires a Wayland display and the Chromium helper"]
+#[ignore = "requires a Windows or Wayland display with the Chromium helper"]
 fn browser_animation() -> Result<()> {
+    #[cfg(target_os = "linux")]
     ensure!(
         env::var_os("WAYLAND_DISPLAY").is_some(),
         "This test needs a Wayland display"
@@ -47,10 +48,7 @@ fn browser_animation() -> Result<()> {
         size,
         true,
     )?;
-    ensure!(
-        host.can_inspect(),
-        "Wayland is unavailable, so the helper started headless."
-    );
+    ensure!(host.can_inspect(), "The helper started without a display.");
     let start = Instant::now();
     loop {
         if let Some(reason) = host.error() {
@@ -137,7 +135,7 @@ fn browser_animation() -> Result<()> {
     Ok(())
 }
 #[test]
-#[ignore = "requires a separate Wayland display and the Chromium helper"]
+#[ignore = "requires a separate Windows or Wayland display with the Chromium helper"]
 fn browser_animation_sibling() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
