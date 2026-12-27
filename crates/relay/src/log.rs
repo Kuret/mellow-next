@@ -2,6 +2,8 @@ mod devices;
 mod invitation;
 mod recovery;
 mod setup;
+mod snapshot;
+pub use snapshot::Snapshot;
 
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -10,6 +12,8 @@ use mellow_wire::{Entry, Envelope, Id, Seq, Stop, Stream, VERSION, devices::Revi
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
+
+const SCHEMA: u32 = 6;
 
 pub struct Log {
     db: Connection,
@@ -65,15 +69,15 @@ impl Log {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         configure(&db)?;
         let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        ensure!(matches!(version, 1..=6), "Unsupported relay database.");
+        ensure!(matches!(version, 1..=SCHEMA), "Unsupported relay database.");
         let server = db
             .query_row("SELECT id FROM server", [], |row| row.get::<_, String>(0))?
             .parse()?;
-        if version < 6 {
+        if version < SCHEMA {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let version =
                 tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-            ensure!(matches!(version, 1..=6), "Unsupported relay database.");
+            ensure!(matches!(version, 1..=SCHEMA), "Unsupported relay database.");
             if version == 1 {
                 tx.execute_batch(include_str!("scopes.sql"))?;
             }
@@ -446,15 +450,5 @@ impl Log {
             return Ok(Err(Stop::Expired));
         }
         Ok(Ok(entries))
-    }
-
-    pub fn backup(&self, destination: &Path) -> Result<()> {
-        std::fs::File::create_new(destination)?;
-        self.db.backup(
-            rusqlite::MAIN_DB,
-            destination,
-            None::<fn(rusqlite::backup::Progress)>,
-        )?;
-        Ok(())
     }
 }

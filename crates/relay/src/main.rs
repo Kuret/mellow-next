@@ -52,8 +52,15 @@ async fn main() -> Result<()> {
             Log::open(Path::new(db))?.revoke(device.parse()?)?
         }
         [cmd, db, path] if cmd == "backup" => Log::open(Path::new(db))?.backup(Path::new(path))?,
+        [cmd, path] if cmd == "verify" => {
+            let info = Log::verify_backup(Path::new(path))?;
+            println!(
+                "Verified relay backup for {}. Streams: {}. Entries: {}.",
+                info.server, info.streams, info.entries
+            );
+        }
         _ => bail!(
-            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB IP:PORT, devices DB, revoke DB DEVICE or backup DB DESTINATION."
+            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB IP:PORT, devices DB, revoke DB DEVICE, backup DB DESTINATION or verify BACKUP."
         ),
     }
     Ok(())

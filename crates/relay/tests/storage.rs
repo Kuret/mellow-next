@@ -332,3 +332,124 @@ fn old_streams_gain_no_registration_authority() {
         );
     }
 }
+#[test]
+fn standalone_backup_is_private_verified_and_immutable() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let live = dir.path().join("live.sqlite");
+    let file = dir.path().join("snapshot.sqlite");
+    let mut log = Log::create(&live)?;
+    let parent = log.add_stream()?;
+    let child = Stream {
+        server: parent.server,
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    let (a, _) = log.enroll(parent)?;
+    let (b, _) = log.enroll(parent)?;
+    log.follow_space(a, parent, child, 0, true)?.unwrap();
+    for stream in [parent, child] {
+        for counter in 1..=4 {
+            for device in [a, b] {
+                log.append(device, stream, envelope(device, stream, counter))?
+                    .unwrap();
+            }
+        }
+    }
+    log.revoke(a)?;
+    assert!(Log::verify_backup(&live).is_err());
+    assert!(log.backup(&live).is_err());
+    for name in ["another-wal", "another-shm", "another-journal"] {
+        let path = dir.path().join(name);
+        assert!(log.backup(&path).is_err() && !path.exists());
+    }
+    let wal = dir.path().join("snapshot.sqlite-wal");
+    fs::write(&wal, "keep")?;
+    assert!(log.backup(&file).is_err() && !file.exists());
+    assert_eq!(fs::read_to_string(&wal)?, "keep");
+    fs::remove_file(&wal)?;
+    log.backup(&file)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&file)?.mode() & 0o777, 0o600);
+    }
+    let bytes = fs::read(&file)?;
+    assert_eq!(
+        Log::verify_backup(&file)?,
+        mellow_relay::Snapshot {
+            server: log.server,
+            streams: 2,
+            entries: 16
+        }
+    );
+    log.append(b, child, envelope(b, child, 5))?.unwrap();
+    assert!(log.backup(&file).is_err());
+    assert_eq!(fs::read(&file)?, bytes);
+    assert!(!wal.exists());
+    fs::write(&wal, "keep")?;
+    assert!(Log::verify_backup(&file).is_err());
+    assert_eq!(fs::read_to_string(&wal)?, "keep");
+    fs::remove_file(wal)?;
+    let restored = Log::open(&file)?;
+    assert_eq!(restored.follow(b, child, 8)?, Ok(8));
+    assert_eq!(restored.follow(a, parent, 0)?, Err(Stop::Access));
+    Ok(())
+}
+
+#[test]
+fn logical_corruption_is_detected_before_a_backup_is_published() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("live.sqlite");
+    let mut log = Log::create(&db)?;
+    let stream = log.add_stream()?;
+    let (a, _) = log.enroll(stream)?;
+    for index in 1..=3 {
+        log.append(a, stream, envelope(a, stream, index))?.unwrap();
+    }
+    let snapshot = dir.path().join("check.sqlite");
+    log.backup(&snapshot)?;
+    let file = dir.path().join("copy.sqlite");
+    for statement in [
+        "PRAGMA user_version=1",
+        "UPDATE server SET id='00000000-0000-0000-0000-000000000000'",
+        "UPDATE streams SET head=4",
+        "UPDATE streams SET epoch='00000000-0000-0000-0000-000000000001'",
+        "DELETE FROM log WHERE seq=2",
+        "UPDATE log SET envelope=(SELECT envelope FROM log WHERE seq=2) WHERE seq=1",
+        "UPDATE log SET envelope=x'3a' WHERE seq=2",
+        "UPDATE log SET counter=9 WHERE seq=2",
+        "DROP TABLE recovery",
+        "DELETE FROM devices",
+    ] {
+        fs::copy(&snapshot, &file)?;
+        let connection = rusqlite::Connection::open(&file)?;
+        connection.execute_batch("PRAGMA foreign_keys=OFF")?;
+        connection.execute_batch(statement)?;
+        drop(connection);
+        let before = fs::read(&file)?;
+        assert!(Log::verify_backup(&file).is_err(), "{statement}");
+        assert_eq!(fs::read(&file)?, before);
+    }
+    fs::write(&file, b"SQLite format 3")?;
+    assert!(Log::verify_backup(&file).is_err());
+    fs::remove_file(&file)?;
+    rusqlite::Connection::open(&db)?.execute("UPDATE streams SET head=19", [])?;
+    let before = fs::read_dir(dir.path())?.count();
+    assert!(log.backup(&file).is_err());
+    assert!(!file.exists());
+    assert_eq!(fs::read_dir(dir.path())?.count(), before);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_path_cannot_replace_a_symlink() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let log = Log::create(&dir.path().join("live.sqlite"))?;
+    let alias = dir.path().join("alias");
+    let destination = dir.path().join("preserve");
+    std::os::unix::fs::symlink(&destination, &alias)?;
+    assert!(log.backup(&alias).is_err());
+    assert!(alias.is_symlink() && !destination.exists());
+    Ok(())
+}
