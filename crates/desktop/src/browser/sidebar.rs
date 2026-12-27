@@ -72,7 +72,11 @@ impl Browser {
                         s.text_color(if close { rgb(0xffffff) } else { p.ink })
                     }),
             )
-            .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
+            // Windows routes non-client releases through GPUI after dispatch.
+            // A handled click here would swallow its maximize/restore toggle.
+            .when(!cfg!(target_os = "windows"), |e| {
+                e.on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
+            })
     }
     fn top(&self, window: &Window, cx: &mut Cx) -> Div {
         let controls = super::frame::captions() && !self.full;
