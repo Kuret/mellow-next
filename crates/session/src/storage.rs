@@ -13,7 +13,7 @@ use std::{
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(target_vendor = "apple")]
 mod apple;

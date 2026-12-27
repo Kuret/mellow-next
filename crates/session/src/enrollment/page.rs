@@ -1,0 +1,149 @@
+use super::{InviteStage, JoinStage, LabError, Pending, Result, Role};
+use mellow_sync::link::Platform;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, uniffi::Enum)]
+pub enum LinkStep {
+    Unavailable,
+    Enter,
+    Linked,
+    First,
+    Review,
+    Verify,
+    Install,
+    Creating,
+    Share,
+    Approve,
+    Sent,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct DeviceLink {
+    pub id: String,
+    pub step: LinkStep,
+    pub endpoint: String,
+    pub title: String,
+    pub detail: String,
+    pub primary: String,
+}
+
+impl DeviceLink {
+    pub(super) fn unavailable() -> Self {
+        Self {
+            id: String::new(),
+            step: LinkStep::Unavailable,
+            endpoint: String::new(),
+            title: String::new(),
+            detail: String::new(),
+            primary: String::new(),
+        }
+    }
+
+    pub(super) fn state(
+        paired: bool,
+        mut endpoint: String,
+        pending: Option<Pending>,
+    ) -> Result<Self> {
+        use LinkStep::*;
+        let id = pending
+            .as_ref()
+            .map(|p| p.id.to_string())
+            .unwrap_or_default();
+        let mut platform = None;
+        let step = match pending.as_ref().map(|p| &p.role) {
+            None if paired => Linked,
+            None => Enter,
+            Some(Role::New(joining)) if !paired => {
+                endpoint = joining.endpoint()?;
+                match joining.stage() {
+                    JoinStage::Apply if joining.first()? => First,
+                    JoinStage::Apply => Review,
+                    JoinStage::Waiting => Verify,
+                    JoinStage::Activate | JoinStage::Complete => Install,
+                    JoinStage::Cancelled => return Err(LabError::LinkChanged),
+                }
+            }
+            Some(Role::Trusted(offer)) if paired => match offer.stage() {
+                InviteStage::Offer => Creating,
+                InviteStage::Waiting => Share,
+                InviteStage::Verify(device) => {
+                    platform = Some(device);
+                    Approve
+                }
+                InviteStage::Approved => Sent,
+                InviteStage::Complete | InviteStage::Cancelled => {
+                    return Err(LabError::LinkChanged);
+                }
+            },
+            _ => return Err(LabError::LinkChanged),
+        };
+        let (title, detail, primary) = match step {
+            Unavailable => return Ok(Self::unavailable()),
+            Enter => (
+                "Link this device",
+                "Paste a setup code from your own relay or a link code from a device you already use.",
+                "Review code",
+            ),
+            Linked => (
+                "Add a device",
+                "Create a private code to link another device to your personal relay.",
+                "Create link code",
+            ),
+            First => (
+                "Start personal sync",
+                "Check that this is your relay. This device will create the vault key and start a new synced profile. Your local tabs stay separate.",
+                "Start sync",
+            ),
+            Review => (
+                "Check your relay",
+                "Only continue if you recognize this address. Linked devices share tab addresses, names and layout. Your local tabs stay separate.",
+                "Request access",
+            ),
+            Verify => (
+                "Verify this device",
+                "Enter these eight digits on the device that gave you the link code. Once you approve the request there, finish linking here.",
+                "Finish linking",
+            ),
+            Install => (
+                "Finish linking",
+                "The browser saved your setup progress. Resume to finish connecting this device.",
+                "Resume",
+            ),
+            Creating => (
+                "Create a link code",
+                "Try again to get a private code for the other device.",
+                "Try again",
+            ),
+            Share => (
+                "Link another device",
+                "On your new device, choose Link this device in Sync and paste the code. It expires in ten minutes.",
+                "Check for request",
+            ),
+            Approve => (
+                "Approve this device",
+                "Enter the eight digits shown on your new device. Approve only a request you started.",
+                "Approve",
+            ),
+            Sent => (
+                "Access approved",
+                "Choose Finish linking on the new device, then check here to confirm it connected.",
+                "Check connection",
+            ),
+        };
+        let title = match platform {
+            Some(Platform::Android) => "Approve Android device",
+            Some(Platform::Ios) => "Approve iPhone or iPad",
+            Some(Platform::Windows) => "Approve Windows PC",
+            Some(Platform::Mac) => "Approve Mac",
+            Some(Platform::Linux) => "Approve Linux device",
+            _ => title,
+        };
+        Ok(Self {
+            id,
+            step,
+            endpoint,
+            title: title.into(),
+            detail: detail.into(),
+            primary: primary.into(),
+        })
+    }
+}

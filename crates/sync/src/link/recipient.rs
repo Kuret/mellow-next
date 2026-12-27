@@ -77,6 +77,10 @@ impl Joining {
         }
     }
 
+    pub fn first(&self) -> Result<bool> {
+        Ok(self.code()?.transfer_key().is_none())
+    }
+
     pub fn endpoint(&self) -> Result<String> {
         Ok(self.code()?.endpoint)
     }

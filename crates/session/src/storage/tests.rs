@@ -8,7 +8,7 @@ use std::sync::{
 use tempfile::tempdir;
 
 #[derive(Default)]
-struct MemoryStore {
+pub(crate) struct MemoryStore {
     fail_read: AtomicBool,
     keys: Mutex<BTreeMap<String, Zeroizing<Vec<u8>>>>,
 }

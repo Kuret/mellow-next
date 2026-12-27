@@ -3,6 +3,8 @@
 mod dialog;
 pub mod document;
 pub use dialog::{DialogText, page_dialog, valid_page_reply};
+mod enrollment;
+pub use enrollment::{DeviceLink, LinkCommand, LinkStep};
 mod icons;
 mod import;
 mod profile;
@@ -105,6 +107,18 @@ pub enum LabError {
     ZenSave,
     #[error("Couldn’t read the recovery copy.")]
     ZenRecovery,
+    #[error("Check the device code. Copy the whole code from your relay or another device.")]
+    LinkInvalid,
+    #[error("Another device is already linking. Finish that request or wait for it to expire.")]
+    LinkBusy,
+    #[error("This code expired or was cancelled. Start again with a new code.")]
+    LinkClosed,
+    #[error("Couldn’t reach the relay. Check the address and connection, then try again.")]
+    LinkOffline,
+    #[error("Those digits don’t match. Check the new device and try again.")]
+    LinkMismatch,
+    #[error("The link request changed. Open Sync again.")]
+    LinkChanged,
 }
 
 #[derive(uniffi::Record)]
@@ -134,6 +148,7 @@ pub struct Session {
     client: Arc<Client>,
     vault: Option<std::sync::Weak<Client>>,
     moving: std::sync::Mutex<()>,
+    enrolling: std::sync::Mutex<()>,
     files: Files,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,

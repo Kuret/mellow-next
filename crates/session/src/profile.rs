@@ -15,7 +15,7 @@ use crate::{
 };
 use zeroize::Zeroizing;
 
-const PAIRED: &str = "paired.mellow.json";
+pub(super) const PAIRED: &str = "paired.mellow.json";
 const LOCAL: &str = "local.mellow.json";
 
 fn local_profile() -> Profile {
@@ -110,15 +110,26 @@ impl Session {
     }
 
     fn import(dir: &Path, storage: Storage, data: Zeroizing<Vec<u8>>) -> Result<Self> {
+        Self::install(dir, storage, &storage::parse(&data)?, false)
+    }
+
+    pub(super) fn install(
+        dir: &Path,
+        storage: Storage,
+        profile: &Profile,
+        personal: bool,
+    ) -> Result<Self> {
         private_directory(dir)?;
         let target = dir.join(PAIRED);
         ensure!(!target.try_exists()?, "This profile is already paired.");
-        let profile = storage::parse(&data)?;
-        let session = Self::prepare(dir, target, storage, true, &profile)?;
+        let session = Self::prepare(dir, target, storage, true, profile)?;
+        if personal {
+            session.mark_personal(&profile.endpoint)?;
+        }
         session
             .files
             .storage
-            .save(&session.files.source, true, &profile, None)?;
+            .save(&session.files.source, true, profile, None)?;
         session.set_online(true);
         Ok(session)
     }
@@ -205,6 +216,7 @@ impl Session {
             client: Arc::new(client),
             vault: None,
             moving: Default::default(),
+            enrolling: Default::default(),
             files,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
@@ -254,6 +266,10 @@ impl Session {
         if self.is_isolated() || self.paired || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
+        let _guard = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
+        if self.has_pending_link()? {
+            return Err(LabError::LinkBusy);
+        }
         Self::import(&self.files.directory, self.files.storage.clone(), data)
             .map(Arc::new)
             .map_err(|_| LabError::Profile)
@@ -271,6 +287,10 @@ impl Session {
             ensure!(
                 self.has_trial() && self.client.snapshot().model.is_some(),
                 "This profile cannot join the test."
+            );
+            ensure!(
+                !self.has_pending_link()?,
+                "Finish linking this device first."
             );
             let target = option_env!("MELLOW_TRIAL").context("No test configured.")?;
             let installation = self.device_profile()?.binding.device;
