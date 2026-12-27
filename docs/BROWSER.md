@@ -89,6 +89,19 @@ Open **Page protections** from the shield in the sidebar. On a loaded page, chec
 
 Use **Mute tab** in Page protections or the tab menu. Android shows this option when the current engine supports it. On iPhone and iPad, **Suspend media** pauses playback, including video. Sound choices apply only on this device for the current session. Muting a tab doesn’t stop a microphone.
 
+## Try Android Autofill
+
+Use a made-up login. In the two-device test, open the **practice login** link on the Fold. This page has two fields and a reset button. It can’t submit the fields or run scripts.
+
+1. Choose an Autofill service in Android settings. Unlock your password manager first if you need to switch apps.
+2. Load an HTTPS page in an ordinary Space. Open the shield, check the origin and choose **Android Autofill → Allow Autofill for this page**. Tap the username field.
+3. Check the website in the suggestion before filling. Android can share form details with your chosen service, including forms embedded from other sites. Skip the suggestion if it identifies only the app or shows a different site.
+4. Open the shield again to turn Autofill off. Reloading, changing the address, switching panes or tabs and leaving the app also turn Autofill off. Each newly loaded page starts with Autofill off.
+
+Approval stays on this device. Preview, isolated and protected Spaces, recovered pages and local form results keep Autofill off. A filled form counts as an edit, so closing the tab on another device leaves a local copy. Close that copy after testing.
+
+[1Password’s Android guide](https://support.1password.com/android-autofill/) doesn’t list Mellow Next. Support for this browser still needs a device test. On desktop the 1Password extension is unavailable. You can open [Quick Access](https://support.1password.com/quick-access/) with **Ctrl+Shift+Space** on Windows or Linux to look up a test item. Compare the website with **Page protections** yourself. [1Password verifies the browser](https://support.1password.com/1password-browser-security/) before connecting its extension to the desktop app.
+
 ## Review a camera or microphone request
 
 On Windows and Linux, Chromium blocks requests until you choose to review one. Use an ordinary Space and an HTTPS page or a local development page on loopback. Keep personal calls out of this preview.
