@@ -363,10 +363,20 @@ impl Tab {
             thread::sleep(Duration::from_millis(8));
         }
     }
-    fn wait_for_ubo_popup(&mut self) -> Result<()> {
-        // Wait for the enabled blue ring, then the rendered tools below it.
-        // On cold extension startup a white frame can precede both.
-        self.paint(|f| {
+    fn wait_for_ubo_popup(&mut self) -> Result<f64> {
+        // The extension can show or hide its extra switches. Locate all
+        // five tool icons together so the More arrow below the dropper
+        // cannot be mistaken for the dropper in the compact layout.
+        let tools = |f: &mellow_host::Frame| {
+            (260..400).find(|&y| {
+                let red = |x: usize| f.pixels[(720 * y + x) * 4 + 2];
+                red(470) > 160
+                    && [493, 543, 594, 645, 695]
+                        .into_iter()
+                        .all(|x| (x - 10..=x + 10).any(|left| red(left) < 70))
+            })
+        };
+        let frame = self.paint(|f| {
             let at = |x: usize, y: usize| {
                 let start = (y * 720 + x) * 4;
                 &f.pixels[start..start + 4]
@@ -381,9 +391,9 @@ impl Tab {
                     })
                     .count()
                     > 56
-                && (330..346).any(|y| (535..551).any(|x| at(x, y)[2] < 60))
-        })
-        .map(drop)
+                && tools(f).is_some()
+        })?;
+        Ok(tools(&frame).unwrap() as f64)
     }
     fn key(&self, code: u16) {
         for down in [true, false] {
@@ -733,8 +743,8 @@ fn gecko_logger() -> Result<()> {
                 }
             )
         })?;
-        tab.wait_for_ubo_popup()?;
-        tab.click_at(x, 338., Button::Left);
+        let y = tab.wait_for_ubo_popup()?;
+        tab.click_at(x, y, Button::Left);
         tab.wait(|e| matches!(e,E::Protection { panel, .. } if *panel==expected))?;
         if expected == Logger {
             // The pinned logger shows a blue filter icon over its table.
@@ -818,8 +828,9 @@ fn apply_picker(mut tab: Tab, url: &str) -> Result<()> {
             }
         )
     })?;
-    tab.wait_for_ubo_popup()?;
-    tab.click_at(543., 338., Button::Left);
+    let y = tab.wait_for_ubo_popup()?;
+    tab.seen.retain(|e| !matches!(e, E::Protection { .. }));
+    tab.click_at(543., y, Button::Left);
     tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
     // The pinned extension overlays its picker in an isolated frame. Neither
     // its frame address nor its typed filter can reach the tab's journal.
