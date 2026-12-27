@@ -1,0 +1,86 @@
+import Foundation
+import Observation
+
+/// Keep the pending invitation in the session. A dismissed sheet can resume it
+/// after a restart without saving a QR image or code to SwiftUI scene storage.
+@MainActor @Observable
+final class DeviceSetup {
+  enum Result {
+    case update
+    case dismissed
+    case connected(Session?)
+  }
+
+  private let session: Session
+  private(set) var page: DeviceLink?
+  private(set) var busy = false
+  private(set) var failure: String?
+
+  init(session: Session) {
+    self.session = session
+    self.page = try? session.deviceLink()
+  }
+
+  var acceptsCode: Bool { page?.step == .enter || page?.step == .approve }
+  var canCancel: Bool {
+    guard let page else { return false }
+    return !page.id.isEmpty && page.step != .install
+  }
+
+  func invitation() -> String? {
+    guard let page, page.step == .share else { return nil }
+    return try? session.deviceLinkText(id: page.id)
+  }
+
+  func image() -> Data? {
+    guard let page, page.step == .share else { return nil }
+    return try? session.deviceLinkQr(id: page.id)
+  }
+
+  func verification() -> String? {
+    guard let page, page.step == .verify,
+      let digits = try? session.deviceLinkText(id: page.id), digits.utf8.count == 8
+    else { return nil }
+    return String(digits.prefix(4)) + " " + String(digits.suffix(4))
+  }
+
+  // QR recognition and pasting reach only the review step. Connecting to a
+  // new server always takes a separate tap after its address is displayed.
+  func submit(_ value: String = "", cancel: Bool = false) async -> Result {
+    guard !busy, let current = page, current.step != .unavailable, !cancel || canCancel else {
+      return .update
+    }
+    let command: LinkCommand
+    if cancel {
+      command = .cancel
+    } else {
+      switch current.step {
+      case .enter: command = .review
+      case .linked: command = .invite
+      case .approve: command = .approve
+      default: command = .next
+      }
+    }
+    let session = self.session
+    let body = acceptsCode && !cancel ? value.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    busy = true
+    failure = nil
+    defer { busy = false }
+    do {
+      let next = try await Task.detached(priority: .userInitiated) {
+        try session.changeLink(id: current.id, command: command, value: body)
+      }.value
+      if let next {
+        page = nil
+        return .connected(next)
+      }
+      page = try session.deviceLink()
+      if cancel || page?.step == .unavailable { return .dismissed }
+      if page?.step == .linked { return .connected(nil) }
+    } catch {
+      page = try? session.deviceLink()
+      failure = (error as? LabError)?.userMessage ?? "Couldn’t update the device link. Try again."
+    }
+    return .update
+  }
+}

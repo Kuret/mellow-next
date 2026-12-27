@@ -36,6 +36,7 @@
 		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
 		ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B341F59C6A8444F3157B6AF /* WebDownloads.swift */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
+		BAF7F5F1D644904349D77C04 /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */; };
 		CA51FCCA043354133EF8F32C /* SiteQuestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F600BF657134669335E3A392 /* SiteQuestion.swift */; };
 		D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */; };
 		D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8799C54A20D4B2BCADD8E7 /* ZenTransfer.swift */; };
@@ -81,6 +82,7 @@
 		E09845C3164BABC9BDD4401D /* AddressTransfers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddressTransfers.swift; sourceTree = "<group>"; };
 		E6E69FCF705B36BAF357E719 /* SiteUpload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteUpload.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceSetup.swift; sourceTree = "<group>"; };
 		F600BF657134669335E3A392 /* SiteQuestion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestion.swift; sourceTree = "<group>"; };
 		FA6F1209074308187210A50C /* AppleBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleBrowser.swift; sourceTree = "<group>"; };
 		FF19DC2BE381F7DC305F262E /* WebSurface.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebSurface.swift; sourceTree = "<group>"; };
@@ -170,6 +172,7 @@
 				6DE1AAA2121CDEDA3173A520 /* TabPosition.swift */,
 				3A4648D1A53FF6470F53769E /* TabPositionView.swift */,
 				4687C9B214AACFD9D3E7CFE5 /* TabDrag.swift */,
+				EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -301,6 +304,7 @@
 				6BCFB27F304F609BD3B8A650 /* TabPosition.swift in Sources */,
 				8E0979B43C384FC90391C456 /* TabPositionView.swift in Sources */,
 				6935748730289E1D5F82AAD4 /* TabDrag.swift in Sources */,
+				BAF7F5F1D644904349D77C04 /* DeviceSetup.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
