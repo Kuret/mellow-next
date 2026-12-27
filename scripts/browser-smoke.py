@@ -579,6 +579,9 @@ def exercise_stall(root, mixed):
             right.focus()
             key("1")
             right.pixel(PLUM, x=775)
+            # Selecting a split on this peer starts both helpers. Wait for
+            # the slower pane too before counting the restart requests.
+            right.pixel(GECKO if mixed else BLUE, x=375)
             key("l", value=base + "/lake?west")
             right.title("West shore · Mellow Next")
             right.pixel(BLUE, x=775)
@@ -608,7 +611,7 @@ def exercise_stall(root, mixed):
             )
             left.pixel(GECKO if mixed else BLUE, x=375)
         left.pixel(BLUE, x=775)
-        assert visits == before + Counter({"/lake": 1}), visits
+        assert visits == before + Counter({"/lake": 1}), (before, visits)
         print("Restarting the stalled pane reloads only its saved address.")
         for window in (right, left):
             window.focus()
