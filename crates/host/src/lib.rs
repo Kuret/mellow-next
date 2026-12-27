@@ -6,6 +6,7 @@ pub use mellow_model::Engine;
 pub use mellow_surface::{
     Button, Edit, Frame, Input, MAX_TEXT, Pointer, Size, WebAction, WebEvent,
 };
+use pipe::{Backend, PipeHost};
 use std::path::PathBuf;
 
 pub trait Host: Send {
@@ -57,14 +58,20 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
         )?)),
         #[cfg(not(target_os = "linux"))]
         Mode::Wayland(_) => anyhow::bail!("Wayland is available only on Linux."),
-        Mode::Offscreen { filtering } => Ok(Box::new(pipe::Cef::launch(
-            binary, url, size, filtering, false,
+        Mode::Offscreen { filtering } => Ok(Box::new(PipeHost::launch(
+            binary,
+            url,
+            size,
+            Backend::Probe { filtering },
         )?)),
     }
 }
 pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
-    Ok(Box::new(pipe::Cef::launch(
-        binary, url, size, shield, true,
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::Chromium { filtering: shield },
     )?))
 }
 pub fn cef_helper() -> Option<PathBuf> {

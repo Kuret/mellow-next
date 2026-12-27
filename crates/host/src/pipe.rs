@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use std::{
     collections::VecDeque,
-    io::{BufReader, BufWriter},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -59,7 +59,42 @@ impl Pending {
     }
 }
 
-pub struct Cef {
+#[derive(Clone, Copy)]
+pub enum Backend {
+    Probe { filtering: bool },
+    Chromium { filtering: bool },
+}
+
+impl Backend {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Probe { .. } | Self::Chromium { .. } => "CEF",
+        }
+    }
+
+    fn connect(self, binary: &Path, home: &Path, probe: Option<&str>) -> Result<Connection> {
+        match self {
+            Self::Probe { filtering } | Self::Chromium { filtering } => {
+                let mut child = Process(command(binary, home, probe, filtering).spawn()?);
+                let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
+                let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
+                Ok(Connection {
+                    child,
+                    output: Box::new(output),
+                    input: Box::new(input),
+                })
+            }
+        }
+    }
+}
+
+struct Connection {
+    child: Process,
+    output: Box<dyn Read + Send>,
+    input: Box<dyn Write + Send>,
+}
+
+pub struct PipeHost {
     state: Arc<State>,
     control: Arc<Pending>,
     wake: SyncSender<()>,
@@ -68,21 +103,17 @@ pub struct Cef {
     web: bool,
 }
 
-impl Cef {
-    pub fn launch(
-        binary: PathBuf,
-        url: String,
-        size: Size,
-        filtering: bool,
-        web: bool,
-    ) -> Result<Self> {
+impl PipeHost {
+    pub fn launch(binary: PathBuf, url: String, size: Size, backend: Backend) -> Result<Self> {
+        let web = !matches!(backend, Backend::Probe { .. });
+        let label = backend.label();
         if web {
             ensure!(web_url(&url), "This web address cannot open here.");
         } else {
             validate(&url)?;
         }
         let binary = binary.canonicalize()?;
-        ensure!(binary.is_file(), "Choose a CEF host executable.");
+        ensure!(binary.is_file(), "Choose a {label} host executable.");
         let control = Arc::new(Pending::default());
         let (wake, reader) = mpsc::sync_channel(1);
         control.push(Control::Input(Input::Resize(size)));
@@ -99,16 +130,10 @@ impl Cef {
         let pending = control.clone();
         wake.try_send(())?;
         let worker = thread::Builder::new()
-            .name("mellow-cef".into())
+            .name(format!("mellow-{label}"))
             .spawn(move || {
-                if let Err(e) = serve(
-                    &target,
-                    pending,
-                    reader,
-                    &binary,
-                    probe.as_deref(),
-                    filtering,
-                ) && !target.stop.load(Ordering::Acquire)
+                if let Err(e) = serve(&target, pending, reader, &binary, probe.as_deref(), backend)
+                    && !target.stop.load(Ordering::Acquire)
                 {
                     *target.error.lock().unwrap() = Some(e.to_string());
                 }
@@ -138,7 +163,7 @@ impl Cef {
     }
 }
 
-impl Host for Cef {
+impl Host for PipeHost {
     fn web(&self, action: WebAction) {
         if self.web && action.valid() {
             self.post(Control::Web(action));
@@ -191,7 +216,7 @@ impl Host for Cef {
     }
 }
 
-impl Drop for Cef {
+impl Drop for PipeHost {
     fn drop(&mut self) {
         self.stop();
         if let Some(worker) = self.worker.take() {
@@ -293,22 +318,29 @@ fn serve(
     reader: Receiver<()>,
     binary: &Path,
     probe: Option<&str>,
-    filtering: bool,
+    backend: Backend,
 ) -> Result<()> {
+    let label = backend.label();
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = TemporaryHome(builder.prefix("mellow-cef-").tempdir()?);
-    let mut child = Process(command(binary, dir.0.path(), probe, filtering).spawn()?);
-    let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
-    let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
+    let dir = TemporaryHome(
+        builder
+            .prefix(&format!("mellow-{}-", label.to_ascii_lowercase()))
+            .tempdir()?,
+    );
+    let Connection {
+        mut child,
+        input,
+        output,
+    } = backend.connect(binary, dir.0.path(), probe)?;
     let frame_target = target.clone();
     let web = probe.is_none();
     let frames = thread::Builder::new()
-        .name("cef-frames".into())
+        .name(format!("{label}-frames"))
         .spawn(move || {
             let mut incoming = BufReader::new(output);
             while let Ok(packet) = Packet::read(&mut incoming) {
@@ -332,7 +364,7 @@ fn serve(
             }
         })?;
     let events = thread::Builder::new()
-        .name("cef-controls".into())
+        .name(format!("{label}-controls"))
         .spawn(move || {
             let mut out = BufWriter::new(input);
             for () in reader {
@@ -345,11 +377,11 @@ fn serve(
         })?;
     while !target.stop.load(Ordering::Acquire) {
         if let Some(status) = child.0.try_wait()? {
-            bail!("CEF stopped ({status}).")
+            bail!("{label} stopped ({status}).")
         }
         ensure!(
             !events.is_finished() && !frames.is_finished(),
-            "The CEF host connection closed."
+            "The {label} host connection closed."
         );
         thread::sleep(Duration::from_millis(12));
     }
