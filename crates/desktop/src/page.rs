@@ -187,7 +187,7 @@ impl Page {
             .and_then(|path| {
                 let url=document.url.clone();
                 match (engine,storage) {
-                    ("Gecko",Some(_))=>mellow_host::browse_gecko_inspectable(path,url,size),
+                    ("Gecko",Some(profile))=>profile.gecko(path,url,size),
                     ("Gecko",None)=>mellow_host::browse_gecko(path,url,size),
                     (_,Some(profile))=>profile.chromium(path,url,size,true),
                     (_,None)=>mellow_host::browse(path,url,size,true),

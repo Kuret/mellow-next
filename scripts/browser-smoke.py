@@ -556,6 +556,7 @@ def exercise_storage(root, mixed):
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
+
         def launch(i, name):
             return start(
                 name,
@@ -588,7 +589,9 @@ def exercise_storage(root, mixed):
         left.title(EMPTY)
         key("t", value=base + "/article")
         left.pixel(GREEN)
-        print("Two ordinary Spaces share local site data. Their peer has a separate session.")
+        print(
+            "Two ordinary Spaces share local site data. Their peer has a separate session."
+        )
 
         key("t", value="> new isolated")
         checked("wtype", "-s", "150", "-d", "10", "Delta", "-s", "70", "-k", "Return")
@@ -610,6 +613,22 @@ def exercise_storage(root, mixed):
             choose_engine(False)
             left.pixel(GREEN)
             print("Switching engines keeps each engine’s existing site data separate.")
+            default_engine(True)
+            key("t", value=base + "/entry")
+            left.pixel(GECKO)
+            key("t", value=base + "/article")
+            left.pixel(GREEN)
+            key("t", value="> Delta")
+            left.title("Delta · Isolated Space · Mellow Next")
+            key("t", value=base + "/article")
+            left.pixel(PLUM)
+            key("l", shift=True)
+            left.title("Loose stone · Mellow Next")
+            left.pixel(GREEN)
+            default_engine(False)
+            key("1")
+            left.pixel(GREEN)
+            print("Gecko tabs share a separate session that stays inside their Space.")
 
         key("q")
         first.wait(timeout=8)
@@ -624,7 +643,9 @@ def exercise_storage(root, mixed):
         key("1")
         left.pixel(PLUM)
         assert visits == before + Counter({"/article": 1})
-        print("A restart restores the tab list without loading pages or retaining a test login.")
+        print(
+            "A restart restores the tab list without loading pages or retaining a test login."
+        )
         for window in (right, left):
             window.focus()
             key("q")
@@ -733,7 +754,10 @@ def exercise_stall(root, mixed):
             key("1")
             left.title("Marble Ridge · Mellow Next")
             key("w")
-            wait("retired session released", lambda: pid not in renderer_children(first, binary))
+            wait(
+                "retired session released",
+                lambda: pid not in renderer_children(first, binary),
+            )
         assert visits == before + Counter({"/lake": 1}), (before, visits)
         print("Restarting the stalled pane reloads only its saved address.")
         for window in (right, left):
