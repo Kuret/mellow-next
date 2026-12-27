@@ -153,6 +153,36 @@ class MobileWindowTest {
     }
 
     @Test
+    fun reviewPinSelectionAndInspectTheSavedSidebar() =
+        window("Dusk") {
+            compose.runOnIdle { runBlocking { imports.review { zenSource.byteInputStream() } } }
+            compose.onNodeWithText("Import from Zen").assertIsDisplayed()
+            compose.onNodeWithText("Current").performClick()
+            compose.onRoot().saveScreen("zen")
+            compose.onNodeWithText("Import").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals("Travel journal", side.spaceName)
+                assertEquals("https://lake.test/next", side.essentials.last().url)
+                assertTrue(selected.isBlank())
+                assertTrue(revealing)
+                message = null
+            }
+            compose.onNodeWithText("Marble Ridge").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Sidebar before import").performScrollTo().performClick()
+            compose.runOnIdle { runBlocking { drain() } }
+            compose.onNodeWithText("Personal").assertIsDisplayed()
+            compose.onRoot().saveScreen("zen-backup")
+            compose.onNodeWithText("Delete copy…").performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle { assertNotNull(imports.copy) }
+            compose.onNodeWithText("Done").performClick()
+            compose.runOnIdle { assertFalse(imports.showing) }
+        }
+
+    @Test
     fun otherEdgeHasTheSameAffordances() =
         window("Graphite", true) {
             compose.onNodeWithContentDescription("Show sidebar").performClick()

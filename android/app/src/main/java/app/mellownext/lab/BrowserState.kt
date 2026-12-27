@@ -18,6 +18,8 @@ internal enum class Card {
     Tab,
     Space,
     Settings,
+    ImportZen,
+    BeforeImport,
     Appearance,
     SearchEngine,
     GlobalEngine,
@@ -112,6 +114,7 @@ internal class BrowserState(
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
     private var active = true
+    val imports = MobileImports(this, io, ::queue)
     val current
         get() = tabs[selected]
 
@@ -248,6 +251,7 @@ internal class BrowserState(
         tabs.clear()
         savedIcons = emptyMap()
         recovered.clear()
+        imports.clear()
         sheet = null
         selected = ""
         layout = null
@@ -260,10 +264,12 @@ internal class BrowserState(
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
-        sheet = Sheet(kind, id, hint)
+        if (!imports.showing) sheet = Sheet(kind, id, hint)
     }
 
     fun dismiss() {
+        if (imports.saving) return
+        if (imports.showing) imports.clear()
         if (sheet?.card == Card.Find) current?.driver?.find("", false)
         sheet = null
     }

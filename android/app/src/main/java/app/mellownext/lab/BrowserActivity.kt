@@ -80,6 +80,21 @@ class BrowserActivity : ComponentActivity() {
                 rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
                     if (it != null) connect(true, it)
                 }
+            var snapshot by remember { mutableStateOf<android.net.Uri?>(null) }
+            val chooseZen =
+                rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+                    snapshot = it
+                }
+            LaunchedEffect(snapshot, state, welcome) {
+                val uri = snapshot
+                if (uri != null && state != null && !welcome) {
+                    state.imports.review {
+                        require(uri.scheme == android.content.ContentResolver.SCHEME_CONTENT)
+                        contentResolver.openInputStream(uri)
+                    }
+                    snapshot = null
+                }
+            }
             LaunchedEffect(Unit) { connect() }
             if (state != null)
                 key(state) {
@@ -130,6 +145,12 @@ class BrowserActivity : ComponentActivity() {
                                         },
                                         join = { welcome = true },
                                         profile = { choose.launch(arrayOf("*/*")) },
+                                        zen = {
+                                            runCatching { chooseZen.launch(arrayOf("*/*")) }
+                                                .onFailure {
+                                                    state.message = "No file picker is available."
+                                                }
+                                        },
                                         lock = {
                                             addon?.dismiss()
                                             state.mutate { lock() }
@@ -154,7 +175,7 @@ class BrowserActivity : ComponentActivity() {
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
                             addon?.let { BlockerPopup(it) }
-                            if (awake && !busy)
+                            if (awake && !busy && !state.imports.showing)
                                 app.offered.link?.let { offer ->
                                     KeepDialog(state, offer, app.offered::clear)
                                 }
@@ -204,6 +225,7 @@ class BrowserActivity : ComponentActivity() {
         if (
             showingUi &&
                 state != null &&
+                !state.imports.showing &&
                 event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0
         ) {

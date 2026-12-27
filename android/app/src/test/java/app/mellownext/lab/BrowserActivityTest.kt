@@ -49,6 +49,46 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun aDocumentProviderReturnsOnlyASnapshotToReview() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            val core = (activity.application as LabApplication).profiles.open()
+            val starter = if (core.hasTrial()) "Join test" else "Search or enter an address"
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(starter).fetchSemanticsNodes().isNotEmpty()
+            }
+            if (core.hasTrial()) compose.onNodeWithText("Use only on this device").performClick()
+            compose.onNodeWithContentDescription("Show sidebar").performClick()
+            compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Import from Zen…").performScrollTo().performClick()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val intent = shadow.nextStartedActivityForResult.intent
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, intent.action)
+            val uri = android.net.Uri.parse("content://test.mellownext/zen-file")
+            org.robolectric.Shadows.shadowOf(activity.contentResolver)
+                .registerInputStream(uri, zenSource.byteInputStream())
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    intent,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(uri),
+                )
+            }
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText("Pinned").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(core.sidebar().essentials.isEmpty())
+            compose.onNodeWithText("Import").performClick()
+            compose.waitUntil(5000) { core.sidebar().essentials.isNotEmpty() }
+            assertEquals("https://lake.test/", core.sidebar().essentials.single().url)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun invitationHasAnExplicitLocalChoice() {
         val screen =
             Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()

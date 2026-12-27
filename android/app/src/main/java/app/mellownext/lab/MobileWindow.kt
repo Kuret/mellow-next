@@ -209,7 +209,11 @@ internal fun MobileWindow(
                     shadowElevation = 17.dp,
                     color = p.panel,
                 ) {
-                    if (entry) MobileFinder(state, sheet) else MobileMenu(state, sheet, actions)
+                    when {
+                        state.imports.showing -> MobileImport(state)
+                        entry -> MobileFinder(state, sheet)
+                        else -> MobileMenu(state, sheet, actions)
+                    }
                 }
             }
         if (message != null) {

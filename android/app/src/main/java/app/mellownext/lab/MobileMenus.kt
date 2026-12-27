@@ -30,6 +30,7 @@ internal class MobileActions(
     },
     val join: () -> Unit = {},
     val profile: () -> Unit = {},
+    val zen: () -> Unit = {},
     val lock: () -> Unit = {},
     val lab: () -> Unit = {},
 )
@@ -187,7 +188,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
                     Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
                 }
-                Card.Settings -> Settings(state)
+                Card.Settings -> Settings(state, actions)
                 Card.Appearance -> {
                     for (name in looks) {
                         val glyph =
@@ -406,7 +407,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
 }
 
 @Composable
-private fun Settings(state: BrowserState) {
+private fun Settings(state: BrowserState, actions: MobileActions) {
     val prefs = state.prefs
     Option(R.drawable.ic_palette, "Appearance", prefs.appearance) { state.show(Card.Appearance) }
     Option(R.drawable.ic_panel_left, "Sidebar side", if (prefs.rightSide) "Right" else "Left") {
@@ -434,6 +435,12 @@ private fun Settings(state: BrowserState) {
     }
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
+    Divider()
+    Option(R.drawable.ic_file_up, "Import from Zen…") {
+        state.dismiss()
+        actions.zen()
+    }
+    Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     Divider()
     Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
 }
