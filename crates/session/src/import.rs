@@ -213,6 +213,8 @@ impl Session {
     pub(super) fn lock_client(&self) -> Result<(), LabError> {
         let mut active = self.zen.lock().unwrap_or_else(|e| e.into_inner());
         *active = None;
+        let mut copy = self.local_copy.lock().unwrap_or_else(|e| e.into_inner());
+        *copy = None;
         self.client.lock().map_err(|_| LabError::Save)
     }
 

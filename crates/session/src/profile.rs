@@ -1,5 +1,6 @@
 //! Session startup and the one-time transfer of a device credential.
 mod choice;
+mod offline;
 use crate::{Binding, Client, Files, Id, Key, LabError, Profile, Session, Stream, protected};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -221,6 +222,7 @@ impl Session {
             files,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
+            local_copy: Default::default(),
             probe: OnceLock::new(),
             started,
             paired,

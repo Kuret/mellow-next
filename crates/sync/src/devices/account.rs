@@ -46,6 +46,12 @@ impl Account {
 }
 
 impl Client {
+    /// An admitted ordinary account. File-based trials and child streams
+    /// must never offer to publish another local profile.
+    pub fn is_personal_root(&self) -> bool {
+        self.shared.parent.is_none() && self.shared.account.get().is_some()
+    }
+
     /// Configure an admitted personal account before its first connection.
     /// Upgrading an older profile creates one recipient on first open.
     pub fn enable_personal(&self, profile: &Profile, grant: Option<&KeyHistory>) -> Result<()> {

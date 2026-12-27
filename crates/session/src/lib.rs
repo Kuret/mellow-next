@@ -7,6 +7,8 @@ mod enrollment;
 pub use enrollment::{DeviceLink, LinkCommand, LinkStep, SyncDevice};
 mod icons;
 mod import;
+mod local_copy;
+pub use local_copy::{LocalGroup, LocalIndex, LocalItem, LocalReview};
 mod profile;
 mod protected;
 pub use icons::SiteIcon;
@@ -95,6 +97,14 @@ pub enum LabError {
     SpacePassword,
     #[error("This Space is already open on this device. Lock it before trying again.")]
     SpaceBusy,
+    #[error(
+        "Couldn’t open local tabs. Close any other window using the local profile and try again."
+    )]
+    LocalProfile,
+    #[error("The local or synced sidebar changed. Review the tabs again.")]
+    LocalChanged,
+    #[error("Couldn’t copy the local tabs. Neither sidebar changed.")]
+    LocalSave,
     #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
     ZenFormat,
     #[error("Choose a Zen snapshot up to 32 MB.")]
@@ -170,6 +180,7 @@ pub struct Session {
     files: Files,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
+    local_copy: std::sync::Mutex<Option<local_copy::Draft>>,
     paired: bool,
     probe: OnceLock<Option<Probe>>,
     started: Instant,

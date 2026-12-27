@@ -11,6 +11,7 @@ extension LabError {
       .Space(let message), .NotEmpty(let message), .LongSpace(let message),
       .Destination(let message), .NoClosed(let message), .ZenFormat(let message),
       .PasswordLength(let message), .SpaceBusy(let message), .SpacePassword(let message),
+      .LocalProfile(let message), .LocalChanged(let message), .LocalSave(let message),
       .ZenSize(let message), .ZenLimit(let message), .ZenChanged(let message),
       .ZenSave(let message), .ZenRecovery(let message), .LinkInvalid(let message),
       .LinkBusy(let message), .LinkClosed(let message), .LinkOffline(let message),
