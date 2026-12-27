@@ -1,4 +1,5 @@
 //! Wire types only. The relay has no dependency on the browser model or its keys.
+pub mod devices;
 pub mod link;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid as Id;
@@ -72,4 +73,6 @@ pub enum Stop {
     Unsupported,
     Invalid,
     Expired,
+    /// Refresh the private key package before following again.
+    Rekey,
 }
