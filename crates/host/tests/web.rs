@@ -33,6 +33,9 @@ impl Site {
                 };
                 let remote = remote.clone();
                 thread::spawn(move || -> std::io::Result<()> {
+                    // Winsock inherits the listener's nonblocking mode. A
+                    // speculative connection might not have sent any bytes.
+                    stream.set_nonblocking(false)?;
                     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
                     let mut reader = BufReader::new(&stream);
                     let mut request = String::new();
@@ -189,6 +192,24 @@ impl Drop for Site {
         self.done.store(true, Ordering::Release);
         self.worker.take().unwrap().join().unwrap();
     }
+}
+
+#[test]
+fn slow_request_headers() -> Result<()> {
+    use std::{io::Read, net::TcpStream};
+    let site = Site::new(String::new())?;
+    let mut socket = TcpStream::connect(site.origin.trim_start_matches("http://"))?;
+    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+    // Chromium can connect before the user commits a navigation.
+    thread::sleep(Duration::from_millis(100));
+    socket.write_all(b"GET /picker HTTP/1.1\r\n")?;
+    thread::sleep(Duration::from_millis(100));
+    socket.write_all(b"Host: localhost\r\n\r\n")?;
+    let mut body = String::new();
+    socket.read_to_string(&mut body)?;
+    assert!(body.starts_with("HTTP/1.1 200 OK"));
+    assert!(body.contains("Target visible"));
+    Ok(())
 }
 
 struct Tab {
