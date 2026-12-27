@@ -5,8 +5,28 @@ pub(super) fn flags(m: Modifiers) -> u32 {
         | (if m.alt { 8 } else { 0 })
         | (if m.platform { 128 } else { 0 })
 }
+pub(super) fn shortcut(m: Modifiers, mac: bool) -> bool {
+    !m.alt && (m.control || mac && m.platform)
+}
+
+fn system_key(k: &Keystroke, windows: bool) -> bool {
+    (windows && k.modifiers.platform) || k.modifiers.alt && matches!(k.key.as_str(), "f4" | "space")
+}
+
+// GPUI may fold Shift into a punctuation name. The ASCII value of '%'
+// happens to be VK_LEFT. CEF needs the key position plus the Shift flag.
+fn shifted_digit(key: &str) -> Option<u16> {
+    if key.len() != 1 {
+        return None;
+    }
+    ")!@#$%^&*("
+        .find(key)
+        .map(|digit| b'0' as u16 + digit as u16)
+}
+
 fn key(k: &Keystroke, down: bool) -> Option<Web> {
     let mut text = String::new();
+    let mut modifiers = flags(k.modifiers);
     let code = match k.key.as_str() {
         "backspace" => 8,
         "tab" => 9,
@@ -40,7 +60,13 @@ fn key(k: &Keystroke, down: bool) -> Option<Web> {
         "\\" | "|" => 220,
         "]" | "}" => 221,
         "'" | "\"" => 222,
-        v if v.len() == 1 => v.as_bytes()[0].to_ascii_uppercase() as u16,
+        v if shifted_digit(v).is_some() => {
+            modifiers |= 2;
+            shifted_digit(v)?
+        }
+        v if v.len() == 1 && v.as_bytes()[0].is_ascii_alphanumeric() => {
+            v.as_bytes()[0].to_ascii_uppercase() as u16
+        }
         v if v.starts_with('f') => {
             111 + v[1..]
                 .parse::<u16>()
@@ -61,7 +87,7 @@ fn key(k: &Keystroke, down: bool) -> Option<Web> {
     }
     Some(Web::Key {
         code,
-        modifiers: flags(k.modifiers),
+        modifiers,
         text,
         down,
     })
@@ -98,7 +124,11 @@ impl Browser {
     }
     pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         let k = &e.keystroke;
-        let cmd = k.modifiers.control || k.modifiers.platform;
+        if system_key(k, cfg!(target_os = "windows")) || e.prefer_character_input {
+            // Let the platform's text services handle dead keys and AltGr.
+            return;
+        }
+        let cmd = shortcut(k.modifiers, cfg!(target_os = "macos"));
         let shift = k.modifiers.shift;
         let keyname = k.key.as_str();
         if cmd && keyname == "q" {
@@ -161,7 +191,7 @@ impl Browser {
                 return;
             }
         }
-        if !e.prefer_character_input && cmd && !k.modifiers.alt {
+        if cmd {
             let op = match keyname {
                 "t" if shift => Some(Op::Reopen),
                 "t" => Some(Op::Sheet(Sheet::New)),
@@ -254,7 +284,7 @@ impl Browser {
         if self.menu.is_some() {
             return;
         }
-        if k.modifiers.alt && !e.prefer_character_input {
+        if k.modifiers.alt {
             match keyname {
                 "left" => {
                     self.run(Op::Web(Web::Back), w, cx);
@@ -284,7 +314,20 @@ impl Browser {
             "z" if cmd => self.web(Web::Edit(if shift { WebEdit::Redo } else { WebEdit::Undo })),
             "y" if cmd => self.web(Web::Edit(WebEdit::Redo)),
             _ if self.page().is_some() => {
-                if let Some(event) = key(k, true) {
+                if let Some(mut event) = key(k, true) {
+                    if cfg!(target_os = "windows")
+                        && !cmd
+                        && !k.modifiers.alt
+                        && k.key_char.is_some()
+                    {
+                        // TranslateMessage must still run so WM_CHAR delivers
+                        // composed text through EntityInputHandler exactly once.
+                        if let Web::Key { text, .. } = &mut event {
+                            text.clear();
+                        }
+                        self.web(event);
+                        return;
+                    }
                     self.web(event);
                 } else {
                     return;
@@ -303,11 +346,81 @@ impl Browser {
         cx.notify();
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
-        if self.editing.is_none()
+        if !system_key(&e.keystroke, cfg!(target_os = "windows"))
+            && self.editing.is_none()
             && self.menu.is_none()
             && let Some(evt) = key(&e.keystroke, false)
         {
             self.web(evt);
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Keystroke, Modifiers, Web, key, shortcut, system_key};
+
+    #[test]
+    fn shifted_digits_send_vk_digit_codes_with_their_actual_characters() {
+        for (i, c) in ")!@#$%^&*(".chars().enumerate() {
+            let press = Keystroke {
+                key: c.to_string(),
+                key_char: Some(c.to_string()),
+                modifiers: Default::default(),
+            };
+            let Some(Web::Key {
+                code,
+                modifiers,
+                text,
+                ..
+            }) = key(&press, true)
+            else {
+                panic!()
+            };
+            assert_eq!(code, 48 + i as u16);
+            assert_eq!(modifiers & 2, 2);
+            assert_eq!(text, c.to_string());
+        }
+    }
+
+    #[test]
+    fn command_shortcuts_leave_altgr_and_windows_controls_alone() {
+        let altgr = Modifiers {
+            control: true,
+            alt: true,
+            ..Default::default()
+        };
+        let meta = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        assert!(!shortcut(altgr, false));
+        assert!(!shortcut(meta, false));
+        assert!(shortcut(meta, true));
+        assert!(shortcut(
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            false
+        ));
+        assert!(system_key(
+            &Keystroke {
+                key: "f4".into(),
+                key_char: None,
+                modifiers: Modifiers {
+                    alt: true,
+                    ..Default::default()
+                }
+            },
+            true
+        ));
+        assert!(system_key(
+            &Keystroke {
+                key: "left".into(),
+                key_char: None,
+                modifiers: meta
+            },
+            true
+        ));
     }
 }

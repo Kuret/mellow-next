@@ -174,7 +174,7 @@ impl Browser {
             )
     }
     pub(super) fn field_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Cx) -> bool {
-        let cmd = k.modifiers.control || k.modifiers.platform;
+        let cmd = keys::shortcut(k.modifiers, cfg!(target_os = "macos"));
         let extend = k.modifiers.shift;
         let word = k.modifiers.control || k.modifiers.alt;
         let line = &mut self.field.line;
