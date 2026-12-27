@@ -158,8 +158,11 @@ internal fun MobileWindow(
         SideEffect { state.wide = wide }
         val docked = wide && !state.prefs.compact
         LaunchedEffect(docked) { if (docked) state.revealing = false }
+        val prompts = state.current?.questions
+        val question = prompts?.current
         val hidden =
-            sheet != null ||
+            question != null ||
+                sheet != null ||
                 (!docked && state.revealing) ||
                 state.downloads.active?.phase == SavePhase.Review
         val edge = if (right) Alignment.CenterEnd else Alignment.CenterStart
@@ -219,6 +222,9 @@ internal fun MobileWindow(
                     }
                 }
             }
+        if (prompts != null && question != null) {
+            key(question) { SiteQuestionDialog(prompts, question) }
+        }
         state.downloads.active?.let { file -> key(file) { DownloadPanel(state, file) } }
         if (message != null && state.downloads.active == null) {
             Surface(

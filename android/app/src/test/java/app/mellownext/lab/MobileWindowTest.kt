@@ -150,6 +150,63 @@ class MobileWindowTest {
     }
 
     @Test
+    fun pageRepliesNeverEnterFinderOrHistory() =
+        window(factory = { Surface() }) {
+            compose.runOnIdle {
+                open("https://lake.test:8443/path")
+                runBlocking { drain() }
+            }
+            val replies = mutableListOf<String?>()
+            val page = compose.runOnIdle {
+                val page = current!!
+                page.committed(page.url, true)
+                page.finished(true)
+                runBlocking { drain() }
+                assertTrue(page.focused)
+                assertNotNull(
+                    page.questions.offer(
+                        QuestionKind.Prompt,
+                        page.url,
+                        "Name the lookout",
+                        "Hill",
+                    ) {
+                        replies += it
+                    }
+                )
+                page
+            }
+            compose.onNodeWithText("https://lake.test:8443").assertIsDisplayed()
+            compose.onNodeWithText("Name the lookout").assertIsDisplayed()
+            compose.onNode(hasSetTextAction()).performTextReplacement("Willow pass")
+            compose.mainClock.advanceTimeBy(300)
+            compose.onNodeWithText("OK").assertIsEnabled().performClick()
+            compose.onNodeWithText("Name the lookout").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(listOf("Willow pass"), replies)
+                assertNotNull(
+                    page.questions.offer(QuestionKind.Confirm, page.url, "Save?") { replies += it }
+                )
+            }
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle {
+                assertEquals(listOf("Willow pass", null), replies)
+                assertTrue(core.findTabs("", "Willow pass", 10u).isEmpty())
+                assertEquals(1, core.recent().size)
+                assertFalse(
+                    core.recent().any { "Willow pass" in it.title || "Willow pass" in it.url }
+                )
+                page.questions.userGesture()
+                assertNotNull(
+                    page.questions.offer(QuestionKind.Alert, page.url, "Notice") { replies += it }
+                )
+            }
+            compose.onNodeWithText("Notice").assertIsDisplayed()
+            compose.runOnIdle { page.started() }
+            compose.onNodeWithText("Notice").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(listOf("Willow pass", null, null), replies) }
+        }
+
+    @Test
     fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
         window(factory = { Surface() }) {
             compose.runOnIdle {
