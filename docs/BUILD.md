@@ -1,4 +1,4 @@
-# Build the lab
+# Build Mellow Next
 
 Run commands from the repository root. Rustup reads the toolchain pin. Keep Cargo’s default `target` directory. The scripts use it for generated bindings, native libraries and downloaded browser components. The main workspace and the optional CEF helper have separate lockfiles.
 
@@ -7,7 +7,7 @@ Run commands from the repository root. Rustup reads the toolchain pin. Keep Carg
 Use a C/C++ toolchain, CMake and Rustup. Only the desktop and engine tests need a display stack.
 
 ```sh
-cargo test --locked -p mellow-model -p mellow-relay -p mellow-sync -p mellow-lab -p mellow-session
+cargo test --locked -p mellow-address -p mellow-blocking -p mellow-model -p mellow-relay -p mellow-sync -p mellow-lab -p mellow-session
 cargo build --locked --release -p mellow-lab -p mellow-relay
 ```
 
@@ -19,21 +19,43 @@ The model owns stable IDs, command ordering rules, folder recovery and split tre
 
 ```sh
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
-target/release/mellow-lab demo 2
+python3 helpers/gecko/build.py linux
 scripts/desktop-lab.sh target/release/mellow-lab demo 2
 scripts/linux-package.sh
 ```
 
-Close the first demo before starting the second. The last two commands fetch real, pinned engines on first use. The [Linux download script](../scripts/linux-engines.sh) verifies Firefox, CEF client and signed uBO archives. The CEF helper also uses its own SDK under `target/cef`. The package goes to `target/dist`. Always extract it into a fresh directory.
+The [desktop launcher](../scripts/desktop-lab.sh) builds the CEF helper, picks up a staged Linux Gecko build and also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
 
-**Windows x64** · Use the MSVC Rust toolchain, Visual Studio C++ tools, a Windows SDK with the DirectX shader compiler, CMake and Python. In a developer PowerShell, build the release executables, then run with the bundled CEF sandbox bootstrap.
+### Desktop Gecko
+
+Run the [Gecko builder](../helpers/gecko/build.py) on Linux with Python 3.11+, Git, Node.js, make, GNU tar, curl and the [Mozilla build prerequisites](https://firefox-source-docs.mozilla.org/setup/linux_build.html). For Windows also install 7-Zip with `7z` on PATH. The first run unpacks the source tree and runs Mozilla’s [artifact build](https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html) with the matching native libraries. The build, caches and temporary source checkout stay under `target/gecko-build`. Use a filesystem with room for an expanded browser source tree.
+
+```sh
+python3 helpers/gecko/build.py linux windows
+python3 helpers/gecko/build.py --refresh linux windows
+```
+
+Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper uses its own temporary profile and connects back once to the local shell. A regular Firefox executable has no Mellow integration.
+
+### Windows and macOS
+
+**Windows x64** · Use the MSVC Rust toolchain, Visual Studio C++ tools, a Windows SDK with the DirectX shader compiler, CMake and Python. In a developer PowerShell, build the release executables, then start the demo with the bundled CEF sandbox bootstrap.
 
 ```powershell
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
 .\scripts\desktop-lab.ps1 .\target\release\mellow-lab.exe demo 2
 ```
 
-The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, libraries and locales together. The [ZIP packager](../scripts/windows-zip.py) checks for the expected sandbox ABI. A headless cross-build of GPUI needs compiled shaders. Verify the executable contains real shader objects before trying the UI.
+The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, libraries and locales together. The [ZIP packager](../scripts/windows-zip.py) checks the sandbox ABI and browser protocol. To include Gecko, copy the complete `target/gecko-build/windows/dist/firefox` staging directory from the matching Linux build. Pass its path as `--gecko PATH` to the packager.
+
+**Cross-build Windows x64 on Linux** · Put LLVM-MinGW on PATH and install `jq`. Set `GPUI_SHADERS_DIR` to the directory containing the 16 release `.cso` files produced by `gpui_renderer_d3d11` on Windows with the pinned GPUI sources. The [cross-build script](../scripts/windows-cross.sh) verifies each compiled shader in the linked executable. It downloads the pinned Windows CEF distribution, checks its SHA-256, links the browser helper and packages both engines. To use a cached archive, set `MELLOW_WINDOWS_CEF_ARCHIVE` to the Windows x64 minimal archive. Use `MELLOW_DIST` to choose the output directory.
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+scripts/windows-cross.sh
+```
+
+Without `MELLOW_TRIAL` this produces a desktop ZIP with the relay tools and `Demo.cmd`. See the [Windows and Android test](TWO-DEVICE.md) for a Windows build with **Join sync test**.
 
 **macOS** · Use Xcode and its command line tools, CMake and Rustup. Start with macOS 14 or newer. Run `scripts/desktop-lab.sh scripts/macos-app.sh` to include CEF or `scripts/macos-app.sh` to test just the sidebar. The script prints the app path and verifies the local ad hoc signatures. For a two-window trial, run `scripts/desktop-lab.sh target/release/mellow-lab demo 2`. Native signing, sandbox and window behavior still need verification.
 
@@ -46,7 +68,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext.lab` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView.
+The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views.
 
 **iOS and iPadOS** · Use Xcode on a Mac. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
 
@@ -54,14 +76,21 @@ The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `a
 
 ## Reproduce the checks
 
-On a Linux host with desktop dependencies installed, run the standard tests, followed by the three opt-in tests that launch browser processes.
+Use the Linux desktop build above for the browser checks. The two-window smoke test also needs the display tools listed below.
 
 ```sh
 cargo fmt --all --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
+CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="$PWD/target/cef/sdk" cargo test --locked --manifest-path helpers/cef/Cargo.toml
+node --test scripts/tests/navigation.test.js
+python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
+scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --skip https_document
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 ```
+
+The [browser smoke test](../scripts/browser-smoke.py) starts two real windows, a relay and local web pages. It measures page requests, reads the displayed colors and enters text through the compositor. With `--mixed` it also switches engines and forces one replacement helper to fail. The [trace test](../scripts/wayland-timing.py) uses the separate instrumented lab view.
 
 Use new trace paths for each run. These commands create disposable directories for their databases. The JSONL files contain one record per edit or resume trial. `network` adds jitter and delay to the WebSocket byte streams on loopback. `burst` starts all writers together against one folder. `faults` uses a seeded delivery schedule.
 
@@ -94,6 +123,7 @@ python3 scripts/trace-summary.py 5 10000 "$out/model-5.jsonl"
 ```
 
 The display test uses the default font size and scale. It checks matching edit markers and row pixels in the same captured frame. It fails on timeouts. Review the [measurement limits](RESULTS.md) before comparing the display results with a physical-device run.
+
 ### Packet loss and clock skew on Linux
 
 The [network test wrapper](../scripts/with-netem.sh) creates an unprivileged user namespace and a network namespace, checks that only loopback exists, then adds a 45 ms delay with 5 ms jitter and 0.4% random packet loss. It prints the netem queue statistics when the command exits. Use Linux with user namespaces, util-linux `unshare` with `--map-current-user` and `--keep-caps`, iproute2 with netem support and the release binaries. The host network stays unchanged. Run the wrapper as a regular user.
