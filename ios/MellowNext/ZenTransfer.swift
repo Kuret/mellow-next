@@ -14,7 +14,9 @@ extension LabError {
       .ZenSize(let message), .ZenLimit(let message), .ZenChanged(let message),
       .ZenSave(let message), .ZenRecovery(let message), .LinkInvalid(let message),
       .LinkBusy(let message), .LinkClosed(let message), .LinkOffline(let message),
-      .LinkMismatch(let message), .LinkChanged(let message):
+      .LinkMismatch(let message), .LinkChanged(let message), .DeviceAccess(let message),
+      .DeviceChanged(let message), .DeviceMissing(let message), .DeviceInvalid(let message),
+      .DeviceFull(let message):
       return message
     }
   }

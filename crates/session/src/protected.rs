@@ -134,10 +134,9 @@ impl Session {
                     Ok(child)
                 }
                 Some(key) => Client::start_space(db, profile, stream, key, false),
-                None => {
-                    Client::resume_locked_space(db, profile, stream, self.client.network_enabled())
-                }
+                None => Client::resume_locked_space(db, profile, stream, false),
             })?;
+        child.client.inherit_delivery(&self.client)?;
         child.vault = Some(Arc::downgrade(&self.client));
         child.access = match entry.format {
             ProtectedSpace::PASSWORD => Access::Protected(Mutex::new(None)),
@@ -187,6 +186,9 @@ impl Session {
                 _ => continue,
             };
             if let Ok(child) = self.make_child(files, account.credential(), key, entry) {
+                child
+                    .client
+                    .set_online(self.paired && self.client.network_enabled());
                 dir.children.insert(entry.id, Arc::new(child));
             }
         }

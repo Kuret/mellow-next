@@ -119,6 +119,16 @@ pub enum LabError {
     LinkMismatch,
     #[error("The link request changed. Open Sync again.")]
     LinkChanged,
+    #[error("This device no longer has access to personal sync.")]
+    DeviceAccess,
+    #[error("The device list changed. Refresh it before trying again.")]
+    DeviceChanged,
+    #[error("Open Mellow Next on each device you want to keep, then try again.")]
+    DeviceMissing,
+    #[error("Couldn’t verify the device keys. Check the relay before trying again.")]
+    DeviceInvalid,
+    #[error("This relay has reached its key change limit. Set up a new relay to continue.")]
+    DeviceFull,
 }
 
 #[derive(uniffi::Record)]

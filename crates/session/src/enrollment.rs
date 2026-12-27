@@ -4,6 +4,7 @@
 mod page;
 mod qr;
 use crate::{LabError, Session, profile::PAIRED, storage::Storage};
+use mellow_sync::devices::{DeviceError, KeyHistory};
 use mellow_sync::link::{self, InviteStage, Inviting, JoinStage, Joining};
 use mellow_wire::Id;
 pub use page::{DeviceLink, LinkStep};
@@ -51,9 +52,41 @@ impl From<link::Error> for LabError {
     }
 }
 
+impl From<DeviceError> for LabError {
+    fn from(error: DeviceError) -> Self {
+        match error {
+            DeviceError::Offline => Self::LinkOffline,
+            DeviceError::Closed => Self::DeviceAccess,
+            DeviceError::Changed => Self::DeviceChanged,
+            DeviceError::MissingCard => Self::DeviceMissing,
+            DeviceError::Invalid => Self::DeviceInvalid,
+            DeviceError::Full => Self::DeviceFull,
+            DeviceError::Storage => Self::Save,
+        }
+    }
+}
+
 impl Session {
-    pub(super) fn mark_personal(&self, endpoint: &str) -> anyhow::Result<()> {
-        self.client.replace_local(PERSONAL, &Some(endpoint))
+    pub(super) fn prepare_personal(
+        &self,
+        profile: &mellow_sync::Profile,
+        grant: Option<&KeyHistory>,
+    ) -> anyhow::Result<()> {
+        let saved: Option<String> = self.client.read_local(PERSONAL)?;
+        if saved.is_none() && grant.is_none() {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            matches!(self.files.storage, Storage::Device(_))
+                && saved.as_ref().is_none_or(|s| s == &profile.endpoint),
+            "The personal relay changed."
+        );
+        self.client.enable_personal(profile, grant)?;
+        if saved.is_none() {
+            self.client
+                .replace_local(PERSONAL, &Some(&profile.endpoint))?;
+        }
+        Ok(())
     }
 
     fn eligibility(&self) -> Result<Option<String>> {
@@ -142,7 +175,12 @@ impl Session {
                         self._runtime.block_on(invite.advance(&profile))?
                     }
                     LinkCommand::Approve => {
-                        self._runtime.block_on(invite.approve(&profile, value))?
+                        let keys = self._runtime.block_on(self.client.approval_keys())?;
+                        if self.client.snapshot().model.is_none() {
+                            return Err(LabError::Locked);
+                        }
+                        self._runtime
+                            .block_on(invite.approve_with_history(&profile, value, &keys))?
                     }
                     LinkCommand::Cancel => self._runtime.block_on(invite.cancel(&profile))?,
                     _ => return Err(LabError::LinkChanged),
@@ -180,7 +218,7 @@ impl Session {
                     &self.files.directory,
                     self.files.storage.clone(),
                     &profile,
-                    true,
+                    Some(joining.history()?),
                 )
                 .map_err(|_| LabError::Save)?;
                 // paired.mellow.json now owns the credential. Never discard an

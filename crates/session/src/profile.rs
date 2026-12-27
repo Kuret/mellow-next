@@ -91,7 +91,7 @@ impl Session {
             storage.save(&source, false, &local_profile(), None)?;
         }
         let loaded = storage.load(&source, paired, true)?;
-        let session = Self::prepare(dir, source, storage, paired, &loaded.profile)?;
+        let session = Self::prepare(dir, source, storage, paired, &loaded.profile, None)?;
         if let Some(original) = loaded.original {
             session.files.storage.save(
                 &session.files.source,
@@ -110,22 +110,19 @@ impl Session {
     }
 
     fn import(dir: &Path, storage: Storage, data: Zeroizing<Vec<u8>>) -> Result<Self> {
-        Self::install(dir, storage, &storage::parse(&data)?, false)
+        Self::install(dir, storage, &storage::parse(&data)?, None)
     }
 
     pub(super) fn install(
         dir: &Path,
         storage: Storage,
         profile: &Profile,
-        personal: bool,
+        grant: Option<&mellow_sync::devices::KeyHistory>,
     ) -> Result<Self> {
         private_directory(dir)?;
         let target = dir.join(PAIRED);
         ensure!(!target.try_exists()?, "This profile is already paired.");
-        let session = Self::prepare(dir, target, storage, true, profile)?;
-        if personal {
-            session.mark_personal(&profile.endpoint)?;
-        }
+        let session = Self::prepare(dir, target, storage, true, profile, grant)?;
         session
             .files
             .storage
@@ -154,6 +151,7 @@ impl Session {
         storage: Storage,
         paired: bool,
         profile: &Profile,
+        grant: Option<&mellow_sync::devices::KeyHistory>,
     ) -> Result<Self> {
         let b = profile.binding;
         let token_valid = if paired {
@@ -187,6 +185,9 @@ impl Session {
         let session = Self::with_client(files, paired, Arc::new(runtime), |db| {
             Client::start_borrowed(db, profile, false)
         })?;
+        if paired {
+            session.prepare_personal(profile, grant)?;
+        }
         session.resume_children(&profile.credential());
         Ok(session)
     }
