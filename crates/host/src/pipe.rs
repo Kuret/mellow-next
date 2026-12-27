@@ -755,6 +755,37 @@ mod tests {
 mod tools {
     use super::*;
     #[test]
+    #[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
+    fn chromium_temporary_components() -> Result<()> {
+        let binary = PathBuf::from(std::env::var("MELLOW_CEF_OSR")?);
+        for saved in [false, true] {
+            let home = TemporaryHome::new("CEF")?;
+            let mut cmd = command(&binary, home.path(), None, true, false);
+            cmd.env("MELLOW_PROFILE", "1");
+            if saved {
+                cmd.env("MELLOW_SITES", home.path());
+            }
+            // EOF before the first Open initializes and flushes Chromium
+            // local state without navigating or waiting for the update timer.
+            assert!(
+                !cmd.get_args()
+                    .any(|arg| arg == "--disable-component-update")
+            );
+            let output = cmd.stdin(Stdio::null()).output()?;
+            assert!(output.status.success(), "{output:?}");
+            let state: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(home.path().join("Local State"))?)?;
+            let enabled = state["component_updates"]["component_updates_enabled"].as_bool();
+            if saved {
+                assert_ne!(enabled, Some(false));
+            } else {
+                assert_eq!(enabled, Some(false));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn tools_require_an_explicit_capability_on_an_ordinary_tab() {
         for backend in [
             Backend::Probe { filtering: true },
