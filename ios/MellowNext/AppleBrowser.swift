@@ -39,6 +39,7 @@ private final class AppleProfile {
     guard !busy, source != nil || browser == nil else { return }
     busy = true
     FileDownload.cleanup()
+    UploadCopies.cleanup()
     browser?.dismissDownload()
     browser?.sheet = nil
     let current = browser?.session
@@ -112,7 +113,7 @@ struct AppleBrowser: View {
     }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
       .disabled(
         browser.preview != nil || browser.sheet != nil || browser.download != nil
-          || browser.question != nil)
+          || browser.question != nil || browser.upload != nil)
   }
 
   var body: some View {
@@ -178,7 +179,7 @@ struct AppleBrowser: View {
       guard let root = profile.browser else { return }
       let browser = root.access?.isolated ?? root
       if state != .active {
-        browser.cancelQuestion()
+        browser.cancelRequests()
         root.access?.close()
         browser.sheet = nil
         browser.reveal = false

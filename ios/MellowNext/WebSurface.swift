@@ -148,8 +148,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       .prompt, webView, frame, prompt, initial: defaultText, completion: completionHandler)
   }
 
-  private func cancelQuestion() {
-    if let page { browser?.cancelQuestion(from: page) }
+  private func cancelRequests() {
+    if let page { browser?.cancelRequests(from: page) }
   }
 
   private var canDownload: Bool {
@@ -253,13 +253,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func active(_ visible: Bool) {
     if visible != showing {
       showing = visible
-      if !visible { cancelQuestion() }
+      if !visible { cancelRequests() }
       view.setAllMediaPlaybackSuspended(!visible, completionHandler: nil)
     }
   }
 
   func destroy() {
-    cancelQuestion()
+    cancelRequests()
     downloads.cancel()
     first?.cancel()
     first = nil
@@ -279,7 +279,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func failed(_ message: String) {
-    cancelQuestion()
+    cancelRequests()
     page?.failure = message
     page?.loading = false
     page?.committed = false
@@ -358,7 +358,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
-    cancelQuestion()
+    cancelRequests()
     page?.dialogsLeft = 3
     page?.loading = true
     page?.committed = false

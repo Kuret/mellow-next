@@ -229,6 +229,7 @@ func exerciseBrowser() async throws {
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
   try exerciseUploadCopies()
+  try await exerciseUploadReview()
   try await exerciseAddressMoves()
   try await exerciseIsolatedWindow()
   try await exerciseProtectedWindow()
@@ -604,5 +605,76 @@ private func exerciseUploadCopies() throws {
   precondition(contents == ["snow", "ice"])
   copies.remove()
   precondition(urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+  precondition(FileManager.default.fileExists(atPath: original.path))
+}
+@MainActor
+private func exerciseUploadReview() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: root)
+  let original = directory.appendingPathComponent("Mountain trail.txt")
+  try Data("safe".utf8).write(to: original)
+  let origin = "https://lake.test:8443"
+  browser.submit(origin + "/notes?private=true")
+  await browser.drain()
+  let page = browser.active!
+  var sent = [[URL]?]()
+  func prompt(_ source: String, many: Bool = false) {
+    browser.requestFiles(from: page, source: source, multiple: many) { sent.append($0) }
+  }
+  prompt(origin)
+  browser.commit(page, url: page.url, share: true)
+  browser.finished(page, title: "Lakes", success: true)
+  await browser.drain()
+  prompt("https://lake.test")
+  prompt("https://lake.test:8443@evil.test")
+  precondition(sent == [nil, nil, nil])
+  sent.removeAll()
+  let revision = root.revision()
+  prompt(origin)
+  let canceled = browser.upload!
+  precondition(
+    canceled.origin == origin && canceled.phase == .request && !browser.acceptsFile(from: page))
+  var asked = false
+  browser.ask(.confirm, from: page, source: origin, message: "Unrelated") { asked = $0 == nil }
+  precondition(asked && browser.question == nil)
+  precondition(canceled.choose() && !canceled.choose())
+  browser.reveal = true
+  browser.reveal = false
+  prompt(origin, many: true)
+  let current = browser.upload!
+  await browser.prepareUpload(canceled, files: [original])
+  browser.shareUpload(canceled)
+  precondition(browser.upload === current && sent == [nil])
+  precondition(current.choose())
+  await browser.prepareUpload(current, files: [original, original])
+  let draft = current.copies!.entries[0].url
+  precondition(current.phase == .review && current.copies?.size == 8 && !page.edited)
+  browser.cancelUpload(current)
+  browser.shareUpload(current)
+  precondition(!FileManager.default.fileExists(atPath: draft.path) && sent == [nil, nil])
+  prompt(origin)
+  let write = browser.upload!
+  precondition(write.choose())
+  await browser.prepareUpload(write, files: [original])
+  precondition(sent.count == 2)
+  browser.shareUpload(write)
+  browser.shareUpload(write)
+  precondition(sent.count == 3 && page.edited && browser.upload == nil)
+  let shared = sent[2]!.first!
+  precondition(shared != original && shared.lastPathComponent == original.lastPathComponent)
+  let copied = try Data(contentsOf: shared)
+  precondition(copied == Data("safe".utf8))
+  precondition(root.revision() == revision)
+  prompt(origin)
+  let stale = browser.upload!
+  precondition(stale.choose())
+  browser.commit(page, url: origin + "/other", share: true)
+  await browser.prepareUpload(stale, files: [original])
+  precondition(sent.count == 4 && sent[3] == nil && browser.upload == nil)
+  await browser.drain()
+  browser.dispose()
+  precondition(!FileManager.default.fileExists(atPath: shared.path))
   precondition(FileManager.default.fileExists(atPath: original.path))
 }

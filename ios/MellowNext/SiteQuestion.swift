@@ -48,7 +48,7 @@ final class SiteQuestion: Identifiable {
 }
 
 extension Browsing {
-  private func canAsk(_ page: BrowserPage) -> Bool {
+  func canAsk(_ page: BrowserPage) -> Bool {
     active === page && page.committed && page.failure == nil && !page.closed && !page.preview
       && !page.local && !protectedSpace && !side.locked && !reveal && download == nil
       && access?.isolated == nil && access?.child == nil && access?.prompt == nil
@@ -59,7 +59,8 @@ extension Browsing {
     _ kind: SiteQuestion.Kind, from page: BrowserPage, source: String, message: String,
     initial: String = "", completion: @escaping @MainActor (String?) -> Void
   ) {
-    guard question == nil, canAsk(page), page.dialogsLeft > 0, message.utf8.count <= 8192,
+    guard question == nil, upload == nil, canAsk(page), page.dialogsLeft > 0,
+      message.utf8.count <= 8192,
       source.utf8.count <= 8192, initial.utf8.count <= 4096, kind == .prompt || initial.isEmpty,
       let text = pageDialog(page: page.url, source: source, message: message, initial: initial)
     else {
