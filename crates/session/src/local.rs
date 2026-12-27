@@ -157,7 +157,9 @@ impl Session {
             .edit_with(CLOSED, |m, list: &mut Vec<ClosedTab>| {
                 let pos = list
                     .iter()
-                    .position(|c| c.at.space == space || c.at.parent == Parent::Essentials)
+                    .position(|c| {
+                        !c.displaced && (c.at.space == space || c.at.parent == Parent::Essentials)
+                    })
                     .context("There is no recently closed tab.")?;
                 let entry = list.remove(pos);
                 let mut at = entry.at;

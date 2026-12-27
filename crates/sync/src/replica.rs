@@ -250,6 +250,7 @@ impl Replica {
                     key: &state.key,
                 },
                 &state.pending,
+                state.view(),
             )?;
             ensure!(
                 tx.execute(
@@ -565,16 +566,17 @@ impl Replica {
             return Ok(());
         }
         let applied = if let Some(state) = &self.state {
-            recovery::save_closes(
+            recovery::save_live(
                 &LocalRecords {
                     db: &tx,
                     binding: self.binding,
                     key: &state.key,
                 },
+                self.binding.device,
                 state.view(),
-                commands
-                    .iter()
-                    .filter_map(|(h, c)| recovery::peer_close(self.binding.device, h, c)),
+                &state.base.model,
+                &state.pending,
+                &commands,
             )?;
             received
         } else {

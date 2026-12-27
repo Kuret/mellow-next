@@ -175,3 +175,118 @@ fn invisible_opens_duplicate_closes_and_our_own_ack_do_not_fill_undo() {
     assert_eq!(desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap().len(), 1);
     assert!(desk.view().unwrap().nodes.is_empty());
 }
+fn navigate(id: Id, prior: Id, path: &str) -> Command {
+    Command::Navigate {
+        id,
+        prior,
+        url: format!("https://sample.test/{path}"),
+    }
+}
+
+#[test]
+fn a_competing_branch_keeps_only_the_last_local_address() {
+    for locked in [false, true] {
+        for batch in [false, true] {
+            for same_url in [false, true] {
+                let (mut phone, mut desk, key) = peers();
+                let id = Id::new_v4();
+                let first = Entry {
+                    seq: 1,
+                    envelope: desk.local(open(id)).unwrap(),
+                };
+                let start = first.envelope.header.op;
+                desk.receive(first.clone()).unwrap();
+                phone.receive(first).unwrap();
+                let middle = desk.local(navigate(id, start, "step")).unwrap();
+                let last = desk.local(navigate(id, middle.header.op, "last")).unwrap();
+                let winner = phone
+                    .local(navigate(id, start, if same_url { "last" } else { "other" }))
+                    .unwrap();
+                let log = [
+                    Entry {
+                        seq: 2,
+                        envelope: winner,
+                    },
+                    Entry {
+                        seq: 3,
+                        envelope: middle,
+                    },
+                    Entry {
+                        seq: 4,
+                        envelope: last,
+                    },
+                ];
+                if locked {
+                    desk.lock();
+                }
+                if batch {
+                    desk.receive_batch(&log).unwrap();
+                } else {
+                    for entry in &log {
+                        desk.receive(entry.clone()).unwrap();
+                    }
+                }
+                if locked {
+                    assert!(desk.read_local::<Vec<ClosedTab>>(CLOSED).is_err());
+                    desk.unlock(Key::decode(&key).unwrap()).unwrap();
+                }
+                desk.receive_batch(&log).unwrap();
+                phone.receive_batch(&log).unwrap();
+                assert_eq!(desk.lost().unwrap().len(), 2);
+                assert_eq!(desk.view(), phone.view());
+                assert!(
+                    phone
+                        .read_local::<Vec<ClosedTab>>(CLOSED)
+                        .unwrap()
+                        .is_empty()
+                );
+                let saved = desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+                if same_url {
+                    assert!(saved.is_empty());
+                } else {
+                    assert_eq!(saved.len(), 1);
+                    assert!(saved[0].displaced && saved[0].token.is_some());
+                    assert_eq!(saved[0].url, "https://sample.test/last");
+                    desk.lock();
+                    desk.unlock(Key::decode(&key).unwrap()).unwrap();
+                    assert_eq!(saved, desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_late_conflicting_operation_cannot_replace_an_accepted_local_address() {
+    let (mut phone, mut desk, _) = peers();
+    let id = Id::new_v4();
+    let first = Entry {
+        seq: 1,
+        envelope: phone.local(open(id)).unwrap(),
+    };
+    let prior = first.envelope.header.op;
+    phone.receive(first.clone()).unwrap();
+    desk.receive(first).unwrap();
+    let winner = desk.local(navigate(id, prior, "won")).unwrap();
+    let stale = phone.local(navigate(id, prior, "old")).unwrap();
+    desk.receive_batch(&[
+        Entry {
+            seq: 2,
+            envelope: winner,
+        },
+        Entry {
+            seq: 3,
+            envelope: stale,
+        },
+    ])
+    .unwrap();
+    assert!(
+        desk.read_local::<Vec<ClosedTab>>(CLOSED)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        desk.view().unwrap().tab(id).unwrap().url.value,
+        "https://sample.test/won"
+    );
+}

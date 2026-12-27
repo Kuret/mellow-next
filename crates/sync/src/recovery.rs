@@ -1,5 +1,5 @@
 //! Device-local undo uses the last visible address in this encrypted stream.
-//! The operation sent to the relay always remains a plain close by stable ID.
+//! Only this device keeps the undo stack and the addresses it lost during replay.
 use crate::records::LocalRecords;
 use anyhow::Result;
 use mellow_model::{Command, Engine, Id, Model, Placement};
@@ -19,6 +19,10 @@ pub struct ClosedTab {
     pub renamed: bool,
     pub engine: Option<Engine>,
     pub at: Placement,
+    #[serde(default)]
+    pub token: Option<Id>,
+    #[serde(default)]
+    pub displaced: bool,
 }
 
 impl ClosedTab {
@@ -35,6 +39,8 @@ impl ClosedTab {
                 after: i.checked_sub(1).map(|p| siblings[p]),
             },
             engine: tab.engine.value,
+            token: Some(Id::new_v4()),
+            displaced: false,
             renamed: tab.renamed,
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
@@ -49,39 +55,115 @@ impl ClosedTab {
 
 // Capture what the user actually had on this device. An offline peer may
 // still be closing an older URL. Never take the peer's URL, history or forms.
-pub(super) fn save_closes(
-    records: &LocalRecords<'_>,
-    visible: &Model,
-    ids: impl IntoIterator<Item = Id>,
-) -> Result<()> {
-    let mut list = None;
-    let mut seen = BTreeSet::new();
-    for id in ids {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(tab) = ClosedTab::from_model(visible, id) else {
-            // Folders, tabs already closed locally and tabs created and
-            // removed within an unseen batch never enter this stack.
-            continue;
-        };
-        let stack = match list.as_mut() {
-            Some(stack) => stack,
-            None => list.insert(records.read(CLOSED)?),
-        };
-        tab.push(stack);
-    }
-    if let Some(stack) = list {
-        records.write(CLOSED, &stack)?;
-    }
-    Ok(())
+#[derive(Default)]
+struct PeerChanges {
+    closes: Vec<Id>,
+    navigated: BTreeSet<Id>,
 }
 
-pub(super) fn peer_close(device: Id, h: &Header, cmd: &Command) -> Option<Id> {
-    match cmd {
-        Command::Close { id } if h.author != device => Some(*id),
-        _ => None,
+impl PeerChanges {
+    fn observe(&mut self, cmd: &Command) {
+        match cmd {
+            Command::Close { id } => self.closes.push(*id),
+            Command::Navigate { id, .. } => {
+                self.navigated.insert(*id);
+            }
+            _ => {}
+        }
     }
+
+    fn save<'a>(
+        self,
+        records: &LocalRecords<'_>,
+        visible: &Model,
+        local: impl Iterator<Item = &'a (Id, Command)>,
+        project: impl FnOnce() -> Arc<Model>,
+    ) -> Result<()> {
+        // Only a competing local navigation warrants a projection. Routine
+        // changes to an online tab never populate the offline recovery list.
+        let mut contested = BTreeSet::new();
+        if !self.navigated.is_empty() {
+            for (op, cmd) in local {
+                if let Command::Navigate { id, .. } = cmd
+                    && self.navigated.contains(id)
+                    && visible.tab(*id).is_some_and(|tab| tab.url.revision == *op)
+                {
+                    contested.insert(*id);
+                }
+            }
+        }
+        let after = (!contested.is_empty()).then(project);
+        let mut list = None;
+        let mut seen = BTreeSet::new();
+        for (id, displaced) in self
+            .closes
+            .into_iter()
+            .map(|id| (id, false))
+            .chain(contested.into_iter().map(|id| (id, true)))
+        {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(mut tab) = ClosedTab::from_model(visible, id) else {
+                // Folders, tabs already closed locally and tabs created and
+                // removed within an unseen batch never enter this stack.
+                continue;
+            };
+            if displaced {
+                if after
+                    .as_ref()
+                    .and_then(|model| model.tab(id))
+                    .is_none_or(|winner| winner.url.value == tab.url)
+                {
+                    continue;
+                }
+                tab.displaced = true;
+            }
+            let stack = match list.as_mut() {
+                Some(stack) => stack,
+                None => list.insert(records.read(CLOSED)?),
+            };
+            tab.push(stack);
+        }
+        if let Some(stack) = list {
+            records.write(CLOSED, &stack)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn save_live(
+    records: &LocalRecords<'_>,
+    device: Id,
+    visible: &Model,
+    base: &Model,
+    pending: &VecDeque<(Id, Command)>,
+    commands: &[(Header, Command)],
+) -> Result<()> {
+    let mut changes = PeerChanges::default();
+    for (h, cmd) in commands {
+        if h.author != device {
+            changes.observe(cmd);
+        }
+    }
+    changes.save(records, visible, pending.iter(), || {
+        // A simultaneous edit is rare. Use the same model rules as replay,
+        // including rejected or duplicate operations, before committing undo.
+        let mut model = base.clone();
+        let mut accepted = BTreeSet::new();
+        for (h, cmd) in commands {
+            let _ = model.apply(h.op, cmd);
+            if h.author == device {
+                accepted.insert(h.op);
+            }
+        }
+        for (op, cmd) in pending {
+            if !accepted.contains(op) {
+                let _ = model.apply(*op, cmd);
+            }
+        }
+        Arc::new(model)
+    })
 }
 
 /// A locked receiver stores only ciphertext. At unlock, reconstruct the
@@ -91,7 +173,7 @@ pub(super) fn peer_close(device: Id, h: &Header, cmd: &Command) -> Option<Id> {
 pub(super) struct CatchUp {
     before: Option<Arc<Model>>,
     acknowledged: Vec<(Id, Command)>,
-    closes: Vec<Id>,
+    changes: PeerChanges,
 }
 
 impl CatchUp {
@@ -99,21 +181,27 @@ impl CatchUp {
         self.before.get_or_insert_with(|| model.clone());
         if h.author == device {
             self.acknowledged.push((h.op, cmd.clone()));
-        } else if let Some(id) = peer_close(device, h, cmd) {
-            self.closes.push(id);
+        } else {
+            self.changes.observe(cmd);
         }
     }
 
-    pub fn save(self, records: &LocalRecords<'_>, pending: &VecDeque<(Id, Command)>) -> Result<()> {
-        if self.closes.is_empty() {
+    pub fn save(
+        self,
+        records: &LocalRecords<'_>,
+        pending: &VecDeque<(Id, Command)>,
+        after: &Arc<Model>,
+    ) -> Result<()> {
+        if self.changes.closes.is_empty() && self.changes.navigated.is_empty() {
             return Ok(());
         }
         let Some(mut before) = self.before else {
             return Ok(());
         };
-        for (op, cmd) in self.acknowledged.iter().chain(pending) {
+        let local = self.acknowledged.iter().chain(pending);
+        for (op, cmd) in local.clone() {
             let _ = Arc::make_mut(&mut before).apply(*op, cmd);
         }
-        save_closes(records, &before, self.closes)
+        self.changes.save(records, &before, local, || after.clone())
     }
 }
