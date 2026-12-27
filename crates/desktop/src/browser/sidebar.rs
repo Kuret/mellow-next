@@ -285,7 +285,7 @@ impl Browser {
                 center()
                     .id("adapter")
                     .role(Role::Button)
-                    .aria_label(format!("Rendering engine · {engine}"))
+                    .aria_label(format!("Rendering engine · {}", page.engine_label()))
                     .flex_none()
                     .h(px(23.))
                     .px(px(6.))
@@ -297,7 +297,10 @@ impl Browser {
                     .bg(p.hover)
                     .hover(|a| a.bg(p.line).text_color(p.ink))
                     .when(self.menu.is_none() && self.editing.is_none(), |el| {
-                        el.tooltip(hint("Switch rendering engine"))
+                        el.tooltip(hint(format!(
+                            "{} · Switch rendering engine",
+                            page.engine_label()
+                        )))
                     })
                     .child(engine)
                     .on_click(cx.listener(|this, _, w, cx| {

@@ -561,9 +561,17 @@ impl Browser {
             ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
+                    let current = page.engine_label();
+                    let preferred = self
+                        .row(id)
+                        .map(|row| row.requested.as_str())
+                        .filter(|name| *name != "Inherit" && *name != page.engine);
+                    let status = match preferred {
+                        Some(name) => format!("Running in {current}. Preferred engine · {name}."),
+                        None => format!("Running in {current}."),
+                    };
                     format!(
-                        "Running in {}. Switching opens a fresh session without the current sign-ins or page history.",
-                        page.engine
+                        "{status} Switching opens a fresh session without the current sign-ins or page history."
                     )
                 } else {
                     "This preference follows the tab to your other devices.".into()

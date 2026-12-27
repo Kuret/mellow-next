@@ -28,6 +28,7 @@ pub struct Page {
     pub bounds: Bounds<Pixels>,
     pub visible: bool,
     pub engine: &'static str,
+    version: String,
     focused: bool,
     size: Size,
     host: Option<Box<dyn Host>>,
@@ -166,6 +167,15 @@ impl Page {
             size,
             started: Instant::now(),
             engine,
+            version: String::new(),
+        }
+    }
+
+    pub fn engine_label(&self) -> String {
+        if self.version.is_empty() {
+            self.engine.to_owned()
+        } else {
+            format!("{} {}", self.engine, self.version)
         }
     }
 
@@ -266,6 +276,7 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
+                WebEvent::Version(v) => self.version = v,
                 WebEvent::Address { url, share } => {
                     self.document.committed(core, url, share);
                     self.hover.clear();
