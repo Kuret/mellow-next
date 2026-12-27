@@ -120,16 +120,35 @@ impl Client {
 
     pub fn start_with_network(path: &Path, profile: Profile, enabled: bool) -> Result<Self> {
         let key = Key::decode(&profile.key)?;
-        Self::connect(path, profile, enabled, None, key)
+        Self::connect(path, profile, enabled, None, Some(key))
     }
 
     /// Keep a distinct cursor, outbox, AEAD key and connection for the child.
     /// The ordinary device credential authenticates membership only.
     pub fn start_space(
         path: &Path,
-        mut profile: Profile,
+        profile: Profile,
         stream: Stream,
         key: Key,
+        enabled: bool,
+    ) -> Result<Self> {
+        Self::space_client(path, profile, stream, Some(key), enabled)
+    }
+
+    pub fn resume_locked_space(
+        path: &Path,
+        profile: Profile,
+        stream: Stream,
+        enabled: bool,
+    ) -> Result<Self> {
+        Self::space_client(path, profile, stream, None, enabled)
+    }
+
+    fn space_client(
+        path: &Path,
+        mut profile: Profile,
+        stream: Stream,
+        key: Option<Key>,
         enabled: bool,
     ) -> Result<Self> {
         let parent = profile.binding.stream;
@@ -149,11 +168,14 @@ impl Client {
         mut profile: Profile,
         enabled: bool,
         parent: Option<Stream>,
-        key: Key,
+        key: Option<Key>,
     ) -> Result<Self> {
         profile.key.zeroize();
         transport::validate_endpoint(&profile.endpoint)?;
-        let db = Replica::open(path, profile.binding, key)?;
+        let db = match key {
+            Some(key) => Replica::open(path, profile.binding, key)?,
+            None => Replica::open_locked(path, profile.binding)?,
+        };
         let initial = Arc::new(Snapshot::new(
             &db,
             if enabled {
@@ -246,7 +268,10 @@ impl Client {
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         db.unlock(key)?;
-        self.shared.publish(&db)
+        self.shared.publish(&db)?;
+        // A connected, previously receive-only client may now have work.
+        self.shared.outgoing.send_replace(0);
+        Ok(())
     }
 
     pub fn read_local<T: serde::de::DeserializeOwned + Default>(&self, slot: u32) -> Result<T> {

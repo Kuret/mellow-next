@@ -79,6 +79,7 @@ pub struct Replica {
     applied: Seq,
     counter: u64,
     state: Option<Unlocked>,
+    outbox_verified: bool,
 }
 
 fn check_header(header: &Header, binding: Binding) -> Result<()> {
@@ -104,6 +105,20 @@ impl Replica {
             "INSERT OR IGNORE INTO identity VALUES(1,?,?,0,0,0)",
             params![identity, proof],
         )?;
+        let mut replica = Self::load(db, binding, &identity)?;
+        replica.unlock(key)?;
+        Ok(replica)
+    }
+
+    /// Resume receipt into a previously initialized journal. No new identity,
+    /// schema or password proof is ever written from a locked device.
+    pub fn open_locked(path: &Path, binding: Binding) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.execute_batch("PRAGMA synchronous=FULL;")?;
+        Self::load(db, binding, &serde_json::to_vec(&binding)?)
+    }
+
+    fn load(db: Connection, binding: Binding, identity: &[u8]) -> Result<Self> {
         let (stored, counter, received, applied): (Vec<u8>, u64, Seq, Seq) = db.query_row(
             "SELECT binding,counter,received,applied FROM identity",
             [],
@@ -135,16 +150,15 @@ impl Replica {
                 && applied <= received,
             "The local journal is incomplete."
         );
-        let mut replica = Self {
+        Ok(Self {
             db,
             binding,
             received,
             applied,
             counter,
             state: None,
-        };
-        replica.unlock(key)?;
-        Ok(replica)
+            outbox_verified: false,
+        })
     }
 
     pub fn lock(&mut self) {
@@ -228,6 +242,7 @@ impl Replica {
             self.applied = cursor;
         }
         self.state = Some(state);
+        self.outbox_verified = true;
         Ok(())
     }
 
@@ -429,6 +444,11 @@ impl Replica {
     }
 
     pub(crate) fn pending_after(&self, counter: u64, limit: i64) -> Result<Vec<Envelope>> {
+        // A cold start has not authenticated the pending rows on disk yet.
+        // Locking again after a successful unlock may finish those uploads.
+        if !self.outbox_verified {
+            return Ok(vec![]);
+        }
         let mut query = self.db.prepare_cached(
             "SELECT envelope FROM journal WHERE seq IS NULL AND local_counter>? ORDER BY local_counter LIMIT ?")?;
         let mut rows = query.query(params![counter, limit])?;
@@ -681,6 +701,55 @@ mod tests {
                 epoch: Id::new_v4(),
             },
         }
+    }
+
+    #[test]
+    fn cold_receipt_requires_a_known_journal_and_defers_unverified_uploads() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("test.sqlite");
+        let here = binding();
+        let key = Key::generate();
+        let duplicate = || Key::decode(&key.encode()).unwrap();
+        assert!(Replica::open_locked(&db, here).is_err());
+        assert!(!db.exists());
+        std::fs::write(&db, []).unwrap();
+        assert!(Replica::open_locked(&db, here).is_err());
+        assert_eq!(std::fs::metadata(&db).unwrap().len(), 0);
+
+        let mut local = Replica::open(&db, here, duplicate()).unwrap();
+        let command = || Command::CreateSpace {
+            id: Id::new_v4(),
+            name: "Synthetic journal test".into(),
+        };
+        let pending = local.local(command()).unwrap();
+        drop(local);
+        let remote = Binding {
+            device: Id::new_v4(),
+            ..here
+        };
+        assert!(Replica::open_locked(&db, remote).is_err());
+        let mut cold = Replica::open_locked(&db, here).unwrap();
+        assert!(cold.view().is_none() && cold.local(command()).is_err());
+        let mut peer = Replica::open(Path::new(":memory:"), remote, duplicate()).unwrap();
+        let envelope = peer.local(command()).unwrap();
+        cold.receive(Entry { seq: 1, envelope }).unwrap();
+        assert_eq!(
+            (
+                cold.received(),
+                cold.applied(),
+                cold.pending_count().unwrap()
+            ),
+            (1, 0, 1)
+        );
+        assert!(cold.unlock(Key::generate()).is_err());
+        assert!(cold.pending().unwrap().is_empty() && cold.view().is_none());
+        drop(cold);
+        let mut again = Replica::open_locked(&db, here).unwrap();
+        again.unlock(key).unwrap();
+        assert_eq!(again.applied(), 1);
+        assert_eq!(again.view().unwrap().spaces.len(), 3);
+        again.lock();
+        assert_eq!(again.pending().unwrap()[0].header, pending.header);
     }
 
     #[test]
