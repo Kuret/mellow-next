@@ -227,6 +227,7 @@ func exerciseBrowser() async throws {
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
   try await exercisePreviousPage()
+  try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
@@ -766,4 +767,51 @@ private func exerciseUploadReview() async throws {
   browser.dispose()
   precondition(!FileManager.default.fileExists(atPath: shared.path))
   precondition(FileManager.default.fileExists(atPath: original.path))
+}
+@MainActor
+private func exerciseTabPositions() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let space = browser.side.spaceId
+  let folder = try session.perform(action: .newFolder, selected: space, value: "Trail")
+  let link = try session.openUrl(space: space, url: "https://lake.test/first")
+  let second = try session.openUrl(space: space, url: "https://ridge.test/wiki")
+  browser.refresh()
+  let row = browser.side.item(link.id)!
+  let pickup = TabPickup(row, in: space)
+  precondition(pickup.token != TabPickup(row, in: space).token)
+  precondition(
+    pickup.choices(in: browser.side, for: .inside, matching: "trail").map(\.id) == [folder])
+  precondition(
+    pickup.choices(in: browser.side, for: .after, matching: "Wiki").map(\.id) == [second.id])
+  let parent = browser.side.item(folder)!
+  let size = CGSize(width: 80, height: 50)
+  func target(_ row: Row, y: CGFloat = 25, tile: Bool = false, rtl: Bool = false) -> DropTarget? {
+    pickup.target(on: row, tile: tile, rtl: rtl, at: CGPoint(x: 10, y: y), size: size)
+  }
+  precondition(target(parent, y: 1) == .before && target(parent, y: 49) == .after)
+  precondition(target(parent) == .inside && target(row) == nil)
+  let other = browser.side.item(second.id)!
+  precondition(
+    target(other, tile: true) == .before && target(other, tile: true, rtl: true) == .after)
+  browser.folded.insert(folder)
+  browser.place(pickup, .inside, folder)
+  await browser.drain()
+  precondition(browser.side.item(link.id)?.parentId == folder && !browser.folded.contains(folder))
+  precondition(!pickup.current(in: browser.side))
+  let subtree = TabPickup(parent, in: space)
+  precondition(
+    subtree.choices(in: browser.side, for: .before, matching: "").map(\.id) == [second.id])
+  browser.place(subtree, .after, link.id)
+  browser.place(pickup, .after, second.id)
+  await browser.drain()
+  precondition(browser.side.item(link.id)?.parentId == folder)
+  let renewed = TabPickup(browser.side.item(link.id)!, in: space)
+  browser.place(renewed, .after, second.id)
+  await browser.drain()
+  precondition(browser.side.rows.map(\.id) == [folder, second.id, link.id])
+  precondition(browser.active == nil)
 }
