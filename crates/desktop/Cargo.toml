@@ -19,6 +19,8 @@ mellow-host = { path = "../host" }
 mellow-model.workspace = true
 image = { version = "0.25", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_renderer_wgpu = "=0.3.0"
+ash = { version = "0.38", default-features = false }
 rustix = { version = "1", features = ["time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
