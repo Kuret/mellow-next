@@ -1,5 +1,5 @@
 mod gecko;
-use crate::{Frame, Host, Input, InspectorCommand as Tools, Size};
+use crate::{Frame, Host, Input, InspectorCommand, Size};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -19,8 +19,6 @@ use std::{
 #[derive(Default)]
 struct State {
     frame: Mutex<Option<Frame>>,
-    inspector: AtomicU32,
-    toolbox: Mutex<Option<(u32, Frame)>>,
     events: Mutex<Vec<WebEvent>>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
@@ -66,10 +64,6 @@ impl Pending {
                     Control::Input(Input::Resize(_)),
                     Control::Input(Input::Resize(_))
                 )
-            ) || matches!(
-                (&*last, &message),
-                (Control::Inspector(a, Tools::Input(Input::Motion(..))),Control::Inspector(b, Tools::Input(Input::Motion(..)))) |
-                (Control::Inspector(a, Tools::Input(Input::Resize(_))),Control::Inspector(b, Tools::Input(Input::Resize(_)))) if a == b
             ) {
                 *last = message;
                 return true;
@@ -89,11 +83,21 @@ impl Pending {
 #[derive(Clone, Copy)]
 pub enum Backend {
     Probe { filtering: bool },
-    Chromium { filtering: bool },
+    Chromium { filtering: bool, inspector: bool },
     Gecko,
 }
 
 impl Backend {
+    fn inspectable(self) -> bool {
+        matches!(
+            self,
+            Self::Chromium {
+                inspector: true,
+                ..
+            }
+        )
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
@@ -111,8 +115,9 @@ impl Backend {
     ) -> Result<Connection> {
         match self {
             Self::Gecko => gecko::connect(binary, home, stop, native),
-            Self::Probe { filtering } | Self::Chromium { filtering } => {
-                let mut child = Process(command(binary, home, probe, filtering).spawn()?);
+            Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
+                let mut child =
+                    Process(command(binary, home, probe, filtering, self.inspectable()).spawn()?);
                 let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
                 let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
                 Ok(Connection {
@@ -138,7 +143,7 @@ pub struct PipeHost {
     worker: Option<JoinHandle<()>>,
     size: Size,
     web: bool,
-    allow_inspector: bool,
+    inspectable: bool,
 }
 
 impl PipeHost {
@@ -192,7 +197,7 @@ impl PipeHost {
             worker: Some(worker),
             size,
             web,
-            allow_inspector: matches!(backend, Backend::Chromium { .. }),
+            inspectable: backend.inspectable(),
         })
     }
     fn notify(&self) {
@@ -223,41 +228,22 @@ impl Host for PipeHost {
             self.post(Control::Web(action));
         }
     }
-    fn inspect(&self, id: u32, action: Tools) -> bool {
-        if !self.allow_inspector
-            || id == 0
+    fn can_inspect(&self) -> bool {
+        self.inspectable && !self.state.stop.load(Ordering::Acquire)
+    }
+
+    fn inspect(&self, id: u32, action: InspectorCommand) -> bool {
+        if id == 0
             || !action.valid()
-            || self.state.stop.load(Ordering::Acquire)
+            || !self.can_inspect()
+            || self.frozen() && action != InspectorCommand::Close
         {
             return false;
-        }
-        let current = &self.state.inspector;
-        match action {
-            Tools::Open { .. } => {
-                current.store(id, Ordering::Release);
-                self.state.toolbox.lock().unwrap().take();
-            }
-            _ if current.load(Ordering::Acquire) != id => return false,
-            Tools::Close => {
-                current.store(0, Ordering::Release);
-                self.state.toolbox.lock().unwrap().take();
-            }
-            _ => {}
         }
         self.post(Control::Inspector(id, action));
         true
     }
-    fn take_inspector(&self, id: u32, size: Size) -> Option<Frame> {
-        if id == 0
-            || self.state.stop.load(Ordering::Acquire)
-            || self.frozen()
-            || self.state.inspector.load(Ordering::Acquire) != id
-        {
-            return None;
-        }
-        let (generation, frame) = self.state.toolbox.lock().unwrap().take()?;
-        (generation == id && size.accepts(frame.size)).then_some(frame)
-    }
+
     fn events(&self) -> Vec<WebEvent> {
         std::mem::take(&mut *self.state.events.lock().unwrap())
     }
@@ -321,7 +307,32 @@ impl Drop for PipeHost {
     }
 }
 
-fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> Command {
+#[cfg(target_os = "linux")]
+fn wayland_socket() -> Option<PathBuf> {
+    use std::{env, os::unix::fs::FileTypeExt};
+    let display = PathBuf::from(env::var_os("WAYLAND_DISPLAY")?);
+    let path = if display.is_absolute() {
+        display
+    } else {
+        PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join(display)
+    };
+    (path.is_absolute() && path.metadata().ok()?.file_type().is_socket()).then_some(path)
+}
+
+pub(super) fn desktop_available() -> bool {
+    #[cfg(target_os = "linux")]
+    return wayland_socket().is_some();
+    #[cfg(not(target_os = "linux"))]
+    cfg!(any(target_os = "windows", target_os = "macos"))
+}
+
+fn command(
+    binary: &Path,
+    home: &Path,
+    probe: Option<&str>,
+    filtering: bool,
+    inspector: bool,
+) -> Command {
     let mut child = isolated(binary, home);
     child
         .stdin(Stdio::piped())
@@ -343,11 +354,28 @@ fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> 
         ]);
     if let Some(url) = probe {
         child.env("MELLOW_PROBE", url);
+    } else if inspector {
+        child.env("MELLOW_INSPECTABLE", "1");
     }
     #[cfg(target_os = "linux")]
-    child
-        .arg("--ozone-platform=headless")
-        .env("LD_LIBRARY_PATH", binary.parent().unwrap());
+    {
+        if inspector
+            && probe.is_none()
+            && let Some(display) = wayland_socket()
+        {
+            child
+                .arg("--ozone-platform=wayland")
+                .env("WAYLAND_DISPLAY", display)
+                .env("XDG_SESSION_TYPE", "wayland")
+                .env("GDK_BACKEND", "wayland")
+                .env("NO_AT_BRIDGE", "1");
+        } else {
+            child
+                .arg("--ozone-platform=headless")
+                .env_remove("MELLOW_INSPECTABLE");
+        }
+        child.env("LD_LIBRARY_PATH", binary.parent().unwrap());
+    }
     child
 }
 
@@ -472,14 +500,6 @@ fn serve(
                     {
                         *frame_target.frame.lock().unwrap() = Some(frame);
                     }
-                    Packet::Inspector(id, frame)
-                        if id == frame_target.inspector.load(Ordering::Acquire)
-                            && !frame_target.frozen.load(Ordering::Acquire) =>
-                    {
-                        *frame_target.toolbox.lock().unwrap() = Some((id, frame));
-                    }
-                    Packet::Event(WebEvent::Inspector(id, _))
-                        if id != frame_target.inspector.load(Ordering::Acquire) => {}
                     Packet::Event(event) if web => {
                         #[cfg(target_os = "linux")]
                         if let Some(output) = frame_target.output.as_ref()
@@ -566,24 +586,6 @@ mod tests {
         assert_eq!(q.pop(), None);
     }
     #[test]
-    fn toolbox_motion_preserves_page_events_and_other_generations() {
-        let q = Pending::default();
-        let pointer =
-            |generation, x| Control::Inspector(generation, Tools::Input(Input::Motion(x, 12.)));
-        for x in 0..15_000 {
-            assert!(q.push(pointer(1, x as f64)));
-        }
-        let page = Control::Input(Input::Motion(15., 54.));
-        assert!(q.push(page.clone()));
-        assert!(q.push(pointer(1, 200.)));
-        assert!(q.push(pointer(2, 220.)));
-        assert_eq!(q.pop(), Some(pointer(1, 14999.)));
-        assert_eq!(q.pop(), Some(page));
-        assert_eq!(q.pop(), Some(pointer(1, 200.)));
-        assert_eq!(q.pop(), Some(pointer(2, 220.)));
-        assert!(q.pop().is_none());
-    }
-    #[test]
     fn bounded_queue_always_allows_shutdown() {
         let q = Pending::default();
         for _ in 0..256 {
@@ -593,5 +595,53 @@ mod tests {
         assert!(q.push(Control::Close));
         assert_eq!(q.pop(), Some(Control::Close));
         assert_eq!(q.pop(), None);
+    }
+}
+
+#[cfg(test)]
+mod tools {
+    use super::*;
+    #[test]
+    fn only_ordinary_chromium_tabs_can_open_a_native_inspector() {
+        for backend in [
+            Backend::Probe { filtering: true },
+            Backend::Gecko,
+            Backend::Chromium {
+                filtering: true,
+                inspector: false,
+            },
+        ] {
+            assert!(!backend.inspectable());
+        }
+        assert!(
+            Backend::Chromium {
+                filtering: true,
+                inspector: true
+            }
+            .inspectable()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for probe in [None, Some("http://127.0.0.1:1234/case/index")] {
+            let cmd = command(
+                &dir.path().join("mellowcef"),
+                dir.path(),
+                probe,
+                true,
+                probe.is_some(),
+            );
+            for (name, value) in cmd.get_envs() {
+                if name == "MELLOW_INSPECTABLE"
+                    || name == "WAYLAND_DISPLAY"
+                    || name == "DISPLAY"
+                    || name == "DBUS_SESSION_BUS_ADDRESS"
+                {
+                    assert!(value.is_none());
+                }
+            }
+            assert!(
+                !cmd.get_args()
+                    .any(|arg| arg.to_string_lossy().contains("remote-debugging"))
+            );
+        }
     }
 }

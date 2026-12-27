@@ -15,8 +15,8 @@ pub trait Host: Send {
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false
     }
-    fn take_inspector(&self, _id: u32, _size: Size) -> Option<Frame> {
-        None
+    fn can_inspect(&self) -> bool {
+        false
     }
     fn events(&self) -> Vec<WebEvent> {
         Vec::new()
@@ -78,7 +78,28 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
         binary,
         url,
         size,
-        Backend::Chromium { filtering: shield },
+        Backend::Chromium {
+            filtering: shield,
+            inspector: false,
+        },
+    )?))
+}
+/// Allow Chromium to open its own detached DevTools window. Preview, protected
+/// sessions and the lab use the default host without this capability.
+pub fn browse_inspectable(
+    binary: PathBuf,
+    url: String,
+    size: Size,
+    shield: bool,
+) -> Result<Box<dyn Host>> {
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::Chromium {
+            filtering: shield,
+            inspector: pipe::desktop_available(),
+        },
     )?))
 }
 /// Only Mellow's chrome build speaks the typed control protocol.

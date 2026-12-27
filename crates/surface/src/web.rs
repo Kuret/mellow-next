@@ -202,8 +202,8 @@ impl WebEvent {
                     && v.split('.')
                         .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             }
+            Self::Inspector(id, _) => *id != 0,
             Self::Selection(text) => text.len() <= MAX_TEXT,
-            Self::Inspector(id, event) => *id != 0 && event.valid(),
             Self::Protection { badge, .. } => {
                 badge.len() <= 12
                     && badge
@@ -233,7 +233,6 @@ impl WebEvent {
 
 pub enum Packet {
     Pixels(Frame),
-    Inspector(u32, Frame),
     Event(WebEvent),
 }
 impl Packet {
@@ -244,13 +243,6 @@ impl Packet {
             b"MLW1" => Ok(Self::Pixels(Frame::read(
                 &mut signature.as_slice().chain(reader),
             )?)),
-            b"MLI1" => {
-                let mut id = [0; 4];
-                reader.read_exact(&mut id)?;
-                let id = u32::from_le_bytes(id);
-                ensure!(id != 0, "Invalid inspector generation.");
-                Ok(Self::Inspector(id, Frame::read(reader)?))
-            }
             b"MLE1" => {
                 let mut length = [0; 4];
                 reader.read_exact(&mut length)?;
@@ -269,12 +261,6 @@ impl Packet {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         match self {
             Self::Pixels(frame) => frame.write(out),
-            Self::Inspector(id, frame) => {
-                ensure!(*id != 0, "Invalid inspector generation.");
-                out.write_all(b"MLI1")?;
-                out.write_all(&id.to_le_bytes())?;
-                frame.write(out)
-            }
             Self::Event(event) => {
                 ensure!(event.valid(), "Invalid browser event.");
                 let packet = serde_json::to_vec(event)?;
