@@ -52,6 +52,12 @@ Each desktop page uses a temporary profile. Gecko loads the [signed uBlock Origi
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
+## Recover an unresponsive page
+
+If a visible desktop page stops responding, Mellow Next hides that page and waits. The other panes, sidebar and sync keep running. When the page responds, you can continue editing. To reopen the tab’s saved address in a fresh session, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
+
+In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the renderer crashes, choose **Try again**. A crash can erase unsaved form entries.
+
 ## Inspect a page
 
 Right-click an element in an ordinary desktop tab and choose **Inspect**. You can also use **Developer Tools** in the sidebar menu or type `> developer tools` in Finder. In a split, each pane has its own tools. Switching to a tab outside the split closes them.

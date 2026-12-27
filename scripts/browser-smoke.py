@@ -623,7 +623,7 @@ def exercise_stall(root, mixed):
         checked("wtype", "-s", "160", "x")
         left.pixel("ffdddd", x=375)
         print(
-            "A stalled pane recovers its draft. Its neighbor keeps browsing and syncing."
+            "A stalled pane recovers its draft. The other pane keeps browsing and syncing."
         )
 
         before = visits.copy()
@@ -1206,7 +1206,7 @@ def exercise_protected(root, mixed):
                 "protected renderer retired",
                 lambda: pid not in renderer_children(first, binary),
             )
-        print("Lock hides live video and retires the suspended helper.")
+        print("Lock hides live video and stops the suspended helper.")
         assert visits["/lookout"] == (2 if mixed else 1)
         right.focus()
         key("1")
