@@ -5,7 +5,8 @@ function findInPage(view) {
     onHighlightFinished() {},
     onFindResult({ searchString }) {
       if (searchString !== query || !query) return;
-      browser.finder.requestMatchesCount(query, { linksOnly: false });
+      // FinderParent.doFind has already queued the highlight and count.
+      // A second count races the next step and can report the previous index.
       view.wake();
     },
     onMatchesCountResult({ searchString, current, total, limit }) {

@@ -1011,19 +1011,30 @@ fn gecko_find() -> Result<()> {
     let mut tab = Tab::gecko(&root)?;
     tab.title("Seabirds")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
-    for (forward, next, i) in [(true, false, 1), (true, true, 2), (false, true, 1)] {
-        tab.host.web(A::Find {
-            text: "puffin".into(),
-            forward,
-            next,
-        });
-        tab.wait(|e| matches!(e,E::Matches{total:2,index} if *index==i))?;
+    let mut again = false;
+    for _ in 0..5 {
+        for (forward, i) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+            tab.host.web(A::Find {
+                text: "puffin".into(),
+                forward,
+                next: again,
+            });
+            tab.wait(|e| matches!(e,E::Matches{total:2,index} if *index==i))?;
+            again = true;
+        }
     }
     tab.host.web(A::Find {
         text: "".into(),
         forward: true,
         next: false,
     });
+    tab.seen.extend(tab.host.events());
+    let extra: Vec<_> = tab
+        .seen
+        .iter()
+        .filter(|e| matches!(e, E::Matches { .. }))
+        .collect();
+    ensure!(extra.is_empty(), "Repeated match counts {extra:?}");
     tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
     Ok(())
 }
