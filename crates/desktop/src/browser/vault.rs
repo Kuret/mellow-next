@@ -1,6 +1,7 @@
 //! A protected browser has its own GPUI window, engine processes, callbacks,
 //! clipboard commands, view state and Session. Only the opaque unlock prompt
 //! is rendered in the ordinary browser.
+mod link;
 mod password;
 mod view;
 #[cfg(windows)]
@@ -15,6 +16,7 @@ pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 
 pub(super) struct Gate {
     entry: Option<ProtectedEntry>,
+    link: Option<Box<link::LinkSheet>>,
     password: Entity<Password>,
     first: Option<Zeroizing<String>>,
     ticket: Option<String>,
@@ -27,6 +29,7 @@ impl Gate {
         let observer = cx.observe(&password, |_, _, cx| cx.notify());
         Self {
             entry,
+            link: None,
             password,
             first: None,
             ticket: None,
@@ -84,6 +87,7 @@ impl Browser {
         cx.on_release(|this, cx| {
             // Invalidate a password task even if the request outlives the window.
             let _ = this.core.lock_protected_spaces();
+            this.release_gate(cx);
             this.leave_partitions(cx);
             for (_, mut page) in this.pages.drain() {
                 page.retire(cx);
@@ -161,15 +165,27 @@ impl Browser {
         cx.notify();
     }
 
-    fn cancel_gate(&mut self, cx: &mut Cx) {
-        if self.gate.take().is_some_and(|gate| gate.ticket.is_some()) {
-            let _ = self.core.lock_protected_spaces();
+    pub(super) fn release_gate(&mut self, cx: &mut App) {
+        if let Some(gate) = self.gate.take() {
+            if let Some(link) = gate.link {
+                link.release(cx);
+            } else if gate.ticket.is_some() {
+                let _ = self.core.lock_protected_spaces();
+            }
         }
+    }
+
+    fn cancel_gate(&mut self, cx: &mut Cx) {
+        self.release_gate(cx);
         cx.notify();
     }
 
     pub(super) fn gate_key(&mut self, key: &str, cmd: bool, w: &mut Window, cx: &mut Cx) {
         let Some(gate) = &self.gate else { return };
+        if gate.link.is_some() {
+            self.link_key(key, cmd, cx);
+            return;
+        }
         match key {
             "escape" => self.cancel_gate(cx),
             _ if gate.ticket.is_some() => {}

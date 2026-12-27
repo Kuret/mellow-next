@@ -401,7 +401,7 @@ impl Browser {
 
     fn drop_all(&mut self, cx: &mut Cx) {
         self.leave_partitions(cx);
-        self.gate = None;
+        self.release_gate(cx);
         self.preview = None;
         while self.inbox.receive().is_some() {}
         for (_, mut page) in self.pages.drain() {

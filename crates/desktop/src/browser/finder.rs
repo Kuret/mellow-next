@@ -69,7 +69,7 @@ impl Browser {
                 .chain(
                     self.items(&Panel::Sync)
                         .into_iter()
-                        .filter(|entry| matches!(entry.op, Op::Online(_))),
+                        .filter(|entry| matches!(entry.op, Op::Online(_) | Op::LinkDevice)),
                 )
                 .chain(self.saved_menus())
                 .chain(self.partition_entries())

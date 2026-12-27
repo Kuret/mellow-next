@@ -1,7 +1,7 @@
 use super::*;
 
 impl Gate {
-    fn secret_field(
+    pub(super) fn secret_field(
         &self,
         browser: &Browser,
         prompt: &'static str,
@@ -50,6 +50,9 @@ impl Gate {
 
     pub(in super::super) fn view(&self, browser: &Browser, cx: &mut Cx) -> Div {
         let p = browser.theme;
+        if let Some(link) = &self.link {
+            return link.view(self, browser, cx);
+        }
         let busy = self.ticket.is_some();
         let confirm = self.first.is_some();
         let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {

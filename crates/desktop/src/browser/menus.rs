@@ -617,6 +617,22 @@ impl Browser {
                         Op::Pair,
                     ));
                 }
+                if !self.importing
+                    && self
+                        .core
+                        .device_link()
+                        .is_ok_and(|page| page.step != mellow_session::LinkStep::Unavailable)
+                {
+                    v.push(Item::new(
+                        "link",
+                        if s.paired {
+                            "Add a device"
+                        } else {
+                            "Link this device"
+                        },
+                        Op::LinkDevice,
+                    ));
+                }
                 v.push(Item::new("eye-off", "Hide this session…", Menu(Hide)));
             }
             Hide => {

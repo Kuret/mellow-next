@@ -89,6 +89,7 @@ pub(super) enum Op {
     DeleteSpace(String),
     ToggleFolder(String),
     Pair,
+    LinkDevice,
     Isolated(String),
     ReturnToSpaces,
     Protected(Option<mellow_session::ProtectedEntry>),
@@ -249,6 +250,7 @@ impl Browser {
                 | Op::Isolated(_)
                 | Op::Online(_)
                 | Op::Pair
+                | Op::LinkDevice
                 | Op::Protected(_)
                 | Op::ImportZen
                 | Op::BeforeImport => return,
@@ -504,6 +506,7 @@ impl Browser {
                 }
             }
             Op::Pair => self.pair(cx),
+            Op::LinkDevice => self.prompt_link(cx),
             Op::Isolated(id) => self.open_isolated(Some(id), String::new(), cx),
             Op::ReturnToSpaces => self.return_to_main(cx),
             Op::Protected(entry) => self.prompt(entry, cx),
