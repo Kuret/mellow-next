@@ -91,6 +91,14 @@ Anyone with the ordinary profile keys can open these Spaces. For a separate pass
 - Android keeps GeckoView tabs in a private [session context](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html) with tracking protection. These tabs share sign-ins only inside the same Space for this browser session. Extensions, including uBlock Origin, stay out. Chromium keeps a separate [WebView profile](https://developer.android.com/reference/androidx/webkit/Profile) for each Space. Devices without WebView profile support use GeckoView here.
 - The iOS client selects a separate named WebKit data store for each isolated Space. Native verification is pending.
 
+### Move an address between ordinary and isolated Spaces
+
+Right-click or hold a tab, choose **Move to…**, then pick an isolated Space. From an isolated Space, choose an ordinary Space. Review the full address before you confirm. Query parameters and fragments can contain sensitive information.
+
+Mellow Next saves a new tab in the destination Space before it closes the original. Select that tab to load the page. Sign-ins, page history and unsaved edits stay in the original Space. Look in **Recovered on this device** for an open draft.
+
+After an interruption, open **Unfinished moves** in the original Space’s menu. **Finish move** leaves a single tab in the destination Space, reusing any copy already saved. **Stop move** keeps the original tab and any copy already saved. You can’t move addresses into or out of a protected Space.
+
 ## Test a protected Space
 
 Choose the name of the current Space in the sidebar, then **New protected Space**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
