@@ -238,6 +238,10 @@ impl WebEvent {
 
 pub enum Packet {
     Pixels(Frame),
+    /// The matching view ID and its one-use descriptor have already been
+    /// queued on the private command socket. Never sent to a pipe-only host.
+    #[cfg(target_os = "linux")]
+    Texture,
     Event(WebEvent),
 }
 impl Packet {
@@ -245,6 +249,8 @@ impl Packet {
         let mut signature = [0; 4];
         reader.read_exact(&mut signature)?;
         match &signature {
+            #[cfg(target_os = "linux")]
+            b"MLD1" => Ok(Self::Texture),
             b"MLW1" => Ok(Self::Pixels(Frame::read(
                 &mut signature.as_slice().chain(reader),
             )?)),
@@ -266,6 +272,12 @@ impl Packet {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         match self {
             Self::Pixels(frame) => frame.write(out),
+            #[cfg(target_os = "linux")]
+            Self::Texture => {
+                out.write_all(b"MLD1")?;
+                out.flush()?;
+                Ok(())
+            }
             Self::Event(event) => {
                 ensure!(event.valid(), "Invalid browser event.");
                 let packet = serde_json::to_vec(event)?;
