@@ -45,6 +45,7 @@ android {
         ndk { abiFilters += if (trial == null) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
     buildFeatures { compose = true }
+    testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets["main"].apply {
         res.directories.add(art.resolve("res").absolutePath)
         assets.directories.add(art.resolve("assets").absolutePath)
@@ -58,6 +59,9 @@ tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.compose.ui:ui-test-manifest")
     testRuntimeOnly("net.java.dev.jna:jna:5.18.1@jar")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
@@ -78,6 +82,9 @@ tasks.withType<Test>().configureEach {
     val relay = binaries.resolve("mellow-lab")
     inputs.files(relay, binaries.resolve(System.mapLibraryName("mellow_session")))
     systemProperty("mellow.lab", relay.absolutePath)
+    providers.gradleProperty("mellowScreens").orNull?.let {
+        systemProperty("mellow.screens", File(it).absolutePath)
+    }
     systemProperty("jna.library.path", binaries.absolutePath)
     providers.gradleProperty("mellowSwiftPeer").orNull?.let {
         inputs.file(it)
