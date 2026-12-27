@@ -120,7 +120,7 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
             )
         if (page.failed) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("Couldn’t open a private preview.", color = p.sub)
+                Text("Couldn’t open this preview.", color = p.sub)
             }
         } else {
             AndroidView(

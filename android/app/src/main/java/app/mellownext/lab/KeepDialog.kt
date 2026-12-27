@@ -60,8 +60,9 @@ internal fun KeepDialog(state: BrowserState, link: Address, dismiss: () -> Unit)
                 Text(link.url, color = p.sub, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (state.side.paired) "This opens a synced tab with a fresh copy of the page."
-                    else "This opens the address in a new tab.",
+                    if (state.side.paired)
+                        "This opens a synced tab. Preview sign-ins stay separate."
+                    else "This opens the address in a new tab. Preview sign-ins stay separate.",
                     color = p.quiet,
                     fontSize = 13.sp,
                 )
@@ -85,7 +86,7 @@ internal fun KeepDialog(state: BrowserState, link: Address, dismiss: () -> Unit)
             }
         },
         dismissButton = {
-            if (space != null) TextButton(onClick = { which = "" }) { Text("Spaces") }
+            if (space != null) TextButton(onClick = { which = "" }) { Text("All Spaces") }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
     )
