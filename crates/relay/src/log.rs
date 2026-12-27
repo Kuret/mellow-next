@@ -1,3 +1,4 @@
+mod invitation;
 mod setup;
 
 use anyhow::{Result, ensure};
