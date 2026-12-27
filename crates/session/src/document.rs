@@ -1,7 +1,8 @@
 //! One live top-level document. Its renderer can describe only the tab revision
 //! it was opened for. Detaching preserves unsaved input without restoring a
 //! deleted ID or sending any more changes to peers.
-use crate::{Session, Visit};
+use crate::{LabError, Session, Visit};
+use mellow_model::{HOME, Id, Parent};
 use std::sync::Mutex;
 
 #[derive(Debug, PartialEq, Eq, uniffi::Enum)]
@@ -10,8 +11,15 @@ pub enum Change {
     Retire,
     Preserve,
 }
+struct Origin {
+    scope: Id,
+    space: Id,
+}
+
 pub struct Document {
     visit: Option<Visit>,
+    origin: Option<Origin>,
+    has_commit: bool,
     pub url: String,
     pub title: String,
     pub dirty: bool,
@@ -27,6 +35,8 @@ impl Document {
             title,
             visit: Some(visit),
             dirty: false,
+            origin: None,
+            has_commit: false,
             private_result: false,
             record: false,
             may_cache_icon: false,
@@ -40,6 +50,8 @@ impl Document {
             title: dest.host,
             visit: None,
             dirty: false,
+            origin: None,
+            has_commit: false,
             private_result: true,
             record: false,
             may_cache_icon: false,
@@ -54,18 +66,83 @@ impl Document {
     pub fn detached(&self) -> bool {
         self.visit.is_none()
     }
+    /// A shared Essential has no single owner. Remember the Space where the
+    /// person last selected it. Ordinary tabs follow moves while attached.
+    pub fn viewed_in(&mut self, core: &Session, space: &str) {
+        if self.visit.is_none() || self.origin.as_ref().is_some_and(|o| o.scope != core.scope) {
+            return;
+        }
+        let Ok(space) = space.parse() else { return };
+        self.origin = Some(Origin {
+            scope: core.scope,
+            space,
+        });
+    }
+
+    /// The home Space is the fallback within the same encrypted stream if a
+    /// peer removed an emptied Space. A Preview never has an origin.
+    pub fn recovery_space(&self, core: &Session) -> Option<String> {
+        let origin = self.origin.as_ref()?;
+        if !self.detached() || origin.scope != core.scope {
+            return None;
+        }
+        let snapshot = core.client.snapshot();
+        let model = snapshot.model.as_ref()?;
+        Some(
+            if model.spaces.contains_key(&origin.space) {
+                origin.space
+            } else {
+                HOME
+            }
+            .to_string(),
+        )
+    }
+
+    /// A fresh ID gets only the confirmed GET address. The original renderer
+    /// and all late callbacks remain detached, including after a successful copy.
+    pub fn reopen_address(
+        &self,
+        core: &Session,
+        space: String,
+        expected: String,
+    ) -> Result<Visit, LabError> {
+        if !self.has_commit
+            || self.private_result
+            || self.url != expected
+            || self.recovery_space(core).as_ref() != Some(&space)
+        {
+            return Err(LabError::Changed);
+        }
+        core.open_url(space, expected)
+    }
+
     pub fn reconcile(&mut self, core: &Session) -> Change {
         let Some(visit) = &self.visit else {
             return Change::Unchanged;
         };
-        if core
-            .current_visit(visit.id.clone())
-            .is_some_and(|v| v.navigation_id == visit.navigation_id)
+        let snapshot = core.client.snapshot();
+        let Some(model) = snapshot.model.as_ref() else {
+            return Change::Retire;
+        };
+        if self.origin.as_ref().is_some_and(|o| o.scope != core.scope) {
+            return Change::Retire;
+        }
+        if let Ok(id) = visit.id.parse()
+            && let Some(data) = model.tab(id)
+            && data.url.revision.to_string() == visit.navigation_id
         {
+            if model.nodes[&id].parent.value != Parent::Essentials
+                && let Some(space) = model.space_of(id)
+            {
+                self.origin = Some(Origin {
+                    scope: core.scope,
+                    space,
+                });
+            }
             return Change::Unchanged;
         }
         self.detach();
-        if self.dirty {
+        if self.dirty || self.private_result {
             Change::Preserve
         } else {
             Change::Retire
@@ -89,6 +166,7 @@ impl Document {
             self.title = dest.host;
             self.url = url;
         }
+        self.has_commit = true;
         self.private_result = !share;
         self.record = false;
         self.may_cache_icon = false;
@@ -159,6 +237,36 @@ impl LiveDocument {
     #[uniffi::constructor]
     pub fn new(visit: Visit, title: String) -> Self {
         Self(Mutex::new(Document::new(visit, title)))
+    }
+    pub fn viewed_in(&self, session: &Session, space: String) {
+        self.0.lock().unwrap().viewed_in(session, &space);
+    }
+    pub fn recovery_space(&self, session: &Session) -> Option<String> {
+        self.0.lock().unwrap().recovery_space(session)
+    }
+    pub fn detach(&self) {
+        self.0.lock().unwrap().detach();
+    }
+    pub fn reopen_address(
+        &self,
+        session: &Session,
+        space: String,
+        expected: String,
+    ) -> Result<Visit, LabError> {
+        self.0
+            .lock()
+            .unwrap()
+            .reopen_address(session, space, expected)
+    }
+    /// A parked renderer can still navigate. Accept only local updates once
+    /// it is detached, so even a same-URL POST invalidates a previous GET.
+    pub fn recovered_commit(&self, url: String, share: bool) {
+        let mut d = self.0.lock().unwrap();
+        if d.detached() {
+            d.has_commit = mellow_address::page(&url).is_some();
+            d.url = url;
+            d.private_result = !share;
+        }
     }
     pub fn user_input(&self) {
         self.0.lock().unwrap().dirty = true;
@@ -273,5 +381,91 @@ mod tests {
         assert_eq!(core.sidebar().rows[0].title, "Article");
         assert_eq!(core.recent()[0].title, "Article");
         assert_eq!(a.reconcile(&core), Change::Unchanged);
+    }
+
+    #[test]
+    fn hidden_drafts_stay_with_their_last_space_even_if_another_space_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let home = core.sidebar().space_id;
+        let space = core.create_space("Trips".into()).unwrap();
+        let mut a = tab(&core);
+        let id = a.visit.as_ref().unwrap().id.clone();
+        a.viewed_in(&core, &home);
+        a.committed(&core, a.url.clone(), true);
+        a.dirty = true;
+        core.relocate(id.clone(), crate::DropTarget::Space, space.clone())
+            .unwrap();
+        assert_eq!(a.reconcile(&core), Change::Unchanged);
+        assert!(a.recovery_space(&core).is_none());
+        core.close_tab(id.clone()).unwrap();
+        assert_eq!(a.reconcile(&core), Change::Preserve);
+        assert_eq!(a.recovery_space(&core), Some(space.clone()));
+        a.viewed_in(&core, &home);
+        assert!(
+            a.reopen_address(&core, home.clone(), a.url.clone())
+                .is_err()
+        );
+        assert!(
+            a.reopen_address(&core, space.clone(), "https://other.example/".into())
+                .is_err()
+        );
+        assert!(core.workspace(space.clone()).rows.is_empty());
+        let next = a
+            .reopen_address(&core, space.clone(), a.url.clone())
+            .unwrap();
+        assert_ne!(id, next.id);
+        assert!(a.dirty && a.detached());
+        assert!(core.current_visit(id).is_none());
+        a.committed(&core, "https://never-shared.example/".into(), true);
+        assert_eq!(core.workspace(space.clone()).rows[0].url, next.url);
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = Session::desktop(other_dir.path(), None).unwrap();
+        assert!(a.recovery_space(&other).is_none());
+        core.close_tab(next.id).unwrap();
+        core.remove_space(space).unwrap();
+        assert_eq!(a.recovery_space(&core), Some(home));
+    }
+
+    #[test]
+    fn essentials_recover_in_the_viewed_space_but_private_results_never_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let space = core.create_space("Reading".into()).unwrap();
+        let visit = core
+            .open_url(String::new(), "https://article.example/".into())
+            .unwrap();
+        core.relocate(
+            visit.id.clone(),
+            crate::DropTarget::Essentials,
+            String::new(),
+        )
+        .unwrap();
+        let page = LiveDocument::new(visit.clone(), "News".into());
+        page.viewed_in(&core, space.clone());
+        assert_eq!(page.change(&core), Change::Unchanged);
+        page.commit(&core, visit.url.clone(), false);
+        core.close_tab(visit.id).unwrap();
+        assert_eq!(page.change(&core), Change::Preserve);
+        assert_eq!(page.recovery_space(&core), Some(space.clone()));
+        assert!(
+            page.reopen_address(&core, space.clone(), visit.url.clone())
+                .is_err()
+        );
+        page.recovered_commit(visit.url.clone(), true);
+        page.recovered_commit(visit.url.clone(), false);
+        assert!(
+            page.reopen_address(&core, space.clone(), visit.url.clone())
+                .is_err()
+        );
+        page.recovered_commit(visit.url.clone(), true);
+        assert!(
+            page.reopen_address(&core, space.clone(), visit.url.clone())
+                .is_ok()
+        );
+        let mut preview = Document::preview(mellow_address::page(&visit.url).unwrap());
+        preview.viewed_in(&core, &space);
+        preview.committed(&core, visit.url.clone(), true);
+        assert!(preview.reopen_address(&core, space, visit.url).is_err());
     }
 }
