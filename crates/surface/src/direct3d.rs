@@ -3,10 +3,7 @@
 //! or pass it to the browser. The immediate context stays on its own thread.
 
 use anyhow::{Context as _, Result, ensure};
-use std::{
-    cell::RefCell,
-    os::windows::io::{AsRawHandle, BorrowedHandle},
-};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use windows::{
     Win32::{
         Foundation::{HANDLE, HMODULE, LUID},
@@ -25,8 +22,48 @@ struct Device {
     commands: ID3D11DeviceContext,
 }
 
-thread_local! {
-    static READER: RefCell<Option<Device>> = const { RefCell::new(None) };
+/// One CEF profile owns this reader and drops it before CEF shutdown. A
+/// thread-local destructor could otherwise join driver threads under the
+/// Windows loader lock.
+#[derive(Default)]
+pub struct Reader {
+    factory: Option<IDXGIFactory4>,
+    use_default: bool,
+    gpu: Option<Device>,
+}
+
+impl Reader {
+    fn adapter(&mut self, handle: HANDLE) -> Result<Option<LUID>> {
+        if self.use_default {
+            return Ok(None);
+        }
+        // SAFETY: the calling thread owns the factory. Recreate it after
+        // a driver or display change. DXGI just borrows this NT handle.
+        unsafe {
+            if self
+                .factory
+                .as_ref()
+                .is_none_or(|factory| !factory.IsCurrent().as_bool())
+            {
+                self.factory = Some(CreateDXGIFactory1()?);
+            }
+            match self
+                .factory
+                .as_ref()
+                .unwrap()
+                .GetSharedResourceAdapterLuid(handle)
+            {
+                Ok(luid) => Ok(Some(luid)),
+                Err(error) if error.code() == windows::Win32::Foundation::E_NOTIMPL => {
+                    // With no adapter lookup, try the default device. DXGI
+                    // still refuses to open incompatible shared resources.
+                    self.use_default = true;
+                    Ok(None)
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+    }
 }
 
 fn dimensions(width: u32, height: u32) -> Result<()> {
@@ -79,40 +116,45 @@ fn texture(device: &ID3D11Device, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11T
     created.context("Missing Direct3D texture.")
 }
 
-fn with_input<T>(
-    source: BorrowedHandle<'_>,
-    width: u32,
-    height: u32,
-    consume: impl FnOnce(&Device, &ID3D11Texture2D, Channels) -> Result<T>,
-) -> Result<T> {
-    dimensions(width, height)?;
-    let handle = HANDLE(source.as_raw_handle());
-    // Chromium can use a different GPU than the foreground window. Match
-    // the adapter for this handle before opening the texture.
-    // SAFETY: DXGI borrows the NT handle. No resource outlives the caller.
-    let luid =
-        unsafe { CreateDXGIFactory1::<IDXGIFactory4>()?.GetSharedResourceAdapterLuid(handle)? };
-    READER.with_borrow_mut(|current| {
+impl Reader {
+    fn with_input<T>(
+        &mut self,
+        source: BorrowedHandle<'_>,
+        width: u32,
+        height: u32,
+        consume: impl FnOnce(&Device, &ID3D11Texture2D, Channels) -> Result<T>,
+    ) -> Result<T> {
+        dimensions(width, height)?;
+        let handle = HANDLE(source.as_raw_handle());
+        // Chromium can use a different GPU than the foreground window. Match
+        // the adapter for this handle before opening the texture.
+        let adapter = self.adapter(handle)?;
+        let current = &mut self.gpu;
         if current.as_ref().is_none_or(|gpu| {
-            gpu.adapter != Some(luid) ||
+            gpu.adapter != adapter ||
             // SAFETY: the device owns a valid COM interface.
             unsafe { gpu.device.GetDeviceRemovedReason().is_err() }
         }) {
-            *current = Some(Device::new(Some(luid))?);
+            *current = Some(Device::new(adapter)?);
         }
         let gpu = current.as_ref().unwrap();
         // SAFETY: re-open the borrowed handle for this callback alone.
         let input: ID3D11Texture2D = unsafe { gpu.device.OpenSharedResource1(handle)? };
         let channels = validate(&describe(&input), width, height)?;
         consume(gpu, &input, channels)
-    })
-}
+    }
 
-/// Read one borrowed CEF texture into a tightly packed BGRA frame.
-pub fn pixels(source: BorrowedHandle<'_>, width: u32, height: u32) -> Result<Vec<u8>> {
-    with_input(source, width, height, |gpu, input, channels| {
-        gpu.read(input, channels)
-    })
+    /// Read one borrowed CEF texture into a tightly packed BGRA frame.
+    pub fn pixels(
+        &mut self,
+        source: BorrowedHandle<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>> {
+        self.with_input(source, width, height, |gpu, input, channels| {
+            gpu.read(input, channels)
+        })
+    }
 }
 
 impl Device {
@@ -206,6 +248,9 @@ unsafe fn packed(
     }
     Ok(bytes)
 }
+
+mod sharing;
+pub use sharing::{SharedImage, probe};
 
 #[cfg(test)]
 mod tests;

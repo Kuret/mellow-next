@@ -109,3 +109,26 @@ fn copies_real_d3d11_textures_with_odd_pixel_widths() {
         assert_eq!(pixels.iter().zip(actual).position(|(&a, b)| a != b), None);
     }
 }
+#[test]
+#[ignore = "requires a Windows graphics device"]
+fn copy_event_finishes_before_the_source_is_reused() {
+    let gpu = Device::new(None).unwrap();
+    let desc = layout();
+    let dest = texture(&gpu.device, &desc).unwrap();
+    let pixels = pattern(&desc);
+    let source = upload(&gpu, &desc, &pixels);
+    gpu.finish_copy(&dest, &source).unwrap();
+    let black = vec![0u8; pixels.len()];
+    // SAFETY: black is the same size as the original input.
+    unsafe {
+        gpu.commands
+            .UpdateSubresource(&source, 0, None, black.as_ptr().cast(), desc.Width * 4, 0)
+    };
+    assert!(gpu.read(&dest, Channels::Bgra).unwrap() == pixels);
+}
+
+#[test]
+#[ignore = "requires keyed NT texture sharing on Windows"]
+fn round_trip_between_d3d11_devices() {
+    probe().unwrap();
+}
