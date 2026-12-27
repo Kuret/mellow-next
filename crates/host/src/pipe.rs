@@ -3,6 +3,7 @@ mod download;
 mod gecko;
 mod process;
 mod profile;
+mod upload;
 use crate::{Frame, Host, Input, InspectorCommand, Size, Surface};
 use anyhow::{Context, Result, bail, ensure};
 use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
@@ -21,6 +22,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]
 struct State {
@@ -28,6 +30,7 @@ struct State {
     events: Mutex<Vec<WebEvent>>,
     dialogs: Mutex<dialog::Inbox>,
     transfer: Mutex<download::Transfer>,
+    upload: Mutex<upload::Inbox>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
@@ -303,6 +306,12 @@ impl Host for PipeHost {
         !self.state.stop.load(Ordering::Acquire)
     }
 
+    fn upload_target(&self, id: crate::UploadId) -> Option<UploadTarget> {
+        self.pick_target(id)
+    }
+    fn answer_upload(&self, id: crate::UploadId, files: Option<PreparedUpload>) -> bool {
+        self.send_files(id, files)
+    }
     fn download(&self, command: crate::DownloadCommand) -> bool {
         if self.view.is_none()
             || self.state.stop.load(Ordering::Acquire)

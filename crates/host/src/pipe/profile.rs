@@ -324,6 +324,11 @@ impl Hub {
                     {
                         continue;
                     }
+                    if let WebEvent::Upload(message) = &event
+                        && !target.upload.lock().unwrap().record(message)
+                    {
+                        continue;
+                    }
                     if let WebEvent::Download(message) = &event
                         && !target.transfer.lock().unwrap().record(message)
                     {

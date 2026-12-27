@@ -11,8 +11,9 @@ pub use mellow_surface::{
     InspectorCommand, InspectorEvent, MAX_TEXT, PageDialog, Pointer, Size, Surface, WebAction,
     WebEvent, download_name,
 };
-pub use pipe::SiteData;
+pub use mellow_surface::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, UploadEvent, UploadId, UploadRequest};
 use pipe::{Backend, PipeHost};
+pub use pipe::{FileSelection, PreparedUpload, SiteData, UploadTarget};
 use std::path::PathBuf;
 
 pub trait Host: Send {
@@ -22,6 +23,12 @@ pub trait Host: Send {
         false
     }
     fn answer_dialog(&self, _reply: DialogReply) -> bool {
+        false
+    }
+    fn upload_target(&self, _id: UploadId) -> Option<UploadTarget> {
+        None
+    }
+    fn answer_upload(&self, _id: UploadId, _files: Option<PreparedUpload>) -> bool {
         false
     }
     fn download(&self, _command: DownloadCommand) -> bool {
