@@ -3,9 +3,11 @@
 mod dialog;
 mod download;
 mod shield;
+mod upload;
 pub use dialog::{dialog_message, dialog_origin, dialog_value};
 pub use download::{DOWNLOAD_LIMIT, download_name};
 pub use shield::{blocked, blocked_host, filter_domains};
+pub use upload::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, upload_name};
 use url::{Host, Position, Url};
 
 pub const MAX_ADDRESS: usize = 8192;
