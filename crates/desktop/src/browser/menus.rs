@@ -866,18 +866,10 @@ impl Browser {
                 "Hide this session?",
                 "This closes open pages and discards unsaved edits. Your tabs stay in the sidebar. Anyone who can use this device can show the session again.",
             ),
-            Sync if !s.paired
-                && (self.parked.values().any(isolated::Partition::has_drafts)
-                    || self
-                        .pages
-                        .values()
-                        .any(|page| page.needs_recovery() || page.document.detached())) =>
-            {
-                (
-                    "Switch profiles?",
-                    "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device.",
-                )
-            }
+            Sync if !s.paired && self.has_local_edits() => (
+                "Switch profiles?",
+                "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device.",
+            ),
             Sync if !s.paired => (
                 "Local only",
                 "Connecting opens a separate sync profile. Local tabs stay on this device. Use test pages only and avoid signing in.",

@@ -152,6 +152,27 @@ impl Entry {
 }
 
 impl Browser {
+    pub(super) fn has_local_edits(&self) -> bool {
+        self.parked.values().any(isolated::Partition::has_drafts)
+            || self
+                .pages
+                .values()
+                .any(|page| page.needs_recovery() || page.document.detached())
+    }
+
+    pub(super) fn install_profile(&mut self, core: Arc<Session>, cx: &mut Cx) {
+        self.drop_all(cx);
+        let old = std::mem::replace(&mut self.core, core);
+        cx.background_executor()
+            .spawn(async move { drop(old) })
+            .detach();
+        self.prefs = self.core.preferences();
+        self.sidebar = self.core.workspace(self.prefs.space_id.clone());
+        self.update_side(cx);
+        self.restore_local(cx);
+        self.tell("Device connected.");
+    }
+
     fn pair(&mut self, cx: &mut Cx) {
         if self.importing || self.sidebar.locked || self.sidebar.paired {
             return;
@@ -188,16 +209,7 @@ impl Browser {
                 this.importing = false;
                 match result {
                     Ok(Some(core)) => {
-                        this.drop_all(cx);
-                        let old = std::mem::replace(&mut this.core, core);
-                        cx.background_executor()
-                            .spawn(async move { drop(old) })
-                            .detach();
-                        this.prefs = this.core.preferences();
-                        this.sidebar = this.core.workspace(this.prefs.space_id.clone());
-                        this.update_side(cx);
-                        this.restore_local(cx);
-                        this.tell("Device connected.");
+                        this.install_profile(core, cx);
                     }
                     Ok(None) => {}
                     Err(_) if trial => {
