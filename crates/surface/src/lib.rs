@@ -12,13 +12,57 @@ pub use web::*;
 pub struct Size {
     width: u32,
     height: u32,
+    // Binary fixed point keeps GPUI's fractional display scales exact on the wire.
+    #[serde(default = "one")]
+    scale: u32,
 }
+
+const fn one() -> u32 {
+    1024
+}
+
 impl Size {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width: width.clamp(160, 4096),
             height: height.clamp(120, 2560),
+            scale: one(),
         }
+    }
+
+    /// The viewport and all input positions remain in logical pixels.
+    /// Bound the backing buffer before starting the renderer, even for a
+    /// small window moved to a very dense screen.
+    pub fn scaled(self, requested: f32) -> Self {
+        let scale = (requested * one() as f32).round() as u32;
+        let maximum = (4096 * one() / self.width)
+            .min(2560 * one() / self.height)
+            .min(4 * one());
+        Self {
+            scale: scale.clamp(one(), maximum),
+            ..self
+        }
+    }
+
+    pub fn factor(self) -> f32 {
+        self.scale as f32 / one() as f32
+    }
+
+    pub fn pixels(self) -> Self {
+        Self::new(
+            (self.width * self.scale).div_ceil(one()),
+            (self.height * self.scale).div_ceil(one()),
+        )
+    }
+
+    /// CEF can round a fractional extent in either direction. A frame from
+    /// a previous display scale must never stretch to fit the new view.
+    pub fn accepts(self, frame: Self) -> bool {
+        let axis = |logical: u32, actual: u32| {
+            let exact = logical * self.scale;
+            actual == exact / one() || actual == exact.div_ceil(one())
+        };
+        frame.scale == one() && axis(self.width, frame.width) && axis(self.height, frame.height)
     }
     pub fn pair(self) -> (i32, i32) {
         (self.width as i32, self.height as i32)
@@ -91,7 +135,10 @@ impl Control {
         );
         let message = serde_json::from_slice(&line)?;
         if let Self::Input(Input::Resize(s)) = message {
-            ensure!(Size::new(s.width, s.height) == s, "Invalid viewport.");
+            ensure!(
+                Size::new(s.width, s.height).scaled(s.factor()) == s,
+                "Invalid viewport."
+            );
         }
         if let Self::Web(ref action) = message {
             ensure!(action.valid(), "Invalid web action.");
@@ -103,7 +150,8 @@ impl Control {
 impl Frame {
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         ensure!(
-            self.pixels.len() == (self.size.width * self.size.height * 4) as usize,
+            self.size.scale == one()
+                && self.pixels.len() == (self.size.width * self.size.height * 4) as usize,
             "Wrong frame length."
         );
         out.write_all(b"MLW1")?;
@@ -147,6 +195,28 @@ mod tests {
         ] {
             assert!(validate(url).is_err());
         }
+    }
+
+    #[test]
+    fn scale_preserves_logical_coordinates_but_caps_physical_storage() {
+        let a = Size::new(875, 611).scaled(1.25);
+        assert_eq!(a.pair(), (875, 611));
+        assert_eq!(a.pixels(), Size::new(1094, 764));
+        assert!(a.accepts(Size::new(1093, 764)));
+        assert!(!a.accepts(Size::new(875, 611)));
+        assert!(!a.accepts(Size::new(1092, 764)));
+        for scale in [0., 1.0, 1.25, 1.5, 2., 4., f32::NAN, f32::INFINITY] {
+            for width in [0, 160, 301, 800, 1025, 2005, 3841, 4096, u32::MAX] {
+                let viewport = Size::new(width, 1965).scaled(scale);
+                assert!(viewport.accepts(viewport.pixels()));
+                let mut bytes = Vec::new();
+                let command = Control::Input(Input::Resize(viewport));
+                command.write(&mut bytes).unwrap();
+                assert_eq!(Control::read(&mut bytes.as_slice()).unwrap(), command);
+            }
+        }
+        let invalid = b"{\"Input\":{\"Resize\":{\"width\":2048,\"height\":1440,\"scale\":4096}}}\n";
+        assert!(Control::read(&mut invalid.as_slice()).is_err());
     }
 
     #[test]

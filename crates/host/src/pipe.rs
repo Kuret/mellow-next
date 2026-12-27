@@ -165,7 +165,7 @@ impl Host for Cef {
             .lock()
             .unwrap()
             .take()
-            .filter(|frame| frame.size == self.size)
+            .filter(|frame| self.size.accepts(frame.size))
     }
     fn error(&self) -> Option<String> {
         self.state.error.lock().unwrap().clone().or_else(|| {
