@@ -206,7 +206,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (screen !== view) return
         screen?.releaseSession()
         screen = null
-        present(false, false)
+        page.lifecycle(false, false)
     }
 
     override fun present(visible: Boolean, focused: Boolean) {

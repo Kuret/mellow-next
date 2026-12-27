@@ -1,0 +1,264 @@
+package app.mellownext.lab
+
+import android.content.Context
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.mellownext.core.Layout
+import kotlin.math.roundToInt
+
+/**
+ * A WebView can move between containers as the Fold changes size. A Gecko session gets a new
+ * TextureView. Neither change opens a URL.
+ */
+private class PageContainer(context: Context, val focus: () -> Unit) : FrameLayout(context) {
+    var attached: NativePage? = null
+
+    fun connect(driver: NativePage) {
+        val view = driver.attach(context)
+        (view.parent as? ViewGroup)?.removeView(view)
+        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        attached = driver
+    }
+
+    fun release() {
+        if (childCount == 0) return
+        val child = getChildAt(0)
+        removeView(child)
+        attached?.release(child)
+        attached = null
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) focus()
+        return false
+    }
+}
+
+@Composable
+private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, actions: MobileActions) {
+    val showing = state.foreground && !state.side.locked
+    val focused = showing && id == state.selected && state.sheet == null && !state.revealing
+    val driver = page.driver
+    if (driver == null) {
+        LaunchedEffect(page) {
+            try {
+                if (page.alive) page.driver = actions.factory(page)
+            } catch (_: Exception) {
+                page.failure = "The rendering engine couldn’t start."
+            } catch (_: LinkageError) {
+                page.failure = "This rendering engine is unavailable."
+            }
+        }
+        return
+    }
+    key(driver) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                PageContainer(context) { state.focus(id) }
+                    .apply {
+                        try {
+                            connect(driver)
+                        } catch (_: Exception) {
+                            page.failure = "The page view couldn’t open."
+                        } catch (_: LinkageError) {
+                            page.failure = "This rendering engine is unavailable."
+                        }
+                    }
+            },
+            update = { page.lifecycle(showing, focused) },
+            onRelease = { it.release() },
+        )
+    }
+}
+
+@Composable
+private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifier: Modifier) {
+    val p = LocalShades.current
+    val row = state.side.item(id)
+    val page = state.tabs[id]
+    val split = state.panes.size > 1
+    val rounded = state.docked || split
+    val shape = RoundedCornerShape(if (rounded) 13.dp else 0.dp)
+    Box(modifier.clip(shape).background(p.panel)) {
+        if (page == null || page.failure != null) {
+            Column(
+                Modifier.align(Alignment.Center).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SiteSymbol(page?.host ?: row?.host.orEmpty(), page, true)
+                Text(
+                    page?.failure ?: row?.title.orEmpty(),
+                    color = p.ink,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    page?.host ?: row?.host.orEmpty(),
+                    color = p.quiet,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = { if (page == null) state.select(id) else page.refresh() }) {
+                    Text(if (page == null) "Open page" else "Try again")
+                }
+            }
+        } else {
+            key(page) { LiveSurface(state, id, page, actions) }
+            if (page.loading) {
+                LinearProgressIndicator(
+                    progress = { page.progress.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter),
+                    color = p.accent,
+                    trackColor = p.line,
+                )
+            }
+        }
+        if (split && state.selected == id)
+            Box(Modifier.matchParentSize().border(2.dp, p.accent, shape))
+    }
+}
+
+@Composable
+private fun SplitPages(
+    state: BrowserState,
+    actions: MobileActions,
+    ids: List<String>,
+    layout: Layout,
+) {
+    val p = LocalShades.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Resize only a real two-pane divider. More complex layouts have a
+        // locally projected pair, which has no one-to-one shared divider.
+        val divider = layout.dividers.singleOrNull()
+        val stacked = divider?.vertical ?: (maxHeight > maxWidth)
+        val fraction = (divider?.firstPercent?.toInt() ?: 50) / 100f
+        var live by remember(layout.revision) { mutableFloatStateOf(fraction) }
+        val size =
+            with(LocalDensity.current) {
+                ((if (stacked) maxHeight else maxWidth) - 8.dp).toPx().coerceAtLeast(1f)
+            }
+        val share = live.coerceIn(.18f, .82f)
+        if (stacked) {
+            Column(Modifier.fillMaxSize()) {
+                Pane(state, ids[0], actions, Modifier.fillMaxWidth().weight(share))
+                Spacer(Modifier.height(8.dp))
+                Pane(state, ids[1], actions, Modifier.fillMaxWidth().weight(1f - share))
+            }
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                Pane(state, ids[0], actions, Modifier.fillMaxHeight().weight(share))
+                Spacer(Modifier.width(8.dp))
+                Pane(state, ids[1], actions, Modifier.fillMaxHeight().weight(1f - share))
+            }
+        }
+        if (divider != null) {
+            val pos = with(LocalDensity.current) { (size * share).toDp() } - 12.dp
+            val handle =
+                if (stacked)
+                    Modifier.align(Alignment.TopCenter).offset(y = pos).height(32.dp).width(78.dp)
+                else
+                    Modifier.align(Alignment.CenterStart).offset(x = pos).width(32.dp).height(78.dp)
+            Box(
+                handle
+                    .semantics { contentDescription = "Resize split" }
+                    .draggable(
+                        state =
+                            rememberDraggableState { delta ->
+                                live = (live + delta / size).coerceIn(.18f, .82f)
+                            },
+                        orientation = if (stacked) Orientation.Vertical else Orientation.Horizontal,
+                        onDragStopped = {
+                            val percent = (live * 100).roundToInt().toUByte()
+                            if (percent != divider.firstPercent)
+                                state.mutate {
+                                    setDivider(
+                                        layout.gridId,
+                                        layout.revision,
+                                        divider.id,
+                                        percent,
+                                        divider.vertical,
+                                    )
+                                }
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    (if (stacked) Modifier.width(42.dp).height(4.dp)
+                        else Modifier.width(4.dp).height(42.dp))
+                        .background(p.quiet.copy(alpha = .68f), RoundedCornerShape(4.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MobileCanvas(state: BrowserState, actions: MobileActions, modifier: Modifier) {
+    val p = LocalShades.current
+    val layout = state.layout
+    val visible = state.panes
+    val rounded = RoundedCornerShape(if (state.docked) 15.dp else 0.dp)
+    Box(modifier.clip(rounded)) {
+        when {
+            state.selected.isEmpty() ->
+                StartPage(
+                    state.prefs.wallpaper,
+                    { state.show(Card.New) },
+                    { state.show(Card.Appearance) },
+                )
+            layout != null && visible.size == 2 -> SplitPages(state, actions, visible, layout)
+            else -> Pane(state, state.selected, actions, Modifier.fillMaxSize())
+        }
+        if (layout != null && layout.panes.size > visible.size) {
+            val all = layout.panes.map { it.tab }
+            val index = all.indexOf(state.selected)
+            val shape = RoundedCornerShape(15.dp)
+            Box(
+                Modifier.align(
+                        if (state.prefs.rightSide) Alignment.BottomStart else Alignment.BottomEnd
+                    )
+                    .padding(9.dp)
+                    .clip(shape)
+                    .background(p.panel.copy(alpha = .96f))
+                    .border(1.dp, p.edge, shape)
+                    .clickable(role = Role.Button, onClickLabel = "Next pane") {
+                        state.select(all[(index + 1).mod(all.size)])
+                    }
+                    .padding(horizontal = 13.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Glyph(R.drawable.ic_columns_2, size = 17.dp)
+                    Text("${index+1}/${all.size}", color = p.ink, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}

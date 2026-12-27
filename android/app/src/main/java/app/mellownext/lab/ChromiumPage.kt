@@ -246,7 +246,7 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
     }
 
     override fun release(view: View) {
-        if (view === browser) present(false, false)
+        if (view === browser) page.lifecycle(false, false)
     }
 
     override fun go(url: String) {
