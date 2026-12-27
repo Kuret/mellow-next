@@ -4,7 +4,7 @@ Open a tab in one window and watch it appear in another. Disconnect one window, 
 
 **Use synthetic data only.** This is a private test build. It opens controlled pages on the device. It has its own profiles, encrypted edit log and relay. It never needs a Mellow, Firefox or Zen profile. Test keys are stored in plain text in the profile files. The lock button tests what disappears from the screen. Anyone who can read the profile can unlock it.
 
-[Results](docs/RESULTS.md) · [Test on five devices](docs/HARDWARE.md) · [Build and reproduce the tests](docs/BUILD.md)
+[Results](docs/RESULTS.md) · [Test Windows and Android over Tailscale](docs/TWO-DEVICE.md) · [Test on five devices](docs/HARDWARE.md) · [Build and reproduce the tests](docs/BUILD.md)
 
 ## Two windows on one computer
 
