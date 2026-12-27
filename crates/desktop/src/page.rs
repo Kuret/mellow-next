@@ -61,6 +61,7 @@ pub struct Page {
     pub back: bool,
     pub forward: bool,
     pub shield: bool,
+    muted: bool,
     pub panel: BlockerPanel,
     pub badge: String,
     pub blocked: u32,
@@ -94,6 +95,7 @@ pub enum Signal {
         selection: bool,
     },
     Refused,
+    SoundFailed,
     InspectorFailed,
     DownloadOffered,
     Saving(Publication),
@@ -259,6 +261,7 @@ impl Page {
             back: false,
             forward: false,
             shield: true,
+            muted: false,
             panel: BlockerPanel::Closed,
             badge: String::new(),
             blocked: 0,
@@ -650,6 +653,13 @@ impl Page {
                         self.cursor = CursorStyle::Arrow;
                         self.panel = panel;
                     }
+                }
+                WebEvent::Sound {
+                    requested,
+                    hidden,
+                    muted,
+                } if !hidden && self.visible && requested == self.muted && requested != muted => {
+                    out.push(Signal::SoundFailed)
                 }
                 WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
                 WebEvent::Refused if self.visible => out.push(Signal::Refused),

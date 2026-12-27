@@ -93,6 +93,16 @@ impl Switch {
 }
 
 impl Page {
+    pub fn mute(&mut self, muted: bool) {
+        self.muted = muted;
+        if let Some(host) = &self.host {
+            host.web(WebAction::Mute(muted));
+        }
+        if let Some(candidate) = &mut self.replacement {
+            candidate.next.mute(muted);
+        }
+    }
+
     pub fn switching(&self) -> Option<&'static str> {
         self.replacement
             .as_ref()
@@ -127,6 +137,9 @@ impl Page {
             return;
         }
         let mut next = Page::open(row, self.bounds, scale, core, storage);
+        if self.muted {
+            next.mute(true);
+        }
         next.document.viewed_in(core, space);
         self.replacement = Some(Switch {
             next: Box::new(next),

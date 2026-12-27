@@ -10,6 +10,7 @@ pub(super) struct Partition {
     active: String,
     history: HashMap<String, String>,
     closed: HashSet<String>,
+    muted: HashSet<String>,
     tab_list: sidebar::TabList,
     recents: mellow_desktop::switcher::Recents,
     pages: HashMap<String, Page>,
@@ -38,6 +39,7 @@ impl Partition {
             prefs,
             history: Default::default(),
             closed: Default::default(),
+            muted: Default::default(),
             tab_list: Default::default(),
             recents: Default::default(),
             pages: Default::default(),
@@ -122,6 +124,7 @@ impl Browser {
         swap(&mut self.icons, &mut other.icons);
         swap(&mut self.history, &mut other.history);
         swap(&mut self.closed, &mut other.closed);
+        swap(&mut self.muted, &mut other.muted);
         swap(&mut self.tab_list, &mut other.tab_list);
         swap(&mut self.recents, &mut other.recents);
         swap(&mut self.active, &mut other.active);

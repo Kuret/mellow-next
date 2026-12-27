@@ -381,6 +381,11 @@ impl Browser {
 
     fn icon_for(&self, id: &str, row: Option<&Row>, side: f32) -> AnyElement {
         let p = self.theme;
+        if self.muted.contains(id) {
+            return icon("volume-x", side)
+                .text_color(p.accent)
+                .into_any_element();
+        }
         if let Some((revision, imgref)) = self.icons.get(id)
             && row.is_some_and(|row| row.navigation_id == *revision)
         {
@@ -423,6 +428,14 @@ impl Browser {
         icon("globe", side).text_color(p.quiet).into_any_element()
     }
 
+    fn tab_label(&self, id: &str, title: &str) -> String {
+        if self.muted.contains(id) {
+            format!("{title}, muted")
+        } else {
+            title.to_owned()
+        }
+    }
+
     fn tile(&self, row: &Row, width: f32, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let id = row.id.clone();
@@ -432,7 +445,7 @@ impl Browser {
         let tile = center()
             .id(format!("tile-{id}"))
             .role(Role::Button)
-            .aria_label(row.title.clone())
+            .aria_label(self.tab_label(&row.id, &row.title))
             .aria_selected(selected)
             .w(px(width))
             .h(px(40.))
@@ -445,7 +458,7 @@ impl Browser {
             .when(selected, |t| t.shadow(vec![p.subtle()]))
             .hover(|s| s.bg(p.active))
             .when(self.menu.is_none() && self.editing.is_none(), |el| {
-                el.tooltip(hint(row.title.clone()))
+                el.tooltip(hint(self.tab_label(&row.id, &row.title)))
             })
             .child(self.icon_for(&id, Some(row), 19.))
             .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Select(id.clone()), w, cx)))
@@ -481,7 +494,7 @@ impl Browser {
             .id(id.clone())
             .group(group.clone())
             .role(if folder { Role::TreeItem } else { Role::Tab })
-            .aria_label(label.clone())
+            .aria_label(self.tab_label(&id, &label))
             .aria_selected(selected)
             .h(px(34.))
             .flex_none()

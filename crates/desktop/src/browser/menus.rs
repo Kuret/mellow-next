@@ -7,6 +7,20 @@ fn marked(yes: bool, glyph: &'static str) -> &'static str {
     if yes { "check" } else { glyph }
 }
 impl Browser {
+    fn sound_item(&self, id: &str) -> Entry {
+        let muted = self.muted.contains(id);
+        let item = Item::new(
+            if muted { "volume-2" } else { "volume-x" },
+            if muted { "Unmute tab" } else { "Mute tab" },
+            Op::Mute(id.to_owned(), !muted),
+        );
+        if id == self.active {
+            item.hint("Ctrl M")
+        } else {
+            item
+        }
+    }
+
     pub(super) fn saved_menus(&self) -> Vec<Entry> {
         let saved = self.core.saved_tabs(self.sidebar.space_id.clone());
         let mut entries = vec![];
@@ -153,6 +167,7 @@ impl Browser {
                     }
                     v.push(Item::new("link", "Copy address", Op::Copy(self.url())));
                     v.push(Item::new("shield", "Page protections", Menu(Protection)));
+                    v.push(self.sound_item(active));
                 }
                 v.push(
                     Item::new(
@@ -422,6 +437,9 @@ impl Browser {
                             ));
                         }
                     }
+                }
+                if !row.folder {
+                    v.push(self.sound_item(id));
                 }
                 v.push(
                     Item::new(
@@ -901,6 +919,9 @@ impl Browser {
                         },
                         Op::Web(Web::Shield(!page.shield)),
                     ));
+                }
+                if self.page().is_some() {
+                    v.push(self.sound_item(&self.active));
                 }
                 if !self.core.is_protected()
                     && self.preview.is_none()

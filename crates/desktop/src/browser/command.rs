@@ -112,6 +112,7 @@ pub(super) enum Op {
     Split(String, String, bool),
     FindNext(bool),
     Inspect(Option<(u32, u32)>),
+    Mute(String, bool),
     ResetZoom,
     Zoom(i16),
     Disabled,
@@ -628,6 +629,18 @@ impl Browser {
                 forward,
                 next: true,
             }),
+            Op::Mute(id, muted) => {
+                if self.pages.contains_key(&id) || self.row(&id).is_some_and(|r| !r.folder) {
+                    if muted {
+                        self.muted.insert(id.clone());
+                    } else {
+                        self.muted.remove(&id);
+                    }
+                    if let Some(page) = self.pages.get_mut(&id) {
+                        page.mute(muted);
+                    }
+                }
+            }
             Op::ResetZoom => self.web(Web::Zoom(100)),
             Op::Zoom(delta) => {
                 if let Some(page) = self.page_mut() {

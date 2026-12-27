@@ -63,6 +63,7 @@ pub struct Browser {
     active: String,
     history: HashMap<String, String>,
     closed: HashSet<String>,
+    muted: HashSet<String>,
     pages: HashMap<String, Page>,
     storage: mellow_host::SiteData,
     files: downloads::Files,
@@ -163,6 +164,7 @@ impl Browser {
             icon_generation: 0,
             history: HashMap::new(),
             closed: HashSet::new(),
+            muted: HashSet::new(),
             pages: HashMap::new(),
             storage: Default::default(),
             files: Default::default(),
@@ -346,10 +348,18 @@ impl Browser {
         if let Some(icon) = self.icons.remove(id) {
             self.icons.insert(kept.clone(), icon);
         }
+        if self.muted.contains(id) {
+            self.muted.insert(kept.clone());
+        }
         self.pages.insert(kept.clone(), page);
         kept
     }
     fn retire(&mut self, id: &str, cx: &mut Cx) {
+        if self.muted.contains(id)
+            && (id == preview::KEY || self.core.current_visit(id.to_owned()).is_none())
+        {
+            self.muted.remove(id);
+        }
         if let Some(mut page) = self.pages.remove(id) {
             if page.download.as_ref().is_some_and(|f| !f.offered()) && self.preview.is_none() {
                 self.tell("Closing the tab cancelled its download.");
@@ -415,6 +425,7 @@ impl Browser {
         self.files = Default::default();
         self.history.clear();
         self.closed.clear();
+        self.muted.clear();
         self.tab_list = Default::default();
         self.recents = Default::default();
         self.active.clear();
@@ -533,6 +544,7 @@ impl Browser {
                         self.tell(why);
                     }
                 }
+                Signal::SoundFailed => self.tell("Couldn’t change sound for this tab."),
                 Signal::Refused => self.tell("Mellow Next blocked this page’s request."),
                 Signal::Context {
                     link,
@@ -625,6 +637,9 @@ impl Browser {
                 && mellow_address::page(&row.url).is_some()
             {
                 let mut page = Page::open(&row, bounds, self.scale, &self.core, &mut self.storage);
+                if self.muted.contains(&id) {
+                    page.mute(true);
+                }
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);
                 if row.requested != "Inherit" && row.requested != page.engine {
                     self.tell(format!(

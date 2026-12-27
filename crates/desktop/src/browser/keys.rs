@@ -302,6 +302,16 @@ impl Browser {
                 "l" | "k" => Some(Op::Sheet(Sheet::Go)),
                 "r" => Some(Op::Web(Web::Reload { fresh: shift })),
                 "b" => Some(Op::Compact),
+                "m" if k.modifiers.control
+                    && !shift
+                    && self.editing.is_none()
+                    && !self.active.is_empty() =>
+                {
+                    Some(Op::Mute(
+                        self.active.clone(),
+                        !self.muted.contains(&self.active),
+                    ))
+                }
                 "f" if !self.active.is_empty() => Some(Op::Sheet(Sheet::Find)),
                 "h" => Some(Op::Menu(Panel::History)),
                 "j" if !self.core.is_protected() => Some(Op::Menu(self.download_panel())),
