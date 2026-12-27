@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.isEmpty
 import app.mellownext.core.Layout
 import kotlin.math.roundToInt
 
@@ -29,7 +30,8 @@ import kotlin.math.roundToInt
  * A WebView can move between containers as the Fold changes size. A Gecko session gets a new
  * TextureView. Neither change opens a URL.
  */
-private class PageContainer(context: Context, val focus: () -> Unit) : FrameLayout(context) {
+private class PageContainer(context: Context) : FrameLayout(context) {
+    var selectPane: () -> Unit = {}
     var attached: NativePage? = null
 
     fun connect(driver: NativePage) {
@@ -40,7 +42,7 @@ private class PageContainer(context: Context, val focus: () -> Unit) : FrameLayo
     }
 
     fun release() {
-        if (childCount == 0) return
+        if (isEmpty()) return
         val child = getChildAt(0)
         removeView(child)
         attached?.release(child)
@@ -48,7 +50,7 @@ private class PageContainer(context: Context, val focus: () -> Unit) : FrameLayo
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) focus()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) selectPane()
         return false
     }
 }
@@ -74,16 +76,16 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                PageContainer(context) { state.focus(id) }
-                    .apply {
-                        try {
-                            connect(driver)
-                        } catch (_: Exception) {
-                            page.failure = "The page view couldn’t open."
-                        } catch (_: LinkageError) {
-                            page.failure = "This rendering engine is unavailable."
-                        }
+                PageContainer(context).apply {
+                    selectPane = { state.focus(id) }
+                    try {
+                        connect(driver)
+                    } catch (_: Exception) {
+                        page.failure = "The page view couldn’t open."
+                    } catch (_: LinkageError) {
+                        page.failure = "This rendering engine is unavailable."
                     }
+                }
             },
             update = { page.lifecycle(showing, focused) },
             onRelease = { it.release() },
