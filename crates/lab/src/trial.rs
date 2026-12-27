@@ -142,7 +142,11 @@ async fn access(
 ) -> HttpResult<Response> {
     let headers = req.headers();
     let ip = trial.owner.authorize(headers).ok_or(DENIED)?;
-    if matches!(req.uri().path(), "/v1/join" | "/v1/live") {
+    // The test profiles cannot be used for personal setup or management.
+    if req.uri().path().starts_with("/v1/") {
+        if !matches!(req.uri().path(), "/v1/join" | "/v1/live") {
+            return Err(DENIED);
+        }
         if headers.contains_key(header::ORIGIN) {
             return Err(DENIED);
         }
@@ -155,8 +159,10 @@ async fn access(
     }
     let path = req.uri().path();
     let download = path.starts_with("/Mellow-Next")
+        || path.starts_with("/personal/Mellow-Next")
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
-    let journal = matches!(path, "/lake" | "/ridge");
+    let static_page =
+        matches!(path, "/lake" | "/ridge" | "/personal") || path.starts_with("/personal/");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -164,7 +170,7 @@ async fn access(
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     // The sample journal has no scripts or form submission. The file
     // input exercises the browser's picker entirely on the local device.
-    let policy = if journal {
+    let policy = if static_page {
         "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     } else {
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -270,11 +276,57 @@ async fn zen_example(State(trial): State<Arc<Trial>>) -> Response {
     ([(header::CONTENT_TYPE, "application/octet-stream")], buffer).into_response()
 }
 
+// No directory service. Only these regular files can be downloaded from
+// the optional standalone release, including after an atomic directory swap.
+const REGULAR: [(&str, &str); 5] = [
+    (
+        "Mellow-Next-Personal.apk",
+        "application/vnd.android.package-archive",
+    ),
+    ("Mellow-Next-Personal-Windows.zip", "application/zip"),
+    ("Mellow-Next-Linux-x64.tar.gz", "application/gzip"),
+    ("Mellow-Next-Relay-Linux-x64.tar.gz", "application/gzip"),
+    ("SHA256SUMS", "text/plain"),
+];
+
+fn download(app: Router, prefix: &str, folder: &Path, name: &str, mime: &str) -> Result<Router> {
+    let file = folder.join(name);
+    let meta = fs::symlink_metadata(&file)?;
+    ensure!(meta.is_file() && meta.len() > 0, "Missing download {name}.");
+    Ok(app.route_service(
+        &format!("{prefix}/{name}"),
+        ServeFile::new_with_mime(file, &mime.parse()?),
+    ))
+}
+
+fn personal_ready(folder: &Path) -> Result<bool> {
+    match fs::symlink_metadata(folder) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+                "Use a private directory for the standalone builds."
+            );
+            Ok(true)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
+    let personal = files.join("personal");
+    let available = personal_ready(&personal)?;
+    let link = if available {
+        r#"<a class="personal-link" href="/personal">Use your own relay <span aria-hidden="true">→</span></a>"#
+    } else {
+        ""
+    };
     let mut app = Router::new()
         .route(
             "/",
-            get(|| async { Html(include_str!("trial/index.html")) }),
+            get(move || async move {
+                Html(include_str!("trial/index.html").replace("<!-- standalone -->", link))
+            }),
         )
         .route(
             "/page.css",
@@ -322,13 +374,24 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         ("Mellow-Next-Windows.zip", "application/zip"),
         ("SHA256SUMS", "text/plain"),
     ] {
-        let file = files.join(name);
-        let meta = fs::symlink_metadata(&file)?;
-        ensure!(meta.is_file() && meta.len() > 0, "Missing download {name}.");
-        app = app.route_service(
-            &format!("/{name}"),
-            ServeFile::new_with_mime(file, &mime.parse()?),
-        );
+        app = download(app, "", files, name, mime)?;
+    }
+    if available {
+        let start = || async { Html(include_str!("trial/personal.html")) };
+        app = app
+            .route("/personal", get(start))
+            .route("/personal/", get(start))
+            .route(
+                "/personal/setup",
+                get(|| async { include_str!("../../../docs/PERSONAL-SYNC.md") }),
+            )
+            .route(
+                "/personal/guide",
+                get(|| async { include_str!("../../../docs/BROWSER.md") }),
+            );
+        for (name, mime) in REGULAR {
+            app = download(app, "/personal", &personal, name, mime)?;
+        }
     }
     Ok(app.layer(middleware::from_fn_with_state(trial, access)))
 }

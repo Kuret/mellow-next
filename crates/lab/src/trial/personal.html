@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Mellow Next · Personal builds</title>
+  <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="personal">
+  <div class="sky">
+    <header>
+      <div class="brand"><img src="/mark.svg" alt="" width="34" height="34">Mellow <span>Next</span></div>
+      <a class="return" href="/">← Two-device test</a>
+    </header>
+    <div class="hero">
+      <h1>Personal builds</h1>
+      <p>Browse locally or sync through a relay you run. These apps keep their own profiles, separate from the two-device test.</p>
+    </div>
+  </div>
+  <main>
+    <article class="builds" aria-label="Standalone downloads">
+      <a href="/personal/Mellow-Next-Personal-Windows.zip" download>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg>
+        <span><strong>Windows</strong><small>x64 · Unsigned ZIP · Chromium and Gecko</small></span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+      </a>
+      <a href="/personal/Mellow-Next-Personal.apk" download>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+        <span><strong>Android</strong><small>ARM64 and x86-64 · Debug APK · GeckoView and WebView</small></span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+      </a>
+      <a href="/personal/Mellow-Next-Linux-x64.tar.gz" download>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+        <span><strong>Linux</strong><small>x64 · Desktop archive · Chromium and Gecko</small></span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+      </a>
+      <a href="/personal/Mellow-Next-Relay-Linux-x64.tar.gz" download>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.2M7 17.5h.2"/></svg>
+        <span><strong>Personal relay</strong><small>Linux x64 · Relay, backup and restore tools</small></span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+      </a>
+    </article>
+    <aside>Use test data only. Avoid real passwords and personal accounts. These previews still need hardware and security checks.</aside>
+    <section class="steps">
+      <h2>Start locally</h2>
+      <ol>
+        <li><strong>Windows.</strong> Extract the entire ZIP and run <code>mellow-desktop.exe</code>. Keep both engine folders beside it.</li>
+        <li><strong>Android.</strong> Install the APK and open Mellow Next. If you also have the test app, look for <strong>Link this device</strong> in Sync.</li>
+        <li><strong>Linux.</strong> Extract the archive and run <code>./Mellow-Next</code> in a graphical session.</li>
+      </ol>
+      <h2>Sync across devices</h2>
+      <ol>
+        <li>Extract the relay archive on a Linux host connected to Tailscale. For a new relay, run these commands from the extracted folder.
+          <pre class="sheet">./mellow-sync init 9445
+./mellow-sync serve</pre>
+        </li>
+        <li>Keep the relay running. In your first browser, choose <strong>Sync → Link this device</strong> and enter the private setup code. Check the relay address.</li>
+        <li>Choose <strong>Add a device</strong> in the linked browser to approve each additional phone or computer.</li>
+      </ol>
+      <nav class="links" aria-label="Guides">
+        <a href="/personal/setup">Relay setup and recovery</a>
+        <a href="/personal/guide">Browser guide</a>
+        <a href="/personal/SHA256SUMS">SHA-256 checksums</a>
+      </nav>
+    </section>
+  </main>
+  <footer><span>Mellow Next · Private preview</span><a href="/">Two-device test</a></footer>
+</body>
+</html>

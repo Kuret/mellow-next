@@ -96,3 +96,23 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
   .journal .hero p { font-size: 19px }
   .journal label { font-size: 19px }
 }
+.personal-link { display: inline-flex; gap: .45em; margin-top: 16px; font-size: 15px; font-weight: 610; text-decoration: none }
+.personal-link:hover, .return:hover, .builds a:hover { text-decoration: underline }
+.return { color: #fff; text-decoration: none; font-size: 15px; font-weight: 560; text-underline-offset: .22em }
+.builds { display: block; padding: 5px 25px; margin-bottom: 20px }
+.builds a { display: flex; padding: 17px 0; gap: 18px; text-decoration: none; align-items: center }
+.builds a + a { border-top: 1px solid var(--rule) }
+.builds a > svg:first-child { width: 23px; height: 23px; stroke-width: 1.6 }
+.builds a > svg:last-child { margin-left: auto }
+.builds strong { display: block; font-size: 17px }
+.builds small { display: block; margin: 3px 0 0; font-size: 14px }
+.personal .tag { margin: 30px 0 11px }
+.personal code { font-size: .94em; overflow-wrap: anywhere }
+.personal .sheet { font: 14px/1.6 ui-monospace, monospace; overflow-x: auto; margin: 14px 0 0; padding: 18px; border-radius: 12px; background: var(--wash) }
+.personal .links { display: flex; gap: 8px 26px; flex-wrap: wrap; margin-top: 12px }
+@media (max-width: 540px) {
+  .builds { padding-inline: 16px }
+  .builds a { gap: 13px }
+  .builds small { font-size: 13px }
+  .return { font-size: 13px }
+}

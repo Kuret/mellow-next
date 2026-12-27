@@ -250,10 +250,125 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
             }));
         }
     }
-    for path in ["/Mellow-Next.exe", "/private", "/peers/peer-1.mellow.json"] {
+    for path in [
+        "/Mellow-Next.exe",
+        "/private",
+        "/peers/peer-1.mellow.json",
+        "/personal",
+        "/personal/Mellow-Next-Personal.apk",
+    ] {
         assert_eq!(
             request(path, "test").await.unwrap().status(),
             StatusCode::NOT_FOUND
         );
     }
+}
+#[tokio::test]
+async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    use tower::ServiceExt;
+    let (dir, trial) = isolated();
+    let files = dir.path().join("files");
+    fs::create_dir(&files)?;
+    for item in ["Mellow-Next.apk", "Mellow-Next-Windows.zip", "SHA256SUMS"] {
+        fs::write(files.join(item), "paired")?;
+    }
+    let personal = files.join("personal");
+    let trial = Arc::new(trial);
+    let load = || routes(trial.clone(), Log::open(&trial.db)?, &files);
+    let request = |path: &str, owner: bool| {
+        Request::builder()
+            .uri(path)
+            .header("tailscale-user-login", if owner { "test" } else { "other" })
+            .header("x-forwarded-host", "desk.example:9443")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", "100.64.0.1")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let before = load()?.oneshot(request("/", true)).await?;
+    let html = to_bytes(before.into_body(), 65536).await?;
+    assert!(!std::str::from_utf8(&html)?.contains("/personal"));
+    symlink(&files, &personal)?;
+    assert!(load().is_err());
+    fs::remove_file(&personal)?;
+    fs::DirBuilder::new().mode(0o700).create(&personal)?;
+    let link = personal.join("SHA256SUMS");
+    assert!(load().is_err());
+    for (name, _) in REGULAR {
+        fs::write(personal.join(name), "regular builds")?;
+    }
+    fs::remove_file(&link)?;
+    symlink(files.join("SHA256SUMS"), &link)?;
+    assert!(load().is_err());
+    fs::remove_file(&link)?;
+    fs::write(&link, "checksums")?;
+    fs::write(personal.join("setup-code.txt"), "not available")?;
+    let app = load()?;
+    for page in [
+        "/personal",
+        "/personal/",
+        "/personal/setup",
+        "/personal/guide",
+    ] {
+        assert_eq!(
+            app.clone().oneshot(request(page, false)).await?.status(),
+            DENIED
+        );
+        let response = app.clone().oneshot(request(page, true)).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let h = response.headers();
+        assert_eq!(h[header::CACHE_CONTROL], "private, no-store");
+        assert!(
+            h["content-security-policy"]
+                .to_str()?
+                .contains("script-src 'none'")
+        );
+    }
+    for (name, mime) in REGULAR {
+        let path = format!("/personal/{name}");
+        assert!(include_str!("personal.html").contains(&path));
+        assert_eq!(
+            app.clone().oneshot(request(&path, false)).await?.status(),
+            DENIED
+        );
+        let mut get = request(&path, true);
+        get.headers_mut()
+            .insert(header::RANGE, "bytes=0-6".parse()?);
+        let response = app.clone().oneshot(get).await?;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+        let attachment = name != "SHA256SUMS";
+        assert_eq!(
+            response.headers().contains_key(header::CONTENT_DISPOSITION),
+            attachment
+        );
+        let body = to_bytes(response.into_body(), 128).await?;
+        assert_eq!(
+            body.as_ref(),
+            if attachment { b"regular" } else { b"checksu" }
+        );
+    }
+    for private in [
+        "/personal/setup-code.txt",
+        "/personal/relay.sqlite",
+        "/personal/%2e%2e/peers/peer-1.mellow.json",
+        "/personal/Mellow-Next.apk",
+    ] {
+        assert_eq!(
+            app.clone().oneshot(request(private, true)).await?.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    for route in ["/v1/link", "/v1/recovery", "/v1/devices"] {
+        assert_eq!(
+            app.clone().oneshot(request(route, true)).await?.status(),
+            DENIED
+        );
+    }
+    Ok(())
 }
