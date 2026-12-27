@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Personal relay for a single user on Linux. Keep both Serve and the
+# backend attached to this foreground process. Never reset other mappings.
+set -euo pipefail
+umask 077
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+    cat <<'END'
+Usage
+  mellow-sync init [PORT]         Create a personal relay. The default port is 9445.
+  mellow-sync serve               Run on Tailscale until you press Ctrl+C.
+  mellow-sync reissue             Replace the setup code before the first device joins.
+  mellow-sync devices             List devices and recovery codes by ID.
+  mellow-sync revoke DEVICE_ID    Block a credential on the relay.
+  mellow-sync backup NEW_FILE     Save a verified backup.
+  mellow-sync verify BACKUP       Check a standalone backup without opening the live relay.
+END
+}
+
+case "${1:-}" in
+    help|-h|--help) usage; exit 0 ;;
+    init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
+    serve|reissue|devices) (( $# == 1 )) || fail "This command takes no arguments." ;;
+    revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
+    *) usage >&2; exit 2 ;;
+esac
+base=$(dirname -- "$(realpath -e -- "$0")")
+relay="$base/mellow-relay"
+if [[ ! -x $relay && -f $base/../crates/relay/Cargo.toml ]]; then
+    relay="$base/../target/release/mellow-relay"
+fi
+[[ -x $relay ]] || fail "Keep mellow-relay next to mellow-sync or build the release binary."
+if [[ $1 == verify ]]; then exec "$relay" verify "$2"; fi
+
+state=${MELLOW_RELAY_HOME:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/mellow-next/relay"}
+[[ $state == /* && $state != / && ! -L $state ]] || fail "Use an absolute path to a private relay directory."
+db="$state/relay.sqlite"
+location="$state/endpoint"
+private() {
+    [[ ! -L $1 && -O $1 && $(stat -c '%a' -- "$1") == "$2" ]] ||
+        fail "Use a private path you own with mode $2. Check $1."
+}
+host_name() {
+    tailscale status --json | jq -er '
+        select(.BackendState == "Running") | .Self.DNSName |
+        rtrimstr(".") | select(test("^[a-zA-Z0-9.-]+$") and endswith(".ts.net"))' ||
+        fail "Connect this machine to Tailscale with MagicDNS enabled."
+}
+free_port() {
+    [[ $1 =~ ^[1-9][0-9]{3,4}$ && $1 -ge 1024 && $1 -le 65535 ]] ||
+        fail "Use a port between 1024 and 65535."
+    tailscale serve status --json | jq -e --arg port "$1" '
+        type == "object" and
+        ([.. | objects | (.TCP? // {}) | has($port)] | any | not) and
+        ([.. | objects | (.AllowFunnel? // {}) | to_entries[] |
+            select(.value and (.key | endswith(":" + $port)))] | length == 0)' >/dev/null ||
+        fail "Cannot confirm that Tailscale Serve port $1 is free. Check tailscale serve status."
+}
+write_code() {
+    "$relay" "$1" "$db" "$endpoint" "$2"
+    printf 'Private setup file at %s\n' "$2"
+}
+
+if [[ $1 == init ]]; then
+    port=${2:-9445}
+    free_port "$port"
+    dns=$(host_name)
+    endpoint="wss://$dns:$port/v1/live"
+    [[ -d $state ]] || mkdir -p -- "$state"
+    private "$state" 700
+    exec 9<"$state"
+    flock -n 9 || fail "This relay directory is in use."
+    [[ -z $(find "$state" -mindepth 1 -maxdepth 1 -print -quit) ]] ||
+        fail "Choose an empty directory or start the existing relay with mellow-sync serve."
+    (set -o noclobber; printf '%s\n' "$endpoint" >"$location")
+    write_code init "$state/setup-code.txt"
+    exit 0
+fi
+
+[[ -d $state && -f $db ]] || fail "No relay database found. Run mellow-sync init for a new relay."
+private "$state" 700
+private "$db" 600
+case $1 in
+    devices) exec "$relay" devices "$db" ;;
+    revoke) exec "$relay" revoke "$db" "$2" ;;
+    backup)
+        "$relay" backup "$db" "$2"
+        printf 'Verified backup saved to %s\n' "$2"
+        exit 0
+        ;;
+esac
+
+private "$location" 600
+endpoint=$(<"$location")
+[[ $endpoint =~ ^wss://[A-Za-z0-9.-]+:([0-9]{4,5})/v1/live$ ]] ||
+    fail "Check the saved relay address in $location."
+port=${BASH_REMATCH[1]}
+dns=$(host_name)
+[[ $endpoint == "wss://$dns:$port/v1/live" ]] ||
+    fail "This machine’s Tailscale name has changed. Check the original relay address before continuing."
+if [[ $1 == reissue ]]; then
+    # Retain the old file, which can no longer admit any new device.
+    write_code reissue "$state/setup-code-$(date -u +%Y%m%d-%H%M%S)-$$.txt"
+    exit 0
+fi
+
+exec 9<"$state"
+flock -n 9 || fail "This relay is already running."
+free_port "$port"
+work=$(mktemp -d /tmp/mellow-relay.XXXXXXXX)
+socket="$work/live.sock"
+backend=
+proxy=
+cleanup() {
+    trap - EXIT INT TERM HUP
+    for child in "$proxy" "$backend"; do
+        if [[ -n $child ]]; then
+            kill "$child" 2>/dev/null || true
+            wait "$child" 2>/dev/null || true
+        fi
+    done
+    rm -f -- "$socket"
+    rmdir -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+"$relay" serve "$db" "unix:$socket" &
+backend=$!
+for ((i = 0; i < 100; ++i)); do
+    [[ -S $socket ]] && break
+    kill -0 "$backend" || fail "The relay stopped before it could listen."
+    sleep 0.1
+done
+[[ -S $socket ]] || fail "The relay did not start in time."
+tailscale serve --https="$port" "unix:$socket" &
+proxy=$!
+wait -n "$backend" "$proxy"
