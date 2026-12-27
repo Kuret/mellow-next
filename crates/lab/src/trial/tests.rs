@@ -214,10 +214,20 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         if path == "/zen-sessions.jsonlz4" {
             let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
             assert!(bytes.starts_with(b"mozLz40\0"));
-            let plan =
-                mellow_zen::prepare(bytes.into(), Id::new_v4(), &mellow_model::Model::default())
-                    .unwrap();
+            let home = mellow_model::Model::default();
+            let isolated =
+                |secure| mellow_zen::isolated(bytes.to_vec(), Id::new_v4(), &home, secure).unwrap();
+            let choices = isolated(false);
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].container, Some(4));
+            assert_eq!(choices[0].plan.summary().tabs, 1);
+            let choices = isolated(true);
+            assert_eq!(choices.len(), 2);
+            assert_eq!(choices[1].locked_space, Some((1, "Field itinerary".into())));
+            assert_eq!(choices[1].plan.summary().tabs, 1);
+            let plan = mellow_zen::prepare(bytes.into(), Id::new_v4(), &home).unwrap();
             let s = plan.summary();
+            assert_eq!((s.protected_spaces, s.protected_tabs), (1, 2));
             assert_eq!(
                 (s.spaces, s.folders, s.essentials, s.tabs, s.splits),
                 (1, 2, 1, 2, 1)

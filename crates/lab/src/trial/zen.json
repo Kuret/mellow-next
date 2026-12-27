@@ -1,6 +1,7 @@
 {
   "spaces": [
-    {"uuid": "sample-alps", "name": "Travel journal"}
+    {"uuid": "sample-alps", "name": "Travel journal"},
+    {"uuid": "sample-route", "name": "Field itinerary", "locked": true}
   ],
   "folders": [
     {"id": "sample-trips", "workspaceId": "sample-alps", "name": "Day trips"},
@@ -20,6 +21,14 @@
     {
       "zenSyncId": "sample-ridge", "zenWorkspace": "sample-alps", "groupId": "sample-view",
       "entries": [{"url": "@ORIGIN@/ridge", "title": "Marble Ridge"}]
+    },
+    {
+      "zenSyncId": "sample-editors", "zenWorkspace": "sample-alps", "userContextId": 4,
+      "entries": [{"url": "@ORIGIN@/ridge?studio", "title": "Photo editors"}]
+    },
+    {
+      "zenSyncId": "sample-lookout", "zenWorkspace": "sample-route",
+      "entries": [{"url": "@ORIGIN@/lake?journal", "title": "East lookout"}]
     }
   ],
   "splitViewData": [
