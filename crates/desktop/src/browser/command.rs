@@ -29,6 +29,7 @@ pub(super) enum Panel {
     ClearHistory,
     Hide,
     Discard(String),
+    ConfirmRestart(String, Instant),
     ConfirmEngine(SwitchRequest),
     Keep(String),
     Destination(String, String),
@@ -42,6 +43,7 @@ pub(super) enum Op {
     Switch(String, String),
     Close(String),
     Retry(String),
+    Restart(String, Instant),
     Reopen,
     ReopenAddress(String, String),
     Visit(String, bool),
@@ -269,6 +271,20 @@ impl Browser {
                 self.active.clear();
                 self.layout = None;
                 self.saved();
+            }
+            Op::Restart(id, stall) => {
+                if self.revision != self.core.revision() {
+                    self.update_side(cx);
+                }
+                // A reply, a new tab generation or a remote navigation while
+                // the confirmation was visible must invalidate this action.
+                if self.pages.get(&id).is_some_and(|p| {
+                    p.visible && p.stalled() == Some(stall) && !p.document.detached()
+                }) && self.row(&id).is_some()
+                {
+                    self.retire(&id, cx);
+                    self.select(id, cx);
+                }
             }
             Op::Retry(id) => {
                 if self.pages.get(&id).is_some_and(|p| p.crashed()) {

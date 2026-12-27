@@ -1,3 +1,4 @@
+mod health;
 mod inspector;
 mod switching;
 use crate::document::Document;
@@ -37,6 +38,7 @@ pub struct Page {
     size: Size,
     host: Option<Box<dyn Host>>,
     inspector: inspector::Inspector,
+    health: health::Health,
     started: Instant,
     replacement: Option<switching::Switch>,
 }
@@ -217,6 +219,7 @@ impl Page {
             char_key: None,
             size,
             started: Instant::now(),
+            health: health::Health::default(),
             replacement: None,
             engine,
             version: String::new(),
@@ -233,6 +236,11 @@ impl Page {
 
     pub fn needs_recovery(&self) -> bool {
         self.document.dirty || self.document.private_result
+    }
+
+    pub fn stalled(&self) -> Option<Instant> {
+        self.host.as_ref()?;
+        self.health.stalled()
     }
 
     pub fn crashed(&self) -> bool {
@@ -256,6 +264,7 @@ impl Page {
         }
         if self.visible != visible {
             if !visible {
+                self.health.pause();
                 self.hover.clear();
             }
             host.freeze(!visible);
@@ -271,6 +280,9 @@ impl Page {
         }
     }
     pub fn action(&mut self, action: WebAction) {
+        if self.stalled().is_some() {
+            return;
+        }
         if !matches!(
             action,
             WebAction::Leave | WebAction::Focus(_) | WebAction::Key { down: false, .. }
@@ -324,6 +336,9 @@ impl Page {
         ));
     }
     pub fn input(&mut self, input: Input) {
+        if self.stalled().is_some() {
+            return;
+        }
         if let Some(host) = &mut self.host {
             host.send(input);
         }
@@ -359,8 +374,35 @@ impl Page {
             return true;
         }
         let frame = host.take_frame();
-        let events = host.events();
-        self.apply(core, events, frame, out, cx)
+        let mut events = host.events();
+        let before = self.health.stalled();
+        let now = Instant::now();
+        events.retain(|event| {
+            if let WebEvent::Pulse(id) = event {
+                self.health.reply(*id, now);
+                return false;
+            }
+            true
+        });
+        let changed = self.apply(core, events, frame, out, cx);
+        if self.visible
+            && self.image.is_some()
+            && let Some(host) = &self.host
+        {
+            // A breakpoint can pause the page intentionally. Its inspector
+            // still needs to accept input while the document is stopped.
+            let document = !self.inspector.active() && self.failure.is_none();
+            if let Some(id) = self.health.check(now, document) {
+                host.pulse(id, document);
+            }
+        }
+        if self.health.stalled() != before {
+            self.char_key = None;
+            self.hover.clear();
+            self.selection.clear();
+            return true;
+        }
+        changed
     }
     fn apply(
         &mut self,

@@ -429,6 +429,12 @@ impl Browser {
             change |= page.poll(&self.core, &mut queue, cx);
             signals.extend(queue.into_iter().map(|s| (id.clone(), s)));
         }
+        if let Some((Panel::ConfirmRestart(id, at), _)) = &self.menu
+            && self.pages.get(id).and_then(Page::stalled) != Some(*at)
+        {
+            self.menu = None;
+            change = true;
+        }
         for (id, signal) in signals {
             match signal {
                 Signal::Icon(revision, image) => {

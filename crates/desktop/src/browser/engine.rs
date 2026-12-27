@@ -37,6 +37,16 @@ impl Browser {
         let Some(page) = self.pages.get(&id) else {
             return;
         };
+        if let Some(stall) = page.stalled() {
+            if let Web::Load(url) = action {
+                self.open(url, false, cx);
+            } else if self.preview.is_none() && !page.document.detached() {
+                self.popup(Panel::ConfirmRestart(id, stall), at);
+            } else {
+                self.tell("This page isn’t responding. Mellow will keep waiting.");
+            }
+            return;
+        }
         if !page.document.detached()
             && !page.crashed()
             && let Some(row) = self.row(&id)

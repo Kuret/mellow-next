@@ -186,6 +186,27 @@ impl Browser {
                 cx,
             ));
         };
+        if let Some(at) = page.stalled() {
+            let (glyph, action, op) = if self.preview.is_some() {
+                ("x", "Dismiss Preview", Op::Close(id.clone()))
+            } else if page.document.detached() {
+                ("copy", "Copy address", Op::Copy(page.document.url.clone()))
+            } else {
+                (
+                    "rotate-cw",
+                    "Restart page…",
+                    Op::Menu(Panel::ConfirmRestart(id.clone(), at)),
+                )
+            };
+            return card.child(self.panel_message(
+                &id,
+                "This page isn’t responding. Mellow will keep waiting.",
+                glyph,
+                action,
+                op,
+                cx,
+            ));
+        }
         if let Some(message) = &page.failure {
             if page.crashed() && page.document.detached() && self.preview.is_none() {
                 return card.child(self.panel_message(

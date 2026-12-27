@@ -664,6 +664,12 @@ impl Browser {
                     Op::SwitchEngine(request.clone()),
                 ));
             }
+            ConfirmRestart(id, at) => {
+                v.push(Item::new("x", "Keep waiting", Op::Disabled));
+                v.push(
+                    Item::new("rotate-cw", "Restart page", Op::Restart(id.clone(), *at)).danger(),
+                );
+            }
             Discard(id) => v.push(
                 Item::new(
                     "trash-2",
@@ -777,6 +783,10 @@ impl Browser {
                 "Only the address will open in the new tab.",
             ),
             Destination(_, _) => ("Keep this address", "Choose this Space or a folder."),
+            ConfirmRestart(..) => (
+                "Restart this page?",
+                "Mellow will reopen the tab’s saved address. Unsaved changes on this page will be lost.",
+            ),
             Discard(_) if self.preview.is_some() => (
                 "Dismiss Preview?",
                 "Any text you entered here will be lost.",

@@ -9,6 +9,9 @@ pub(super) struct Inspector {
 }
 
 impl Inspector {
+    pub(super) fn active(&self) -> bool {
+        self.active.is_some()
+    }
     fn request(&mut self, host: &dyn Host, at: Option<(u32, u32)>) -> bool {
         if at.is_none() && self.active.is_some() {
             self.close(host);
