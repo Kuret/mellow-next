@@ -1,10 +1,33 @@
 import Foundation
 
+// Exercise the exact app-facing callback boundary on non-Apple test hosts.
+// The real app requests the built-in system store.
+private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
+  private let lock = NSLock()
+  private var keys: [String: Data] = [:]
+  func protect(slot: String, key: Data) -> Data? {
+    lock.withLock {
+      guard keys[slot] == nil else { return nil }
+      keys[slot] = key
+      return Data()
+    }
+  }
+  func recover(slot: String, wrapped: Data) -> Data? {
+    lock.withLock { wrapped.isEmpty ? keys[slot] : nil }
+  }
+}
+
 @MainActor
 func exerciseBrowser() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let session = try Session.open(directory: directory.path, profile: nil)
+  let store = TestDeviceStorage()
+  let session = try Session.openBrowser(directory: directory.path, storage: store)
+  let record = try String(
+    contentsOf: directory.appendingPathComponent("local.mellow.json"), encoding: .utf8)
+  precondition(record.contains("mellowDevice") && !record.contains("endpoint"))
+  try session.lock()
+  try session.unlock()
   let browser = Browsing(session: session)
   let home = browser.side.spaceId
 

@@ -8,7 +8,7 @@ private final class AppleProfile {
   var tests = false
   private var incoming: String?
 
-  nonisolated static func open(_ source: URL?) throws -> Session {
+  nonisolated static func open(_ source: URL?, current: Session?) throws -> Session {
     var directory = URL.applicationSupportDirectory.appending(path: "Browser")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try FileManager.default.setAttributes(
@@ -16,11 +16,10 @@ private final class AppleProfile {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try directory.setResourceValues(values)
-    let target = directory.appending(path: "paired.mellow.json")
     guard let source else {
-      let profile = FileManager.default.fileExists(atPath: target.path) ? target.path : nil
-      return try Session.open(directory: directory.path, profile: profile)
+      return try Session.openBrowser(directory: directory.path, storage: nil)
     }
+    guard let current else { throw CocoaError(.fileReadNoSuchFile) }
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
     let file = try FileHandle(forReadingFrom: source)
@@ -33,18 +32,19 @@ private final class AppleProfile {
       data.append(chunk)
     }
     guard !data.isEmpty, data.count < 16384 else { throw CocoaError(.fileReadCorruptFile) }
-    return try Session.importProfile(directory: directory.path, data: data)
+    return try current.pairProfile(data: data)
   }
 
   func load(_ source: URL? = nil) {
     guard !busy, source != nil || browser == nil else { return }
     busy = true
     browser?.sheet = nil
+    let current = browser?.session
     Task {
       defer { busy = false }
       do {
         let session = try await Task.detached(priority: .userInitiated) {
-          try AppleProfile.open(source)
+          try AppleProfile.open(source, current: current)
         }.value
         browser?.dispose()
         let next = Browsing(session: session)
