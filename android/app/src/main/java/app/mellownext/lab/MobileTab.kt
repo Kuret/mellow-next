@@ -68,6 +68,9 @@ internal class MobileTab(
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     var icon by mutableStateOf<Bitmap?>(null)
+        private set
+
+    private var pixels: SitePixels? = null
     var failure by mutableStateOf<String?>(null)
     var edited by mutableStateOf(false)
         private set
@@ -113,13 +116,33 @@ internal class MobileTab(
         val dest = webAddress(value) ?: return
         if (dest.url != url) {
             if (dest.url.substringBefore('#') != url.substringBefore('#')) edited = false
-            if (host != dest.host) icon = null
+            if (url.substringBefore('#') != dest.url.substringBefore('#')) {
+                icon = null
+                pixels = null
+            }
             title = dest.host
             url = dest.url
         }
         hasCommit = true
         localResult = !share
         send { commit(it, dest.url, share) }
+    }
+
+    fun receivedIcon(source: String, raster: SitePixels) {
+        if (!alive || !hasCommit || localResult || recovered || url != source || pixels != null)
+            return
+        val image = raster.bitmap() ?: return
+        pixels = raster
+        icon = image
+        send {
+            rememberIcon(it, source, raster.width.toUInt(), raster.height.toUInt(), raster.bgra)
+        }
+    }
+
+    // The staged document's callbacks cannot write anything until accepted.
+    fun saveStagedIcon(core: Session) {
+        val raster = pixels ?: return
+        document.rememberIcon(core, url, raster.width.toUInt(), raster.height.toUInt(), raster.bgra)
     }
 
     fun named(source: String, name: String?) {

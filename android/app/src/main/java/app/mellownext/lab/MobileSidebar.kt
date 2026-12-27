@@ -3,6 +3,7 @@ package app.mellownext.lab
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,9 +58,14 @@ internal fun spaceTint(index: Int): Color {
 }
 
 @Composable
-internal fun SiteSymbol(host: String, tab: MobileTab? = null, large: Boolean = false) {
+internal fun SiteSymbol(
+    host: String,
+    tab: MobileTab? = null,
+    large: Boolean = false,
+    saved: Bitmap? = null,
+) {
     val p = LocalShades.current
-    val icon = tab?.icon
+    val icon = tab?.icon ?: saved
     val size = if (large) 26.dp else 21.dp
     if (icon != null && !icon.isRecycled) {
         Image(icon.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(5.dp)))
@@ -108,7 +114,7 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier) {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        SiteSymbol(item.host, state.tabs[item.id], true)
+        SiteSymbol(item.host, state.tabs[item.id], true, state.savedIcon(item))
     }
 }
 
@@ -149,7 +155,7 @@ private fun TabRow(state: BrowserState, id: String, row: Item?) {
                 size = 21.dp,
                 color = p.sub,
             )
-        else SiteSymbol(row?.host ?: page?.host.orEmpty(), page)
+        else SiteSymbol(row?.host ?: page?.host.orEmpty(), page, saved = row?.let(state::savedIcon))
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(

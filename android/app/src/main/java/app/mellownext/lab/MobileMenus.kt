@@ -364,7 +364,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         "This clears recent visits on this device. It leaves open tabs and site data intact."
                     )
                     Option(R.drawable.ic_trash_2, "Clear history", danger = true) {
-                        state.mutate { clearHistory() }
+                        state.clearHistory()
                     }
                     Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                 }

@@ -106,6 +106,7 @@ internal class BrowserState(
     var replacement by mutableStateOf<MobileTab?>(null)
         private set
 
+    private var savedIcons by mutableStateOf<Map<String, SavedIcon>>(emptyMap())
     val recovered = mutableStateListOf<String>()
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -142,6 +143,34 @@ internal class BrowserState(
         observe()
     }
 
+    init {
+        if (!side.locked) restoreIcons()
+    }
+
+    fun savedIcon(item: Row) =
+        savedIcons[item.id]?.takeIf { it.revision == item.navigationId }?.bitmap
+
+    private fun restoreIcons() {
+        queue {
+            val saved =
+                withContext(io) {
+                    core
+                        .savedIcons()
+                        .mapNotNull { item -> item.restore()?.let { item.tab to it } }
+                        .toMap()
+                }
+            if (active && !side.locked) savedIcons = saved
+        }
+    }
+
+    fun clearHistory() {
+        dismiss()
+        queue {
+            withContext(io) { core.clearHistory() }
+            savedIcons = emptyMap()
+        }
+    }
+
     suspend fun serve() {
         while (active && currentCoroutineContext().isActive) {
             val next =
@@ -174,7 +203,9 @@ internal class BrowserState(
                 Change.PRESERVE -> preserve(id, tab)
             }
         }
+        val hidden = side.locked
         update()
+        if (hidden && !side.locked) restoreIcons()
         replacement?.let { candidate ->
             if (candidate.id != selected || row?.requested?.let(::engineFor) != candidate.engine)
                 cancelSwitch()
@@ -215,6 +246,7 @@ internal class BrowserState(
         cancelSwitch()
         tabs.values.toList().forEach { it.destroy() }
         tabs.clear()
+        savedIcons = emptyMap()
         recovered.clear()
         sheet = null
         selected = ""
@@ -416,6 +448,7 @@ internal class BrowserState(
             val title = candidate.title
             withContext(io) {
                 candidate.document.commit(core, url, true)
+                candidate.saveStagedIcon(core)
                 candidate.document.title(core, url, title)
                 candidate.document.finish(core, true)
             }

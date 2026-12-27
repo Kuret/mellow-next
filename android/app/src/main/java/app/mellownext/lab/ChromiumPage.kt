@@ -237,14 +237,9 @@ internal class ChromiumPage(private val page: MobileTab) : NativePage {
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-            if (
-                !closed &&
-                    view.url == committed &&
-                    icon != null &&
-                    icon.width <= 512 &&
-                    icon.height <= 512
-            )
-                page.icon = icon
+            val address = committed ?: return
+            if (closed || view.url != address || icon == null || page.icon != null) return
+            SitePixels.from(icon)?.let { page.receivedIcon(address, it) }
         }
 
         override fun onPermissionRequest(request: PermissionRequest) = request.deny()
