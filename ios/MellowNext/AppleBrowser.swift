@@ -1,0 +1,178 @@
+import SwiftUI
+
+@MainActor @Observable
+private final class AppleProfile {
+  var browser: Browsing?
+  var busy = false
+  var error: String?
+  var tests = false
+  private var incoming: String?
+
+  nonisolated static func open(_ source: URL?) throws -> Session {
+    var directory = URL.applicationSupportDirectory.appending(path: "Browser")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try directory.setResourceValues(values)
+    let target = directory.appending(path: "paired.mellow.json")
+    guard let source else {
+      let profile = FileManager.default.fileExists(atPath: target.path) ? target.path : nil
+      return try Session.open(directory: directory.path, profile: profile)
+    }
+    let scoped = source.startAccessingSecurityScopedResource()
+    defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+    let file = try FileHandle(forReadingFrom: source)
+    defer { try? file.close() }
+    var data = Data()
+    defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+    while data.count < 16384, let chunk = try file.read(upToCount: 16384 - data.count),
+      !chunk.isEmpty
+    {
+      data.append(chunk)
+    }
+    guard !data.isEmpty, data.count < 16384 else { throw CocoaError(.fileReadCorruptFile) }
+    return try Session.importProfile(directory: directory.path, data: data)
+  }
+
+  func load(_ source: URL? = nil) {
+    guard !busy, source != nil || browser == nil else { return }
+    busy = true
+    browser?.sheet = nil
+    Task {
+      defer { busy = false }
+      do {
+        let session = try await Task.detached(priority: .userInitiated) {
+          try AppleProfile.open(source)
+        }.value
+        browser?.dispose()
+        let next = Browsing(session: session)
+        browser = next
+        if let incoming {
+          self.incoming = nil
+          next.incoming(incoming)
+        }
+      } catch {
+        self.error =
+          source == nil
+          ? "Couldn’t open this browser profile." : "Couldn’t import the selected device profile."
+      }
+    }
+  }
+
+  func preview(_ url: URL) {
+    guard let link = webAddress(url: url.absoluteString) else { return }
+    if let browser { browser.incoming(link.url) } else { incoming = link.url }
+  }
+}
+
+private struct LabWindow: View {
+  @StateObject private var lab = Lab()
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    VStack(spacing: 0) {
+      Button("Return to browser") {
+        lab.lock()
+        dismiss()
+      }.padding()
+      RootView(lab: lab)
+    }.preferredColorScheme(.light)
+  }
+}
+
+struct AppleBrowser: View {
+  @State private var profile = AppleProfile()
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.scenePhase) private var phase
+
+  private func keyboard(_ browser: Browsing) -> some View {
+    Group {
+      Button("Address") { browser.sheet = browser.row == nil ? .newTab : .location }
+        .keyboardShortcut("l")
+      Button("Find on page") { browser.sheet = .find }.keyboardShortcut("f")
+      Button("Close tab") { browser.close(browser.selected) }.keyboardShortcut("w").disabled(
+        browser.selected.isEmpty)
+      Button("Reopen closed tab") { browser.restore() }.keyboardShortcut(
+        "t", modifiers: [.command, .shift])
+      Button("Toggle sidebar") {
+        if browser.wide {
+          browser.settings { $0.compact.toggle() }
+        } else {
+          browser.reveal.toggle()
+        }
+      }.keyboardShortcut("b")
+      Button("Reload") { browser.active?.driver?.reload() }.keyboardShortcut("r")
+    }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
+      .disabled(browser.preview != nil || browser.sheet != nil)
+  }
+
+  var body: some View {
+    let look = Appearance(profile.browser?.prefs.appearance ?? "System", scheme)
+    ZStack {
+      look.wash.ignoresSafeArea()
+      if let browser = profile.browser {
+        if browser.side.locked {
+          VStack(spacing: 20) {
+            Image(systemName: "eye.slash").font(.largeTitle)
+            Button("Resume browsing") { browser.resume() }.buttonStyle(.borderedProminent)
+          }
+        } else {
+          BrowserWindow(browser: browser, pair: { profile.load($0) }, lab: { profile.tests = true })
+            .background { keyboard(browser) }
+        }
+      } else if profile.error == nil && !profile.busy {
+        Button("Try again") { profile.load() }
+      }
+      if profile.busy {
+        look.wash.ignoresSafeArea()
+        ProgressView()
+      }
+      if phase != .active {
+        look.wash.ignoresSafeArea()
+        Image(systemName: "eye.slash").font(.largeTitle)
+      }
+    }
+    .tint(look.accent)
+    .environment(\.look, look)
+    .preferredColorScheme(look.scheme)
+    .onOpenURL { profile.preview($0) }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+    ) { _ in
+      profile.browser?.trim(2)
+    }
+    .onChange(of: phase) { _, state in
+      guard let browser = profile.browser else { return }
+      if state != .active {
+        browser.sheet = nil
+        browser.reveal = false
+        browser.offered = nil
+        if state == .background { browser.dismissPreview() }
+      } else {
+        browser.refresh()
+      }
+      browser.preview?.driver?.active(state == .active)
+      for (id, page) in browser.pages {
+        page.driver?.active(state == .active && browser.panes.contains(id))
+      }
+    }
+    .task { profile.load() }
+    .task(id: phase) {
+      guard phase == .active else { return }
+      while !Task.isCancelled {
+        profile.browser?.refresh()
+        do { try await Task.sleep(for: .milliseconds(16)) } catch { break }
+      }
+    }
+    .fullScreenCover(isPresented: $profile.tests) { LabWindow() }
+    .alert(
+      "Mellow Next",
+      isPresented: Binding(get: { profile.error != nil }, set: { if !$0 { profile.error = nil } })
+    ) {
+      Button("OK") { profile.error = nil }
+    } message: {
+      Text(profile.error ?? "")
+    }
+  }
+}

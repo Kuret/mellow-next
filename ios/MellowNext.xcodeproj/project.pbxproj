@@ -12,6 +12,7 @@
 		263576B460937D1F07216B74 /* WebPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA00E121C650F08ED136874A /* WebPolicy.swift */; };
 		69F111AD4182E46F858AE0C6 /* WebSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF19DC2BE381F7DC305F262E /* WebSurface.swift */; };
 		6C6FB339A21874949D8FC749 /* EngineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9C6C903BED3C91C29A2DB11 /* EngineView.swift */; };
+		71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6F1209074308187210A50C /* AppleBrowser.swift */; };
 		81E864A2F88FE8FA97763E53 /* MellowNextApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */; };
 		9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */; };
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
@@ -41,6 +42,7 @@
 		DA00E121C650F08ED136874A /* WebPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebPolicy.swift; sourceTree = "<group>"; };
 		DABC77EAC8E05BCA9464BFDB /* Browsing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Browsing.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		FA6F1209074308187210A50C /* AppleBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleBrowser.swift; sourceTree = "<group>"; };
 		FF19DC2BE381F7DC305F262E /* WebSurface.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebSurface.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -107,6 +109,7 @@
 				CE5C4ACB2B2504500455B582 /* SidebarView.swift */,
 				03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */,
 				BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */,
+				FA6F1209074308187210A50C /* AppleBrowser.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -217,6 +220,7 @@
 				E3C007A9266FECA0263D8DF7 /* SidebarView.swift in Sources */,
 				0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */,
 				9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */,
+				71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

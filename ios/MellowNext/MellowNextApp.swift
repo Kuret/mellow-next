@@ -3,14 +3,8 @@ import UniformTypeIdentifiers
 
 @main
 struct MellowNextApp: App {
-  @StateObject private var lab = Lab()
-
   var body: some Scene {
-    WindowGroup {
-      RootView(lab: lab)
-        .tint(Color(red: 0.12, green: 0.35, blue: 0.28))
-        .preferredColorScheme(.light)
-    }
+    WindowGroup { AppleBrowser() }
   }
 }
 
