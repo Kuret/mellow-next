@@ -13,15 +13,12 @@ use smithay::{
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
             pixman::PixmanRenderer,
-            utils::{draw_render_elements, on_commit_buffer_handler},
+            utils::{draw_render_elements, on_commit_buffer_handler, with_renderer_surface_state},
         },
     },
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
     delegate_viewporter, delegate_xdg_shell,
-    desktop::{
-        WindowSurfaceType,
-        utils::{bbox_from_surface_tree, under_from_surface_tree},
-    },
+    desktop::{WindowSurfaceType, utils::under_from_surface_tree},
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::FilterResult,
@@ -246,9 +243,11 @@ impl Scene {
             },
             |_, _, _| true,
         );
-        if elements.is_empty()
-            || bbox_from_surface_tree(surface, (0, 0)).size != self.size.pair().into()
-        {
+        // A native select menu can extend beyond the page by a few pixels.
+        // Validate the root buffer for stale resizes and clip subsurfaces to
+        // the page, including any overhanging menu shadows.
+        let root = with_renderer_surface_state(surface, |state| state.surface_size()).flatten();
+        if elements.is_empty() || root != Some(self.size.pair().into()) {
             return Ok(None);
         }
         let mapping = renderer.copy_framebuffer(
