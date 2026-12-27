@@ -97,6 +97,24 @@ impl Session {
 mod tests {
     use super::*;
     #[test]
+    fn a_timed_lock_discards_the_zen_chooser() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let bytes=br#"{"spaces":[{"uuid":"s","locked":true}],"tabs":[{"zenSyncId":"t","zenWorkspace":"s","entries":[{"url":"https://private.test/"}]}]}"#.to_vec();
+        let choices = child.review_zen(bytes).unwrap();
+        assert_eq!(choices.sources.len(), 1);
+        assert!(child.zen.lock().unwrap().is_some());
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        assert!(!child.protected_active());
+        assert!(child.zen.lock().unwrap().is_none());
+        assert!(child.select_zen_source(choices.ticket, 0).is_err());
+    }
+
+    #[test]
     fn frequent_checks_do_not_renew_idle_time() {
         let mut grant = Grant::new();
         let (start, wall) = (grant.check, grant.wall);

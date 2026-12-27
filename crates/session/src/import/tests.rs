@@ -225,3 +225,141 @@ fn a_file_read_cannot_recreate_a_review_after_lock_or_replace_a_newer_choice() {
     assert!(matches!(stale, Err(LabError::ZenChanged)));
     assert!(s.confirm_zen(current.unwrap().ticket, vec![]).is_ok());
 }
+fn mixed() -> Vec<u8> {
+    let mut snapshot: serde_json::Value = serde_json::from_slice(&data()).unwrap();
+    snapshot["spaces"][0]["containerTabId"] = json!(7);
+    snapshot["spaces"][1]["name"] = json!("Locked notes");
+    snapshot["tabs"][0]["userContextId"] = json!(7);
+    snapshot["tabs"].as_array_mut().unwrap().push(json!({
+        "zenWorkspace":"s","userContextId":8, "zenSyncId":"other",
+        "entries":[{"url":"https://separate.test/"}]
+    }));
+    serde_json::to_vec(&snapshot).unwrap()
+}
+
+#[test]
+fn choose_a_single_container_before_reviewing_its_urls() {
+    let (_dir, root) = setup();
+    let work = root.create_isolated("Field notes".into()).unwrap();
+    let before = work
+        .open_url(String::new(), "https://existing.test/".into())
+        .unwrap();
+    let choices = work.review_zen(mixed()).unwrap();
+    assert_eq!(choices.destination.as_deref(), Some("Field notes"));
+    assert_eq!(choices.sources.len(), 2);
+    assert_eq!(choices.sources[0].label, "Container 7");
+    assert_eq!(choices.sources[1].label, "Container 8");
+    assert!(choices.pins.is_empty() && !choices.can_import);
+    assert!(!format!("{choices:?}").contains(".test/"));
+    assert!(work.confirm_zen(choices.ticket.clone(), vec![]).is_err());
+    assert!(work.select_zen_source(choices.ticket.clone(), 2).is_err());
+    assert!(root.select_zen_source(choices.ticket.clone(), 0).is_err());
+    let review = work.select_zen_source(choices.ticket.clone(), 0).unwrap();
+    assert_ne!(review.ticket, choices.ticket);
+    assert_eq!(review.source.as_deref(), Some("Container 7"));
+    assert!(review.sources.is_empty() && review.can_import);
+    assert_eq!(review.pins.len(), 1);
+    assert_eq!(review.folders, 2);
+    assert!(work.confirm_zen(choices.ticket, vec![]).is_err());
+    assert!(root.confirm_zen(review.ticket.clone(), vec![]).is_err());
+    assert_eq!(
+        work.confirm_zen(review.ticket, vec![review.pins[0].tab.clone()])
+            .unwrap(),
+        HOME.to_string()
+    );
+    let live = work.sidebar();
+    assert_eq!(live.essentials[0].url, "https://lake.test/next");
+    assert_eq!(live.rows.len(), 4);
+    assert_eq!(live.rows[3].url, "https://ridge.test/");
+    assert!(work.recent().is_empty() && work.probe.get().is_none());
+    let backup = work.before_import(String::new()).unwrap().unwrap();
+    assert_eq!(backup.rows.len(), 1);
+    assert_eq!(backup.rows[0].id, before.id);
+    assert!(root.before_import(String::new()).unwrap().is_none());
+    assert!(root.sidebar().rows.is_empty() && root.sidebar().essentials.is_empty());
+    let another = work.review_zen(mixed()).unwrap();
+    work.rename_space(String::new(), "Updated".into()).unwrap();
+    assert!(matches!(
+        work.select_zen_source(another.ticket, 1),
+        Err(LabError::ZenChanged)
+    ));
+    let choices = work.review_zen(mixed()).unwrap();
+    assert!(
+        !work
+            .select_zen_source(choices.ticket, 0)
+            .unwrap()
+            .can_import
+    );
+    work.forget_before_import().unwrap();
+    assert!(work.before_import(String::new()).unwrap().is_none());
+}
+
+#[test]
+fn locked_sources_and_their_recovery_copy_stay_in_the_password_space() {
+    let (_dir, root) = setup();
+    let password = "Synthetic protected import".to_string();
+    let child = root
+        .create_protected(root.begin_protected().unwrap(), password.clone())
+        .unwrap();
+    let id = root.protected_spaces().remove(0).id;
+    let initial = child.review_zen(mixed()).unwrap();
+    assert_eq!(initial.sources.len(), 3);
+    assert!(initial.sources[2].label.contains("Locked notes"));
+    let secret = child.select_zen_source(initial.ticket, 2).unwrap();
+    assert_eq!((secret.folders, secret.tabs, secret.essentials), (1, 1, 0));
+    root.lock_protected_spaces().unwrap();
+    assert!(child.zen.lock().unwrap().is_none());
+    assert!(matches!(
+        child.confirm_zen(secret.ticket.clone(), vec![]),
+        Err(LabError::Locked)
+    ));
+    assert!(matches!(child.review_zen(mixed()), Err(LabError::Locked)));
+    drop(child);
+    let child = root
+        .open_protected(root.begin_protected().unwrap(), id, password)
+        .unwrap();
+    assert!(child.confirm_zen(secret.ticket, vec![]).is_err());
+    let fresh = child.review_zen(mixed()).unwrap();
+    let secret = child.select_zen_source(fresh.ticket, 2).unwrap();
+    child.confirm_zen(secret.ticket, vec![]).unwrap();
+    assert_eq!(child.sidebar().rows[1].url, "https://private.test/");
+    assert!(
+        root.find_tabs(String::new(), "private".to_string(), 9)
+            .is_empty()
+    );
+    assert!(child.before_import(String::new()).unwrap().is_some());
+    child.lock().unwrap();
+    assert!(child.before_import(String::new()).is_err());
+    assert!(child.forget_before_import().is_err());
+}
+
+#[test]
+fn offline_import_reaches_only_the_matching_isolated_stream() {
+    use crate::peers::{paired, wait_for};
+    let dir = tempfile::tempdir().unwrap();
+    let (service, task, a, b) = paired(dir.path());
+    let x = a.create_isolated("Trip".into()).unwrap();
+    let id = x.isolated_id().unwrap();
+    wait_for("the isolated Space", || !b.isolated_spaces().is_empty());
+    let y = b.open_isolated(id).unwrap();
+    wait_for("initial name", || y.sidebar().space_name == "Trip");
+    a.set_online(false);
+    wait_for("pause before import", || !x.sidebar().connected);
+    let chooser = x.review_zen(mixed()).unwrap();
+    let review = x.select_zen_source(chooser.ticket, 0).unwrap();
+    assert!(review.paired);
+    x.confirm_zen(review.ticket, vec![]).unwrap();
+    assert!(y.sidebar().rows.is_empty());
+    a.set_online(true);
+    wait_for("offline import", || {
+        y.sidebar().rows.len() == 3 && y.sidebar().essentials.len() == 1
+    });
+    assert_eq!(y.sidebar().rows[2].url, "https://ridge.test/");
+    assert!(y.recent().is_empty() && y.probe.get().is_none());
+    assert!(y.before_import(String::new()).unwrap().is_none());
+    assert!(b.sidebar().rows.is_empty() && b.sidebar().essentials.is_empty());
+    let chooser = y.review_zen(mixed()).unwrap();
+    assert!(!y.select_zen_source(chooser.ticket, 0).unwrap().can_import);
+    task.abort();
+    drop((x, y, a, b, service));
+}

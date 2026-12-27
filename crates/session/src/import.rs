@@ -1,8 +1,8 @@
-//! A Zen snapshot is a one-way source of ordinary commands. Keep only the
-//! projected plan in memory, and bind consent to the exact sidebar reviewed.
+//! A Zen snapshot is a one-way source of model commands. Keep only the
+//! eligible plans in memory, and bind consent to the exact sidebar reviewed.
 use crate::{LabError, Session, Sidebar, sidebar};
 use mellow_model::{HOME, Id, Model};
-use mellow_zen::{Error, MAX_FILE_BYTES, Plan};
+use mellow_zen::{Error, MAX_FILE_BYTES, Plan, Selection};
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::Arc};
 use zeroize::Zeroizing;
 
@@ -16,6 +16,7 @@ pub(super) struct Draft {
 
 enum Stage {
     Reading,
+    Choose(Vec<Selection>),
     Review(Plan),
 }
 
@@ -27,7 +28,54 @@ pub struct ZenPin {
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
+pub struct ZenSource {
+    pub label: String,
+    pub detail: String,
+}
+
+fn source_label(choice: &Selection) -> String {
+    let container = choice.container.map(|c| format!("Container {c}"));
+    let locked = choice
+        .locked_space
+        .as_ref()
+        .map(|(index, name)| format!("Locked Space {index} · {name}"));
+    locked
+        .into_iter()
+        .chain(container)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn source_details(choice: &Selection) -> ZenSource {
+    let s = choice.plan.summary();
+    let mut parts = Vec::new();
+    if let Some(value) = counts(
+        "New",
+        &[
+            (s.tabs, "tab"),
+            (s.essentials, "Essential"),
+            (s.folders, "folder"),
+        ],
+    ) {
+        parts.push(value);
+    }
+    if s.existing > 0 {
+        parts.push(format!("{} already imported", s.existing));
+    }
+    if parts.is_empty() {
+        parts.push("No tabs to import".to_owned());
+    }
+    ZenSource {
+        label: source_label(choice),
+        detail: parts.join(" · "),
+    }
+}
+
+#[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct ZenReport {
+    pub destination: Option<String>,
+    pub source: Option<String>,
+    pub sources: Vec<ZenSource>,
     pub ticket: String,
     pub can_import: bool,
     pub paired: bool,
@@ -61,9 +109,55 @@ fn counts(reason: &str, values: &[(u32, &str)]) -> Option<String> {
 }
 
 impl Draft {
-    fn report(&self, plan: &Plan, paired: bool) -> ZenReport {
+    fn publish(
+        self,
+        session: &Session,
+        active: &mut Option<Draft>,
+        source: Option<String>,
+    ) -> Result<ZenReport, LabError> {
+        let paired = session.paired;
+        let destination = if session.is_isolated() {
+            Some(
+                self.base
+                    .spaces
+                    .get(&HOME)
+                    .ok_or(LabError::ZenChanged)?
+                    .name
+                    .value
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        let report = match &self.stage {
+            Stage::Reading => return Err(LabError::ZenChanged),
+            Stage::Choose(items) => ZenReport {
+                ticket: self.ticket.clone(),
+                paired,
+                destination,
+                sources: items.iter().map(source_details).collect(),
+                ..Default::default()
+            },
+            Stage::Review(plan) => self.report(plan, paired, destination, source),
+        };
+        if report.can_import || !report.sources.is_empty() {
+            *active = Some(self);
+        }
+        Ok(report)
+    }
+
+    fn report(
+        &self,
+        plan: &Plan,
+        paired: bool,
+        destination: Option<String>,
+        source: Option<String>,
+    ) -> ZenReport {
         let s = plan.summary();
         ZenReport {
+            destination,
+            source,
+            sources: vec![],
             ticket: self.ticket.clone(),
             can_import: !plan.is_empty(),
             paired,
@@ -123,7 +217,9 @@ impl Session {
     }
 
     fn import_access(&self) -> Result<(), LabError> {
-        if self.is_isolated() || self.client.snapshot().model.is_none() {
+        if (self.is_protected() && !self.protected_active())
+            || self.client.snapshot().model.is_none()
+        {
             return Err(LabError::Locked);
         }
         Ok(())
@@ -151,8 +247,15 @@ impl Session {
             base
         };
         let namespace = self.files.binding.stream.scope;
-        let result = read()
-            .and_then(|bytes| mellow_zen::prepare(bytes, namespace, &base).map_err(import_error));
+        let result = read().and_then(|bytes| {
+            if self.is_isolated() {
+                mellow_zen::isolated(bytes, namespace, &base, self.is_protected())
+                    .map(Stage::Choose)
+            } else {
+                mellow_zen::prepare(bytes, namespace, &base).map(Stage::Review)
+            }
+            .map_err(import_error)
+        });
 
         self.import_access()?;
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
@@ -160,13 +263,8 @@ impl Session {
             return Err(LabError::ZenChanged);
         }
         let mut draft = active.take().ok_or(LabError::ZenChanged)?;
-        let plan = result?;
-        let report = draft.report(&plan, self.paired);
-        if report.can_import {
-            draft.stage = Stage::Review(plan);
-            *active = Some(draft);
-        }
-        Ok(report)
+        draft.stage = result?;
+        draft.publish(self, &mut active, None)
     }
 
     /// File selection is explicit. Never search a profile directory or open
@@ -207,6 +305,32 @@ impl Session {
         self.review_snapshot(|| Ok(std::mem::take(&mut *bytes)))
     }
 
+    /// Commit requires a second, fresh ticket. Neither the chooser nor a
+    /// second window can turn an unreviewed container into an import.
+    pub fn select_zen_source(&self, ticket: String, index: u32) -> Result<ZenReport, LabError> {
+        self.import_access()?;
+        let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
+        let index = index as usize;
+        if !active.as_ref().is_some_and(|d| {
+            d.ticket == ticket && matches!(&d.stage,Stage::Choose(c) if index<c.len())
+        }) {
+            return Err(LabError::ZenChanged);
+        }
+        let mut draft = active.take().ok_or(LabError::ZenChanged)?;
+        let Stage::Choose(mut choices) = draft.stage else {
+            return Err(LabError::ZenChanged);
+        };
+        let current = self.client.snapshot();
+        if current.model.as_deref() != Some(&draft.base) {
+            return Err(LabError::ZenChanged);
+        }
+        let selected = choices.swap_remove(index);
+        let label = source_label(&selected);
+        draft.ticket = Id::new_v4().to_string();
+        draft.stage = Stage::Review(selected.plan);
+        draft.publish(self, &mut active, Some(label))
+    }
+
     pub fn cancel_zen(&self, ticket: String) {
         if let Ok(mut active) = self.zen.lock()
             && active.as_ref().is_some_and(|d| d.ticket == ticket)
@@ -222,8 +346,12 @@ impl Session {
         ticket: String,
         use_current: Vec<String>,
     ) -> Result<String, LabError> {
+        self.import_access()?;
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
-        if !active.as_ref().is_some_and(|d| d.ticket == ticket) {
+        if !active
+            .as_ref()
+            .is_some_and(|d| d.ticket == ticket && matches!(&d.stage, Stage::Review(_)))
+        {
             return Err(LabError::ZenChanged);
         }
         let draft = active.take().ok_or(LabError::ZenChanged)?;
@@ -258,9 +386,7 @@ impl Session {
     /// Read-only, device-local view. Never replace a live synchronized list
     /// with a stale snapshot or broadcast compensating deletes.
     pub fn before_import(&self, space: String) -> Result<Option<Sidebar>, LabError> {
-        if self.is_isolated() || self.client.snapshot().model.is_none() {
-            return Err(LabError::Locked);
-        }
+        self.import_access()?;
         let Some(model) = self
             .client
             .read_local::<Option<Model>>(BEFORE_IMPORT)
@@ -287,6 +413,7 @@ impl Session {
     }
 
     pub fn forget_before_import(&self) -> Result<(), LabError> {
+        self.import_access()?;
         self.client
             .forget_local(BEFORE_IMPORT..=BEFORE_IMPORT)
             .map_err(|_| LabError::Save)

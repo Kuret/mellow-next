@@ -10,7 +10,7 @@ mod import;
 mod profile;
 mod protected;
 pub use icons::SiteIcon;
-pub use import::{ZenPin, ZenReport, zen_file_limit};
+pub use import::{ZenPin, ZenReport, ZenSource, zen_file_limit};
 mod sites;
 pub use sites::SiteStorage;
 mod storage;
