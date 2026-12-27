@@ -669,6 +669,124 @@ impl Browser {
         };
         row.child(hbox().child(sync).child(menu))
     }
+    fn space_heading(&self, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let sid = self.sidebar.space_id.clone();
+        let idx = self
+            .sidebar
+            .spaces
+            .iter()
+            .position(|s| s.id == sid)
+            .unwrap_or(0);
+        hbox()
+            .h(px(31.))
+            .w_full()
+            .flex_none()
+            .pl(px(9.))
+            .pr(px(2.))
+            .mb(px(1.))
+            .child(
+                hbox()
+                    .id("spaces")
+                    .role(Role::Button)
+                    .aria_label("Switch Space")
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(7.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(p.sub)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        icon(space_icon(&self.sidebar.space_name, idx), 14.)
+                            .text_color(tint(idx, p.dark)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.sidebar.space_name.clone()),
+                    )
+                    .child(icon("chevron-down", 12.).text_color(p.quiet))
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Spaces), w, cx)),
+                    ),
+            )
+            .child(
+                self.tool(
+                    "new-folder",
+                    "folder-plus",
+                    "New folder",
+                    Op::Sheet(Sheet::NewFolder),
+                    cx,
+                )
+                .size(px(25.)),
+            )
+            .child(
+                self.tool(
+                    "space-menu",
+                    "ellipsis",
+                    "Space settings",
+                    Op::Menu(Panel::Space(sid)),
+                    cx,
+                )
+                .size(px(25.)),
+            )
+    }
+    fn new_tab_row(&self, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let new = hbox()
+            .id("new-tab")
+            .role(Role::Button)
+            .aria_label("New tab")
+            .w_full()
+            .h(px(34.))
+            .flex_none()
+            .cursor_pointer()
+            .gap(px(9.))
+            .px(px(10.))
+            .text_color(p.quiet)
+            .rounded(px(8.))
+            .hover(|s| s.bg(p.hover).text_color(p.ink))
+            .child(icon("plus", 16.).text_color(p.sub))
+            .child(ellipsis("New tab"))
+            .child(caption(
+                if cfg!(target_os = "macos") {
+                    "⌘ T"
+                } else {
+                    "Ctrl T"
+                },
+                p.quiet,
+            ))
+            .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::New), w, cx)));
+        self.destination(new, DropTarget::Space, self.sidebar.space_id.clone(), cx)
+    }
+    fn detached_row(&self, id: &str, page: &Page, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let select = id.to_owned();
+        let close = id.to_owned();
+        hbox()
+            .id(id.to_owned())
+            .mt(px(4.))
+            .gap(px(7.))
+            .cursor_pointer()
+            .h(px(34.))
+            .px(px(7.))
+            .when(self.active == id, |el| el.bg(p.field))
+            .rounded(px(8.))
+            .hover(|el| el.bg(p.hover))
+            .text_color(if self.active == *id { p.ink } else { p.sub })
+            .child(icon("hard-drive", 15.).text_color(p.sub))
+            .child(ellipsis(page.document.title.clone()))
+            .child(
+                self.tool("close-local", "x", "Close local copy", Op::Close(close), cx)
+                    .size(px(21.)),
+            )
+            .on_click(
+                cx.listener(move |this, _, w, cx| this.run(Op::Select(select.clone()), w, cx)),
+            )
+    }
     pub(super) fn sidebar(&self, w: &Window, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let width = f32::from(self.prefs.sidebar_width);
@@ -723,69 +841,7 @@ impl Browser {
             }
             stack = stack.child(grid);
         }
-        let sid = self.sidebar.space_id.clone();
-        let idx = self
-            .sidebar
-            .spaces
-            .iter()
-            .position(|s| s.id == sid)
-            .unwrap_or(0);
-        let header = hbox()
-            .h(px(31.))
-            .w_full()
-            .flex_none()
-            .pl(px(9.))
-            .pr(px(2.))
-            .mb(px(1.))
-            .child(
-                hbox()
-                    .id("spaces")
-                    .role(Role::Button)
-                    .aria_label("Switch Space")
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(12.))
-                    .text_color(p.sub)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(
-                        icon(space_icon(&self.sidebar.space_name, idx), 14.)
-                            .text_color(tint(idx, p.dark)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.sidebar.space_name.clone()),
-                    )
-                    .child(icon("chevron-down", 12.).text_color(p.quiet))
-                    .on_click(
-                        cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Spaces), w, cx)),
-                    ),
-            )
-            .child(
-                self.tool(
-                    "new-folder",
-                    "folder-plus",
-                    "New folder",
-                    Op::Sheet(Sheet::NewFolder),
-                    cx,
-                )
-                .size(px(25.)),
-            )
-            .child(
-                self.tool(
-                    "space-menu",
-                    "ellipsis",
-                    "Space settings",
-                    Op::Menu(Panel::Space(sid)),
-                    cx,
-                )
-                .size(px(25.)),
-            );
-        stack = stack.child(header);
+        stack = stack.child(self.space_heading(cx));
         let mut skip = None;
         let mut recovered = false;
         for row in &self.sidebar.rows {
@@ -799,36 +855,7 @@ impl Browser {
             }
             stack = stack.child(self.list_row(row, cx));
         }
-        let new = hbox()
-            .id("new-tab")
-            .role(Role::Button)
-            .aria_label("New tab")
-            .w_full()
-            .h(px(34.))
-            .flex_none()
-            .cursor_pointer()
-            .gap(px(9.))
-            .px(px(10.))
-            .text_color(p.quiet)
-            .rounded(px(8.))
-            .hover(|s| s.bg(p.hover).text_color(p.ink))
-            .child(icon("plus", 16.).text_color(p.sub))
-            .child(ellipsis("New tab"))
-            .child(caption(
-                if cfg!(target_os = "macos") {
-                    "⌘ T"
-                } else {
-                    "Ctrl T"
-                },
-                p.quiet,
-            ))
-            .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::New), w, cx)));
-        stack = stack.child(self.destination(
-            new,
-            DropTarget::Space,
-            self.sidebar.space_id.clone(),
-            cx,
-        ));
+        stack = stack.child(self.new_tab_row(cx));
         let copies = self.recovered();
         if !copies.is_empty() {
             stack = stack.child(
@@ -838,30 +865,7 @@ impl Browser {
             );
         }
         for (id, page) in copies {
-            let select = id.clone();
-            let close = id.clone();
-            stack = stack.child(
-                hbox()
-                    .id(id.clone())
-                    .mt(px(4.))
-                    .gap(px(7.))
-                    .cursor_pointer()
-                    .h(px(34.))
-                    .px(px(7.))
-                    .when(self.active == *id, |el| el.bg(p.field))
-                    .rounded(px(8.))
-                    .hover(|el| el.bg(p.hover))
-                    .text_color(if self.active == *id { p.ink } else { p.sub })
-                    .child(icon("hard-drive", 15.).text_color(p.sub))
-                    .child(ellipsis(page.document.title.clone()))
-                    .child(
-                        self.tool("close-local", "x", "Close local copy", Op::Close(close), cx)
-                            .size(px(21.)),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.run(Op::Select(select.clone()), w, cx)
-                    })),
-            );
+            stack = stack.child(self.detached_row(id, page, cx));
         }
         rail = rail.child(stack);
         if self.core.has_trial() {
