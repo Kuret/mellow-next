@@ -7,6 +7,7 @@ import os
 import re
 import select
 import shlex
+import shutil
 import signal
 import struct
 import subprocess as sp
@@ -18,6 +19,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 
 from wayland_test import (
     BIN,
@@ -1756,6 +1758,43 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
         label("Blocked NotAllowedError")
         print(
             "Stopping an offscreen call preserved its tab and left its neighbor alone"
+        )
+        ask()
+        panel(1)
+        label("In call")
+
+        # The test wrapper has a PID namespace. Only follow its monitor and
+        # reaper, then pin the actual CEF process before stopping its UI.
+        bwrap = Path(shutil.which("bwrap")).resolve(strict=True)
+        parent = first
+        for _ in range(3):
+            direct = renderer_children(parent, binary)
+            if direct:
+                break
+            (child,) = renderer_children(parent, bwrap)
+            parent = SimpleNamespace(pid=child)
+        (pid,) = renderer_children(parent, binary)
+        assert b"--use-fake-device-for-media-stream" in Path(
+            f"/proc/{pid}/cmdline"
+        ).read_bytes().split(b"\0")
+        with suspended(parent, binary, pid) as fd:
+            ended = select.poll()
+            ended.register(fd, select.POLLIN)
+            panel(1)
+            if not ended.poll(5800):
+                raise RuntimeError(
+                    "The capture process did not stop after consent was revoked"
+                )
+        assert visits["/call"] == 2
+        # The failure is contained within the local Chromium session.
+        right.focus()
+        key("1")
+        right.pixel(BLUE)
+        right.title("River call · Mellow Next")
+        enter()
+        right.title("Blocked NotAllowedError · Mellow Next")
+        print(
+            "A suspended capture helper stopped. The other browser had no permission."
         )
 
 
