@@ -319,15 +319,13 @@ impl Browser {
                 self.prefs.remember_history = !self.prefs.remember_history;
                 self.saved();
             }
-            Op::Clear => {
-                match self.core.clear_history() {
-                    Ok(()) => {
-                        self.forget_icons(cx);
-                        self.tell("Cleared recent pages, closed tabs and saved site icons on this device.")
-                    }
-                    Err(e) => self.tell(e.to_string()),
+            Op::Clear => match self.core.clear_history() {
+                Ok(()) => {
+                    self.forget_icons(cx);
+                    self.tell("Cleared recent pages, recently closed tabs and saved site icons on this device.")
                 }
-            }
+                Err(e) => self.tell(e.to_string()),
+            },
             Op::Space(id) => self.switch_space(id, cx),
             Op::DeleteSpace(id) => {
                 if let Err(e) = self.core.remove_space(id) {

@@ -270,7 +270,7 @@ struct BrowserPanels: View {
       }
       if !chosen.isEmpty, let space = browser.side.spaces.first(where: { $0.id == chosen }) {
         Section(space.name) {
-          Button("Top level", systemImage: "arrow.up.right") {
+          Button("Keep in this Space", systemImage: "arrow.up.right") {
             place(source, in: space.id, folder: "")
           }
           let available = browser.session.workspace(space: space.id).rows.filter {

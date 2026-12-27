@@ -100,7 +100,7 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
             Modifier.fillMaxWidth().padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Tool(R.drawable.ic_x, "Dismiss preview", click = dismiss)
+            Tool(R.drawable.ic_x, "Dismiss Preview", click = dismiss)
             if (page.back) Tool(R.drawable.ic_arrow_left, "Back") { page.previous() }
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 Text("Preview", fontSize = 12.sp, color = p.sub)
@@ -120,7 +120,7 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
             )
         if (page.failed) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("Couldn’t open this preview.", color = p.sub)
+                Text("Couldn’t open this Preview.", color = p.sub)
             }
         } else {
             AndroidView(

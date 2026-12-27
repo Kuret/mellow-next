@@ -78,7 +78,7 @@ impl Browser {
         // The menu could have been open across a redirect, a POST, or a peer
         // moving the chosen folder. Recheck both the page and the destination.
         if self.preview_address() != Some(&url) {
-            self.tell("The page changed. Choose Keep again to save its current address.");
+            self.tell("The page changed. Choose Keep again for its current address.");
             return;
         }
         match self.core.open_in_folder(space.clone(), folder, url) {

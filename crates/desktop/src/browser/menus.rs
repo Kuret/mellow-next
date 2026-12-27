@@ -487,7 +487,7 @@ impl Browser {
                     if self.preview.is_some() {
                         v.push(Item::new(
                             "arrow-right",
-                            "Follow in Preview",
+                            "Open link in Preview",
                             Op::Web(Web::Load(link.clone())),
                         ));
                     } else {
@@ -687,7 +687,7 @@ impl Browser {
                 "Choose a Space",
                 "Only the address will open in the new tab.",
             ),
-            Destination(_, _) => ("Keep this address", "Choose the Space itself or a folder."),
+            Destination(_, _) => ("Keep this address", "Choose this Space or a folder."),
             Discard(_) if self.preview.is_some() => (
                 "Dismiss Preview?",
                 "Any text you entered here will be lost.",

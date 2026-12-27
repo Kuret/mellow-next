@@ -183,7 +183,7 @@ private struct IncomingPreview: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        SymbolButton("Dismiss preview", "xmark") { browser.dismissPreview() }
+        SymbolButton("Dismiss Preview", "xmark") { browser.dismissPreview() }
         if page.back { SymbolButton("Back", "chevron.left") { page.driver?.back() } }
         VStack(alignment: .leading, spacing: 3) {
           Text("Preview").font(.caption).foregroundStyle(look.sub)

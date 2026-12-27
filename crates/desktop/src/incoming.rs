@@ -196,7 +196,7 @@ pub fn forward(data: &Path, profile: Option<&Path>, raw: &str) -> Result<()> {
     stream.write_all(dest.url.as_bytes())?;
     let mut ack = [0];
     stream.read_exact(&mut ack)?;
-    ensure!(ack == [1], "Close a Preview before opening more links.");
+    ensure!(ack == [1], "Close Preview before opening more links.");
     Ok(())
 }
 

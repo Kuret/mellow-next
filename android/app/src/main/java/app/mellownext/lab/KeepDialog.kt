@@ -75,7 +75,11 @@ internal fun KeepDialog(state: BrowserState, link: Address, dismiss: () -> Unit)
                             }
                         }
                     } else {
-                        item { Destination("Top level", R.drawable.ic_arrow_up_right) { keep("") } }
+                        item {
+                            Destination("Keep in this Space", R.drawable.ic_arrow_up_right) {
+                                keep("")
+                            }
+                        }
                         items(chosen.rows.filter { it.folder }, key = { it.id }) { item ->
                             Destination(item.title, R.drawable.ic_folder, item.depth.toInt()) {
                                 keep(item.id)
