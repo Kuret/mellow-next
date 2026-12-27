@@ -2,7 +2,7 @@
 //! checkpoints each step before the next network operation. Only types in
 //! mellow_wire::link can cross the network.
 mod recipient;
-mod remote;
+pub(crate) mod remote;
 mod trusted;
 
 use crate::{Binding, Key, Profile};
@@ -38,7 +38,7 @@ pub enum Platform {
 }
 
 impl Platform {
-    fn current() -> Self {
+    pub(crate) fn current() -> Self {
         match std::env::consts::OS {
             "android" => Self::Android,
             "ios" => Self::Ios,
