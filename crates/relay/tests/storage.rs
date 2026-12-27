@@ -173,7 +173,7 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        2
+        3
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM scopes", [], |r| r.get::<_, u32>(0))
@@ -281,4 +281,39 @@ fn separate_streams_inherit_only_their_own_current_roster() {
         log.follow_space(joined, stale, child, 0, true).unwrap(),
         Err(Stop::WrongStream)
     );
+}
+#[test]
+fn old_streams_gain_no_registration_authority() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("v2.sqlite");
+    let server = Id::new_v4();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+        db.execute_batch(include_str!("../src/scopes.sql")).unwrap();
+        db.execute("INSERT INTO server VALUES(1,?)", [server.to_string()])
+            .unwrap();
+        db.execute(
+            "INSERT INTO streams VALUES(?,?,42)",
+            [Id::new_v4().to_string(), Id::new_v4().to_string()],
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        assert_eq!(Log::open(&path).unwrap().server, server);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        for table in ["personal_sync", "invitations", "admissions"] {
+            assert_eq!(
+                db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                    .get::<_, u32>(0))
+                    .unwrap(),
+                0
+            );
+        }
+        assert_eq!(
+            db.query_row("SELECT head FROM streams", [], |r| r.get::<_, u64>(0))
+                .unwrap(),
+            42
+        );
+    }
 }
