@@ -38,3 +38,7 @@ zeroize.workspace = true
 axum = "0.8"
 tempfile.workspace = true
 mellow-relay.workspace = true
+[[bin]]
+name = "mellow-rescue"
+path = "src/bin/mellow-rescue.rs"
+required-features = ["restore"]
