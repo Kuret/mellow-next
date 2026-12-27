@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} != --stage ]]; then
     cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
+    cargo build --locked --release -p mellow-sync --features restore --bin mellow-rescue
     CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" \
         cargo build --manifest-path helpers/cef/Cargo.toml --locked --release --bin mellowcef
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
@@ -25,7 +26,7 @@ fi
 cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
 cp vendor/gpui_renderer_wgpu/LICENSE-APACHE "$app/credits/gpui-renderer-wgpu.txt"
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$app/credits/"
-cp target/release/mellow-{desktop,lab,relay} "$app/"
+cp target/release/mellow-{desktop,lab,relay,rescue} "$app/"
 cp scripts/linux-launch.sh "$app/Mellow-Next"
 cp scripts/mellow-sync docs/PERSONAL-SYNC.md "$app/"
 cp scripts/firefox-policy.py "$app/"
