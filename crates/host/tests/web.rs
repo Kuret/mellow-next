@@ -743,11 +743,14 @@ fn gecko_logger() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_picker() -> Result<()> {
-    use mellow_host::BlockerPanel::*;
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/picker");
-    let mut tab = Tab::gecko_at(&url, Size::new(720, 900))?;
+    apply_picker(Tab::gecko_at(&url, Size::new(720, 900))?, &url)
+}
+
+fn apply_picker(mut tab: Tab, url: &str) -> Result<()> {
+    use mellow_host::BlockerPanel::*;
     tab.title("Target visible")?;
     let pixel = |frame: &mellow_host::Frame, x: usize, y: usize| {
         let start = (720 * y + x) * 4;
@@ -804,7 +807,7 @@ fn gecko_picker() -> Result<()> {
     tab.seen.extend(tab.host.events());
     ensure!(tab.seen.iter().all(|e| match e {
         E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
-        E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
+        E::Address { url: current, .. } | E::Title { url: current, .. } => current == url,
         _ => true,
     }));
     Ok(())

@@ -129,3 +129,31 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
     fresh.title("Ready guest - - - - -")?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires Gecko with the signed extension"]
+fn gecko_partition_picker() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let url = format!("{origin}/picker");
+    let mut profile = SiteData::default();
+    let mut other = SiteData::default();
+    let open = |owner: &mut SiteData| -> Result<Tab> {
+        let host = owner.gecko(
+            env::var("MELLOW_GECKO")?.into(),
+            url.clone(),
+            Size::new(720, 900),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    let mut existing = open(&mut profile)?;
+    existing.title("Target visible")?;
+    apply_picker(open(&mut profile)?, &url)?;
+    existing.host.web(A::Reload { fresh: true });
+    existing.title("Target hidden")?;
+    let mut new_tab = open(&mut profile)?;
+    new_tab.title("Target hidden")?;
+    let mut isolated = open(&mut other)?;
+    isolated.title("Target visible")?;
+    isolated.paint(|f| f.pixels[(720 * 110 + 85) * 4..][..4] == [16, 106, 208, 255])?;
+    Ok(())
+}
