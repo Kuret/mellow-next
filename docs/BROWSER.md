@@ -81,6 +81,8 @@ Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-U
 
 Android installs the pinned extension on request and manages it in GeckoView. Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
+Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
+
 ## Check the site and control sound
 
 Open **Page protections** from the shield in the sidebar. On a loaded page, check the engine and the full origin, including the protocol and any non-default port. **Copy origin** leaves out the path, query and fragment. For example, `https://dev.test:9000/app?step=3` becomes `https://dev.test:9000`.
