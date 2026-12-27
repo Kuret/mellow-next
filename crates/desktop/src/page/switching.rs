@@ -127,6 +127,7 @@ impl Page {
     ) {
         self.cancel_switch(cx);
         if self.document.detached()
+            || self.capture.is_some()
             || self.download.is_some()
             || !self.visible
             || self.engine == Adapters::installed().resolve(&row.requested)

@@ -1,3 +1,5 @@
+mod capture;
+pub use capture::{Capture, CaptureStage};
 mod dialog;
 mod download;
 mod health;
@@ -47,6 +49,7 @@ impl PendingInput {
 pub struct Page {
     pending_input: PendingInput,
     pub document: Document,
+    capture: Option<Capture>,
     question: Option<dialog::Question>,
     upload: Option<upload::Selection>,
     pub download: Option<Download>,
@@ -245,6 +248,7 @@ impl Page {
         Self {
             preview: document.detached(),
             pending_input: PendingInput::default(),
+            capture: None,
             question: None,
             upload: None,
             download: None,
@@ -316,6 +320,7 @@ impl Page {
 
     pub fn can_evict(&self) -> bool {
         self.download.is_none()
+            && self.capture.is_none()
             && self.switching().is_none()
             && !self.needs_recovery()
             && (!self.document.detached() || self.document.was_replaced())
@@ -361,6 +366,7 @@ impl Page {
             self.cancel_dialog();
         }
         if !visible || self.document.detached() {
+            self.decline_capture();
             self.cancel_upload();
             self.close_inspector();
             if self.download.as_ref().is_some_and(Download::offered) {
@@ -456,6 +462,7 @@ impl Page {
         self.texture.take();
     }
     pub fn retire(&mut self, cx: &mut App) {
+        self.capture = None;
         self.cancel_switch(cx);
         self.cancel_upload();
         self.cancel_dialog();
@@ -535,6 +542,7 @@ impl Page {
         let changed = frame.is_some() || !events.is_empty();
         for event in events {
             match event {
+                WebEvent::Capture(event) => self.receive_capture(event),
                 WebEvent::Upload(event) => self.receive_upload(event, core.is_protected()),
                 WebEvent::Dialog(event) => self.receive_dialog(event, core.is_protected()),
                 WebEvent::Download(event) => {
@@ -555,6 +563,7 @@ impl Page {
                     if self.document.url != url || !share {
                         self.keep_current();
                     }
+                    self.decline_capture();
                     self.cancel_dialog();
                     self.cancel_upload();
                     if same_document {
@@ -588,6 +597,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
+                    self.decline_capture();
                     self.cancel_dialog();
                     self.cancel_upload();
                     self.failure = Some(describe_failure(self.engine, code));
