@@ -42,6 +42,7 @@
 		D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DB9FDC6219A5BAF4426D74 /* SpaceAccess.swift */; };
 		D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E8799C54A20D4B2BCADD8E7 /* ZenTransfer.swift */; };
 		E3C007A9266FECA0263D8DF7 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5C4ACB2B2504500455B582 /* SidebarView.swift */; };
+		E47134CA0FE60712CCF61B0D /* LinkScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B983C4361EEA734EF8BCA1 /* LinkScanner.swift */; };
 		EB14FFB64CBA7B86A30869FD /* stillwater.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 11C7266CD73A6915591E3C89 /* stillwater.jpg */; };
 		F9D9C0FE69EB20E900DE3673 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */; };
 		FDAE04A7EE8A5FA62EA83C6C /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA873D9B59317B380988ADAA /* Appearance.swift */; };
@@ -69,6 +70,7 @@
 		A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ZenPanel.swift; sourceTree = "<group>"; };
 		A9C6C903BED3C91C29A2DB11 /* EngineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngineView.swift; sourceTree = "<group>"; };
 		AA873D9B59317B380988ADAA /* Appearance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		B0B983C4361EEA734EF8BCA1 /* LinkScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LinkScanner.swift; sourceTree = "<group>"; };
 		B187ED38FB4896AC84067B72 /* MellowNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MellowNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserWindow.swift; sourceTree = "<group>"; };
 		C5BA7AA7203447951EA6842A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -176,6 +178,7 @@
 				4687C9B214AACFD9D3E7CFE5 /* TabDrag.swift */,
 				EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */,
 				8F09EFF893035A593CCB6296 /* DeviceSetupView.swift */,
+				B0B983C4361EEA734EF8BCA1 /* LinkScanner.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -309,6 +312,7 @@
 				6935748730289E1D5F82AAD4 /* TabDrag.swift in Sources */,
 				BAF7F5F1D644904349D77C04 /* DeviceSetup.swift in Sources */,
 				679225E3DE6CAFEDAC7BA2C2 /* DeviceSetupView.swift in Sources */,
+				E47134CA0FE60712CCF61B0D /* LinkScanner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

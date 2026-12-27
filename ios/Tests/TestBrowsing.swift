@@ -868,6 +868,10 @@ func exercisePersonalLink(directory: String) async throws {
     fatalError("Missing invitation")
   }
   precondition(png.starts(with: [137, 80, 78, 71]))
+  precondition(DeviceSetup.recognizes(link))
+  precondition(!DeviceSetup.recognizes("https://example.test/"))
+  precondition(!DeviceSetup.recognizes(link + " "))
+  precondition(!DeviceSetup.recognizes(link + String(repeating: "x", count: 768)))
   try send(link)
   let digits = try receive()
   _ = await approval.submit()

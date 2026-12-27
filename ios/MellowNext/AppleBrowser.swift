@@ -195,7 +195,9 @@ struct AppleBrowser: View {
       if state != .active {
         browser.cancelRequests()
         root.access?.close()
-        browser.sheet = nil
+        // The system camera permission prompt temporarily deactivates the
+        // scene. DeviceSetupView hides codes until the app becomes active.
+        if state == .background || browser.sheet != .sync { browser.sheet = nil }
         browser.reveal = false
         browser.offered = nil
         if state == .background { browser.dismissPreview() }

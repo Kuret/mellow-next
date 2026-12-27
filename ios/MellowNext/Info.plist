@@ -11,6 +11,8 @@
 			<array><string>public.data</string></array>
 		</dict>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan a QR code to link this device to your personal sync server.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Mellow Next</string>
 	<key>CFBundleExecutable</key>

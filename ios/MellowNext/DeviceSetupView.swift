@@ -9,6 +9,8 @@ struct DeviceSetupView: View {
   @State private var flow: DeviceSetup
   @State private var value = ""
   @State private var notice: String?
+  @State private var scanning = false
+  @State private var asking = false
   @Environment(\.scenePhase) private var phase
   @Environment(\.look) private var look
 
@@ -16,6 +18,34 @@ struct DeviceSetupView: View {
     self.browser = browser
     self.connected = connected
     _flow = State(initialValue: DeviceSetup(session: browser.session))
+  }
+
+  private func requestCamera() {
+    guard !asking, !flow.busy, flow.page?.step == .enter else { return }
+    notice = nil
+    asking = true
+    Task {
+      defer { asking = false }
+      let granted = await LinkScanner.permission()
+      guard browser.sheet == .sync, flow.page?.step == .enter else { return }
+      if granted && phase != .background {
+        scanning = true
+      } else {
+        notice = "Camera unavailable. Paste the code instead."
+      }
+    }
+  }
+
+  private func scanned(_ text: String?) {
+    guard scanning else { return }
+    scanning = false
+    guard phase == .active, browser.sheet == .sync, flow.page?.step == .enter else { return }
+    if let text {
+      value = text
+      advance()
+    } else {
+      notice = "Camera unavailable. Paste the code instead."
+    }
   }
 
   private func advance(cancel: Bool = false) {
@@ -64,6 +94,10 @@ struct DeviceSetupView: View {
               notice = "Check that you copied the device code."
             }
           }
+        if !approving {
+          Button(action: requestCamera) { Label("Scan code", systemImage: "qrcode.viewfinder") }
+            .disabled(asking || scanning)
+        }
         PasteButton(payloadType: String.self) { items in
           if let text = items.first, text.utf8.count <= 768 {
             value = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,6 +179,23 @@ struct DeviceSetupView: View {
       } else {
         Text(flow.failure ?? "Couldn’t open device setup.")
       }
-    }.privacySensitive().onDisappear { value.removeAll() }
+    }
+    .privacySensitive()
+    .onDisappear { value.removeAll() }
+    .onChange(of: phase) { _, state in
+      if state != .active { scanning = false }
+    }
+    .fullScreenCover(isPresented: $scanning) {
+      NavigationStack {
+        LinkScanner(complete: scanned)
+          .navigationTitle("Scan a Mellow Next code")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Cancel") { scanning = false }
+            }
+          }
+      }
+    }
   }
 }

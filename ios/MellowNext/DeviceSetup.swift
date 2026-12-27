@@ -27,6 +27,12 @@ final class DeviceSetup {
     return !page.id.isEmpty && page.step != .install
   }
 
+  static func recognizes(_ text: String) -> Bool {
+    text.utf8.count <= 768
+      && (text.hasPrefix("mellow-link-v1:") || text.hasPrefix("mellow-setup-v1:"))
+      && text.utf8.allSatisfy { (33...126).contains($0) }
+  }
+
   func invitation() -> String? {
     guard let page, page.step == .share else { return nil }
     return try? session.deviceLinkText(id: page.id)
