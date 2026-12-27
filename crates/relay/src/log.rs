@@ -1,10 +1,11 @@
+mod devices;
 mod invitation;
 mod setup;
 
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use mellow_wire::link::credential_digest;
-use mellow_wire::{Entry, Envelope, Id, MAX_PAYLOAD, Seq, Stop, Stream, VERSION};
+use mellow_wire::{Entry, Envelope, Id, Seq, Stop, Stream, VERSION, devices::Revision};
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
@@ -315,7 +316,17 @@ impl Log {
         envelopes: Vec<Envelope>,
     ) -> Result<Result<Vec<Commit>, Stop>> {
         ensure!(!envelopes.is_empty(), "Missing edits.");
+        let mut batch_revision = None;
         for envelope in &envelopes {
+            let Some((revision, body)) = Revision::split(&envelope.sealed) else {
+                return Ok(Err(Stop::Invalid));
+            };
+            if batch_revision
+                .replace(revision)
+                .is_some_and(|prior| prior != revision)
+            {
+                return Ok(Err(Stop::Rekey));
+            }
             let h = envelope.header;
             if h.version != VERSION {
                 return Ok(Err(Stop::Unsupported));
@@ -327,9 +338,8 @@ impl Log {
                 || h.op.is_nil()
                 || h.counter == 0
                 || h.counter > i64::MAX as u64
-                || envelope.sealed.len() > MAX_PAYLOAD
-                || envelope.sealed.len() < 56
-                || URL_SAFE_NO_PAD.decode(&envelope.sealed).is_err()
+                || body.len() < 56
+                || URL_SAFE_NO_PAD.decode(body).is_err()
             {
                 return Ok(Err(Stop::Invalid));
             }
@@ -339,6 +349,11 @@ impl Log {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !Self::member(&tx, device, stream.scope)? {
             return Ok(Err(Stop::Access));
+        }
+        // The same personal key revision covers the ordinary and child logs.
+        // Old sockets must refresh their keys before a single write commits.
+        if batch_revision != Some(devices::latest(&tx)?) {
+            return Ok(Err(Stop::Rekey));
         }
         let scope = stream.scope.to_string();
         let head: Option<Seq> = tx

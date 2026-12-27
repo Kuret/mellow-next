@@ -130,6 +130,13 @@ fn controller(
         if !candidate::available(db, &ticket.permit)? {
             return Ok(Reply::Denied);
         }
+        // Reserve a recipient slot now, before the new device can store a
+        // credential whose activation would exceed the bounded roster.
+        let reserved = db.query_row(
+            "SELECT (SELECT count(*) FROM admissions WHERE retired=0)+(SELECT count(*) FROM invitations)",[],|r|r.get::<_,usize>(0))?;
+        if reserved >= mellow_wire::devices::LIMIT {
+            return Ok(Reply::Busy);
+        }
         let inserted = db.execute(
             "INSERT INTO invitations(permit,scope,epoch,issuer,created,expires)
              VALUES(?,?,?,?,unixepoch(),unixepoch()+600) ON CONFLICT DO NOTHING",

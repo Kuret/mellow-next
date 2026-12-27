@@ -327,3 +327,214 @@ fn operator_can_distinguish_revoked_devices_from_incomplete_requests() -> Result
     );
     Ok(())
 }
+fn admit(log: &mut Log, ticket: Ticket, credential: Credential) -> Candidate {
+    let candidate = applicant(credential);
+    assert!(run(log, OWNER, ticket, Action::Invite) == Reply::Pending);
+    assert!(run(log, ticket.permit, ticket, Action::Apply(candidate.clone())) == Reply::Pending);
+    assert!(run(log, OWNER, ticket, accept(&candidate)) == Reply::Approved);
+    assert!(
+        run(log, credential, ticket, Action::Activate(candidate.device))
+            == Reply::Active(candidate.device)
+    );
+    candidate
+}
+
+#[test]
+fn key_handoff_is_atomic_with_access_and_all_scopes() -> Result<()> {
+    use mellow_wire::{Envelope, Header, Stream, devices as d};
+    let (dir, mut log, me, t) = owner()?;
+    let account = t.stream;
+    let peer = admit(&mut log, t, PEER);
+    let initial = d::Revision::default();
+    let next = d::Revision {
+        number: 1,
+        id: Id::new_v4(),
+    };
+    let request = |action| d::Request {
+        version: d::VERSION,
+        account,
+        action,
+    };
+    let change = |target, remaining| {
+        d::Action::Remove(d::Removal {
+            target,
+            remaining,
+            expected: initial,
+            package: d::Package {
+                revision: next,
+                sealed: "A".repeat(256),
+            },
+        })
+    };
+    let register = |db: &mut Log, who, revision, value: &str| {
+        db.register_card(who, account, revision, &value.repeat(100))
+    };
+    assert!(
+        log.manage(OTHER, request(d::Action::List))
+            .is_ok_and(|r| matches!(r, d::Reply::Denied))
+    );
+    assert!(matches!(
+        log.manage(OWNER, request(change(peer.device, vec![me])))?,
+        d::Reply::Changed
+    ));
+    for _ in 0..2 {
+        assert!(register(&mut log, me, initial, "A")?.is_ok());
+    }
+    assert_eq!(register(&mut log, me, initial, "B")?, Err(Stop::Access));
+    assert_eq!(
+        register(&mut log, peer.device, initial, "A")?,
+        Err(Stop::Invalid)
+    );
+    assert!(register(&mut log, peer.device, initial, "B")?.is_ok());
+    assert!(matches!(
+        log.manage(OWNER, request(change(me, vec![])))?,
+        d::Reply::Denied
+    ));
+
+    // Another device arrives while the removal UI is open.
+    let other_ticket = Ticket {
+        permit: [7; 32],
+        ..t
+    };
+    let other = admit(&mut log, other_ticket, OTHER);
+    assert!(matches!(
+        log.manage(OWNER, request(change(peer.device, vec![me])))?,
+        d::Reply::Changed
+    ));
+    assert!(register(&mut log, other.device, initial, "C")?.is_ok());
+    let future = Ticket {
+        permit: [8; 32],
+        ..t
+    };
+    assert!(run(&mut log, OWNER, future, Action::Invite) == Reply::Pending);
+    let outstanding = applicant([9; 32]);
+    assert!(
+        run(
+            &mut log,
+            future.permit,
+            future,
+            Action::Apply(outstanding.clone())
+        ) == Reply::Pending
+    );
+    assert!(run(&mut log, OWNER, future, accept(&outstanding)) == Reply::Approved);
+    let child = Stream {
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+        ..account
+    };
+    assert_eq!(log.follow_space(me, account, child, 0, true)?, Ok(0));
+    let envelope = |stream| Envelope {
+        header: Header {
+            version: mellow_wire::VERSION,
+            stream,
+            author: me,
+            counter: 1,
+            op: Id::new_v4(),
+        },
+        sealed: "K".repeat(100),
+    };
+    assert!(
+        matches!(log.manage(OWNER,request(change(peer.device,vec![me,other.device])))?,d::Reply::Removed(r) if r==next)
+    );
+    drop(log);
+    let mut log = Log::open(&dir.path().join("relay.sqlite"))?;
+    assert!(log.authenticate(&PEER)?.is_none());
+    assert!(
+        run(
+            &mut log,
+            [9; 32],
+            future,
+            Action::Activate(outstanding.device)
+        ) == Reply::Denied
+    );
+    assert!(matches!(
+        log.manage(PEER, request(d::Action::Fetch))?,
+        d::Reply::Denied
+    ));
+    assert!(
+        matches!(log.manage(OTHER,request(d::Action::Fetch))?,d::Reply::Current(Some(body)) if body.revision==next)
+    );
+    assert_eq!(register(&mut log, me, initial, "A")?, Err(Stop::Rekey));
+    assert_eq!(
+        register(
+            &mut log,
+            me,
+            d::Revision {
+                number: 1,
+                id: Id::new_v4()
+            },
+            "A"
+        )?,
+        Err(Stop::Rollback)
+    );
+    assert_eq!(register(&mut log, me, next, "A")?, Ok(()));
+    for stream in [account, child] {
+        let mut op = envelope(stream);
+        assert!(matches!(
+            log.append(me, stream, op.clone())?,
+            Err(Stop::Rekey)
+        ));
+        assert_eq!(log.follow(me, stream, 0)?, Ok(0));
+        op.sealed = next.prefix(&op.sealed);
+        assert!(matches!(
+            log.append(me, stream, op.clone())?,
+            Ok(mellow_relay::Commit::Fresh(_))
+        ));
+        assert!(matches!(
+            log.append(me, stream, op)?,
+            Ok(mellow_relay::Commit::Duplicate(1))
+        ));
+        assert_eq!(log.follow(peer.device, stream, 0)?, Err(Stop::Access));
+    }
+    assert!(matches!(
+        log.manage(OWNER, request(change(other.device, vec![me])))?,
+        d::Reply::Changed
+    ));
+    assert_eq!(log.authenticate(&OTHER)?, Some(other.device));
+    let d::Reply::Devices(view) = log.manage(OWNER, request(d::Action::List))? else {
+        panic!()
+    };
+    assert_eq!(view.members.len(), 2);
+    assert_eq!(view.revision, next);
+    Ok(())
+}
+
+#[test]
+fn capacity_is_reserved_before_a_private_invitation_is_shared() -> Result<()> {
+    let (_dir, mut log, _, t) = owner()?;
+    for n in 1..mellow_wire::devices::LIMIT as u8 - 1 {
+        admit(
+            &mut log,
+            Ticket {
+                permit: [n + 50; 32],
+                ..t
+            },
+            [n + 100; 32],
+        );
+    }
+    assert!(run(&mut log, OWNER, t, Action::Invite) == Reply::Pending);
+    assert!(
+        run(
+            &mut log,
+            [101; 32],
+            Ticket {
+                permit: [34; 32],
+                ..t
+            },
+            Action::Invite
+        ) == Reply::Busy
+    );
+    assert!(run(&mut log, OWNER, t, Action::Cancel) == Reply::Cancelled);
+    assert!(
+        run(
+            &mut log,
+            [101; 32],
+            Ticket {
+                permit: [34; 32],
+                ..t
+            },
+            Action::Invite
+        ) == Reply::Pending
+    );
+    Ok(())
+}

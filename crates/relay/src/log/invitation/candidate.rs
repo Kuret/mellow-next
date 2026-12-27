@@ -90,6 +90,12 @@ pub(super) fn complete(
     if !matches!(action, Action::Activate(_)) {
         return Ok(Reply::Denied);
     }
+    if db.query_row("SELECT count(*) FROM admissions WHERE retired=0", [], |r| {
+        r.get::<_, usize>(0)
+    })? >= mellow_wire::devices::LIMIT
+    {
+        return Ok(Reply::Busy);
+    }
     // No sync access is possible until the new browser has stored its
     // keys. The admission record makes a lost activation reply retryable.
     let id = person.device.to_string();
