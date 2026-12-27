@@ -1,0 +1,355 @@
+use super::*;
+
+impl Browser {
+    pub(super) fn show_editor(&mut self, kind: Sheet, w: &mut Window, cx: &mut Cx) {
+        let initial = match &kind {
+            Sheet::Go => self.url(),
+            Sheet::Rename(id) => self.row(id).map(|r| r.title.clone()).unwrap_or_default(),
+            Sheet::RenameSpace(id) => self
+                .sidebar
+                .spaces
+                .iter()
+                .find(|s| &s.id == id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.dismiss();
+        self.editing = Some(kind);
+        self.field.line = Line::new(&initial);
+        self.peek = false;
+        self.focus.focus(w, cx);
+        self.changed(w, cx);
+    }
+    pub(super) fn choices(&self) -> Vec<Entry> {
+        let Some(kind) = &self.editing else {
+            return vec![];
+        };
+        let query = self.field.line.text().trim();
+        if let Sheet::Split(first, stacked) = kind {
+            return self
+                .sidebar
+                .rows
+                .iter()
+                .filter(|r| !r.folder && !r.split && &r.id != first)
+                .filter(|r| {
+                    format!("{} {}", r.title, r.url)
+                        .to_lowercase()
+                        .contains(&query.to_lowercase())
+                })
+                .take(7)
+                .map(|r| {
+                    Entry::new(
+                        if *stacked { "rows-2" } else { "columns-2" },
+                        &r.title,
+                        Op::Split(first.clone(), r.id.clone(), *stacked),
+                    )
+                    .note(&r.host)
+                })
+                .collect();
+        }
+        if !matches!(kind, Sheet::Go | Sheet::New) {
+            return vec![];
+        }
+        if let Some(cmd) = query.strip_prefix('>') {
+            let cmd = cmd.trim().to_lowercase();
+            return self
+                .items(&Panel::App)
+                .into_iter()
+                .chain(self.items(&Panel::Settings))
+                .filter(|e| e.label.to_lowercase().contains(&cmd))
+                .take(8)
+                .collect();
+        }
+        let mut out = vec![];
+        if let Some(target) = mellow_address::resolve(query, &self.prefs.search) {
+            let mut action = if target.search {
+                Entry::new("search", query, Op::Submit)
+                    .note(format!("Search {}", self.prefs.search))
+            } else {
+                Entry::new("arrow-up-right", &target.url, Op::Submit).note("Open address")
+            };
+            action.shortcut = "Enter".into();
+            out.push(action);
+        }
+        let mut seen = HashSet::new();
+        for m in self
+            .core
+            .find_tabs(self.sidebar.space_id.clone(), query.into(), 6)
+        {
+            if m.id == self.active {
+                continue;
+            }
+            seen.insert(m.url);
+            out.push(
+                Entry::new(
+                    if m.essential {
+                        "star"
+                    } else {
+                        "panels-top-left"
+                    },
+                    m.title,
+                    Op::Switch(m.space_id, m.id),
+                )
+                .note(format!("{} · {}", m.space_name, m.host))
+                .hint("Switch"),
+            );
+        }
+        let q = query.to_lowercase();
+        for page in self.core.recent() {
+            if out.len() >= 7 {
+                break;
+            }
+            if !seen.contains(&page.url)
+                && format!("{} {}", page.title, page.url)
+                    .to_lowercase()
+                    .contains(&q)
+            {
+                out.push(
+                    Entry::new("history", page.title, Op::Visit(page.url, false)).note(page.host),
+                );
+            }
+        }
+        out.truncate(7);
+        out
+    }
+
+    pub(super) fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
+        let Some(kind) = self.editing.clone() else {
+            return;
+        };
+        let text = self.field.line.text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let result = match kind {
+            Sheet::New | Sheet::Go => {
+                let Some(dest) = mellow_address::resolve(&text, &self.prefs.search) else {
+                    self.tell("Enter an HTTP or HTTPS address, or a search.");
+                    cx.notify();
+                    return;
+                };
+                self.dismiss();
+                if matches!(kind, Sheet::Go)
+                    && self
+                        .page()
+                        .is_some_and(|p| !p.crashed() && !p.document.detached())
+                {
+                    self.web(Web::Load(dest.url));
+                } else if matches!(kind, Sheet::Go)
+                    && let Some(row) = self.row(&self.active)
+                {
+                    match self
+                        .core
+                        .navigate(row.id.clone(), row.navigation_id.clone(), dest.url)
+                    {
+                        Ok(visit) => {
+                            self.retire(&visit.id, cx);
+                            self.update_side(cx);
+                            self.select(visit.id, cx);
+                        }
+                        Err(e) => self.tell(e.to_string()),
+                    }
+                } else {
+                    self.open(dest.url, false, cx);
+                }
+                w.notify_text_input_changed(&self.focus);
+                cx.notify();
+                return;
+            }
+            Sheet::NewFolder => self
+                .core
+                .perform(Edit::NewFolder, self.sidebar.space_id.clone(), text)
+                .map(|_| ()),
+            Sheet::Rename(id) => self.core.perform(Edit::Rename, id, text).map(|_| ()),
+            Sheet::RenameSpace(id) => self.core.rename_space(id, text),
+            Sheet::NewSpace => self
+                .core
+                .create_space(text)
+                .map(|id| self.switch_space(id, cx)),
+            Sheet::Split(_, _) | Sheet::Find => return,
+        };
+        match result {
+            Ok(()) => {
+                self.dismiss();
+                self.update_side(cx);
+            }
+            Err(e) => self.tell(e.to_string()),
+        }
+    }
+    pub(super) fn finder(&self, window: &Window, cx: &mut Cx) -> AnyElement {
+        let p = self.theme;
+        let kind = self.editing.as_ref().unwrap();
+        let outside = move |this: &mut Browser, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx| {
+            this.dismiss();
+            cx.stop_propagation();
+            cx.notify();
+        };
+        if matches!(kind, Sheet::Find) {
+            let (index, total) = self.page().map(|p| p.matches).unwrap_or_default();
+            return popup_card(p)
+                .id("find-panel")
+                .occlude()
+                .absolute()
+                .right(px(if self.prefs.right_side && self.docked() {
+                    self.prefs.sidebar_width as f32 + 14.
+                } else {
+                    18.
+                }))
+                .top(px(18.))
+                .w(px(336.))
+                .rounded(px(11.))
+                .flex_row()
+                .items_center()
+                .p(px(6.))
+                .pl(px(12.))
+                .gap(px(5.))
+                .child(self.text_field("Find in page", 14., cx))
+                .child(caption(format!("{index} / {total}"), p.quiet))
+                .child(self.tool(
+                    "find-back",
+                    "chevron-up",
+                    "Previous",
+                    Op::FindNext(false),
+                    cx,
+                ))
+                .child(self.tool("find-next", "chevron-down", "Next", Op::FindNext(true), cx))
+                .child(
+                    self.tool("find-close", "x", "Close", Op::Disabled, cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.web(Web::Find {
+                                text: "".into(),
+                                forward: true,
+                                next: false,
+                            });
+                            this.dismiss();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element();
+        }
+        let (glyph, placeholder) = match kind {
+            Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
+            Sheet::NewFolder => ("folder-plus", "Name this folder"),
+            Sheet::NewSpace => ("layers", "Name this Space"),
+            Sheet::RenameSpace(_) => ("pencil", "Rename Space"),
+            Sheet::Rename(_) => ("pencil", "Rename tab or folder"),
+            Sheet::Split(_, false) => ("columns-2", "Choose a tab for the other side"),
+            Sheet::Split(_, true) => ("rows-2", "Choose a tab to show below"),
+            Sheet::Find => unreachable!(),
+        };
+        let finder = matches!(kind, Sheet::New | Sheet::Go);
+        let entries = self.choices();
+        let width = (if finder { 644.0_f32 } else { 478. })
+            .min(f32::from(window.viewport_size().width) - 40.);
+        let top = (f32::from(window.viewport_size().height) * 0.20).clamp(40., 220.);
+        let max_height = (f32::from(window.viewport_size().height) - top - 100.).max(96.);
+        let mut panel = popup_card(p)
+            .id("finder")
+            .occlude()
+            .w(px(width))
+            .mt(px(top))
+            .rounded(px(17.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                hbox()
+                    .h(px(60.))
+                    .px(px(18.))
+                    .gap(px(12.))
+                    .text_color(p.sub)
+                    .child(icon(glyph, 20.).text_color(p.sub))
+                    .child(self.text_field(placeholder, 17., cx))
+                    .child(
+                        self.tool(
+                            "finder-go",
+                            "corner-down-left",
+                            "Open",
+                            entries
+                                .get(self.pointer)
+                                .map_or(Op::Submit, |item| item.op.clone()),
+                            cx,
+                        ),
+                    ),
+            );
+        if !entries.is_empty() {
+            let mut rows = vbox()
+                .id("options")
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .border_t_1()
+                .border_color(p.line)
+                .p(px(7.))
+                .gap(px(1.));
+            for (i, e) in entries.into_iter().enumerate() {
+                let active = i == self.pointer;
+                let id = match &e.op {
+                    Op::Switch(_, id) => Some(id.as_str()),
+                    _ => None,
+                };
+                let symbol = if let Some(id) = id {
+                    self.site_icon(id, 17.)
+                } else {
+                    icon(e.glyph, 17.).text_color(p.sub).into_any_element()
+                };
+                let label = vbox()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        ellipsis(e.label)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .when(!e.note.is_empty(), |el| {
+                        el.child(ellipsis(e.note).text_size(px(11.5)).text_color(p.quiet))
+                    });
+                rows = rows.child(
+                    hbox()
+                        .id(("choice", i))
+                        .w_full()
+                        .h(px(47.))
+                        .flex_none()
+                        .px(px(12.))
+                        .gap(px(13.))
+                        .rounded(px(9.))
+                        .cursor_pointer()
+                        .when(active, |row| row.bg(p.hover))
+                        .hover(|s| s.bg(p.field))
+                        .child(symbol)
+                        .child(label)
+                        .when(!e.shortcut.is_empty(), |row| {
+                            row.child(caption(e.shortcut, p.quiet))
+                        })
+                        .on_click(cx.listener(move |this, _, w, cx| this.run(e.op.clone(), w, cx))),
+                );
+            }
+            panel = panel.child(rows);
+        } else if matches!(kind, Sheet::Split(..)) || finder && self.field.line.text().is_empty() {
+            let help = if finder {
+                "Type > to find a browser command."
+            } else {
+                "Choose another tab in this Space that isn’t already split."
+            };
+            panel = panel.child(
+                div()
+                    .px(px(19.))
+                    .pb(px(15.))
+                    .text_size(px(12.))
+                    .text_color(p.quiet)
+                    .child(help),
+            );
+        }
+        div()
+            .id("finder-shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .bg(rgba(if p.dark { 0x0b0c184d } else { 0x1013243d }))
+            .on_mouse_down(MouseButton::Left, cx.listener(outside))
+            .child(panel)
+            .into_any_element()
+    }
+}

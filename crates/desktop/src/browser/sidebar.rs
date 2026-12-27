@@ -1,0 +1,746 @@
+use super::*;
+
+impl Browser {
+    pub(super) fn tool(
+        &self,
+        id: &'static str,
+        glyph: &'static str,
+        label: &'static str,
+        op: Op,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        center()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .tooltip(hint(label))
+            .size(px(28.))
+            .flex_none()
+            .rounded(px(7.))
+            .cursor_pointer()
+            .text_color(p.sub)
+            .hover(|s| s.bg(p.hover).text_color(p.ink))
+            .active(|s| s.bg(p.line))
+            .child(
+                icon(glyph, 16.).text_color(if id == "customize" && self.prefs.wallpaper {
+                    rgb(0xffffff)
+                } else {
+                    p.sub
+                }),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
+    }
+    fn caption_button(
+        &self,
+        glyph: &'static str,
+        label: &'static str,
+        area: WindowControlArea,
+        op: Op,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        let close = area == WindowControlArea::Close;
+        center()
+            .id(label)
+            .w(px(28.))
+            .h(px(26.))
+            .rounded(px(6.))
+            .text_color(p.sub)
+            .role(Role::Button)
+            .aria_label(label)
+            .tab_index(0)
+            .tooltip(hint(label))
+            .window_control_area(area)
+            .hover(move |s| {
+                if close {
+                    s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                } else {
+                    s.bg(p.hover).text_color(p.ink)
+                }
+            })
+            .active(|s| s.bg(p.line))
+            .child(icon(glyph, if close { 15. } else { 13. }).text_color(p.sub))
+            .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx)))
+    }
+    fn top(&self, window: &Window, cx: &mut Cx) -> Div {
+        let controls = super::frame::captions() && !self.full;
+        let mac = cfg!(target_os = "macos") && !self.full && !self.prefs.right_side;
+        let p = self.theme;
+        let back = self.page().is_some_and(|p| p.back);
+        let forward = self.page().is_some_and(|p| p.forward);
+        let loading = self.page().is_some_and(|p| p.loading);
+        let drag = div()
+            .flex_1()
+            .min_w(px(12.))
+            .h_full()
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |e, w, _| {
+                if !cfg!(target_os = "windows") {
+                    if e.click_count == 2 {
+                        w.zoom_window();
+                    } else {
+                        w.start_window_move();
+                    }
+                }
+            });
+        let mut row = hbox().h(px(32.)).w_full().flex_none().mb(px(5.));
+        if mac {
+            row = row.child(div().w(px(70.)).flex_none());
+        }
+        if !self.sidebar.locked {
+            row = row
+                .child(
+                    self.tool("back", "arrow-left", "Back", Op::Web(Web::Back), cx)
+                        .opacity(if back { 1. } else { 0.45 }),
+                )
+                .child(
+                    self.tool(
+                        "forward",
+                        "arrow-right",
+                        "Forward",
+                        Op::Web(Web::Forward),
+                        cx,
+                    )
+                    .opacity(if forward { 1. } else { 0.45 }),
+                )
+                .child(if loading {
+                    self.tool("stop", "x", "Stop loading", Op::Web(Web::Stop), cx)
+                } else {
+                    self.tool(
+                        "reload",
+                        "rotate-cw",
+                        "Reload",
+                        Op::Web(Web::Reload { fresh: false }),
+                        cx,
+                    )
+                });
+        }
+        row = row.child(drag);
+        if controls {
+            let max = window.is_maximized();
+            row = row
+                .child(self.caption_button(
+                    "minus",
+                    "Minimize",
+                    WindowControlArea::Min,
+                    Op::Minimize,
+                    cx,
+                ))
+                .child(self.caption_button(
+                    if max { "copy" } else { "square" },
+                    if max { "Restore" } else { "Maximize" },
+                    WindowControlArea::Max,
+                    Op::ZoomWindow,
+                    cx,
+                ))
+                .child(self.caption_button(
+                    "x",
+                    "Close window",
+                    WindowControlArea::Close,
+                    Op::Exit,
+                    cx,
+                ));
+        } else if !self.sidebar.locked {
+            row = row.child(
+                self.tool(
+                    "top-menu",
+                    "ellipsis",
+                    "Mellow Next menu",
+                    Op::Menu(Panel::App),
+                    cx,
+                )
+                .text_color(p.ink),
+            );
+        }
+        row
+    }
+    fn address(&self, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let url = self.url();
+        let host = mellow_address::page(&url).map(|d| d.host);
+        let label = host
+            .as_deref()
+            .map(|h| h.strip_prefix("www.").unwrap_or(h))
+            .unwrap_or("Search or enter an address");
+        let protection = self.page().is_none_or(|p| p.shield);
+        let mut row = hbox()
+            .w_full()
+            .h(px(35.))
+            .rounded(px(9.))
+            .flex_none()
+            .bg(p.field)
+            .border_1()
+            .border_color(p.border)
+            .px(px(4.))
+            .gap(px(2.));
+        if host.is_some() {
+            row = row.child(
+                self.tool(
+                    "protect",
+                    if protection {
+                        "shield-check"
+                    } else {
+                        "shield-off"
+                    },
+                    "Page protections",
+                    Op::Menu(Panel::Protection),
+                    cx,
+                )
+                .size(px(23.)),
+            );
+        }
+        let link = hbox()
+            .id("address")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(8.))
+            .role(Role::Button)
+            .aria_label("Address and search")
+            .cursor_text()
+            .text_color(if host.is_some() { p.ink } else { p.quiet })
+            .text_size(px(12.5))
+            .when(host.is_none(), |r| {
+                r.pl(px(5.)).child(icon("search", 15.).text_color(p.sub))
+            })
+            .when(url.starts_with("http://"), |r| {
+                r.child(icon("triangle-alert", 14.).text_color(p.danger))
+            })
+            .tooltip(hint(if url.is_empty() {
+                "Search or enter an address".into()
+            } else {
+                url.clone()
+            }))
+            .child(ellipsis(label.to_owned()))
+            .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::Go), w, cx)));
+        row = row.child(link);
+        if host.is_some() {
+            row = row.child(
+                self.tool("copy-url", "link", "Copy address", Op::Copy(url), cx)
+                    .size(px(23.)),
+            );
+        }
+        row
+    }
+
+    pub(super) fn site_icon(&self, id: &str, side: f32) -> AnyElement {
+        let p = self.theme;
+        if let Some(imgref) = self.icons.get(id) {
+            return img(imgref.clone())
+                .size(px(side))
+                .flex_none()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element();
+        }
+        if self.pages.get(id).is_some_and(|page| page.loading) {
+            return icon("loader-circle", side)
+                .text_color(p.accent)
+                .into_any_element();
+        }
+        if let Some(row) = self.row(id)
+            && !row.host.is_empty()
+        {
+            let name = row.host.trim_start_matches("www.");
+            let k = name
+                .bytes()
+                .fold(0usize, |x, b| x.wrapping_mul(31).wrapping_add(b as usize));
+            let color = tint(k, p.dark);
+            return center()
+                .size(px(side))
+                .flex_none()
+                .rounded(px(side * 0.29))
+                .bg(Rgba { a: 0.14, ..color })
+                .text_size(px(side * 0.67))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(
+                    name.chars()
+                        .next()
+                        .unwrap_or('·')
+                        .to_ascii_uppercase()
+                        .to_string(),
+                )
+                .into_any_element();
+        }
+        icon("globe", side).text_color(p.quiet).into_any_element()
+    }
+
+    fn tile(&self, row: &Row, width: f32, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let id = row.id.clone();
+        let menu = id.clone();
+        let close = id.clone();
+        let selected = self.active == id;
+        center()
+            .id(format!("tile-{id}"))
+            .role(Role::Button)
+            .aria_label(row.title.clone())
+            .aria_selected(selected)
+            .w(px(width))
+            .h(px(40.))
+            .flex_none()
+            .rounded(px(9.))
+            .border_1()
+            .cursor_pointer()
+            .bg(if selected { p.active } else { p.field })
+            .border_color(p.border)
+            .when(selected, |t| t.shadow(vec![p.subtle()]))
+            .hover(|s| s.bg(p.active))
+            .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                el.tooltip(hint(row.title.clone()))
+            })
+            .child(self.site_icon(&id, 19.))
+            .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Select(id.clone()), w, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, w, cx| {
+                    this.run(Op::Menu(Panel::Tab(menu.clone())), w, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, w, cx| this.run(Op::Close(close.clone()), w, cx)),
+            )
+    }
+    fn list_row(&self, row: &Row, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let selected = self.active == row.id;
+        let id = row.id.clone();
+        let group: SharedString = format!("item-{id}").into();
+        let context = id.clone();
+        let folder = row.folder;
+        let folded = self.closed.contains(&id);
+        let close = id.clone();
+        let middle = id.clone();
+        let label = if row.title.is_empty() {
+            row.host.clone()
+        } else {
+            row.title.clone()
+        };
+        let nested = row.depth.min(6) as f32;
+        let mut elem = hbox()
+            .id(id.clone())
+            .group(group.clone())
+            .role(if folder { Role::TreeItem } else { Role::Tab })
+            .aria_label(label.clone())
+            .aria_selected(selected)
+            .h(px(34.))
+            .flex_none()
+            .w_full()
+            .pl(px(9. + nested * 14.))
+            .pr(px(6.))
+            .gap(px(9.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(transparent_black())
+            .text_color(if selected { p.ink } else { p.sub })
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover).text_color(p.ink))
+            .when(selected, |el| {
+                el.bg(p.active)
+                    .shadow(vec![p.subtle()])
+                    .border_color(p.border)
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, w, cx| {
+                    this.run(Op::Menu(Panel::Tab(context.clone())), w, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, w, cx| {
+                    if !folder {
+                        this.run(Op::Close(middle.clone()), w, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                let op = if folder {
+                    Op::ToggleFolder(id.clone())
+                } else {
+                    Op::Select(id.clone())
+                };
+                this.run(op, w, cx)
+            }));
+        if folder {
+            elem = elem
+                .child(icon(if folded { "folder" } else { "folder-open" }, 16.).text_color(p.quiet))
+                .child(ellipsis(label).font_weight(FontWeight::MEDIUM))
+                .child(
+                    icon(
+                        if folded {
+                            "chevron-right"
+                        } else {
+                            "chevron-down"
+                        },
+                        13.,
+                    )
+                    .text_color(p.quiet)
+                    .mr(px(3.)),
+                );
+        } else {
+            elem = elem
+                .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                    el.tooltip(hint(format!("{}\n{}", label, row.host)))
+                })
+                .child(self.site_icon(&row.id, 16.))
+                .child(ellipsis(label));
+            if row.split {
+                elem = elem.child(
+                    icon(if row.vertical { "rows-2" } else { "columns-2" }, 13.)
+                        .text_color(p.quiet),
+                );
+            }
+            elem =
+                elem.child(
+                    center()
+                        .id("dismiss-tab")
+                        .role(Role::Button)
+                        .aria_label("Close tab")
+                        .size(px(20.))
+                        .rounded(px(6.))
+                        .flex_none()
+                        .text_color(p.quiet)
+                        .hover(|s| s.bg(p.line).text_color(p.ink))
+                        .when(!selected, |a| {
+                            a.opacity(0.).group_hover(group, |s| s.opacity(1.))
+                        })
+                        .child(icon("x", 14.).text_color(p.sub))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.run(Op::Close(close.clone()), w, cx)
+                        })),
+                );
+        }
+        elem
+    }
+
+    fn footer(&self, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let s = &self.sidebar;
+        let mut row = hbox()
+            .flex_none()
+            .w_full()
+            .h(px(39.))
+            .pt(px(6.))
+            .justify_between();
+        let a = if self.prefs.right_side {
+            "panel-right"
+        } else {
+            "panel-left"
+        };
+        row = row.child(self.tool(
+            "toggle",
+            a,
+            if self.prefs.compact {
+                "Dock sidebar"
+            } else {
+                "Hide sidebar"
+            },
+            Op::Compact,
+            cx,
+        ));
+        let index = s
+            .spaces
+            .iter()
+            .position(|v| v.id == s.space_id)
+            .unwrap_or_default();
+        let mut spaces = hbox().gap(px(2.));
+        for (i, sp) in s
+            .spaces
+            .iter()
+            .enumerate()
+            .skip(index.saturating_sub(2))
+            .take(3)
+        {
+            let space = sp.id.clone();
+            let color = tint(i, p.dark);
+            spaces =
+                spaces.child(
+                    center()
+                        .id(("space", i))
+                        .size(px(26.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .role(Role::Button)
+                        .aria_label(sp.name.clone())
+                        .tooltip(hint(sp.name.clone()))
+                        .text_color(if i == index { color } else { p.quiet })
+                        .when(i == index, |el| el.bg(p.field))
+                        .hover(|el| el.bg(p.hover))
+                        .child(
+                            icon(space_icon(&sp.name, i), 15.).text_color(if i == index {
+                                color
+                            } else {
+                                p.quiet
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.run(Op::Space(space.clone()), w, cx)
+                        })),
+                );
+        }
+        row = row.child(spaces);
+        let status = if s.connected {
+            0x49ad85
+        } else if s.paired {
+            0xdb9451
+        } else {
+            0x9197ad
+        };
+        let sync = self
+            .tool(
+                "sync",
+                if s.connected {
+                    "cloud-check"
+                } else if s.paired {
+                    "cloud-off"
+                } else {
+                    "cloud"
+                },
+                "Sync",
+                Op::Menu(Panel::Sync),
+                cx,
+            )
+            .relative()
+            .when(s.paired, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(5.))
+                        .right(px(4.))
+                        .rounded_full()
+                        .size(px(7.))
+                        .bg(rgb(status))
+                        .border_1()
+                        .border_color(p.bottom),
+                )
+            });
+        let menu = if super::frame::captions() && !self.full {
+            self.tool(
+                "main-menu",
+                "ellipsis",
+                "Mellow Next menu",
+                Op::Menu(Panel::App),
+                cx,
+            )
+        } else {
+            self.tool(
+                "settings",
+                "settings",
+                "Settings",
+                Op::Menu(Panel::Settings),
+                cx,
+            )
+        };
+        row.child(hbox().child(sync).child(menu))
+    }
+    pub(super) fn sidebar(&self, w: &Window, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let width = f32::from(self.prefs.sidebar_width);
+        let floating = !self.docked();
+        let left = if self.prefs.right_side {
+            f32::from(w.viewport_size().width) - width
+        } else {
+            0.
+        };
+        let mut rail = vbox()
+            .absolute()
+            .left(px(left))
+            .top_0()
+            .h_full()
+            .w(px(width))
+            .px(px(9.))
+            .pt(px(7.))
+            .pb(px(8.))
+            .id("browser-sidebar")
+            .occlude()
+            .role(Role::Navigation)
+            .aria_label("Sidebar")
+            .when(floating, |el| el.bg(p.bg()).shadow(vec![p.shadow()]))
+            .child(self.top(w, cx));
+        if self.sidebar.locked {
+            return rail;
+        }
+        rail = rail.child(self.address(cx));
+        let mut stack = vbox()
+            .id("tab-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .mt(px(7.))
+            .py(px(2.))
+            .gap(px(2.));
+        if !self.sidebar.essentials.is_empty() {
+            let mut grid = hbox()
+                .w_full()
+                .flex_none()
+                .flex_wrap()
+                .gap(px(5.))
+                .mb(px(6.));
+            let columns = if width >= 286. { 5. } else { 4. };
+            let tile_width = ((width - 18. - 5. * (columns - 1.)) / columns).floor();
+            for r in &self.sidebar.essentials {
+                grid = grid.child(self.tile(r, tile_width, cx));
+            }
+            stack = stack.child(grid);
+        }
+        let sid = self.sidebar.space_id.clone();
+        let idx = self
+            .sidebar
+            .spaces
+            .iter()
+            .position(|s| s.id == sid)
+            .unwrap_or(0);
+        let header = hbox()
+            .h(px(31.))
+            .w_full()
+            .flex_none()
+            .pl(px(9.))
+            .pr(px(2.))
+            .mb(px(1.))
+            .child(
+                hbox()
+                    .id("spaces")
+                    .role(Role::Button)
+                    .aria_label("Switch Space")
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(7.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(p.sub)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        icon(space_icon(&self.sidebar.space_name, idx), 14.)
+                            .text_color(tint(idx, p.dark)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.sidebar.space_name.clone()),
+                    )
+                    .child(icon("chevron-down", 12.).text_color(p.quiet))
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Spaces), w, cx)),
+                    ),
+            )
+            .child(
+                self.tool(
+                    "new-folder",
+                    "folder-plus",
+                    "New folder",
+                    Op::Sheet(Sheet::NewFolder),
+                    cx,
+                )
+                .size(px(25.)),
+            )
+            .child(
+                self.tool(
+                    "space-menu",
+                    "ellipsis",
+                    "Space settings",
+                    Op::Menu(Panel::Space(sid)),
+                    cx,
+                )
+                .size(px(25.)),
+            );
+        stack = stack.child(header);
+        let mut skip = None;
+        let mut recovered = false;
+        for row in &self.sidebar.rows {
+            if skip.is_some_and(|d| row.depth > d) {
+                continue;
+            }
+            skip = (row.folder && self.closed.contains(&row.id)).then_some(row.depth);
+            if row.recovered && !recovered {
+                stack = stack.child(caption("Recovered", p.quiet).px(px(10.)).mt(px(8.)));
+                recovered = true;
+            }
+            stack = stack.child(self.list_row(row, cx));
+        }
+        let new = hbox()
+            .id("new-tab")
+            .role(Role::Button)
+            .aria_label("New tab")
+            .w_full()
+            .h(px(34.))
+            .flex_none()
+            .cursor_pointer()
+            .gap(px(9.))
+            .px(px(10.))
+            .text_color(p.quiet)
+            .rounded(px(8.))
+            .hover(|s| s.bg(p.hover).text_color(p.ink))
+            .child(icon("plus", 16.).text_color(p.sub))
+            .child(ellipsis("New tab"))
+            .child(caption(
+                if cfg!(target_os = "macos") {
+                    "⌘ T"
+                } else {
+                    "Ctrl T"
+                },
+                p.quiet,
+            ))
+            .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::New), w, cx)));
+        stack = stack.child(new);
+        for (id, page) in self
+            .pages
+            .iter()
+            .filter(|(_, page)| page.document.detached())
+        {
+            let select = id.clone();
+            let close = id.clone();
+            stack = stack.child(
+                hbox()
+                    .id(id.clone())
+                    .mt(px(4.))
+                    .gap(px(7.))
+                    .cursor_pointer()
+                    .h(px(34.))
+                    .px(px(7.))
+                    .bg(p.field)
+                    .rounded(px(8.))
+                    .text_color(p.sub)
+                    .child(icon("hard-drive", 15.).text_color(p.sub))
+                    .child(ellipsis(format!("Local · {}", page.document.title)))
+                    .child(
+                        self.tool("close-local", "x", "Close local copy", Op::Close(close), cx)
+                            .size(px(21.)),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.run(Op::Select(select.clone()), w, cx)
+                    })),
+            );
+        }
+        rail = rail.child(stack);
+        if self.core.has_trial() {
+            rail = rail.child(
+                hbox()
+                    .id("trial")
+                    .h(px(32.))
+                    .px(px(9.))
+                    .gap(px(8.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .bg(p.field)
+                    .text_color(p.sub)
+                    .text_size(px(12.))
+                    .child(icon("cloud-sync", 15.).text_color(p.sub))
+                    .child(ellipsis(if self.importing {
+                        "Connecting…"
+                    } else {
+                        "Join sync test"
+                    }))
+                    .child(icon("chevron-right", 13.).text_color(p.sub))
+                    .on_click(cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Sync), w, cx))),
+            );
+        }
+        rail.child(self.footer(cx))
+    }
+}

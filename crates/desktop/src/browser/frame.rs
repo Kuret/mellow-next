@@ -1,0 +1,282 @@
+use super::*;
+
+// Tiling compositors own window placement. Leave the utility row to navigation.
+pub(super) fn captions() -> bool {
+    if !cfg!(target_os = "linux") {
+        return cfg!(target_os = "windows");
+    }
+    static SHOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHOW.get_or_init(|| {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .to_lowercase();
+        !["hyprland", "sway", "niri", "i3", "river", "bspwm"]
+            .iter()
+            .any(|name| desktop.contains(name))
+    })
+}
+impl Browser {
+    pub(super) fn docked(&self) -> bool {
+        self.sidebar.locked || !self.prefs.compact && !self.full
+    }
+    fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
+        let distance = if self.prefs.right_side {
+            w.viewport_size().width - e.position.x
+        } else {
+            e.position.x
+        };
+        if let Some(resizing) = &mut self.resize {
+            match resizing {
+                Resize::Sidebar => {
+                    let max = (f32::from(w.viewport_size().width) - 320.).clamp(210., 400.);
+                    self.prefs.sidebar_width = f32::from(distance).round().clamp(210., max) as u16;
+                }
+                Resize::Divider {
+                    layout: original,
+                    id,
+                    percent,
+                } => {
+                    if let Some(r) = original.dividers.iter().find(|r| &r.id == id) {
+                        *percent = layout::percent(self.content, r, e.position);
+                        let mut layout = original.clone();
+                        layout::preview(&mut layout, id, *percent);
+                        self.layout = Some(layout);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if let Some((id, _)) = &self.mouse_page {
+            if let Some(page) = self.pages.get_mut(id) {
+                page.motion(e.position);
+            }
+            return;
+        }
+        if self.field.dragging {
+            self.field_drag(e.position, w, cx);
+        }
+        if !self.docked() && self.editing.is_none() && self.menu.is_none() {
+            if distance <= px(5.) && !self.peek {
+                self.edge.get_or_insert_with(Instant::now);
+            } else {
+                self.edge = None;
+            }
+            if self.peek && distance > px(self.prefs.sidebar_width as f32 + 32.) {
+                self.outlet.get_or_insert_with(Instant::now);
+            } else {
+                self.outlet = None;
+            }
+        }
+    }
+    fn release(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Cx) {
+        self.field.dragging = false;
+        if let Some((tab, button)) = self.mouse_page.take()
+            && let Some(page) = self.pages.get_mut(&tab)
+        {
+            page.motion(e.position);
+            page.action(Web::Click {
+                button,
+                down: false,
+                count: e.click_count.clamp(1, 3) as u8,
+                modifiers: keys::flags(e.modifiers),
+            });
+        }
+        if let Some(resize) = self.resize.take() {
+            match resize {
+                Resize::Sidebar => self.saved(),
+                Resize::Divider {
+                    layout,
+                    id,
+                    percent,
+                } => {
+                    if let Some(d) = layout.dividers.iter().find(|r| r.id == id)
+                        && let Err(e) = self.core.set_divider(
+                            layout.grid_id,
+                            layout.revision,
+                            id,
+                            percent,
+                            d.vertical,
+                        )
+                    {
+                        self.tell(e.to_string());
+                    }
+                    self.update_side(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+    fn cover(&self, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        vbox()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .gap(px(16.))
+            .child(icon("eye-off", 27.).text_color(p.quiet))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Session hidden"),
+            )
+            .child(
+                hbox()
+                    .id("reveal")
+                    .role(Role::Button)
+                    .aria_label("Resume browsing")
+                    .rounded(px(9.))
+                    .bg(p.active)
+                    .shadow(vec![p.subtle()])
+                    .px(px(15.))
+                    .h(px(36.))
+                    .gap(px(7.))
+                    .cursor_pointer()
+                    .child(icon("lock-open", 14.).text_color(p.sub))
+                    .child("Resume browsing")
+                    .on_click(cx.listener(|this, _, w, cx| this.run(Op::Lock, w, cx))),
+            )
+    }
+    fn title(&self) -> String {
+        if self.sidebar.locked {
+            return "Mellow Next".into();
+        }
+        let label = self
+            .row(&self.active)
+            .map(|row| row.title.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Mellow Next");
+        if label == "Mellow Next" {
+            label.to_owned()
+        } else {
+            format!("{label} · Mellow Next")
+        }
+    }
+}
+
+impl Render for Browser {
+    fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        self.full = w.is_fullscreen();
+        let size = w.viewport_size();
+        let title = self.title();
+        if self.last_title != title {
+            w.set_window_title(&title);
+            self.last_title = title;
+        }
+        self.theme = Theme::from(&self.prefs.appearance, w.appearance());
+        let p = self.theme;
+        let width = self.prefs.sidebar_width;
+        self.content = layout::canvas(size, width, self.prefs.right_side, self.docked(), self.full);
+        let mut root = div()
+            .id("mellow")
+            .role(Role::Application)
+            .aria_label("Mellow Next")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(p.bg())
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .text_color(p.ink)
+            .when(cfg!(target_os = "windows"), |e| e.font_family("Segoe UI"))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::keydown))
+            .on_key_up(cx.listener(Self::keyup))
+            .on_mouse_move(cx.listener(Self::motion))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, w, cx| this.run(Op::Web(Web::Back), w, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, w, cx| this.run(Op::Web(Web::Forward), w, cx)),
+            );
+        for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            root = root
+                .on_mouse_up(b, cx.listener(Self::release))
+                .on_mouse_up_out(b, cx.listener(Self::release));
+        }
+        if self.sidebar.locked {
+            root = root.child(self.cover(cx));
+        } else {
+            root = self.draw_pages(root, w, cx);
+        }
+        if self.docked() || self.peek {
+            root = root.child(self.sidebar(w, cx));
+            let x = if self.prefs.right_side {
+                f32::from(size.width) - width as f32
+            } else {
+                width as f32
+            };
+            if !self.sidebar.locked {
+                root = root.child(
+                    div()
+                        .id("sidebar-width")
+                        .absolute()
+                        .top_0()
+                        .left(px(x - 4.))
+                        .h_full()
+                        .w(px(6.))
+                        .occlude()
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if e.click_count == 2 {
+                                    this.prefs.sidebar_width = 232;
+                                    this.saved();
+                                    cx.notify();
+                                } else {
+                                    this.resize = Some(Resize::Sidebar);
+                                }
+                            }),
+                        ),
+                );
+            }
+        } else {
+            root = root.child(
+                div()
+                    .id("peek-edge")
+                    .absolute()
+                    .h_full()
+                    .top_0()
+                    .w(px(5.))
+                    .when(self.prefs.right_side, |e| e.right_0())
+                    .when(!self.prefs.right_side, |e| e.left_0())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.peek = true;
+                            this.edge = None;
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        if self.editing.is_some() {
+            root = root.child(self.finder(w, cx));
+        }
+        if self.menu.is_some() {
+            root = root.child(self.render_menu(w, cx));
+        }
+        if let Some((message, _)) = &self.message {
+            root = root.child(
+                center().absolute().bottom(px(27.)).w_full().child(
+                    div()
+                        .max_w(px(440.))
+                        .px(px(15.))
+                        .py(px(9.))
+                        .bg(rgb(0x222633))
+                        .text_color(rgb(0xfafaff))
+                        .text_size(px(12.5))
+                        .rounded(px(10.))
+                        .shadow_md()
+                        .child(message.clone()),
+                ),
+            );
+        }
+        root
+    }
+}

@@ -1,0 +1,313 @@
+use super::*;
+pub(super) fn flags(m: Modifiers) -> u32 {
+    (if m.shift { 2 } else { 0 })
+        | (if m.control { 4 } else { 0 })
+        | (if m.alt { 8 } else { 0 })
+        | (if m.platform { 128 } else { 0 })
+}
+fn key(k: &Keystroke, down: bool) -> Option<Web> {
+    let mut text = String::new();
+    let code = match k.key.as_str() {
+        "backspace" => 8,
+        "tab" => 9,
+        "enter" | "return" => {
+            text = "\r".into();
+            13
+        }
+        "escape" => 27,
+        "space" => {
+            text = " ".into();
+            32
+        }
+        "pageup" | "page-up" => 33,
+        "pagedown" | "page-down" => 34,
+        "end" => 35,
+        "home" => 36,
+        "left" => 37,
+        "up" => 38,
+        "right" => 39,
+        "down" => 40,
+        "insert" => 45,
+        "delete" => 46,
+        ";" | ":" => 186,
+        "=" | "+" => 187,
+        "," | "<" => 188,
+        "-" | "_" => 189,
+        "." | ">" => 190,
+        "/" | "?" => 191,
+        "\u{60}" | "~" => 192,
+        "[" | "{" => 219,
+        "\\" | "|" => 220,
+        "]" | "}" => 221,
+        "'" | "\"" => 222,
+        v if v.len() == 1 => v.as_bytes()[0].to_ascii_uppercase() as u16,
+        v if v.starts_with('f') => {
+            111 + v[1..]
+                .parse::<u16>()
+                .ok()
+                .filter(|n| (1..=12).contains(n))?
+        }
+        _ if k.key_char.is_some() => 0,
+        _ => return None,
+    };
+    if k.modifiers.control || k.modifiers.platform {
+        text.clear();
+    } else if let Some(c) = k
+        .key_char
+        .as_ref()
+        .filter(|s| !s.chars().any(|c| c.is_control()))
+    {
+        text = c.clone();
+    }
+    Some(Web::Key {
+        code,
+        modifiers: flags(k.modifiers),
+        text,
+        down,
+    })
+}
+
+impl Browser {
+    fn clipboard(&mut self, cut: bool, cx: &mut Cx) {
+        if let Some(p) = self.page_mut() {
+            if !p.selection.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(p.selection.clone()));
+            }
+            p.action(Web::Edit(if cut { WebEdit::Cut } else { WebEdit::Copy }));
+        }
+    }
+    fn cycle(&mut self, reverse: bool, cx: &mut Cx) {
+        let rows: Vec<_> = self
+            .sidebar
+            .essentials
+            .iter()
+            .chain(&self.sidebar.rows)
+            .filter(|r| !r.folder)
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let n = rows.len();
+        let k = rows.iter().position(|row| row.id == self.active);
+        let i = if reverse {
+            (k.unwrap_or(0) + n - 1) % n
+        } else {
+            (k.unwrap_or(n - 1) + 1) % n
+        };
+        self.select(rows[i].id.clone(), cx);
+    }
+    pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        let k = &e.keystroke;
+        let cmd = k.modifiers.control || k.modifiers.platform;
+        let shift = k.modifiers.shift;
+        let keyname = k.key.as_str();
+        if cmd && keyname == "q" {
+            w.remove_window();
+            return;
+        }
+        if keyname == "f11" {
+            self.run(Op::Fullscreen, w, cx);
+            return;
+        }
+        if self.sidebar.locked {
+            if keyname == "enter" {
+                self.run(Op::Lock, w, cx);
+            }
+            return;
+        }
+        if keyname == "escape" {
+            if self.editing.is_some() || self.menu.is_some() {
+                if matches!(self.editing, Some(Sheet::Find)) {
+                    self.web(Web::Find {
+                        text: String::new(),
+                        forward: true,
+                        next: false,
+                    });
+                }
+                self.dismiss();
+            } else if self.resize.is_some() {
+                self.resize = None;
+                self.layout = self.core.layout(self.active.clone());
+                self.prefs.sidebar_width = self.core.preferences().sidebar_width;
+            } else if self.peek {
+                self.peek = false;
+            } else if self.full {
+                w.toggle_fullscreen();
+            } else if self.page().is_some_and(|p| p.loading) {
+                self.web(Web::Stop);
+            } else if let Some(evt) = key(k, true) {
+                self.web(evt);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some((panel, _)) = &self.menu {
+            let entries = self.items(panel);
+            if matches!(keyname, "down" | "up" | "tab" | "enter") && !entries.is_empty() {
+                let n = entries.len();
+                if keyname == "enter" {
+                    self.run(entries[self.pointer.min(n - 1)].op.clone(), w, cx);
+                    return;
+                }
+                let delta = if keyname == "up" || keyname == "tab" && shift {
+                    n - 1
+                } else {
+                    1
+                };
+                self.pointer = (self.pointer + delta) % n;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        if !e.prefer_character_input && cmd && !k.modifiers.alt {
+            let op = match keyname {
+                "t" if shift => Some(Op::Reopen),
+                "t" => Some(Op::Sheet(Sheet::New)),
+                "l" | "k" => Some(Op::Sheet(Sheet::Go)),
+                "r" => Some(Op::Web(Web::Reload { fresh: shift })),
+                "b" => Some(Op::Compact),
+                "f" if !self.active.is_empty() => Some(Op::Sheet(Sheet::Find)),
+                "h" => Some(Op::Menu(Panel::History)),
+                "e" if self.row(&self.active).is_some() => Some(Op::Menu(Panel::Engine(
+                    Edit::TabEngine,
+                    self.active.clone(),
+                ))),
+                "w" => {
+                    if self.editing.is_some() || self.menu.is_some() {
+                        self.dismiss();
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    Some(Op::Close(self.active.clone()))
+                }
+                "n" if shift => Some(Op::Sheet(Sheet::NewSpace)),
+                "n" => Some(Op::Sheet(Sheet::NewFolder)),
+                "s" if shift && self.row(&self.active).is_some() => {
+                    Some(Op::Sheet(Sheet::Split(self.active.clone(), false)))
+                }
+                "s" => Some(Op::Compact),
+                "," => Some(Op::Menu(Panel::Settings)),
+                "+" | "=" => Some(Op::Zoom(10)),
+                "-" => Some(Op::Zoom(-10)),
+                "0" => Some(Op::ResetZoom),
+                "tab" => {
+                    self.cycle(shift, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+                    let index = (keyname.as_bytes()[0] - b'1') as usize;
+                    let mut tabs = self
+                        .sidebar
+                        .essentials
+                        .iter()
+                        .chain(&self.sidebar.rows)
+                        .filter(|r| !r.folder);
+                    (if index == 8 {
+                        tabs.next_back()
+                    } else {
+                        tabs.nth(index)
+                    })
+                    .map(|r| Op::Select(r.id.clone()))
+                }
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.run(op, w, cx);
+                return;
+            }
+        }
+        if let Some(sheet) = &self.editing {
+            if self.field.line.mark().is_some() {
+                return;
+            }
+            match keyname {
+                "enter" => {
+                    let op = if matches!(sheet, Sheet::Find) {
+                        Op::FindNext(!shift)
+                    } else {
+                        self.choices()
+                            .get(self.pointer)
+                            .map(|e| e.op.clone())
+                            .unwrap_or(Op::Submit)
+                    };
+                    self.run(op, w, cx);
+                }
+                "down" | "up" | "tab" => {
+                    let n = self.choices().len().max(1);
+                    let back = keyname == "up" || keyname == "tab" && shift;
+                    self.pointer = (self.pointer + if back { n - 1 } else { 1 }) % n;
+                    cx.notify();
+                }
+                _ => {
+                    if !self.field_key(k, w, cx) {
+                        return;
+                    }
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.menu.is_some() {
+            return;
+        }
+        if k.modifiers.alt && !e.prefer_character_input {
+            match keyname {
+                "left" => {
+                    self.run(Op::Web(Web::Back), w, cx);
+                    return;
+                }
+                "right" => {
+                    self.run(Op::Web(Web::Forward), w, cx);
+                    return;
+                }
+                "space" => return,
+                _ => {}
+            }
+        }
+        match keyname {
+            "f5" => self.run(Op::Web(Web::Reload { fresh: shift }), w, cx),
+            "f6" => self.run(Op::Sheet(Sheet::Go), w, cx),
+            "f2" if self.row(&self.active).is_some() => {
+                self.run(Op::Sheet(Sheet::Rename(self.active.clone())), w, cx)
+            }
+            "enter" if self.page().is_none() && !self.active.is_empty() => {
+                self.select(self.active.clone(), cx)
+            }
+            "enter" if self.active.is_empty() => self.run(Op::Sheet(Sheet::New), w, cx),
+            "v" if cmd => self.paste_page(cx),
+            "c" | "x" if cmd => self.clipboard(keyname == "x", cx),
+            "a" if cmd => self.web(Web::Edit(WebEdit::SelectAll)),
+            "z" if cmd => self.web(Web::Edit(if shift { WebEdit::Redo } else { WebEdit::Undo })),
+            "y" if cmd => self.web(Web::Edit(WebEdit::Redo)),
+            _ if self.page().is_some() => {
+                if let Some(event) = key(k, true) {
+                    self.web(event);
+                } else {
+                    return;
+                }
+            }
+            _ if !cmd && !k.modifiers.alt && k.key_char.is_some() => {
+                self.show_editor(Sheet::New, w, cx);
+                self.field
+                    .line
+                    .insert(None, k.key_char.as_deref().unwrap_or_default(), None);
+                self.changed(w, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+    pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
+        if self.editing.is_none()
+            && self.menu.is_none()
+            && let Some(evt) = key(&e.keystroke, false)
+        {
+            self.web(evt);
+        }
+    }
+}

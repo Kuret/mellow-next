@@ -1,0 +1,343 @@
+use super::*;
+use std::ops::Range;
+
+pub(super) struct Field {
+    pub line: Line,
+    pub dragging: bool,
+    image: Option<(Rect, ShapedLine)>,
+    scroll: Pixels,
+    lit: bool,
+    blink: Instant,
+}
+impl Default for Field {
+    fn default() -> Self {
+        Self {
+            line: Line::default(),
+            dragging: false,
+            image: None,
+            scroll: px(0.),
+            lit: true,
+            blink: Instant::now(),
+        }
+    }
+}
+impl Field {
+    pub fn pulse(&mut self) -> bool {
+        if self.blink.elapsed() < Duration::from_millis(530) {
+            return false;
+        }
+        self.blink = Instant::now();
+        self.lit = !self.lit;
+        self.line.selected().is_empty()
+    }
+    fn hit(&self, p: Pos) -> usize {
+        self.image.as_ref().map_or(0, |(b, line)| {
+            line.closest_index_for_x(p.x - b.left() + self.scroll)
+                .min(self.line.text().len())
+        })
+    }
+}
+
+impl Browser {
+    pub(super) fn changed(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.field.lit = true;
+        self.field.blink = Instant::now();
+        self.pointer = 0;
+        w.notify_text_input_changed(&self.focus);
+        if matches!(self.editing, Some(Sheet::Find)) {
+            self.web(Web::Find {
+                text: self.field.line.text().into(),
+                forward: true,
+                next: false,
+            });
+        }
+        cx.notify();
+    }
+    pub(super) fn field_drag(&mut self, p: Pos, w: &mut Window, cx: &mut Cx) {
+        if self.field.dragging {
+            let i = self.field.hit(p);
+            self.field.line.place(i, true);
+            w.notify_text_selection_changed(&self.focus);
+            cx.notify();
+        }
+    }
+    pub(super) fn text_field(
+        &self,
+        placeholder: &'static str,
+        pt: f32,
+        cx: &mut Cx,
+    ) -> impl IntoElement {
+        let entity = cx.entity();
+        let p = self.theme;
+        let display = if self.field.line.text().is_empty() {
+            placeholder
+        } else {
+            self.field.line.text()
+        }
+        .to_owned();
+        let empty = self.field.line.text().is_empty();
+        let sel = self.field.line.selected();
+        let marker = self.field.line.mark();
+        let caret = self.field.line.caret();
+        let lit = self.field.lit;
+        let focus = self.focus.clone();
+        let prev = self.field.scroll;
+        div()
+            .id("edit-line")
+            .role(Role::TextInput)
+            .aria_label(placeholder)
+            .aria_value(self.field.line.text().to_owned())
+            .flex_1()
+            .min_w_0()
+            .h(px(pt + 12.))
+            .overflow_hidden()
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    let i = this.field.hit(e.position);
+                    match e.click_count {
+                        1 => this.field.line.place(i, e.modifiers.shift),
+                        2 => this.field.line.word(i),
+                        _ => this.field.line.all(),
+                    }
+                    this.field.dragging = e.click_count == 1;
+                    this.focus.focus(w, cx);
+                    w.notify_text_selection_changed(&this.focus);
+                    this.field.lit = true;
+                    cx.notify();
+                }),
+            )
+            .child(
+                canvas(
+                    move |_, w, _| {
+                        let style = w.text_style();
+                        let run = TextRun {
+                            len: display.len(),
+                            font: style.font(),
+                            color: if empty { p.quiet } else { p.ink }.into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        w.text_system()
+                            .shape_line(display.into(), px(pt), &[run], None)
+                    },
+                    move |b, line, w, cx| {
+                        w.handle_input(&focus, ElementInputHandler::new(b, entity.clone()), cx);
+                        let width = b.size.width - px(3.);
+                        let x = line.x_for_index(caret);
+                        let scroll = if empty {
+                            px(0.)
+                        } else {
+                            prev.min(x)
+                                .max(x - width)
+                                .min((line.width - width).max(px(0.)))
+                        };
+                        let start = b.left() - scroll;
+                        let origin = point(start, b.top());
+                        let quad = |r: Range<usize>, y: Pixels, height: Pixels| {
+                            let a = start + line.x_for_index(r.start);
+                            let z = start + line.x_for_index(r.end);
+                            Bounds::new(point(a, y), size((z - a).max(px(1.)), height))
+                        };
+                        if !sel.is_empty() {
+                            w.paint_quad(fill(
+                                quad(sel.clone(), b.top() + px(2.), b.size.height - px(4.)),
+                                Rgba {
+                                    a: 0.23,
+                                    ..p.accent
+                                },
+                            ));
+                        }
+                        if let Some(mark) = marker {
+                            w.paint_quad(fill(quad(mark, b.bottom() - px(2.), px(1.)), p.accent));
+                        }
+                        let _ = line.paint(origin, b.size.height, TextAlign::Left, None, w, cx);
+                        if lit && sel.is_empty() && focus.is_focused(w) {
+                            w.paint_quad(fill(
+                                Bounds::new(
+                                    point(start + x, b.top() + px(3.)),
+                                    size(px(1.5), b.size.height - px(6.)),
+                                ),
+                                p.accent,
+                            ));
+                        }
+                        entity.update(cx, |this, _| {
+                            this.field.image = Some((b, line));
+                            this.field.scroll = scroll;
+                        });
+                    },
+                )
+                .size_full(),
+            )
+    }
+    pub(super) fn field_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Cx) -> bool {
+        let cmd = k.modifiers.control || k.modifiers.platform;
+        let extend = k.modifiers.shift;
+        let word = k.modifiers.control || k.modifiers.alt;
+        let line = &mut self.field.line;
+        let mut edited = false;
+        match k.key.as_str() {
+            "a" if cmd => line.all(),
+            "x" | "c" if cmd => {
+                if !line.selection().is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(line.selection().into()));
+                    if k.key == "x" {
+                        line.insert(None, "", None);
+                        edited = true;
+                    }
+                }
+            }
+            "v" if cmd => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    line.insert(None, &text, None);
+                    edited = true;
+                }
+            }
+            "y" | "z" if cmd => {
+                line.undo(k.key == "y" || extend);
+                edited = true;
+            }
+            "home" => line.place(0, extend),
+            "end" => line.place(line.text().len(), extend),
+            "left" | "right" if k.modifiers.platform => line.place(
+                if k.key == "right" {
+                    line.text().len()
+                } else {
+                    0
+                },
+                extend,
+            ),
+            "left" | "right" => line.step(k.key == "right", extend, word),
+            "backspace" | "delete" => {
+                line.erase(k.key == "delete", word);
+                edited = true;
+            }
+            _ => return false,
+        }
+        if edited {
+            self.changed(w, cx);
+        } else {
+            self.field.lit = true;
+            self.field.blink = Instant::now();
+            w.notify_text_selection_changed(&self.focus);
+            cx.notify();
+        }
+        true
+    }
+    pub(super) fn paste_page(&mut self, cx: &mut Cx) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            if text.len() > mellow_host::MAX_TEXT {
+                self.tell("This paste is too large.");
+                return;
+            }
+            self.web(Web::Text(text));
+        }
+    }
+}
+
+impl EntityInputHandler for Browser {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjust: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Cx,
+    ) -> Option<String> {
+        self.editing.as_ref()?;
+        let line = &self.field.line;
+        let bytes = line.bytes(range);
+        *adjust = Some(line.utf16(bytes.clone()));
+        Some(line.text()[bytes].into())
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Cx,
+    ) -> Option<UTF16Selection> {
+        let line = &self.field.line;
+        Some(UTF16Selection {
+            range: line.utf16(line.selected()),
+            reversed: line.reversed(),
+        })
+    }
+    fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Cx) {
+        if self.editing.is_some() {
+            self.field.line.select(r);
+            w.notify_text_selection_changed(&self.focus);
+            cx.notify();
+        }
+    }
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Cx) -> Option<usize> {
+        Some(self.field.line.text().encode_utf16().count())
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Cx) -> Option<Range<usize>> {
+        let line = &self.field.line;
+        Some(line.utf16(line.mark()?))
+    }
+    fn unmark_text(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.field.line.unmark();
+        w.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+    fn replace_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.editing.is_some() {
+            self.field.line.insert(r, s, None);
+            self.changed(w, cx);
+        } else if self.menu.is_none() && !self.sidebar.locked {
+            self.web(Web::Text(s.to_owned()));
+        }
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        selection: Option<Range<usize>>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.editing.is_none() {
+            return;
+        }
+        let n = s.encode_utf16().count();
+        self.field
+            .line
+            .insert(r, s, Some(selection.unwrap_or(n..n)));
+        self.changed(w, cx);
+    }
+    fn bounds_for_range(
+        &mut self,
+        r: Range<usize>,
+        bounds: Rect,
+        _: &mut Window,
+        _: &mut Cx,
+    ) -> Option<Rect> {
+        let Some((b, image)) = &self.field.image else {
+            return Some(bounds);
+        };
+        let bytes = self.field.line.bytes(r);
+        let x = image.x_for_index(bytes.start) - self.field.scroll;
+        let end = image.x_for_index(bytes.end) - self.field.scroll;
+        Some(Bounds::new(
+            point(b.left() + x, b.top()),
+            size((end - x).max(px(1.)), b.size.height),
+        ))
+    }
+    fn character_index_for_point(&mut self, at: Pos, _: &mut Window, _: &mut Cx) -> Option<usize> {
+        let i = self.field.hit(at);
+        Some(
+            self.field.line.text()[..self.field.line.text().floor_char_boundary(i)]
+                .encode_utf16()
+                .count(),
+        )
+    }
+}

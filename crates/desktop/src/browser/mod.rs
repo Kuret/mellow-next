@@ -1,0 +1,468 @@
+//! Browser chrome for Windows, Linux and macOS. The page owns the whole
+//! canvas. Everything that persists on screen lives in one sidebar.
+mod command;
+mod finder;
+mod frame;
+mod input;
+mod keys;
+mod menus;
+mod panes;
+mod sidebar;
+mod theme;
+
+use command::{Entry, Op, Panel, Sheet};
+use gpui::{Image, ImageFormat, prelude::*, *};
+use mellow_desktop::{
+    document::Change,
+    editor::Line,
+    layout::{self, Pos, Rect, rect},
+    page::{Page, Signal},
+};
+use mellow_host::{Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
+use mellow_session::{
+    Action as Edit, DropTarget, Layout, Preferences, Row, Session, Sidebar, Visit,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use theme::*;
+
+type Cx<'a> = Context<'a, Browser>;
+
+pub struct Browser {
+    focus: FocusHandle,
+    core: Arc<Session>,
+    sidebar: Sidebar,
+    prefs: Preferences,
+    revision: u64,
+    active: String,
+    history: HashMap<String, String>,
+    closed: HashSet<String>,
+    pages: HashMap<String, Page>,
+    icons: HashMap<String, Arc<RenderImage>>,
+    wallpaper: Arc<Image>,
+    theme: Theme,
+    layout: Option<Layout>,
+    content: Rect,
+    full: bool,
+    peek: bool,
+    edge: Option<Instant>,
+    outlet: Option<Instant>,
+    resize: Option<Resize>,
+    message: Option<(String, Instant)>,
+    editing: Option<Sheet>,
+    field: input::Field,
+    menu: Option<(Panel, Pos)>,
+    pointer: usize,
+    mouse_page: Option<(String, WebButton)>,
+    importing: bool,
+    recovery: u64,
+    time: String,
+    date: String,
+    clock_tick: Instant,
+    last_title: String,
+}
+
+enum Resize {
+    Sidebar,
+    Divider {
+        layout: Layout,
+        id: String,
+        percent: u8,
+    },
+}
+
+impl Browser {
+    pub fn new(core: Arc<Session>, window: &mut Window, cx: &mut Cx) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let prefs = core.preferences();
+        let sidebar = core.workspace(prefs.space_id.clone());
+        let revision = core.revision();
+        let theme = Theme::from(&prefs.appearance, window.appearance());
+        let wallpaper = Arc::new(Image::from_bytes(
+            ImageFormat::Jpeg,
+            include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
+        ));
+        cx.spawn(async move |entity, cx| {
+            let mut interval = 12;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(interval))
+                    .await;
+                let Ok(next) = entity.update(cx, |this, cx| this.tick(cx)) else {
+                    break;
+                };
+                interval = next;
+            }
+        })
+        .detach();
+        let time = jiff::Zoned::now();
+        // Restoring a window records the selection but never fetches a synced
+        // destination. A local gesture connects the browser to the tab.
+        let active = prefs.selected_tab.clone();
+        let mut this = Self {
+            core,
+            focus,
+            prefs,
+            sidebar,
+            revision,
+            theme,
+            wallpaper,
+            active,
+            layout: None,
+            icons: HashMap::new(),
+            history: HashMap::new(),
+            closed: HashSet::new(),
+            pages: HashMap::new(),
+            content: rect(232., 7., 920., 752.),
+            full: false,
+            peek: false,
+            edge: None,
+            outlet: None,
+            resize: None,
+            message: None,
+            editing: None,
+            field: input::Field::default(),
+            menu: None,
+            pointer: 0,
+            mouse_page: None,
+            importing: false,
+            recovery: 0,
+            time: time.strftime("%H:%M").to_string(),
+            date: time.strftime("%A, %-d %B").to_string(),
+            clock_tick: Instant::now(),
+            last_title: String::new(),
+        };
+        if this.row(&this.active).is_none() {
+            this.active.clear();
+        }
+        this.layout = this.core.layout(this.active.clone());
+        this
+    }
+
+    fn row(&self, id: &str) -> Option<&Row> {
+        self.sidebar
+            .essentials
+            .iter()
+            .chain(&self.sidebar.rows)
+            .find(|r| r.id == id)
+    }
+    fn page(&self) -> Option<&Page> {
+        self.pages.get(&self.active)
+    }
+    fn page_mut(&mut self) -> Option<&mut Page> {
+        self.pages.get_mut(&self.active)
+    }
+    fn url(&self) -> String {
+        self.page()
+            .map(|p| p.document.url.clone())
+            .or_else(|| self.row(&self.active).map(|r| r.url.clone()))
+            .unwrap_or_default()
+    }
+    fn saved(&mut self) {
+        if self.sidebar.locked {
+            return;
+        }
+        self.prefs.space_id = self.sidebar.space_id.clone();
+        self.prefs.selected_tab = self.active.clone();
+        if let Err(e) = self.core.save_preferences(self.prefs.clone()) {
+            self.tell(e.to_string());
+        }
+    }
+    fn tell(&mut self, s: impl Into<String>) {
+        self.message = Some((s.into(), Instant::now()));
+    }
+    fn update_side(&mut self, cx: &mut Cx) {
+        self.revision = self.core.revision();
+        self.sidebar = self.core.workspace(self.sidebar.space_id.clone());
+        if self.sidebar.locked {
+            self.drop_all(cx);
+            return;
+        }
+        let mut retire = vec![];
+        let mut detach = vec![];
+        for (id, page) in &mut self.pages {
+            match page.document.reconcile(&self.core) {
+                Change::Retire => retire.push(id.clone()),
+                Change::Preserve => detach.push(id.clone()),
+                _ => {}
+            }
+        }
+        for id in retire {
+            self.retire(&id, cx);
+        }
+        for id in detach {
+            if let Some(page) = self.pages.remove(&id) {
+                self.recovery += 1;
+                let kept = format!("local-{}", self.recovery);
+                if self.active == id {
+                    self.active = kept.clone();
+                }
+                self.pages.insert(kept, page);
+                self.tell("This tab changed elsewhere. Your edits are still open here.");
+            }
+        }
+        if !self.active.is_empty()
+            && self.row(&self.active).is_none()
+            && !self.page().is_some_and(|p| p.document.detached())
+        {
+            self.active.clear();
+        }
+        self.layout = self.core.layout(self.active.clone());
+        if let Some(Resize::Divider { layout, .. }) = &self.resize
+            && self
+                .layout
+                .as_ref()
+                .is_none_or(|actual| actual.revision != layout.revision)
+        {
+            self.resize = None;
+        }
+        cx.notify();
+    }
+    fn retire(&mut self, id: &str, cx: &mut Cx) {
+        if let Some(mut page) = self.pages.remove(id) {
+            page.retire(cx);
+        }
+        if let Some(icon) = self.icons.remove(id) {
+            cx.drop_image(icon, None);
+        }
+    }
+    fn drop_all(&mut self, cx: &mut Cx) {
+        for (_, mut page) in self.pages.drain() {
+            page.retire(cx);
+        }
+        for (_, icon) in self.icons.drain() {
+            cx.drop_image(icon, None);
+        }
+        self.history.clear();
+        self.closed.clear();
+        self.active.clear();
+        self.layout = None;
+        self.message = None;
+        self.mouse_page = None;
+        self.resize = None;
+        self.dismiss();
+        self.peek = false;
+        self.prefs = Preferences::default();
+    }
+    fn tick(&mut self, cx: &mut Cx) -> u64 {
+        if self.core.revision() != self.revision {
+            self.update_side(cx);
+        }
+        let mut change = false;
+        if self.clock_tick.elapsed() > Duration::from_secs(1) {
+            self.clock_tick = Instant::now();
+            let now = jiff::Zoned::now();
+            let time = now.strftime("%H:%M").to_string();
+            if time != self.time {
+                self.time = time;
+                self.date = now.strftime("%A, %-d %B").to_string();
+                change |= self.active.is_empty();
+            }
+        }
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(5))
+        {
+            self.message = None;
+            change = true;
+        }
+        if self
+            .edge
+            .is_some_and(|at| at.elapsed() > Duration::from_millis(105))
+        {
+            self.peek = true;
+            self.edge = None;
+            change = true;
+        }
+        if self
+            .outlet
+            .is_some_and(|at| at.elapsed() > Duration::from_millis(220))
+            && self.menu.is_none()
+            && self.resize.is_none()
+        {
+            self.peek = false;
+            self.outlet = None;
+            change = true;
+        }
+        if self.editing.is_some() && self.field.pulse() {
+            change = true;
+        }
+        let mut signals = Vec::new();
+        for (id, page) in self.pages.iter_mut() {
+            let mut queue = vec![];
+            change |= page.poll(&self.core, &mut queue, cx);
+            signals.extend(queue.into_iter().map(|s| (id.clone(), s)));
+        }
+        for (id, signal) in signals {
+            match signal {
+                Signal::Icon(image) => {
+                    if let Some(old) = self.icons.insert(id, image) {
+                        cx.drop_image(old, None);
+                    }
+                }
+                Signal::Open(url, background) => {
+                    if self.pages.get(&id).is_some_and(|p| p.visible) {
+                        self.open(url, background, cx);
+                    }
+                }
+                Signal::Refused => self.tell(
+                    "This preview blocks file transfers, permission requests and external apps.",
+                ),
+                Signal::Context {
+                    link,
+                    x,
+                    y,
+                    editable,
+                    selection,
+                } => {
+                    if let Some(page) = self.pages.get(&id).filter(|p| p.visible) {
+                        let at = page.bounds.origin + point(px(x as f32), px(y as f32));
+                        self.popup(Panel::Page(link, editable, selection), at);
+                    }
+                }
+            }
+        }
+        if self.core.revision() != self.revision {
+            self.update_side(cx);
+        }
+        if change {
+            cx.notify();
+        }
+        if self.pages.is_empty() && self.edge.is_none() {
+            32
+        } else {
+            12
+        }
+    }
+    fn retire_idle(&mut self, cx: &mut Cx) {
+        // Keep local back stacks warm. Never evict a draft to make room.
+        while self.pages.len() > 8 {
+            let Some(id) = self
+                .pages
+                .iter()
+                .filter(|(id, p)| {
+                    !p.visible && !p.document.dirty && !p.document.detached() && **id != self.active
+                })
+                .min_by_key(|(_, p)| p.touched)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            if let Some(mut page) = self.pages.remove(&id) {
+                page.retire(cx);
+            }
+        }
+    }
+    fn select(&mut self, id: String, cx: &mut Cx) {
+        if self.row(&id).is_some_and(|r| r.folder || r.url.is_empty()) {
+            return;
+        }
+        self.active = id;
+        self.layout = self.core.layout(self.active.clone());
+        for (id, bounds) in self.rectangles() {
+            if self.pages.contains_key(&id) {
+                continue;
+            }
+            // Only a local selection reaches this path, never sidebar reconciliation.
+            if let Some(row) = self.row(&id)
+                && mellow_address::page(&row.url).is_some()
+            {
+                let page = Page::open(row, bounds);
+                if row.requested != "Inherit" && row.requested != page.engine {
+                    self.tell(format!(
+                        "{} is unavailable here. This tab is using {}.",
+                        row.requested, page.engine
+                    ));
+                }
+                self.pages.insert(id, page);
+            }
+        }
+        if let Some(page) = self.page_mut() {
+            page.touched = Instant::now();
+        }
+        self.dismiss();
+        self.retire_idle(cx);
+        self.saved();
+        cx.notify();
+    }
+    fn open(&mut self, url: String, background: bool, cx: &mut Cx) {
+        match self.core.open_url(self.sidebar.space_id.clone(), url) {
+            Ok(Visit { id, .. }) => {
+                self.update_side(cx);
+                if !background {
+                    self.select(id, cx);
+                }
+            }
+            Err(e) => self.tell(e.to_string()),
+        }
+    }
+    fn switch_space(&mut self, id: String, cx: &mut Cx) {
+        self.history
+            .insert(self.sidebar.space_id.clone(), self.active.clone());
+        self.sidebar = self.core.workspace(id.clone());
+        let selected = self.history.get(&id).cloned().unwrap_or_default();
+        self.active = if self.row(&selected).is_some() {
+            selected
+        } else {
+            String::new()
+        };
+        self.update_side(cx);
+        self.dismiss();
+        self.saved();
+    }
+    fn close(&mut self, id: &str, cx: &mut Cx) {
+        if id.is_empty() {
+            return;
+        }
+        let local = self.pages.get(id).is_some_and(|p| p.document.detached());
+        let next = if id == self.active {
+            self.pages
+                .iter()
+                .filter(|(k, p)| {
+                    k.as_str() != id && !p.document.detached() && self.row(k).is_some()
+                })
+                .max_by_key(|(_, p)| p.touched)
+                .map(|(k, _)| k.clone())
+                .unwrap_or_default()
+        } else {
+            self.active.clone()
+        };
+        if !local {
+            let result = if self.row(id).is_some_and(|r| r.folder) {
+                self.core
+                    .perform(Edit::Close, id.into(), String::new())
+                    .map(|_| ())
+            } else {
+                self.core.close_tab(id.into())
+            };
+            if let Err(e) = result {
+                self.tell(e.to_string());
+                return;
+            }
+        }
+        self.retire(id, cx);
+        self.active = next;
+        self.update_side(cx);
+        self.saved();
+    }
+    fn web(&mut self, action: Web) {
+        if let Some(page) = self.page_mut() {
+            page.action(action);
+        }
+    }
+    fn dismiss(&mut self) {
+        self.editing = None;
+        self.menu = None;
+        self.pointer = 0;
+        self.field = input::Field::default();
+    }
+    fn popup(&mut self, panel: Panel, at: Pos) {
+        self.dismiss();
+        self.menu = Some((panel, at));
+    }
+}

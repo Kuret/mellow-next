@@ -1,0 +1,394 @@
+use super::keys::flags;
+use super::*;
+use gpui::Styled;
+impl Browser {
+    pub(super) fn rectangles(&self) -> Vec<(String, Rect)> {
+        if let Some(layout) = &self.layout {
+            layout
+                .panes
+                .iter()
+                .map(|r| (r.tab.clone(), layout::viewport(self.content, r)))
+                .collect()
+        } else if self.active.is_empty() {
+            vec![]
+        } else {
+            vec![(self.active.clone(), self.content)]
+        }
+    }
+    fn start_page(&self, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let art = self.prefs.wallpaper;
+        let foreground = if art { rgb(0xffffff) } else { p.ink };
+        let secondary = if art { rgba(0xf6f7ffe6) } else { p.sub };
+        let height = f32::from(self.content.size.height);
+        let width = (f32::from(self.content.size.width) - 44.).clamp(196., 406.);
+        let small = height < 580.;
+        let type_size = if small { 54. } else { 74. };
+        let offset = (height * 0.31 - if small { 59. } else { 78. }).max(32.);
+        let panel = if art { rgba(0x18223d59) } else { p.field };
+        let field = hbox()
+            .id("start-search")
+            .role(Role::Button)
+            .aria_label("Search or enter an address")
+            .w(px(width))
+            .h(px(46.))
+            .gap(px(11.))
+            .px(px(15.))
+            .rounded(px(13.))
+            .cursor_text()
+            .text_size(px(14.))
+            .text_color(secondary)
+            .bg(panel)
+            .border_1()
+            .border_color(if art { rgba(0xffffff45) } else { p.line })
+            .hover(move |s| s.bg(if art { rgba(0x14203f83) } else { p.hover }))
+            .child(icon("search", 17.).text_color(secondary))
+            .child(ellipsis("Search or enter an address"))
+            .when(width > 316., |e| {
+                e.child(keycap(
+                    if cfg!(target_os = "macos") {
+                        "⌘ L"
+                    } else {
+                        "Ctrl L"
+                    },
+                    secondary,
+                ))
+            })
+            .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::New), w, cx)));
+        let radius = if self.full { 0. } else { 11. };
+        let mut start = place(self.content)
+            .rounded(px(radius))
+            .bg(p.canvas)
+            .overflow_hidden();
+        if art {
+            start = start.child(
+                img(self.wallpaper.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(radius)),
+            );
+        }
+        let info = vbox()
+            .absolute()
+            .top(px(offset))
+            .w_full()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(type_size))
+                    .font_weight(FontWeight::LIGHT)
+                    .text_color(foreground)
+                    .line_height(px(type_size + 5.))
+                    .child(self.time.clone()),
+            )
+            .child(
+                div()
+                    .mt(px(1.))
+                    .text_size(px(14.))
+                    .text_color(secondary)
+                    .line_height(px(21.))
+                    .child(self.date.clone()),
+            )
+            .child(div().mt(px(if small { 16. } else { 25. })).child(field));
+        start.child(info).child(
+            div().absolute().right(px(15.)).bottom(px(14.)).child(
+                self.tool(
+                    "customize",
+                    "settings-2",
+                    "Customize",
+                    Op::Menu(Panel::Settings),
+                    cx,
+                )
+                .size(px(32.))
+                .rounded(px(10.))
+                .text_color(secondary)
+                .when(art, |el| el.bg(rgba(0xffffff13))),
+            ),
+        )
+    }
+
+    fn panel_message(
+        &self,
+        id: &str,
+        label: &str,
+        glyph: &'static str,
+        action: &'static str,
+        op: Op,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = self.theme;
+        let title = self.row(id).map(|r| r.host.clone()).unwrap_or_default();
+        vbox()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .text_color(p.sub)
+            .gap(px(11.))
+            .child(self.site_icon(id, 30.))
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .text_color(p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .max_w(relative(0.86))
+                    .truncate()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(390.))
+                    .px(px(20.))
+                    .text_center()
+                    .line_height(px(20.))
+                    .child(label.to_owned()),
+            )
+            .child(
+                hbox()
+                    .id("start")
+                    .gap(px(7.))
+                    .mt(px(6.))
+                    .px(px(15.))
+                    .h(px(34.))
+                    .text_color(p.ink)
+                    .rounded(px(9.))
+                    .bg(p.hover)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.line))
+                    .child(icon(glyph, 14.).text_color(p.sub))
+                    .child(action)
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
+            )
+    }
+
+    fn pane(&self, id: String, bounds: Rect, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let selected = self.active == id;
+        let radius = px(if self.full && self.layout.is_none() {
+            0.
+        } else {
+            10.
+        });
+        let mut card = place(bounds)
+            .id(format!("pane-{id}"))
+            .bg(p.canvas)
+            .rounded(radius)
+            .overflow_hidden()
+            .when(!self.full, |c| c.shadow(vec![p.subtle()]));
+        let Some(page) = self.pages.get(&id) else {
+            return card.child(self.panel_message(
+                &id,
+                "This page hasn’t loaded on this device yet.",
+                "arrow-up-right",
+                "Open page",
+                Op::Select(id.clone()),
+                cx,
+            ));
+        };
+        if let Some(message) = &page.failure {
+            return card.child(self.panel_message(
+                &id,
+                message,
+                "rotate-cw",
+                "Try again",
+                Op::Retry(id.clone()),
+                cx,
+            ));
+        }
+        if let Some(image) = &page.image {
+            card = card.child(
+                img(image.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Fill)
+                    .rounded(radius),
+            );
+        } else {
+            card = card.child(center().size_full().child(self.site_icon(&id, 27.)));
+        }
+        if self.layout.is_some() && selected {
+            card = card.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(p.accent),
+            );
+        }
+        if page.loading {
+            card = card.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h(px(2.))
+                    .w(relative(0.36))
+                    .bg(p.accent),
+            );
+        }
+        if !page.hover.is_empty() {
+            card = card.child(
+                div()
+                    .absolute()
+                    .bottom(px(5.))
+                    .left(px(5.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .max_w(relative(0.92))
+                    .rounded(px(6.))
+                    .text_size(px(11.))
+                    .text_color(p.ink)
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.line)
+                    .truncate()
+                    .child(page.hover.clone()),
+            );
+        }
+        if selected && self.editing.is_none() && self.menu.is_none() {
+            let entity = cx.entity();
+            let focus = self.focus.clone();
+            card = card.child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, w, cx| {
+                        w.handle_input(&focus, ElementInputHandler::new(b, entity), cx);
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
+            );
+        }
+        for (mouse, button) in [
+            (MouseButton::Left, WebButton::Left),
+            (MouseButton::Right, WebButton::Right),
+            (MouseButton::Middle, WebButton::Middle),
+        ] {
+            let tab = id.clone();
+            card = card.on_mouse_down(
+                mouse,
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.focus.focus(w, cx);
+                    if this.active != tab {
+                        this.active = tab.clone();
+                        this.saved();
+                    }
+                    if let Some(page) = this.pages.get_mut(&tab) {
+                        page.motion(e.position);
+                        page.action(Web::Click {
+                            button,
+                            down: true,
+                            count: e.click_count.clamp(1, 3) as u8,
+                            modifiers: flags(e.modifiers),
+                        });
+                    }
+                    this.mouse_page = Some((tab.clone(), button));
+                    cx.notify();
+                }),
+            );
+        }
+        let hover = id.clone();
+        let scroll = id.clone();
+        card.cursor(page.cursor)
+            .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                if !inside && let Some(page) = this.pages.get_mut(&hover) {
+                    page.action(Web::Leave);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, _| {
+                if this.mouse_page.is_none()
+                    && let Some(p) = this.pages.get_mut(&id)
+                {
+                    p.motion(e.position);
+                }
+            }))
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                let d = e.delta.pixel_delta(px(40.));
+                if e.modifiers.control || e.modifiers.platform {
+                    this.run(Op::Zoom(if d.y > px(0.) { 10 } else { -10 }), w, cx);
+                    return;
+                }
+                if let Some(page) = this.pages.get_mut(&scroll) {
+                    page.motion(e.position);
+                    page.input(Input::Scroll(
+                        -f32::from(d.x) as f64,
+                        -f32::from(d.y) as f64,
+                    ));
+                }
+                cx.stop_propagation();
+            }))
+    }
+
+    pub(super) fn draw_pages(
+        &mut self,
+        mut root: Stateful<Div>,
+        w: &Window,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let rects = self.rectangles();
+        for (id, page) in &mut self.pages {
+            let shown = rects.iter().find(|(key, _)| key == id).map(|v| v.1);
+            let focused = shown.is_some()
+                && id == &self.active
+                && self.editing.is_none()
+                && self.menu.is_none()
+                && w.is_window_active();
+            page.display(shown.is_some(), focused, shown.unwrap_or_default());
+        }
+        if rects.is_empty() {
+            return root.child(self.start_page(cx));
+        }
+        for (id, bounds) in rects {
+            root = root.child(self.pane(id, bounds, cx));
+        }
+        if let Some(grid) = &self.layout {
+            let p = self.theme;
+            for (i, d) in grid.dividers.iter().enumerate() {
+                let id = d.id.clone();
+                let vertical = d.vertical;
+                let b = layout::grip(self.content, d);
+                let grip = place(b)
+                    .id(("grip", i))
+                    .occlude()
+                    .rounded_full()
+                    .cursor(if vertical {
+                        CursorStyle::ResizeUpDown
+                    } else {
+                        CursorStyle::ResizeLeftRight
+                    })
+                    .hover(move |s| {
+                        s.bg(Rgba {
+                            a: 0.46,
+                            ..p.accent
+                        })
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(grid) = &this.layout
+                                && let Some(d) = grid.dividers.iter().find(|r| r.id == id)
+                            {
+                                this.resize = Some(Resize::Divider {
+                                    layout: grid.clone(),
+                                    id: id.clone(),
+                                    percent: if e.click_count == 2 {
+                                        50
+                                    } else {
+                                        d.first_percent
+                                    },
+                                });
+                            }
+                        }),
+                    );
+                root = root.child(grip);
+            }
+        }
+        root
+    }
+}

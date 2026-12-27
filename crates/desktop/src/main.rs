@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod assets;
+mod browser;
 mod view;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
@@ -14,6 +15,7 @@ struct Options {
     name: String,
     exit_after: Option<Duration>,
     trace: bool,
+    lab: bool,
 }
 
 fn options() -> Result<Options> {
@@ -23,6 +25,7 @@ fn options() -> Result<Options> {
     let mut name = "Desktop".to_owned();
     let mut exit_after = None;
     let mut trace = false;
+    let mut lab = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--data" => {
@@ -40,14 +43,19 @@ fn options() -> Result<Options> {
                 ))
             }
             "--trace" => trace = true,
+            "--lab" => lab = true,
             _ => bail!(
-                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--trace] [--exit-after SECONDS]."
+                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS]."
             ),
         }
     }
     let directory = directory
         .or_else(|| {
-            let root = std::env::home_dir()?.join(".mellow-next-lab");
+            let root = std::env::home_dir()?.join(if lab || trace {
+                ".mellow-next-lab"
+            } else {
+                ".mellow-next"
+            });
             let scope = option_env!("MELLOW_TRIAL")
                 .and_then(|s| s.split_once('#'))
                 .and_then(|(_, id)| id.parse::<mellow_model::Id>().ok());
@@ -56,13 +64,14 @@ fn options() -> Result<Options> {
                 _ => root,
             })
         })
-        .context("Choose a data directory.")?;
+        .context("Could not find a data directory.")?;
     Ok(Options {
         directory,
         profile,
         name,
         exit_after,
         trace,
+        lab: lab || trace,
     })
 }
 
@@ -113,21 +122,34 @@ fn run() -> Result<()> {
             }
             let bounds = Bounds::centered(None, size(px(1170.), px(772.)), cx);
             let title = format!("Mellow Next · {}", options.name);
-            let result = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(860.), px(560.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some(title.into()),
-                        ..Default::default()
-                    }),
-                    app_id: Some("app.mellownext.lab".into()),
-                    ..Default::default()
-                },
-                move |window, cx| {
-                    cx.new(|cx| Shell::new(session, options.name, options.trace, window, cx))
-                },
-            );
+            let opts = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(680.), px(440.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(title.into()),
+                    appears_transparent: !options.lab,
+                    traffic_light_position: (!options.lab).then_some(gpui::point(px(16.), px(21.))),
+                }),
+                window_decorations: (!options.lab).then_some(gpui::WindowDecorations::Client),
+                app_id: Some(
+                    if options.lab {
+                        "app.mellownext.lab"
+                    } else {
+                        "app.mellownext"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            };
+            let result = if options.lab {
+                open(cx, opts, move |w, cx| {
+                    cx.new(|cx| Shell::new(session, options.name, options.trace, w, cx))
+                })
+            } else {
+                open(cx, opts, move |w, cx| {
+                    cx.new(|cx| browser::Browser::new(session, w, cx))
+                })
+            };
             cx.spawn(async move |cx| {
                 let opened = result.await;
                 cx.update(|cx| match opened {
@@ -144,4 +166,13 @@ fn run() -> Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+fn open<V: gpui::Render + 'static>(
+    cx: &mut App,
+    opts: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V> + 'static,
+) -> gpui::Task<anyhow::Result<()>> {
+    let task = cx.open_window(opts, build);
+    cx.spawn(async move |_| task.await.map(drop))
 }

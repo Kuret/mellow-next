@@ -1,0 +1,639 @@
+use super::*;
+use Entry as Item;
+use Op::{Menu, Sheet as Show};
+use Panel::*;
+
+fn marked(yes: bool, glyph: &'static str) -> &'static str {
+    if yes { "check" } else { glyph }
+}
+impl Browser {
+    pub(super) fn items(&self, panel: &Panel) -> Vec<Entry> {
+        let active = &self.active;
+        let s = &self.sidebar;
+        let current = &s.space_id;
+        let pref = &self.prefs;
+        let mut v = vec![];
+        match panel {
+            App => {
+                v.push(Item::new("plus", "New tab", Show(Sheet::New)).hint("Ctrl T"));
+                v.push(
+                    Item::new("folder-plus", "New folder", Show(Sheet::NewFolder)).hint("Ctrl N"),
+                );
+                v.push(
+                    Item::new("layers", "New Space", Show(Sheet::NewSpace)).hint("Ctrl Shift N"),
+                );
+                v.push(Item::new("house", "Start page", Op::NewHome));
+                v.push(
+                    Item::new("history", "History", Menu(History))
+                        .gap()
+                        .hint("Ctrl H"),
+                );
+                v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
+                if !active.is_empty() {
+                    v.push(
+                        Item::new("search", "Find in page", Show(Sheet::Find))
+                            .gap()
+                            .hint("Ctrl F"),
+                    );
+                    if self.row(active).is_some() {
+                        v.push(
+                            Item::new(
+                                "columns-2",
+                                "Split with…",
+                                Show(Sheet::Split(active.clone(), false)),
+                            )
+                            .hint("Ctrl Shift S"),
+                        );
+                        v.push(
+                            Item::new(
+                                "code-xml",
+                                "Rendering engine",
+                                Menu(Engine(Edit::TabEngine, active.clone())),
+                            )
+                            .hint("Ctrl E"),
+                        );
+                    }
+                    v.push(Item::new("link", "Copy address", Op::Copy(self.url())));
+                }
+                v.push(
+                    Item::new(
+                        "panel-left",
+                        if pref.compact {
+                            "Dock sidebar"
+                        } else {
+                            "Hide sidebar"
+                        },
+                        Op::Compact,
+                    )
+                    .gap()
+                    .hint("Ctrl B"),
+                );
+                v.push(
+                    Item::new(
+                        "maximize",
+                        if self.full {
+                            "Exit full screen"
+                        } else {
+                            "Full screen"
+                        },
+                        Op::Fullscreen,
+                    )
+                    .hint("F11"),
+                );
+                v.push(Item::new("settings", "Settings", Menu(Settings)).hint("Ctrl ,"));
+                v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
+            }
+            Settings => {
+                v.push(
+                    Item::new("palette", "Appearance", Menu(Appearance))
+                        .hint(pref.appearance.clone()),
+                );
+                v.push(
+                    Item::new("image", "Start page artwork", Op::Wallpaper)
+                        .hint(if pref.wallpaper { "On" } else { "Off" }),
+                );
+                v.push(
+                    Item::new("panel-right", "Sidebar side", Op::Flip).hint(if pref.right_side {
+                        "Right"
+                    } else {
+                        "Left"
+                    }),
+                );
+                v.push(
+                    Item::new("search", "Search engine", Menu(Provider))
+                        .gap()
+                        .hint(pref.search.clone()),
+                );
+                v.push(
+                    Item::new(
+                        "code-xml",
+                        "Default engine",
+                        Menu(Engine(Edit::GlobalEngine, "".into())),
+                    )
+                    .hint(if s.global_engine == "Inherit" {
+                        "Platform default"
+                    } else {
+                        &s.global_engine
+                    }),
+                );
+                v.push(Item::new(
+                    "layers",
+                    "Space settings",
+                    Menu(Space(current.clone())),
+                ));
+                v.push(
+                    Item::new("history", "Remember visits", Op::Remember)
+                        .gap()
+                        .hint(if pref.remember_history { "On" } else { "Off" }),
+                );
+                v.push(Item::new("shield", "Page protections", Menu(Protection)));
+                v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
+                v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
+            }
+            Appearance => {
+                for (value, glyph) in [
+                    ("System", "monitor"),
+                    ("Mist", "sun"),
+                    ("Rose", "sun"),
+                    ("Dusk", "moon"),
+                    ("Graphite", "moon"),
+                ] {
+                    v.push(Item::new(
+                        marked(value == pref.appearance, glyph),
+                        value,
+                        Op::Theme(value.into()),
+                    ));
+                }
+            }
+            Provider => {
+                for name in mellow_session::search_engines() {
+                    v.push(Item::new(
+                        marked(name == pref.search, "search"),
+                        &name,
+                        Op::Search(name.clone()),
+                    ));
+                }
+            }
+            Spaces => {
+                for (i, sp) in s.spaces.iter().enumerate() {
+                    v.push(Item::new(
+                        marked(&sp.id == current, space_icon(&sp.name, i)),
+                        &sp.name,
+                        Op::Space(sp.id.clone()),
+                    ));
+                }
+                v.push(Item::new("plus", "New Space", Show(Sheet::NewSpace)).gap());
+                v.push(Item::new(
+                    "settings-2",
+                    "Space settings",
+                    Menu(Space(current.clone())),
+                ));
+            }
+            Space(id) => {
+                v.push(Item::new(
+                    "folder-plus",
+                    "New folder",
+                    Show(Sheet::NewFolder),
+                ));
+                v.push(Item::new(
+                    "pencil",
+                    "Rename Space",
+                    Show(Sheet::RenameSpace(id.clone())),
+                ));
+                v.push(
+                    Item::new(
+                        "code-xml",
+                        "Default engine",
+                        Menu(Engine(Edit::SpaceEngine, id.clone())),
+                    )
+                    .hint(if s.space_engine == "Inherit" {
+                        "Global default"
+                    } else {
+                        &s.space_engine
+                    }),
+                );
+                v.push(Item::new("layers", "Switch Space", Menu(Spaces)).gap());
+                if *id != mellow_model::HOME.to_string()
+                    && s.spaces.iter().any(|sp| sp.id == *id && sp.empty)
+                {
+                    v.push(
+                        Item::new("trash-2", "Delete empty Space", Op::DeleteSpace(id.clone()))
+                            .danger(),
+                    );
+                }
+            }
+            Tab(id) => {
+                let Some(row) = self.row(id) else {
+                    return vec![Item::new("x", "Close local copy", Op::Close(id.clone()))];
+                };
+                let essential = s.essentials.iter().any(|r| &r.id == id);
+                if !row.folder {
+                    if essential {
+                        v.push(Item::new(
+                            "star",
+                            "Move back to tabs",
+                            Op::Move(id.clone(), DropTarget::Space, current.clone()),
+                        ));
+                    } else {
+                        v.push(Item::new(
+                            "star",
+                            "Add to Essentials",
+                            Op::Move(id.clone(), DropTarget::Essentials, String::new()),
+                        ));
+                    }
+                    v.push(Item::new(
+                        "copy",
+                        "Duplicate tab",
+                        Op::Visit(row.url.clone(), false),
+                    ));
+                    v.push(Item::new("link", "Copy address", Op::Copy(row.url.clone())));
+                }
+                v.push(Item::new("pencil", "Rename", Show(Sheet::Rename(id.clone()))).hint("F2"));
+                v.push(Item::new(
+                    "folder-input",
+                    "Move to…",
+                    Menu(Move(id.clone())),
+                ));
+                if !row.folder {
+                    v.push(
+                        Item::new(
+                            "code-xml",
+                            "Rendering engine",
+                            Menu(Engine(Edit::TabEngine, id.clone())),
+                        )
+                        .gap()
+                        .hint(if row.tab_engine == "Inherit" {
+                            "Space default"
+                        } else {
+                            &row.tab_engine
+                        }),
+                    );
+                    if !essential {
+                        v.push(Item::new(
+                            "columns-2",
+                            "Split side by side",
+                            Show(Sheet::Split(id.clone(), false)),
+                        ));
+                        v.push(Item::new(
+                            "rows-2",
+                            "Split top and bottom",
+                            Show(Sheet::Split(id.clone(), true)),
+                        ));
+                        if row.split {
+                            v.push(Item::new(
+                                "arrow-left-right",
+                                "Swap panes",
+                                Op::Edit(Edit::Swap, id.clone(), "".into()),
+                            ));
+                            v.push(Item::new(
+                                "square",
+                                "Remove split",
+                                Op::Edit(Edit::Split, id.clone(), "".into()),
+                            ));
+                        }
+                    }
+                }
+                v.push(
+                    Item::new(
+                        "x",
+                        if row.folder {
+                            "Remove folder"
+                        } else {
+                            "Close tab"
+                        },
+                        Op::Close(id.clone()),
+                    )
+                    .gap()
+                    .danger(),
+                );
+            }
+            Move(id) => {
+                for sp in &s.spaces {
+                    v.push(Item::new(
+                        "layers",
+                        &sp.name,
+                        Op::Move(id.clone(), DropTarget::Space, sp.id.clone()),
+                    ));
+                }
+                for folder in s.rows.iter().filter(|r| r.folder && &r.id != id) {
+                    v.push(Item::new(
+                        "folder",
+                        &folder.title,
+                        Op::Move(id.clone(), DropTarget::Inside, folder.id.clone()),
+                    ));
+                }
+                v.push(
+                    Item::new(
+                        "arrow-up",
+                        "Move up",
+                        Op::Edit(Edit::MoveUp, id.clone(), String::new()),
+                    )
+                    .gap(),
+                );
+                v.push(Item::new(
+                    "arrow-down",
+                    "Move down",
+                    Op::Edit(Edit::MoveDown, id.clone(), String::new()),
+                ));
+                if self.row(id).is_some_and(|r| r.depth > 0) {
+                    v.push(Item::new(
+                        "corner-left-up",
+                        "Move out of folder",
+                        Op::Edit(Edit::Outdent, id.clone(), String::new()),
+                    ));
+                }
+            }
+            Engine(action, id) => {
+                let selected = match action {
+                    Edit::GlobalEngine => &s.global_engine,
+                    Edit::SpaceEngine => &s.space_engine,
+                    _ => self
+                        .row(id)
+                        .map(|r| &r.tab_engine)
+                        .unwrap_or(&s.space_engine),
+                };
+                let auto = match action {
+                    Edit::GlobalEngine => "Platform default",
+                    Edit::SpaceEngine => "Use global default",
+                    _ => "Use Space default",
+                };
+                for name in ["Inherit", "Chromium", "Gecko", "WebKit"] {
+                    let choice = if name == "Inherit" { auto } else { name };
+                    let mut e = Item::new(
+                        marked(name == selected, "globe"),
+                        choice,
+                        Op::Edit(*action, id.clone(), name.into()),
+                    );
+                    if name != "Inherit" {
+                        e = e.hint(if name == "Chromium" {
+                            "This device"
+                        } else {
+                            "Other devices"
+                        });
+                    }
+                    v.push(e);
+                }
+            }
+            Sync => {
+                if s.paired {
+                    let offline = s.status == "Offline";
+                    v.push(Item::new(
+                        "cloud",
+                        if offline {
+                            "Resume sync"
+                        } else {
+                            "Work offline"
+                        },
+                        Op::Online(offline),
+                    ));
+                } else if !self.importing {
+                    v.push(Item::new(
+                        "cloud-sync",
+                        if self.core.has_trial() {
+                            "Join sync test"
+                        } else {
+                            "Import device profile…"
+                        },
+                        Op::Pair,
+                    ));
+                }
+                v.push(Item::new("eye-off", "Hide this session", Op::Lock));
+            }
+            History => {
+                v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
+                let recent = self.core.recent();
+                if !recent.is_empty() {
+                    v.push(
+                        Item::new("trash-2", "Clear local history…", Menu(Panel::ClearHistory))
+                            .danger(),
+                    );
+                }
+                for r in recent.into_iter().take(30) {
+                    v.push(Item::new("history", r.title, Op::Visit(r.url, false)).hint(r.host));
+                }
+            }
+            ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
+            Page(link, editable, selection) => {
+                if !link.is_empty() {
+                    v.push(Item::new(
+                        "plus",
+                        "Open link in new tab",
+                        Op::Visit(link.clone(), false),
+                    ));
+                    v.push(Item::new("link", "Copy link", Op::Copy(link.clone())));
+                }
+                if *selection {
+                    v.push(Item::new(
+                        "copy",
+                        "Copy selection",
+                        Op::Copy(self.page().map(|p| p.selection.clone()).unwrap_or_default()),
+                    ));
+                }
+                if *editable {
+                    v.push(Item::new("clipboard", "Paste", Op::Paste));
+                    v.push(Item::new(
+                        "text-select",
+                        "Select all",
+                        Op::Web(Web::Edit(WebEdit::SelectAll)),
+                    ));
+                }
+                if self.page().is_some_and(|p| p.back) {
+                    v.push(Item::new("arrow-left", "Back", Op::Web(Web::Back)));
+                }
+                if self.page().is_some_and(|p| p.forward) {
+                    v.push(Item::new("arrow-right", "Forward", Op::Web(Web::Forward)));
+                }
+                v.push(
+                    Item::new("rotate-cw", "Reload", Op::Web(Web::Reload { fresh: false }))
+                        .hint("Ctrl R"),
+                );
+                v.push(Item::new("link", "Copy page address", Op::Copy(self.url())));
+                v.push(
+                    Item::new("search", "Find in page", Show(Sheet::Find))
+                        .gap()
+                        .hint("Ctrl F"),
+                );
+                v.push(Item::new("minus", "Zoom out", Op::Zoom(-10)).hint("Ctrl −"));
+                v.push(Item::new("plus", "Zoom in", Op::Zoom(10)).hint("Ctrl +"));
+                v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
+            }
+            Protection => {
+                if let Some(page) = self.page() {
+                    v.push(Item::new(
+                        "shield",
+                        if page.shield {
+                            "Turn off for this tab"
+                        } else {
+                            "Turn on for this tab"
+                        },
+                        Op::Web(Web::Shield(!page.shield)),
+                    ));
+                }
+                v.push(Item::new("info", "About Mellow Next", Menu(About)));
+            }
+            About => v.push(Item::new("settings", "Settings", Menu(Settings))),
+            Discard(id) => v.push(
+                Item::new(
+                    "trash-2",
+                    "Close anyway",
+                    Op::Edit(Edit::Close, id.clone(), "".into()),
+                )
+                .danger(),
+            ),
+            CloseFolder(id) => v.push(
+                Item::new(
+                    "trash-2",
+                    "Remove folder",
+                    Op::Edit(Edit::Close, id.clone(), "".into()),
+                )
+                .danger(),
+            ),
+        }
+        v
+    }
+
+    fn header(&self, panel: &Panel) -> (String, String) {
+        let s = &self.sidebar;
+        let (title, details) = match panel {
+            Settings => ("Settings", ""),
+            Sync if self.importing => ("Connecting…", ""),
+            Sync if !s.paired => (
+                "Local only",
+                "Connecting opens a separate sync profile. Your local tabs stay on this device.",
+            ),
+            Sync => {
+                return (
+                    s.status.clone(),
+                    format!(
+                        "{} pending · {} conflicts · Revision {}",
+                        s.pending, s.conflicts, s.sequence
+                    ),
+                );
+            }
+            Spaces => ("Spaces", ""),
+            Space(_) => (&*s.space_name, ""),
+            Engine(..) => (
+                "Rendering engine",
+                "This desktop build uses Chromium. Your preference follows the tab to devices that support it.",
+            ),
+            Appearance => ("Appearance", ""),
+            Provider => ("Search engine", ""),
+            History => ("Recent pages", ""),
+            ClearHistory => (
+                "Clear history?",
+                "Recent pages and recently closed tabs will be erased on this device.",
+            ),
+            Move(_) => ("Move to", ""),
+            Discard(_) => (
+                "Close this tab?",
+                "You entered text on this page. Unsaved changes may be lost.",
+            ),
+            CloseFolder(_) => (
+                "Remove this folder?",
+                "Its contents will move to the recovered section of this Space.",
+            ),
+            Protection => {
+                let info=self.page().map(|p|format!("{} requests blocked on this page. Changing protection reloads the tab.",p.blocked))
+                    .unwrap_or_else(||"Mellow Next blocks known ad and tracker hosts by default.".into());
+                return ("Page protections".into(), info);
+            }
+            About => (
+                "Mellow Next",
+                "Experimental browser · Chromium\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses the AdAway host list by Kicelo, Dominik Schuermann and contributors (CC BY 3.0). Icons by Lucide and Feather.",
+            ),
+            _ => ("", ""),
+        };
+        (title.to_owned(), details.to_owned())
+    }
+    pub(super) fn render_menu(&self, window: &Window, cx: &mut Cx) -> AnyElement {
+        let p = self.theme;
+        let (panel, at) = self.menu.as_ref().unwrap();
+        let entries = self.items(panel);
+        let (title, detail) = self.header(panel);
+        let width = if matches!(panel, History | About) {
+            346.
+        } else {
+            278.
+        };
+        let view = window.viewport_size();
+        let height = (entries.len() as f32 * 32.
+            + 16.
+            + entries.iter().filter(|e| e.line).count() as f32 * 11.
+            + if !title.is_empty() { 38. } else { 0. }
+            + if detail.is_empty() {
+                0.
+            } else {
+                (detail.len() as f32 / 32.).ceil() * 19. + 25.
+            })
+        .min(f32::from(view.height) - 18.);
+        let left = f32::from(at.x).clamp(9., (f32::from(view.width) - width - 9.).max(9.));
+        let top = f32::from(at.y).clamp(9., (f32::from(view.height) - height - 9.).max(9.));
+        let mut menu = popup_card(p)
+            .id("main-popup")
+            .occlude()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .max_h(px(f32::from(view.height) - top - 8.))
+            .overflow_y_scroll()
+            .p(px(6.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+        if !title.is_empty() {
+            menu = menu.child(
+                div()
+                    .flex_none()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            );
+        }
+        if !detail.is_empty() {
+            menu = menu.child(
+                div()
+                    .flex_none()
+                    .px(px(10.))
+                    .pb(px(10.))
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(p.sub)
+                    .child(detail),
+            );
+        }
+        for (i, item) in entries.into_iter().enumerate() {
+            let color = if item.danger { p.danger } else { p.ink };
+            if item.line {
+                menu = menu.child(div().flex_none().mx(px(7.)).my(px(5.)).h(px(1.)).bg(p.line));
+            }
+            menu = menu.child(
+                hbox()
+                    .id(("menu", i))
+                    .w_full()
+                    .h(px(32.))
+                    .flex_none()
+                    .role(Role::Button)
+                    .aria_label(item.label.clone())
+                    .cursor_pointer()
+                    .px(px(10.))
+                    .rounded(px(7.))
+                    .text_color(color)
+                    .gap(px(10.))
+                    .when(self.pointer == i, |row| row.bg(p.hover))
+                    .hover(|row| row.bg(p.hover))
+                    .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                        if *inside && this.pointer != i {
+                            this.pointer = i;
+                            cx.notify();
+                        }
+                    }))
+                    .child(icon(item.glyph, 15.).text_color(if item.danger {
+                        p.danger
+                    } else {
+                        p.sub
+                    }))
+                    .child(ellipsis(item.label))
+                    .when(!item.shortcut.is_empty(), |r| {
+                        r.child(caption(item.shortcut, p.quiet).max_w(px(125.)).truncate())
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(item.op.clone(), w, cx))),
+            );
+        }
+        let outside = |this: &mut Browser, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx| {
+            this.dismiss();
+            cx.stop_propagation();
+            cx.notify();
+        };
+        div()
+            .id("catch-menu")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(outside))
+            .on_mouse_down(MouseButton::Right, cx.listener(outside))
+            .child(menu)
+            .into_any_element()
+    }
+}
