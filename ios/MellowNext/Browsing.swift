@@ -13,6 +13,28 @@ enum Panel: Hashable, Identifiable {
   var id: Panel { self }
 }
 
+// Held by WebKit until it dismisses a link menu. Keep the sender and browser
+// out of this object. Dismissing an unused menu releases the address.
+final class PageLink: Sendable {
+  let owner: UUID
+  let space: String
+  let source: String
+  let revision: String
+  let document: String
+  let address: String
+
+  init(
+    owner: UUID, space: String, source: String, revision: String, document: String, address: String
+  ) {
+    self.owner = owner
+    self.space = space
+    self.source = source
+    self.revision = revision
+    self.document = document
+    self.address = address
+  }
+}
+
 @MainActor
 protocol PageDriver: AnyObject {
   func load(_ address: String)
@@ -172,9 +194,10 @@ final class Browsing {
   var localRequest: UUID?
   var transfer: ZenTransfer?
   var zenSource: URL?
-  var question: SiteQuestion?
-  var upload: SiteUpload?
-  var download: FileDownload?
+  @ObservationIgnored weak var offeredLink: PageLink?
+  var question: SiteQuestion? { didSet { if question != nil { offeredLink = nil } } }
+  var upload: SiteUpload? { didSet { if upload != nil { offeredLink = nil } } }
+  var download: FileDownload? { didSet { if download != nil { offeredLink = nil } } }
   var pendingMoves: [AddressMove] = []
   var sheet: Panel? {
     didSet {
@@ -410,6 +433,56 @@ final class Browsing {
   private func show(_ visit: Visit, in space: String) {
     update()
     if space == side.spaceId { select(visit.id) }
+  }
+
+  private func sourceForLink(_ page: BrowserPage) -> Row? {
+    guard live, page === active, !page.closed, page.committed, page.failure == nil, !page.preview,
+      !page.local, !side.locked, !reveal, preview == nil, sheet == nil, message == nil,
+      upload == nil, question == nil, download == nil, access?.isolated == nil,
+      access?.child == nil, access?.prompt == nil, let row, row.id == page.tab,
+      session.currentVisit(tab: page.tab)?.navigationId == row.navigationId
+    else { return nil }
+    return row
+  }
+
+  func pageLink(from page: BrowserPage, url: String, menu: Bool = true) -> PageLink? {
+    offeredLink = nil
+    guard !menu || !separate, let row = sourceForLink(page), let address = webAddress(url: url)
+    else { return nil }
+    let link = PageLink(
+      owner: page.key, space: side.spaceId, source: row.id, revision: row.navigationId,
+      document: page.url, address: address.url)
+    offeredLink = link
+    return link
+  }
+
+  private func take(_ link: PageLink) -> Bool {
+    guard offeredLink === link else { return false }
+    offeredLink = nil
+    guard let page = active, page.key == link.owner, page.url == link.document,
+      link.space == side.spaceId, sourceForLink(page)?.navigationId == link.revision
+    else { return false }
+    return true
+  }
+
+  func copyAddress(_ link: PageLink) -> String? {
+    guard !separate && take(link) else { return nil }
+    return link.address
+  }
+
+  func follow(_ link: PageLink, background: Bool = false) {
+    guard take(link) else { return }
+    write({ core in
+      try core.openPageLink(
+        space: link.space, source: link.source, revision: link.revision,
+        link: link.address, engine: "Inherit")
+    }) { [weak self] visit in
+      guard let self, !background, let page = active, page.key == link.owner,
+        page.url == link.document, side.spaceId == link.space,
+        sourceForLink(page)?.navigationId == link.revision
+      else { return }
+      show(visit, in: link.space)
+    }
   }
 
   func reopenAddress(_ id: String) {

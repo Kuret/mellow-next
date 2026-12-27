@@ -124,6 +124,7 @@ extension Browsing {
   }
 
   func cancelRequests(from page: BrowserPage? = nil) {
+    if page == nil || offeredLink?.owner == page?.key { offeredLink = nil }
     cancelQuestion(from: page)
     if let request = upload, page == nil || request.owner == page?.key {
       cancelUpload(request)

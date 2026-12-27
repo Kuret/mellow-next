@@ -1,5 +1,6 @@
 import CryptoKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -240,7 +241,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     view.navigationDelegate = self
     view.uiDelegate = self
     view.allowsBackForwardNavigationGestures = true
-    view.allowsLinkPreview = false
+    view.allowsLinkPreview = !page.preview && !browser.separate
     view.isInspectable = false
     progress = view.observe(\.estimatedProgress, options: [.new]) { [weak page] web, _ in
       let amount = web.estimatedProgress
@@ -371,6 +372,57 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     page?.progress = view.estimatedProgress
   }
 
+  private func activeLink(
+    in web: WKWebView, to address: String, menu: Bool
+  ) -> PageLink? {
+    guard web === view, showing, documentToken != nil, let page, let browser,
+      UIApplication.shared.applicationState == .active, let url = view.url?.absoluteString,
+      webAddress(url: url)?.url == page.url
+    else { return nil }
+    return browser.pageLink(from: page, url: address, menu: menu)
+  }
+
+  func webView(
+    _ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo
+  ) async -> UIContextMenuConfiguration? {
+    guard let token = documentToken, let url = elementInfo.linkURL,
+      let link = activeLink(in: webView, to: url.absoluteString, menu: true)
+    else {
+      // Returning nil would let WebKit offer its own preview and external actions.
+      return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+        UIMenu(children: [])
+      }
+    }
+
+    func action(
+      _ label: String, _ symbol: String,
+      perform: @escaping @MainActor (Browsing) -> Void
+    ) -> UIAction {
+      UIAction(title: label, image: UIImage(systemName: symbol)) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, showing, documentToken == token, let browser,
+            UIApplication.shared.applicationState == .active,
+            let current = view.url?.absoluteString,
+            webAddress(url: current)?.url == link.document
+          else { return }
+          perform(browser)
+        }
+      }
+    }
+    let menu = UIMenu(
+      title: link.address,
+      children: [
+        action("Open link in new tab", "plus.square") { $0.follow(link) },
+        action("Open in background", "square.on.square") { $0.follow(link, background: true) },
+        action("Copy link", "doc.on.doc") { browser in
+          guard let address = browser.copyAddress(link) else { return }
+          UIPasteboard.general.setItems(
+            [[UTType.plainText.identifier: address]], options: [.localOnly: true])
+        },
+      ])
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+  }
+
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
@@ -390,11 +442,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     let hasBody = action.request.httpBody != nil || action.request.httpBodyStream != nil
     guard let frame = action.targetFrame else {
       decisionHandler(.cancel)
-      if action.navigationType == .linkActivated, method == "GET", !hasBody, !page.preview,
-        !page.local,
-        let browser, browser.active === page, let link = webAddress(url: raw)
+      if action.navigationType == .linkActivated, method == "GET", !hasBody,
+        let link = activeLink(in: webView, to: raw, menu: false)
       {
-        browser.submit(link.url)
+        browser?.follow(link)
       }
       return
     }

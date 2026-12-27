@@ -239,6 +239,7 @@ func exerciseBrowser() async throws {
   try await exercisePreviousPage()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
+  try await exercisePageLinks()
   try await exerciseSiteQuestions()
   try await exerciseFileDownloads()
   try exerciseUploadCopies()
@@ -289,6 +290,67 @@ private func exercisePreviousPage() async throws {
   await browser.drain()
   precondition(browser.row?.url == next && browser.selected != tab.id)
   precondition(session.savedTabs(space: browser.side.spaceId).first?.url == start)
+}
+
+@MainActor
+private func exercisePageLinks() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let start = "https://lake.test/first"
+  let target = "https://ridge.test/trail#route"
+  browser.submit(start)
+  await browser.drain()
+  let page = browser.active!
+  func offer() -> PageLink? { browser.pageLink(from: page, url: target) }
+  precondition(offer() == nil)
+  browser.commit(page, url: start, share: true)
+  browser.finished(page, title: "First", success: true)
+  await browser.drain()
+  page.input()
+  for denied in ["javascript:void(0)", "https://user@example.com/", "file:///local"] {
+    precondition(browser.pageLink(from: page, url: denied) == nil)
+  }
+  let first = offer()!
+  let copy = offer()!
+  precondition(browser.copyAddress(first) == nil && browser.copyAddress(copy) == target)
+  browser.follow(copy)
+
+  let stale = offer()!
+  browser.inPage(page, url: start + "#second", title: nil)
+  browser.inPage(page, url: start, title: nil)
+  await browser.drain()
+  browser.follow(stale)
+  let obscured = offer()!
+  browser.reveal = true
+  browser.reveal = false
+  browser.follow(obscured)
+  await browser.drain()
+  precondition(browser.side.rows.count == 1 && browser.active === page)
+
+  let background = offer()!
+  browser.follow(background, background: true)
+  browser.follow(background)
+  await browser.drain()
+  precondition(browser.active === page && page.edited && browser.pages.count == 1)
+  precondition(browser.side.rows.map(\.url) == [start, target])
+  let child = browser.side.rows.last!
+  precondition(browser.pages[child.id] == nil)
+  let next = "https://ridge.test/movie"
+  let open = browser.pageLink(from: page, url: next, menu: false)!
+  browser.follow(open)
+  await browser.drain()
+  precondition(browser.side.rows.map(\.url) == [start, next, target])
+  precondition(browser.active?.url == next && browser.pages[child.id] == nil)
+  precondition(offer() == nil)
+  browser.select(page.tab)
+  let changed = offer()!
+  _ = try session.navigate(tab: changed.source, expected: changed.revision, url: next)
+  precondition(browser.copyAddress(changed) == nil && offer() == nil)
+  browser.refresh()
+  precondition(browser.side.rows.count == 3)
 }
 
 @MainActor
@@ -372,7 +434,14 @@ private func exerciseProtectedWindow() async throws {
     child.incoming("https://ordinary.test/")
     precondition(child.preview == nil && root.sidebar().rows.isEmpty)
     guard let page = child.active else { fatalError("Missing active protected page") }
+    child.commit(page, url: page.url, share: true)
+    child.finished(page, title: "Winter", success: true)
+    await child.drain()
+    precondition(child.pageLink(from: page, url: "https://ice.test/") == nil)
+    let link = child.pageLink(from: page, url: "https://ice.test/", menu: false)!
     child.hide()
+    child.follow(link)
+    precondition(child.copyAddress(link) == nil)
     precondition(access.child == nil && page.closed && child.pages.isEmpty)
     precondition(!child.session.protectedInput() && child.side.locked)
     child.resume()
