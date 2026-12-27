@@ -1,0 +1,203 @@
+use super::Access;
+use crate::{Action, DropTarget, Key, LabError, Session, read_profile};
+use mellow_relay::Log;
+use mellow_sync::{Binding, Profile, Replica};
+use std::{
+    fs,
+    path::Path,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::tempdir;
+use tokio::{net::TcpListener, runtime::Builder};
+
+const PASSWORD: &str = "private synthetic river test phrase";
+const NAME: &str = "Orchard hidden window";
+const LINK: &str = "https://private-window.test/unsaved";
+
+fn wait_for(what: &str, check: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(12);
+    while !check() {
+        assert!(Instant::now() < end, "Timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(8));
+    }
+}
+
+fn scan(dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan(&path);
+        } else {
+            let bytes = fs::read(path).unwrap();
+            for text in [PASSWORD, NAME, LINK, "private-window.test"] {
+                assert!(!bytes.windows(text.len()).any(|p| p == text.as_bytes()));
+            }
+        }
+    }
+}
+
+fn new_space(root: &Session) -> Arc<Session> {
+    root.create_protected(root.begin_protected().unwrap(), PASSWORD.into())
+        .unwrap()
+}
+
+fn unlock(root: &Session, id: &str) -> Result<Arc<Session>, LabError> {
+    root.open_protected(root.begin_protected().unwrap(), id.into(), PASSWORD.into())
+}
+
+#[test]
+fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypass() {
+    let dir = tempdir().unwrap();
+    let local = Session::desktop(dir.path(), None).unwrap();
+    let cancelled = local.begin_protected().unwrap();
+    local.lock_protected_spaces().unwrap();
+    assert!(matches!(
+        local.create_protected(cancelled, PASSWORD.into()),
+        Err(LabError::Locked)
+    ));
+    assert!(matches!(
+        local.create_protected(local.begin_protected().unwrap(), "too short".into()),
+        Err(LabError::PasswordLength)
+    ));
+    assert!(local.protected_spaces().is_empty());
+    let first = local.begin_protected().unwrap();
+    let child = local
+        .create_protected(first.clone(), PASSWORD.into())
+        .unwrap();
+    assert!(matches!(
+        local.create_protected(first, PASSWORD.into()),
+        Err(LabError::Locked)
+    ));
+    let id = local.protected_spaces().remove(0).id;
+    assert!(!local.is_protected() && child.is_protected() && child.protected_active());
+    assert!(!child.has_trial() && child.protected_spaces().is_empty());
+    assert!(child.begin_protected().is_err() && child.create_space("Nested".into()).is_err());
+    assert!(child.review_zen(vec![]).is_err() && child.page(false).is_err());
+    child.rename_space(String::new(), NAME.into()).unwrap();
+    let v = child.open_url(String::new(), LINK.into()).unwrap();
+    child.remember_visit(v.id.clone(), v.navigation_id).unwrap();
+    child
+        .relocate(v.id.clone(), DropTarget::Essentials, String::new())
+        .unwrap();
+    assert!(local.sidebar().rows.is_empty() && local.sidebar().essentials.is_empty());
+    assert!(
+        local.recent().is_empty()
+            && local
+                .find_tabs(String::new(), "private".into(), 9)
+                .is_empty()
+    );
+    let binding = child.files.binding;
+    let db = child
+        .files
+        .directory
+        .join(format!("{}.sqlite", binding.device));
+    assert!(!child.files.directory.join("local.mellow.json").exists());
+    let master = read_profile(&local.files.source).unwrap();
+    local.lock().unwrap();
+    assert!(child.sidebar().locked && child.sidebar().essentials.is_empty());
+    assert!(child.recent().is_empty() && child.current_visit(v.id.clone()).is_none());
+    assert!(child.unlock().is_err() && !child.protected_input());
+    assert!(local.protected_spaces().is_empty());
+    local.unlock().unwrap();
+    assert!(child.sidebar().locked && !child.protected_active());
+    assert!(matches!(unlock(&local, &id), Err(LabError::SpaceBusy)));
+    drop(child);
+    drop(local);
+    assert!(Replica::open(&db, binding, Key::decode(&master.key).unwrap()).is_err());
+    let local = Session::desktop(dir.path(), None).unwrap();
+    assert_eq!(local.protected_spaces().len(), 1);
+    let wrong = local.open_protected(
+        local.begin_protected().unwrap(),
+        id.clone(),
+        "different synthetic phrase".into(),
+    );
+    assert!(matches!(wrong, Err(LabError::SpacePassword)));
+    let reopened = unlock(&local, &id).unwrap();
+    assert_eq!(reopened.sidebar().space_name, NAME);
+    assert_eq!(reopened.sidebar().essentials[0].id, v.id);
+    assert_eq!(reopened.recent()[0].url, LINK);
+    drop(local);
+    assert!(!reopened.protected_active() && reopened.sidebar().locked);
+    drop(reopened);
+    scan(dir.path());
+}
+
+#[test]
+fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
+    let dir = tempdir().unwrap();
+    let mut relay = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+    let stream = relay.add_stream().unwrap();
+    let key = Key::generate();
+    let service = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = service.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let mut enroll = |name: &str| {
+        let (device, token) = relay.enroll(stream).unwrap();
+        let credential = Profile {
+            endpoint: endpoint.clone(),
+            token,
+            binding: Binding { device, stream },
+            key: key.encode(),
+        };
+        Session::import_profile(
+            dir.path().join(name).to_str().unwrap().into(),
+            serde_json::to_vec(&credential).unwrap(),
+        )
+        .unwrap()
+    };
+    let a = enroll("laptop");
+    let b = enroll("phone");
+    let task = service.spawn(async move {
+        axum::serve(listener, mellow_relay::router(relay))
+            .await
+            .unwrap()
+    });
+    wait_for("the two peers", || {
+        a.sidebar().connected && b.sidebar().connected
+    });
+    a.set_online(false);
+    wait_for("the laptop to disconnect", || !a.sidebar().connected);
+    let x = new_space(&a);
+    x.rename_space(String::new(), NAME.into()).unwrap();
+    x.open_url(String::new(), LINK.into()).unwrap();
+    assert!(!x.sidebar().connected && b.protected_spaces().is_empty());
+    a.set_online(true);
+    wait_for("the password prompt", || b.protected_spaces().len() == 1);
+    let id = b.protected_spaces().remove(0).id;
+    let y = unlock(&b, &id).unwrap();
+    wait_for("the encrypted page", || y.sidebar().rows.len() == 1);
+    assert_eq!(y.sidebar().space_name, NAME);
+    assert!(y.recent().is_empty() && b.recent().is_empty());
+    y.lock().unwrap();
+    assert!(y.sidebar().locked && !y.protected_active());
+    let y_received = || y.client.snapshot().received;
+    let locked_at = y_received();
+    x.perform(Action::NewFolder, String::new(), "New folder".into())
+        .unwrap();
+    a.open_url(String::new(), "https://ordinary.test/".into())
+        .unwrap();
+    wait_for("delivery while locked", || {
+        y_received() > locked_at && b.sidebar().rows.len() == 1
+    });
+    assert!(y.sidebar().rows.is_empty() && !y.protected_input());
+    assert_eq!(b.sidebar().rows[0].host, "ordinary.test");
+    assert!(b.find_tabs(String::new(), "private".into(), 9).is_empty());
+    assert!(y.client.snapshot().applied < y_received());
+    drop(y);
+    let restored = unlock(&b, &id).unwrap();
+    assert_eq!(restored.sidebar().rows.len(), 2);
+    b.lock_protected_spaces().unwrap();
+    assert!(!restored.protected_active() && x.protected_active());
+    assert!(matches!(&x.access, Access::Protected(_)));
+    assert_eq!(a.sidebar().rows.len(), 1);
+    drop((restored, x, a, b));
+    task.abort();
+    drop(service);
+    scan(dir.path());
+}

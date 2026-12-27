@@ -1,0 +1,122 @@
+use super::Access;
+use crate::{LabError, Session};
+use mellow_model::Id;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
+
+const LIMIT: Duration = Duration::from_secs(5 * 60);
+const WATCHDOG: Duration = Duration::from_secs(5);
+
+pub(crate) struct Grant {
+    id: Id,
+    interaction: Instant,
+    check: Instant,
+    wall: SystemTime,
+}
+
+impl Grant {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            id: Id::new_v4(),
+            interaction: now,
+            check: now,
+            wall: SystemTime::now(),
+        }
+    }
+
+    fn valid(&mut self, now: Instant, wall: SystemTime, input: bool) -> bool {
+        // A sleeping device can advance either clock. Expire early across a
+        // paused program, a backwards wall clock or a missed watchdog interval.
+        if now.duration_since(self.interaction) >= LIMIT
+            || now.duration_since(self.check) >= WATCHDOG
+            || !matches!(wall.duration_since(self.wall),Ok(elapsed) if elapsed < WATCHDOG)
+        {
+            return false;
+        }
+        self.wall = wall;
+        self.check = now;
+        if input {
+            self.interaction = now;
+        }
+        true
+    }
+}
+
+impl Session {
+    pub(super) fn arm(session: &Arc<Self>) -> Result<(), LabError> {
+        let Access::Protected(timer) = &session.access else {
+            return Err(LabError::Locked);
+        };
+        let grant = Grant::new();
+        let id = grant.id;
+        *timer.lock().map_err(|_| LabError::Save)? = Some(grant);
+        let handle = Arc::downgrade(session);
+        std::thread::Builder::new()
+            .name("space-idle".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let Some(session) = handle.upgrade() else {
+                        return;
+                    };
+                    if !session.check_grant(false, Some(id)) {
+                        return;
+                    }
+                }
+            })
+            .map_err(|_| LabError::Save)?;
+        Ok(())
+    }
+
+    pub(super) fn check_grant(&self, input: bool, only: Option<Id>) -> bool {
+        let Access::Protected(timer) = &self.access else {
+            return false;
+        };
+        let Ok(mut guard) = timer.lock() else {
+            return false;
+        };
+        let Some(grant) = guard.as_mut() else {
+            return false;
+        };
+        if only.is_some_and(|id| id != grant.id) {
+            return false;
+        }
+        if grant.valid(Instant::now(), SystemTime::now(), input) {
+            return self.client.snapshot().model.is_some();
+        }
+        *guard = None;
+        let _ = self.client.lock();
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frequent_checks_do_not_renew_idle_time() {
+        let mut grant = Grant::new();
+        let (start, wall) = (grant.check, grant.wall);
+        for i in 1..300 {
+            let d = Duration::from_secs(i);
+            assert!(grant.valid(start + d, wall + d, false));
+        }
+        assert!(!grant.valid(start + LIMIT, wall + LIMIT, true));
+    }
+
+    #[test]
+    fn input_extends_the_deadline_but_suspend_always_expires_it() {
+        let mut grant = Grant::new();
+        let (start, wall) = (grant.check, grant.wall);
+        for i in 1..=370 {
+            let d = Duration::from_secs(i);
+            assert!(grant.valid(start + d, wall + d, i == 110));
+        }
+        assert!(!grant.valid(grant.check, grant.wall + WATCHDOG, true));
+        assert!(!grant.valid(grant.check + WATCHDOG, grant.wall, true));
+        assert!(!grant.valid(grant.check, grant.wall - Duration::from_secs(1), true));
+    }
+}

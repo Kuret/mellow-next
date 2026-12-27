@@ -36,6 +36,9 @@ fn name(raw: &str) -> Result<String, LabError> {
 #[uniffi::export]
 impl Session {
     pub fn create_space(&self, title: String) -> Result<String, LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
         let id = Id::new_v4();
         self.client
             .edit(Command::CreateSpace {

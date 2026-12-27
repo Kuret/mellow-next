@@ -3,8 +3,10 @@
 pub mod document;
 mod icons;
 mod import;
+mod protected;
 pub use icons::SiteIcon;
 pub use import::{ZenPin, ZenReport, zen_file_limit};
+pub use protected::ProtectedEntry;
 mod local;
 pub use local::{Preferences, Recent};
 mod layout;
@@ -71,6 +73,12 @@ pub enum LabError {
     Destination,
     #[error("There are no recently closed tabs in this Space.")]
     NoClosed,
+    #[error("Use a password of 15 to 256 characters.")]
+    PasswordLength,
+    #[error("Couldn’t unlock this Space. Check the password and try again.")]
+    SpacePassword,
+    #[error("This Space is already open on this device. Close it before trying again.")]
+    SpaceBusy,
     #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
     ZenFormat,
     #[error("Choose a Zen snapshot up to 32 MB.")]
@@ -111,6 +119,7 @@ pub struct Evidence {
 pub struct Session {
     client: Client,
     files: Files,
+    access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
     paired: bool,
     probe: OnceLock<Option<Probe>>,
@@ -184,6 +193,9 @@ fn private_directory(dir: &Path) -> Result<()> {
 
 impl Session {
     fn test_server(&self) -> Result<&Probe, LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
         self.probe
             .get_or_init(|| self._runtime.block_on(Probe::start()).ok())
             .as_ref()
@@ -202,7 +214,7 @@ impl Session {
 
     pub fn import_file(&self, path: &Path) -> Result<Arc<Self>> {
         ensure!(
-            !self.paired && self.client.snapshot().model.is_some(),
+            !self.is_protected() && !self.paired && self.client.snapshot().model.is_some(),
             "Choose an unlocked local profile."
         );
         let dir = self
@@ -280,6 +292,7 @@ impl Session {
         Ok(Self {
             client,
             files,
+            access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
             probe: OnceLock::new(),
             started,
@@ -323,7 +336,7 @@ impl Session {
 
     /// Only builds explicitly made for a test offer network enrollment.
     pub fn has_trial(&self) -> bool {
-        !self.paired && option_env!("MELLOW_TRIAL").is_some()
+        !self.is_protected() && !self.paired && option_env!("MELLOW_TRIAL").is_some()
     }
 
     /// The local profile's UUID survives a dropped enrollment response.
@@ -400,13 +413,17 @@ impl Session {
     pub fn set_online(&self, online: bool) {
         if self.paired {
             self.client.set_online(online);
+            self.set_children_online(online);
         }
     }
 
     pub fn lock(&self) -> Result<(), LabError> {
         let mut review = self.zen.lock().map_err(|_| LabError::Save)?;
         *review = None;
-        self.client.lock().map_err(|_| LabError::Save)?;
+        if !self.is_protected() {
+            self.client.lock().map_err(|_| LabError::Save)?;
+        }
+        self.lock_protected_spaces()?;
         if let Some(Some(server)) = self.probe.get() {
             server.clear();
         }
@@ -414,6 +431,9 @@ impl Session {
     }
 
     pub fn unlock(&self) -> Result<(), LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
         let profile = read_profile(&self.files.source).map_err(|_| LabError::Profile)?;
         let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
         self.client.unlock(key).map_err(|_| LabError::Profile)

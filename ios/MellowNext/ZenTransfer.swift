@@ -10,6 +10,7 @@ extension LabError {
       .Locked(let message), .Save(let message), .Address(let message), .Changed(let message),
       .Space(let message), .NotEmpty(let message), .LongSpace(let message),
       .Destination(let message), .NoClosed(let message), .ZenFormat(let message),
+      .PasswordLength(let message), .SpaceBusy(let message), .SpacePassword(let message),
       .ZenSize(let message), .ZenLimit(let message), .ZenChanged(let message),
       .ZenSave(let message), .ZenRecovery(let message):
       return message

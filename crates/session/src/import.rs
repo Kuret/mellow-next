@@ -113,7 +113,7 @@ impl Session {
     /// File selection is explicit. Never search a profile directory or open
     /// adjacent session databases. Bound both the metadata and the read.
     pub fn review_zen_file(&self, path: &Path) -> Result<ZenReport, LabError> {
-        if self.client.snapshot().model.is_none() {
+        if self.is_protected() || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         let info = path.metadata().map_err(|_| LabError::ZenFormat)?;
@@ -137,6 +137,9 @@ impl Session {
 impl Session {
     pub fn review_zen(&self, bytes: Vec<u8>) -> Result<ZenReport, LabError> {
         let mut bytes = Zeroizing::new(bytes);
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
         *active = None;
         let snap = self.client.snapshot();
@@ -211,7 +214,7 @@ impl Session {
     /// Read-only, device-local view. Never replace a live synchronized list
     /// with a stale snapshot or broadcast compensating deletes.
     pub fn before_import(&self, space: String) -> Result<Option<Sidebar>, LabError> {
-        if self.client.snapshot().model.is_none() {
+        if self.is_protected() || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         let Some(model) = self
