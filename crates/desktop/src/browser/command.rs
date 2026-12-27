@@ -29,6 +29,7 @@ pub(super) enum Panel {
     ClearHistory,
     Hide,
     Discard(String),
+    ConfirmEngine(String, String),
     CloseFolder(String),
 }
 #[derive(Clone, Debug)]
@@ -47,6 +48,7 @@ pub(super) enum Op {
     Paste,
     Web(Web),
     Edit(Edit, String, String),
+    SwitchEngine(String, String),
     Move(String, DropTarget, String),
     Compact,
     Flip,
@@ -116,6 +118,58 @@ impl Entry {
 }
 
 impl Browser {
+    fn set_tab_engine(&mut self, id: String, value: String, confirmed: bool, at: Pos, cx: &mut Cx) {
+        let Some(row) = self.row(&id) else { return };
+        let adapters = Adapters::installed();
+        let essential = self.sidebar.essentials.iter().any(|r| r.id == id);
+        let desired = if value != "Inherit" {
+            &value
+        } else if !essential && self.sidebar.space_engine != "Inherit" {
+            &self.sidebar.space_engine
+        } else {
+            &self.sidebar.global_engine
+        };
+        let effective = adapters.resolve(desired);
+        if !confirmed
+            && self.pages.get(&id).is_some_and(|p| {
+                p.engine != effective && (p.document.dirty || p.document.private_result)
+            })
+        {
+            self.popup(Panel::ConfirmEngine(id, value), at);
+            return;
+        }
+        let was_live = self.pages.get(&id).is_some_and(|p| p.visible);
+        if row.tab_engine != value
+            && let Err(e) = self.core.perform(Edit::TabEngine, id.clone(), value)
+        {
+            self.tell(e.to_string());
+            return;
+        }
+        self.update_side(cx);
+        // Only this explicit local gesture may replace an existing renderer.
+        // Changes to defaults and remote edits apply on a later cold load.
+        if self.pages.get(&id).is_some_and(|p| p.engine != effective) {
+            self.retire(&id, cx);
+            if was_live
+                && let Some((_, bounds)) = self.rectangles().into_iter().find(|(key, _)| key == &id)
+                && let Some(row) = self.row(&id)
+                && mellow_address::page(&row.url).is_some()
+            {
+                let page = Page::open(row, bounds, self.scale);
+                self.pages.insert(id.clone(), page);
+            }
+        }
+        if let Some(row) = self.row(&id)
+            && row.requested != "Inherit"
+            && row.requested != effective
+        {
+            self.tell(format!(
+                "{} is unavailable here. This tab will use {effective}.",
+                row.requested
+            ));
+        }
+    }
+
     fn pair(&mut self, cx: &mut Cx) {
         if self.importing || self.sidebar.locked || self.sidebar.paired {
             return;
@@ -255,6 +309,8 @@ impl Browser {
                 self.select(id, cx);
             }
             Op::Web(action) => self.web(action),
+            Op::Edit(Edit::TabEngine, id, value) => self.set_tab_engine(id, value, false, at, cx),
+            Op::SwitchEngine(id, value) => self.set_tab_engine(id, value, true, at, cx),
             Op::Edit(action, id, value) => {
                 if let Err(e) = self.core.perform(action, id, value) {
                     self.tell(e.to_string());

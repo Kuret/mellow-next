@@ -17,7 +17,7 @@ use mellow_desktop::{
     document::Change,
     editor::Line,
     layout::{self, Pos, Rect, rect},
-    page::{Page, Signal},
+    page::{Adapters, Page, Signal},
 };
 use mellow_host::{Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{

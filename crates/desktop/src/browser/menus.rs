@@ -335,8 +335,10 @@ impl Browser {
                 let auto = match action {
                     Edit::GlobalEngine => "Platform default",
                     Edit::SpaceEngine => "Use global default",
+                    _ if s.essentials.iter().any(|r| &r.id == id) => "Use global default",
                     _ => "Use Space default",
                 };
+                let adapters = Adapters::installed();
                 for name in ["Inherit", "Chromium", "Gecko", "WebKit"] {
                     let choice = if name == "Inherit" { auto } else { name };
                     let mut e = Item::new(
@@ -345,10 +347,16 @@ impl Browser {
                         Op::Edit(*action, id.clone(), name.into()),
                     );
                     if name != "Inherit" {
-                        e = e.hint(if name == "Chromium" {
-                            "This device"
-                        } else {
+                        e = e.hint(if !adapters.supports(name) {
                             "Other devices"
+                        } else if matches!(action, Edit::TabEngine)
+                            && self.pages.get(id).is_some_and(|p| p.engine == name)
+                        {
+                            "In use"
+                        } else if name == "Gecko" {
+                            "uBlock Origin"
+                        } else {
+                            "This device"
                         });
                     }
                     v.push(e);
@@ -442,7 +450,7 @@ impl Browser {
                 v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
             }
             Protection => {
-                if let Some(page) = self.page() {
+                if let Some(page) = self.page().filter(|p| p.engine != "Gecko") {
                     v.push(Item::new(
                         "shield",
                         if page.shield {
@@ -456,6 +464,17 @@ impl Browser {
                 v.push(Item::new("info", "About Mellow Next", Menu(About)));
             }
             About => v.push(Item::new("settings", "Settings", Menu(Settings))),
+            ConfirmEngine(id, value) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(
+                    Item::new(
+                        "refresh-cw",
+                        "Switch engine",
+                        Op::SwitchEngine(id.clone(), value.clone()),
+                    )
+                    .danger(),
+                );
+            }
             Discard(id) => v.push(
                 Item::new(
                     "trash-2",
@@ -511,9 +530,24 @@ impl Browser {
             }
             Spaces => ("Spaces", ""),
             Space(_) => (&*s.space_name, ""),
+            ConfirmEngine(..) => (
+                "Switch engines?",
+                "This opens the last shared address in a new session. Unsaved changes and form results will be lost.",
+            ),
+            Engine(Edit::TabEngine, id) => {
+                let details = if let Some(page) = self.pages.get(id) {
+                    format!(
+                        "Running in {}. Switching engines opens a fresh session. Sign-ins and page history stay behind.",
+                        page.engine
+                    )
+                } else {
+                    "This preference follows the tab to your other devices.".into()
+                };
+                return ("Rendering engine".into(), details);
+            }
             Engine(..) => (
-                "Rendering engine",
-                "This desktop build uses Chromium. Your preference follows the tab to devices that support it.",
+                "Default engine",
+                "Applies to new sessions on devices with this engine. Pages already open keep running.",
             ),
             Appearance => ("Appearance", ""),
             Provider => ("Search engine", ""),
@@ -531,6 +565,10 @@ impl Browser {
                 "Remove this folder?",
                 "Its contents will move to the recovered section of this Space.",
             ),
+            Protection if self.page().is_some_and(|p| p.engine == "Gecko") => (
+                "uBlock Origin",
+                "This Gecko tab uses the full signed extension. Its settings last for this session.",
+            ),
             Protection => {
                 let info=self.page().map(|p|format!("{} requests blocked on this page. Changing protection reloads the tab.",p.blocked))
                     .unwrap_or_else(||"Mellow Next blocks ad and tracker requests by default.".into());
@@ -538,7 +576,7 @@ impl Browser {
             }
             About => (
                 "Mellow Next",
-                "Experimental browser · Chromium\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Each tab has a temporary profile. File transfers, permission requests and external apps are blocked. Profiles store test keys in plain text.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };

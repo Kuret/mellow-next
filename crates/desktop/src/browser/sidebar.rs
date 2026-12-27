@@ -232,7 +232,38 @@ impl Browser {
             .child(ellipsis(label.to_owned()))
             .on_click(cx.listener(|this, _, w, cx| this.run(Op::Sheet(Sheet::Go), w, cx)));
         row = row.child(link);
-        if host.is_some() {
+        if let Some(page) = self.page()
+            && self.row(&self.active).is_some()
+        {
+            let engine = page.engine;
+            row = row.child(
+                center()
+                    .id("adapter")
+                    .role(Role::Button)
+                    .aria_label(format!("Rendering engine · {engine}"))
+                    .flex_none()
+                    .h(px(23.))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if engine == "Gecko" { p.accent } else { p.sub })
+                    .bg(p.hover)
+                    .hover(|a| a.bg(p.line).text_color(p.ink))
+                    .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                        el.tooltip(hint("Switch rendering engine"))
+                    })
+                    .child(engine)
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.run(
+                            Op::Menu(Panel::Engine(Edit::TabEngine, this.active.clone())),
+                            w,
+                            cx,
+                        )
+                    })),
+            );
+        } else if host.is_some() {
             row = row.child(
                 self.tool("copy-url", "link", "Copy address", Op::Copy(url), cx)
                     .size(px(23.)),
