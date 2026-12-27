@@ -16,11 +16,29 @@ pub struct Row {
     pub pane_index: u32,
     pub navigation_id: String,
     pub recovered: bool,
+    pub url: String,
+    pub host: String,
+    pub parent_id: String,
+    pub renamed: bool,
+    pub vertical: bool,
+    pub first_percent: u8,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpaceInfo {
+    pub id: String,
+    pub name: String,
+    pub engine: String,
+    pub empty: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Sidebar {
     pub rows: Vec<Row>,
+    pub essentials: Vec<Row>,
+    pub spaces: Vec<SpaceInfo>,
+    pub space_id: String,
+    pub space_name: String,
     pub global_engine: String,
     pub space_engine: String,
     pub connected: bool,
@@ -43,18 +61,33 @@ pub fn name(engine: Option<Engine>) -> String {
     .into()
 }
 
-fn flatten(model: &Model) -> Vec<Row> {
+fn flatten(model: &Model, space: Id) -> (Vec<Row>, Vec<Row>) {
     let mut result = Vec::new();
     let mut positions = BTreeMap::new();
     for (&id, grid) in &model.grids {
+        if grid.space != space {
+            continue;
+        }
+        let Pane::Split {
+            axis,
+            first_percent,
+            ..
+        } = grid.tree
+        else {
+            continue;
+        };
         let mut index = 0;
         grid.tree.visit(&mut |tab| {
-            positions.insert(tab, (id, index));
+            positions.insert(tab, (id, index, axis, first_percent));
             index += 1;
         });
     }
     let mut stack = vec![];
-    for (parent, recovered) in [(Parent::Recovered(HOME), true), (Parent::Root(HOME), false)] {
+    for (parent, recovered) in [
+        (Parent::Recovered(space), true),
+        (Parent::Root(space), false),
+        (Parent::Essentials, false),
+    ] {
         stack.extend(
             model
                 .children(parent)
@@ -66,9 +99,14 @@ fn flatten(model: &Model) -> Vec<Row> {
     while let Some((id, depth, recovered)) = stack.pop() {
         let node = &model.nodes[&id];
         let folder = matches!(node.item, Item::Folder(_));
+        let tab = model.tab(id);
+        let url = tab.map(|t| t.url.value.as_str()).unwrap_or_default();
+        let host = mellow_address::page(url)
+            .map(|p| p.host)
+            .unwrap_or_default();
         result.push(Row {
             id: id.to_string(),
-            title: node.title.value.clone(),
+            title: model.label(id).unwrap_or_default().into(),
             folder,
             depth,
             requested: name(model.requested(id)),
@@ -84,6 +122,15 @@ fn flatten(model: &Model) -> Vec<Row> {
                 .map(|t| t.url.revision.to_string())
                 .unwrap_or_default(),
             recovered,
+            url: url.into(),
+            host,
+            parent_id: match node.parent.value {
+                Parent::Folder(id) => id.to_string(),
+                _ => String::new(),
+            },
+            renamed: tab.is_some_and(|t| t.renamed),
+            vertical: positions.get(&id).is_some_and(|p| p.2 == Axis::Vertical),
+            first_percent: positions.get(&id).map_or(50, |p| p.3),
         });
         if folder {
             stack.extend(
@@ -95,11 +142,29 @@ fn flatten(model: &Model) -> Vec<Row> {
             );
         }
     }
-    result
+    let rows = result.split_off(model.essentials.len());
+    (result, rows)
 }
 
-pub fn sidebar(s: &Snapshot, paired: bool) -> Sidebar {
+pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
     let model = s.model.as_deref();
+    let space = model
+        .filter(|m| m.spaces.contains_key(&selected))
+        .map_or(HOME, |_| selected);
+    let mut spaces: Vec<_> = model
+        .into_iter()
+        .flat_map(|m| m.spaces.iter())
+        .map(|(id, s)| SpaceInfo {
+            id: id.to_string(),
+            name: s.name.value.clone(),
+            engine: name(s.engine.value),
+            empty: s.roots.is_empty() && s.recovered.is_empty(),
+        })
+        .collect();
+    if let Some((_, others)) = spaces.split_first_mut() {
+        others.sort_by_cached_key(|s| s.name.to_lowercase());
+    }
+    let (essentials, rows) = model.map(|m| flatten(m, space)).unwrap_or_default();
     let status = if !paired {
         "Local only"
     } else {
@@ -114,9 +179,15 @@ pub fn sidebar(s: &Snapshot, paired: bool) -> Sidebar {
         }
     };
     Sidebar {
-        rows: model.map(flatten).unwrap_or_default(),
+        rows,
+        essentials,
+        spaces,
+        space_id: space.to_string(),
+        space_name: model
+            .map(|m| m.spaces[&space].name.value.clone())
+            .unwrap_or_default(),
         global_engine: name(model.and_then(|m| m.global.value)),
-        space_engine: name(model.and_then(|m| m.spaces[&HOME].engine.value)),
+        space_engine: name(model.and_then(|m| m.spaces[&space].engine.value)),
         connected: s.connection == Connection::Connected,
         status: status.into(),
         paired,
@@ -167,7 +238,18 @@ pub fn build(
     selected: &str,
     value: String,
 ) -> Result<(Id, Command), LabError> {
-    let at = Placement::end(HOME);
+    let space = selected
+        .parse()
+        .ok()
+        .and_then(|id| {
+            if m.spaces.contains_key(&id) {
+                Some(id)
+            } else {
+                m.space_of(id)
+            }
+        })
+        .unwrap_or(HOME);
+    let at = Placement::end(space);
     let id = Id::new_v4();
     match action {
         Action::NewTab => {
@@ -191,7 +273,11 @@ pub fn build(
                 Command::Folder {
                     id,
                     at,
-                    title: format!("Folder {}", m.nodes.len() + 1),
+                    title: if value.trim().is_empty() {
+                        format!("Folder {}", m.nodes.len() + 1)
+                    } else {
+                        value.trim().into()
+                    },
                 },
             ));
         }
@@ -199,14 +285,21 @@ pub fn build(
             let (target, field) = if matches!(action, Action::GlobalEngine) {
                 (Target::Global, &m.global)
             } else {
-                (Target::Space(HOME), &m.spaces[&HOME].engine)
+                (Target::Space(space), &m.spaces[&space].engine)
             };
             return Ok((
                 HOME,
                 Command::Engine {
                     target,
                     prior: field.revision,
-                    requested: next(field.value),
+                    requested: match value.as_str() {
+                        "" => next(field.value),
+                        "Gecko" => Some(Engine::Gecko),
+                        "Chromium" => Some(Engine::Chromium),
+                        "WebKit" => Some(Engine::WebKit),
+                        "Inherit" => None,
+                        _ => return Err(LabError::Tab),
+                    },
                 },
             ));
         }
@@ -282,12 +375,13 @@ pub fn build(
             if let Some((grid, old)) = m.grids.iter().find(|(_, g)| g.tree.contains(id)) {
                 Command::Grid {
                     id: *grid,
-                    space: HOME,
+                    space,
                     prior: Some(old.revision),
                     tree: None,
                 }
             } else {
-                let other = flatten(m)
+                let other = flatten(m, space)
+                    .1
                     .into_iter()
                     .filter(|row| !row.folder && !row.split)
                     .filter_map(|row| row.id.parse().ok())
@@ -301,7 +395,7 @@ pub fn build(
                 };
                 Command::Grid {
                     id: Id::new_v4(),
-                    space: HOME,
+                    space,
                     prior: None,
                     tree: Some(Pane::Split {
                         divider: Id::new_v4(),
@@ -341,7 +435,7 @@ pub fn build(
                         to.parent = m.nodes[&folder].parent.value;
                         to.after = Some(folder);
                     }
-                    Parent::Recovered(_) => to.parent = Parent::Root(HOME),
+                    Parent::Recovered(_) => to.parent = Parent::Root(space),
                     Parent::Essentials | Parent::Root(_) => return Err(LabError::Edge),
                 },
                 _ => unreachable!(),

@@ -8,6 +8,7 @@ publish.workspace = true
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+mellow-address.workspace = true
 anyhow.workspace = true
 mellow-model.workspace = true
 mellow-probe.workspace = true

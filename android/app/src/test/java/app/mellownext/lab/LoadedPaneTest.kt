@@ -9,7 +9,25 @@ class LoadedPaneTest {
     private val b = LoadedPane("b", chromium = true)
 
     private fun tab(id: String, index: UInt, grid: String = "shared") =
-        Row(id, id, false, 0u, "WebKit", "Inherit", grid.isNotEmpty(), grid, index, "page", false)
+        Row(
+            id,
+            id,
+            false,
+            0u,
+            "WebKit",
+            "Inherit",
+            grid.isNotEmpty(),
+            grid,
+            index,
+            "page",
+            false,
+            "",
+            "",
+            "",
+            false,
+            false,
+            50u,
+        )
 
     @Test
     fun swapKeepsLiveSessionsAndTheirLocalEngines() {

@@ -3496,6 +3496,7 @@ name = "mellow-session"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "mellow-address",
  "mellow-model",
  "mellow-probe",
  "mellow-sync",

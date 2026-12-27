@@ -1,7 +1,7 @@
-//! Native shells share these actions and projections. All URLs loaded by a shell
-//! come from the disposable local origin, never from a replicated tab.
+//! Native shells share the model and its durable edits. Only the local UI can open
+//! a page. Updating the sidebar never starts an engine or fetches a remote URL.
 mod sidebar;
-pub use sidebar::{Action, Row, Sidebar};
+pub use sidebar::{Action, Row, Sidebar, SpaceInfo};
 
 use anyhow::{Context, Result, ensure};
 use mellow_model::Id;
@@ -284,7 +284,15 @@ impl Session {
     }
 
     pub fn sidebar(&self) -> Sidebar {
-        sidebar::sidebar(&self.client.snapshot(), self.paired)
+        self.workspace(String::new())
+    }
+
+    pub fn workspace(&self, space: String) -> Sidebar {
+        sidebar::sidebar(
+            &self.client.snapshot(),
+            self.paired,
+            space.parse().unwrap_or(mellow_model::HOME),
+        )
     }
 
     pub fn perform(
