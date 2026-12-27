@@ -1,0 +1,133 @@
+package app.mellownext.lab
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.mellownext.core.Address
+import app.mellownext.core.webAddress
+
+internal fun incoming(intent: Intent): Address? {
+    if (intent.action != Intent.ACTION_VIEW) return null
+    return intent.dataString?.let(::webAddress)
+}
+
+/** The only exported link handler. App extras and referrer data never become browser commands. */
+class PreviewActivity : ComponentActivity() {
+    private val app
+        get() = application as LabApplication
+
+    private var current by mutableStateOf<PreviewPage?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        val link = incoming(intent)
+        setIntent(Intent())
+        if (savedInstanceState != null || link == null) {
+            finish()
+            return
+        }
+        current = PreviewPage(link)
+        setContent {
+            MellowTheme("System") {
+                val page = current ?: return@MellowTheme
+                key(page) {
+                    BackHandler { if (!page.previous()) dismiss() }
+                    PreviewFrame(page, ::dismiss) { address ->
+                        if (page === current && page.location == address) {
+                            app.offered.offer(address)
+                            dismiss()
+                            startActivity(Intent(this@PreviewActivity, BrowserActivity::class.java))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val link = incoming(intent) ?: return
+        setIntent(Intent())
+        current?.close()
+        current = PreviewPage(link)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        current?.activate(true)
+    }
+
+    override fun onPause() {
+        current?.activate(false)
+        super.onPause()
+    }
+
+    private fun dismiss() {
+        current?.close()
+        current = null
+        finish()
+    }
+
+    override fun onDestroy() {
+        current?.close()
+        current = null
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address) -> Unit) {
+    val p = LocalShades.current
+    val current = page.location
+    Column(Modifier.fillMaxSize().background(p.wash).safeDrawingPadding().imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Tool(R.drawable.ic_x, "Dismiss preview", click = dismiss)
+            if (page.back) Tool(R.drawable.ic_arrow_left, "Back") { page.previous() }
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text("Preview", fontSize = 12.sp, color = p.sub)
+                Text(
+                    (current ?: page.start).host,
+                    color = p.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = { current?.let(keep) }, enabled = current != null) { Text("Keep") }
+        }
+        if (!page.failed && page.progress in 1..99)
+            LinearProgressIndicator(
+                progress = { page.progress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
+        if (page.failed) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("Couldn’t open a private preview.", color = p.sub)
+            }
+        } else {
+            AndroidView(
+                factory = page::createSurface,
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { page.close() },
+            )
+        }
+    }
+}

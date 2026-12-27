@@ -1,0 +1,184 @@
+package app.mellownext.lab
+
+import android.content.Context
+import androidx.compose.runtime.*
+import app.mellownext.core.Address
+import app.mellownext.core.webAddress
+import java.util.UUID
+import org.mozilla.geckoview.*
+
+/**
+ * Isolated from BrowserState and its history, cookies, navigation messages and tab callbacks. A
+ * second incoming link always gets a new context, including when both links have the same URL.
+ */
+internal class PreviewPage(val start: Address) : AutoCloseable {
+    private val contextId = "preview-" + UUID.randomUUID()
+    private var browser: GeckoSession? = null
+    private var runtime: GeckoRuntime? = null
+    private var surface: GeckoView? = null
+    private var closed = false
+    private var visible = false
+    var location by mutableStateOf<Address?>(null)
+        private set
+
+    var failed by mutableStateOf(false)
+        private set
+
+    var back by mutableStateOf(false)
+        private set
+
+    var progress by mutableIntStateOf(0)
+        private set
+
+    private fun fail() {
+        if (closed) return
+        failed = true
+        location = null
+        close()
+    }
+
+    private inner class Navigation : GeckoSession.NavigationDelegate {
+        override fun onLoadRequest(
+            session: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest,
+        ): GeckoResult<AllowOrDeny> {
+            if (
+                closed ||
+                    webAddress(request.uri) == null ||
+                    request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
+            )
+                return GeckoResult.fromValue(AllowOrDeny.DENY)
+            return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+        }
+
+        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+            if (!closed) back = canGoBack
+        }
+
+        override fun onLocationChange(
+            session: GeckoSession,
+            url: String?,
+            perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+            hasUserGesture: Boolean,
+        ) {
+            if (!closed) location = url?.let(::webAddress)
+        }
+
+        override fun onLoadError(
+            session: GeckoSession,
+            url: String?,
+            error: WebRequestError,
+        ): GeckoResult<String>? {
+            fail()
+            return null
+        }
+    }
+
+    private inner class Content : GeckoSession.ContentDelegate {
+        override fun onCrash(session: GeckoSession) = fail()
+
+        override fun onKill(session: GeckoSession) = fail()
+
+        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+            runCatching { response.body?.close() }
+        }
+    }
+
+    private inner class Progress : GeckoSession.ProgressDelegate {
+        override fun onPageStart(session: GeckoSession, url: String) {
+            if (closed) return
+            progress = 0
+            location = null
+        }
+
+        override fun onProgressChange(session: GeckoSession, progress: Int) {
+            if (!closed) this@PreviewPage.progress = progress
+        }
+
+        override fun onPageStop(session: GeckoSession, success: Boolean) {
+            if (!closed) progress = 100
+        }
+    }
+
+    fun createSurface(context: Context): android.view.View =
+        try {
+            val app = context.applicationContext as LabApplication
+            attach(context, app.blocker.runtime)
+        } catch (_: Exception) {
+            fail()
+            android.view.View(context)
+        } catch (_: LinkageError) {
+            fail()
+            android.view.View(context)
+        }
+
+    private fun attach(context: Context, engine: GeckoRuntime): GeckoView {
+        check(!closed && browser == null)
+        val view = GeckoView(context).also { it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
+        surface = view
+        runtime = engine
+        engine.webExtensionController
+            .list()
+            .accept(
+                { extensions ->
+                    if (closed) return@accept
+                    if (
+                        extensions == null ||
+                            extensions.any {
+                                !it.isBuiltIn &&
+                                    it.metaData.enabled &&
+                                    it.metaData.allowedInPrivateBrowsing
+                            }
+                    ) {
+                        fail()
+                    } else {
+                        runCatching {
+                            val session =
+                                GeckoSession(
+                                    GeckoSessionSettings.Builder()
+                                        .usePrivateMode(true)
+                                        .contextId(contextId)
+                                        .useTrackingProtection(true)
+                                        .suspendMediaWhenInactive(true)
+                                        .build()
+                                )
+                            browser = session
+                            session.navigationDelegate = Navigation()
+                            session.contentDelegate = Content()
+                            session.progressDelegate = Progress()
+                            session.open(engine)
+                            view.setSession(session)
+                            session.setActive(visible)
+                            session.loadUri(start.url)
+                        }
+                            .onFailure { fail() }
+                    }
+                },
+                { fail() },
+            )
+        return view
+    }
+
+    fun activate(active: Boolean) {
+        visible = active
+        browser?.takeIf { it.isOpen }?.setActive(active)
+    }
+
+    fun previous(): Boolean {
+        if (closed || !back) return false
+        browser?.goBack()
+        return true
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        surface?.releaseSession()
+        surface = null
+        browser?.takeIf { it.isOpen }?.close()
+        browser = null
+        runtime?.storageController?.clearDataForSessionContext(contextId)
+        runtime = null
+        location = null
+    }
+}
