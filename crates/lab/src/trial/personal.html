@@ -42,12 +42,12 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
       </a>
     </article>
-    <aside>Use test data only. Avoid real passwords and personal accounts. These previews still need hardware and security checks.</aside>
+    <aside>Use disposable data only. Avoid personal passwords and accounts. These builds still need hardware and security checks.</aside>
     <section class="steps">
       <h2>Start locally</h2>
       <ol>
-        <li><strong>Windows.</strong> Extract the entire ZIP and run <code>mellow-desktop.exe</code>. Keep both engine folders beside it.</li>
-        <li><strong>Android.</strong> Install the APK and open Mellow Next. If you also have the test app, look for <strong>Link this device</strong> in Sync.</li>
+        <li><strong>Windows.</strong> Extract the whole ZIP and run <code>mellow-desktop.exe</code>. Keep the <code>cef</code> and <code>gecko</code> folders next to it.</li>
+        <li><strong>Android.</strong> Install the APK and open Mellow Next. If you also have the two-device test app, look for <strong>Link this device</strong> in Sync.</li>
         <li><strong>Linux.</strong> Extract the archive and run <code>./Mellow-Next</code> in a graphical session.</li>
       </ol>
       <h2>Sync across devices</h2>
@@ -56,8 +56,8 @@
           <pre class="sheet">./mellow-sync init 9445
 ./mellow-sync serve</pre>
         </li>
-        <li>Keep the relay running. In your first browser, choose <strong>Sync → Link this device</strong> and enter the private setup code. Check the relay address.</li>
-        <li>Choose <strong>Add a device</strong> in the linked browser to approve each additional phone or computer.</li>
+        <li>Keep the relay running. In your first browser, choose <strong>Sync → Link this device</strong> and paste the private setup code. Check the relay address.</li>
+        <li>On the linked browser, choose <strong>Add a device</strong>. On each new phone or computer, choose <strong>Link this device</strong> and wait for approval.</li>
       </ol>
       <nav class="links" aria-label="Guides">
         <a href="/personal/setup">Relay setup and recovery</a>

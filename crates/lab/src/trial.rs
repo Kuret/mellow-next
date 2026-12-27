@@ -304,7 +304,7 @@ fn personal_ready(folder: &Path) -> Result<bool> {
         Ok(meta) => {
             ensure!(
                 meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
-                "Use a private directory for the standalone builds."
+                "Use a private directory for the personal builds."
             );
             Ok(true)
         }
@@ -317,7 +317,7 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
     let personal = files.join("personal");
     let available = personal_ready(&personal)?;
     let link = if available {
-        r#"<a class="personal-link" href="/personal">Use your own relay <span aria-hidden="true">→</span></a>"#
+        r#"<a class="personal-link" href="/personal">Personal builds <span aria-hidden="true">→</span></a>"#
     } else {
         ""
     };
