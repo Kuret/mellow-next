@@ -787,6 +787,17 @@ private func exerciseTabPositions() async throws {
     pickup.choices(in: browser.side, for: .inside, matching: "trail").map(\.id) == [folder])
   precondition(
     pickup.choices(in: browser.side, for: .after, matching: "Wiki").map(\.id) == [second.id])
+  var drag = TabDragSession()
+  let first = drag.begin(row, in: space)
+  let expired = drag.pickup!.token
+  let data = drag.begin(row, in: space)
+  let ticket = drag.pickup!.token
+  precondition(String(data: data, encoding: .utf8) == ticket.uuidString)
+  precondition(drag.claim(first, for: expired) == nil)
+  precondition(drag.claim(first, for: ticket) == nil)
+  precondition(drag.claim(nil, for: ticket) == nil)
+  precondition(drag.claim(data, for: ticket)?.source == link.id)
+  precondition(drag.claim(data, for: ticket) == nil)
   let parent = browser.side.item(folder)!
   let size = CGSize(width: 80, height: 50)
   func target(_ row: Row, y: CGFloat = 25, tile: Bool = false, rtl: Bool = false) -> DropTarget? {

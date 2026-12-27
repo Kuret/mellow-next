@@ -89,6 +89,7 @@ private struct TabCommands: View {
 private struct SpaceList: View {
   let browser: Browsing
   let side: Sidebar
+  @State private var drag = TabDragSession()
   @Environment(\.look) private var look
 
   func activate(_ item: Row) {
@@ -141,6 +142,7 @@ private struct SpaceList: View {
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { TabCommands(browser: browser, item: item, essential: false) }
+    .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false, drag: $drag))
   }
 
   var body: some View {
@@ -162,6 +164,9 @@ private struct SpaceList: View {
                   .overlay(RoundedRectangle(cornerRadius: 13).stroke(look.edge, lineWidth: 0.6))
               }.buttonStyle(.plain).accessibilityLabel(item.title)
                 .contextMenu { TabCommands(browser: browser, item: item, essential: true) }
+                .modifier(
+                  TabDrag(
+                    browser: browser, item: item, space: side.spaceId, tile: true, drag: $drag))
             }
           }.padding(.bottom, 10)
         }
@@ -198,6 +203,8 @@ private struct SpaceList: View {
         ForEach(side.visible(browser.folded), id: \.id) { item in tab(item) }
       }
     }.scrollIndicators(.hidden)
+      .onDisappear { drag = TabDragSession() }
+      .onChange(of: browser.side.spaceId) { _, _ in drag = TabDragSession() }
   }
 }
 

@@ -57,6 +57,23 @@ struct TabPickup: Equatable, Sendable {
   }
 }
 
+struct TabDragSession {
+  private(set) var pickup: TabPickup?
+
+  mutating func begin(_ row: Row, in space: String) -> Data {
+    let source = TabPickup(row, in: space)
+    pickup = source
+    return Data(source.token.uuidString.utf8)
+  }
+
+  mutating func claim(_ data: Data?, for expected: UUID) -> TabPickup? {
+    guard let source = pickup, source.token == expected, data == Data(expected.uuidString.utf8)
+    else { return nil }
+    pickup = nil
+    return source
+  }
+}
+
 extension Browsing {
   func place(_ pickup: TabPickup, _ placement: DropTarget, _ anchor: String) {
     guard pickup.current(in: side), !pickup.excludes(in: side).contains(anchor),
