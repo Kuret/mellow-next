@@ -619,6 +619,128 @@ def helper_binary(mixed):
     return binary
 
 
+def exercise_switcher(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("second browser", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/lake")
+        left.pixel(color)
+        checked("wtype", "-s", "150", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        right.focus()
+        key("t", value=base + "/ridge")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        key("t", value=base + "/files")
+        right.title("Trail map · Mellow Next")
+        right.pixel(color)
+        left.focus()
+        key("t", value=base + "/lake?west")
+        west = "West shore · Mellow Next"
+        lake = "Lake journal · Mellow Next"
+        left.title(west)
+        left.pixel(color)
+        original = {"/lake": 1, "/lake?west": 1, "/ridge": 1, "/files": 1}
+        assert visits == original, visits
+
+        # The most recent tab is deliberately not the preceding row.
+        key("Tab")
+        left.title(lake)
+        left.pixel(GREEN)
+        key("Tab")
+        left.title(west)
+        left.pixel(color)
+        print("Quick Ctrl+Tab returns to the last local tab with its draft intact.")
+
+        # Hold on the unloaded Ridge address, cancel, then pass over it
+        # and release on the map. Only that final choice may fetch a page.
+        chord = [
+            "wtype",
+            "-s",
+            "80",
+            "-M",
+            "ctrl",
+            "-k",
+            "Tab",
+            "-k",
+            "Tab",
+            "-s",
+            "530",
+        ]
+        checked(*chord, "-k", "Escape", "-m", "ctrl", "-s", "160")
+        left.title(west)
+        left.pixel(color)
+        assert visits == original, visits
+
+        def corner():
+            origin = left.get()["rect"]["x"]
+            return checked("grim", "-g", f"{origin + 570},138 1x1", "-t", "ppm", "-")[
+                -3:
+            ]
+
+        before = corner()
+        chord[-1] = "1450"
+        held = start("held", *chord, "-m", "ctrl", "-s", "120")
+        wait("switcher painted", lambda: corner() != before)
+        left.title(west)
+        right.focus()
+        assert held.wait(timeout=4) == 0
+        left.focus()
+        left.title(west)
+        left.pixel(color)
+        assert visits == original, visits
+        print("Leaving the window cancels a held switch. Page focus stays local.")
+
+        chord[-1] = "410"
+        checked(*chord, "-k", "Tab", "-s", "245", "-m", "ctrl")
+        left.title("Trail map · Mellow Next")
+        left.pixel(color)
+        original["/files"] += 1
+        assert visits == original, visits
+        print("Cancelling or passing a remote tab in the switcher did not load it.")
+
+        # Page Up and Page Down use sidebar order even with a different
+        # recent order. Ctrl+Shift+Tab traverses recency in reverse.
+        key("Page_Down")
+        left.title(west)
+        key("Page_Up")
+        left.title("Trail map · Mellow Next")
+        key("Tab", shift=True)
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        original["/ridge"] += 1
+        assert visits == original, visits
+        key("1")
+        left.title(lake)
+        left.pixel(GREEN)
+        right.title("Trail map · Mellow Next")
+        print(
+            "Forward, reverse and sidebar order use local focus. The other device stayed on the map."
+        )
+
+
 def exercise_cleanup(root, mixed):
     with (
         site() as (base, visits, _),
@@ -2272,6 +2394,9 @@ if __name__ == "__main__":
     mode.add_argument(
         "--uploads", action="store_true", help="exercise reviewed file selection"
     )
+    mode.add_argument(
+        "--switcher", action="store_true", help="exercise keyboard tab switching"
+    )
     mode.add_argument("--dialogs", action="store_true", help="exercise website prompts")
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
@@ -2298,7 +2423,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_cleanup
+            exercise_switcher
+            if args.switcher
+            else exercise_cleanup
             if args.cleanup
             else exercise_stall
             if args.stall
