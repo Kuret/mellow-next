@@ -14,10 +14,9 @@ use gpui_renderer_wgpu::{
     },
 };
 use mellow_host::graphics::{ARGB, DmaBuffer, Layout};
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Arc;
+
+mod trace;
 
 pub fn install() {
     if std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
@@ -85,29 +84,15 @@ struct Frame(DmaBuffer);
 
 impl ImageSource for Frame {
     fn import(&self, device: &Device, queue: &Queue) -> Result<Texture> {
-        static TRACE: OnceLock<bool> = OnceLock::new();
-        let trace =
-            *TRACE.get_or_init(|| std::env::var("MELLOW_GRAPHICS_TRACE").as_deref() == Ok("1"));
         match self.native(device, queue) {
             Ok(texture) => {
-                if trace {
-                    static FRAMES: AtomicU64 = AtomicU64::new(0);
-                    let count = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
-                    if count == 1 || count.is_multiple_of(120) {
-                        eprintln!(
-                            "Vulkan texture {count} {}x{}",
-                            texture.width(),
-                            texture.height()
-                        );
-                    }
-                }
+                trace::record(&texture, None);
                 Ok(texture)
             }
             Err(error) => {
-                if trace {
-                    eprintln!("Chromium readback. {error}");
-                }
-                self.fallback(device, queue)
+                let texture = self.fallback(device, queue)?;
+                trace::record(&texture, Some(error));
+                Ok(texture)
             }
         }
     }
