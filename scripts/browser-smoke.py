@@ -37,6 +37,18 @@ RIDGE = (
 )
 
 
+ENTRY = f"""<!doctype html><title>An outside link</title><body bgcolor='#{BLUE}'>
+<a href="/article" autofocus target="_blank">Follow</a>
+<script>
+if (document.cookie || localStorage.visit) document.body.style.background = 'red';
+localStorage.visit = 'yes'; document.cookie = 'preview=1; SameSite=Lax';
+</script>"""
+ARTICLE = f"""<!doctype html><title>Loose stone</title>
+<link rel="icon" type="image/png" href="/mark.png">
+<body bgcolor="#{PLUM}"><script>
+if (localStorage.visit && document.cookie) document.body.style.background = '#{GREEN}';
+</script>"""
+
 ICON = bytes.fromhex("e448a4")
 
 
@@ -63,6 +75,18 @@ def site():
     requests = Counter()
 
     class Page(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/result":
+                self.send_error(404)
+                return
+            visits["POST"] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(
+                b"<!doctype html><title>Posted</title><body bgcolor='#da884a'>Once"
+            )
+
         def do_GET(self):
             requests[self.path] += 1
             if self.path == "/mark.png":
@@ -71,7 +95,13 @@ def site():
                 self.end_headers()
                 self.wfile.write(site_icon())
                 return
+            if self.path in ("/entry", "/article") and self.headers.get("Cookie"):
+                requests["cookie"] += 1
             body = {
+                "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
+                    <form method=post action="/result"><button autofocus>Send</button></form>""",
+                "/entry": ENTRY,
+                "/article": ARTICLE,
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
@@ -126,7 +156,9 @@ class Window:
         self.pid = process.pid
         wait("window launch", lambda: self.get() or process.poll() is not None)
         if process.poll() is not None:
-            raise RuntimeError(f"Browser startup failed with exit status {process.returncode}")
+            raise RuntimeError(
+                f"Browser startup failed with exit status {process.returncode}"
+            )
         if self.get()["rect"]["width"] != WIDTH:
             raise RuntimeError("Unexpected window size")
 
@@ -402,6 +434,145 @@ def exercise(root, mixed):
             wait("clean window close", lambda client=window: not client.get())
 
 
+def exercise_incoming(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def command(number):
+            return [
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{number}",
+                "--profile",
+                db / f"peer-{number}.mellow.json",
+            ]
+
+        preview_title = "Preview · Mellow Next"
+        first = start("peer-1", *command(1), "--preview", base + "/entry")
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = start("peer-2", *command(2))
+        wait("two windows", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        left.title(preview_title)
+        left.pixel(BLUE)
+        time.sleep(0.35)
+        left.focus()
+        checked("wtype", "-s", "100", "-k", "Return")
+        left.pixel(GREEN)
+        left.title(preview_title)
+        assert not left.has_site_icon()
+        right.focus()
+        key("1")
+        time.sleep(0.3)
+        right.title(EMPTY)
+        assert visits == {"/entry": 1, "/article": 1}, visits
+        assert requests["cookie"] == 1, requests
+        left.focus()
+        checked("wtype", "-k", "Escape")
+        left.title(EMPTY)
+        key("t", shift=True)
+        time.sleep(0.2)
+        left.title(EMPTY)
+        print(
+            "A cold incoming link opens outside sync. New windows stay in Preview. Dismiss leaves nothing to reopen."
+        )
+
+        checked(*command(1), "--preview", base + "/form")
+        left.title(preview_title)
+        left.pixel(BLUE)
+        checked("wtype", "-s", "180", "-k", "Return")
+        left.pixel("da884a")
+        time.sleep(0.25)
+        key("Return")
+        checked(
+            "wtype",
+            "-s",
+            "90",
+            "-k",
+            "Return",
+            "-s",
+            "100",
+            "-k",
+            "Return",
+            "-s",
+            "200",
+        )
+        left.title(preview_title)
+        left.pixel("da884a")
+        assert visits["POST"] == 1 and not requests["/result"], (requests, visits)
+        checked("wtype", "-k", "Escape")
+        left.title(EMPTY)
+        print("A form result cannot be kept or resubmitted as a new tab.")
+
+        key("n", value="Trails")
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/lake")
+        left.pixel(GECKO if mixed else BLUE)
+        checked("wtype", "-s", "180", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        checked(*command(1), base + "/entry")
+        left.title(preview_title)
+        left.pixel(GECKO if mixed else BLUE)
+        assert requests["cookie"] == 1, requests
+        left.focus()
+        key("l", value=base + "/article")
+        left.pixel(GREEN)
+        key("1")
+        key("tab")
+        left.title(preview_title)
+        checked("wtype", "-s", "100", "-k", "Escape")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GREEN)
+        assert visits["/lake"] == 1 and len(windows(APP_ID)) == 2, visits
+        print(
+            "The open profile takes a second launch. Its original draft stays live. Two Previews use separate cookie stores."
+        )
+
+        checked(*command(1), "--preview", base + "/entry")
+        left.title(preview_title)
+        left.pixel(GECKO if mixed else BLUE)
+        left.focus()
+        checked("wtype", "-s", "180", "-k", "Return")
+        left.pixel(GREEN)
+        time.sleep(0.3)
+        key("Return")
+        checked(
+            "wtype",
+            "-s",
+            "100",
+            "-k",
+            "Return",
+            "-s",
+            "100",
+            "-k",
+            "Down",
+            "-s",
+            "100",
+            "-k",
+            "Return",
+        )
+        left.title("Loose stone · Mellow Next")
+        left.pixel(PLUM)
+        time.sleep(0.35)
+        assert visits["/entry"] == 3 and visits["/article"] == 4, visits
+        assert requests["cookie"] == 3, requests
+        right.focus()
+        key("1")
+        right.title("Loose stone · Mellow Next")
+        right.pixel(PLUM)
+        assert visits["/article"] == 5 and requests["cookie"] == 3, requests
+        print(
+            "Keep opens only the last address inside the chosen folder. Neither the new tab nor its peer receives the Preview cookie."
+        )
+        for window in (right, left):
+            window.focus()
+            key("q")
+            wait("clean window close", lambda client=window: not client.get())
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -410,6 +581,9 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
+    )
+    cli.add_argument(
+        "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
     if args.mixed and not (
@@ -420,4 +594,5 @@ if __name__ == "__main__":
     if not os.environ.get("MELLOW_CEF_OSR"):
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
-        exercise(Path(tmp), args.mixed)
+        run = exercise_incoming if args.incoming else exercise
+        run(Path(tmp), args.mixed)
