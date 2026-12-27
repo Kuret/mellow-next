@@ -1037,3 +1037,63 @@ fn browser_edits_without_typing() -> Result<()> {
     assert!(!tab.seen.iter().any(|e| matches!(e, E::Edited)));
     Ok(())
 }
+#[test]
+#[ignore = "Requires a private desktop and the windowed Chromium helper"]
+fn browser_native_tools() -> Result<()> {
+    use mellow_host::{InspectorCommand as I, InspectorEvent as W};
+    if env::var("MELLOW_TEST_NATIVE_INSPECTOR").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let site = Site::new(String::new())?;
+    let url = format!("{}/picker", site.origin);
+    let mut tab = Tab {
+        host: mellow_host::browse_inspectable(
+            env::var("MELLOW_CEF_OSR")?.into(),
+            url.clone(),
+            Size::new(720, 460),
+            true,
+        )?,
+        seen: Vec::new(),
+    };
+    tab.title("Target visible")?;
+    tab.address(&url, true)?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    assert!(tab.host.can_inspect());
+    let close = |id| move |ev: &E| matches!(ev,E::Inspector(n,W::Closed) if *n==id);
+    for (id, at) in [(1, None), (2, Some((115, 112))), (3, None)] {
+        assert!(tab.host.inspect(id, I::Open { at }));
+        tab.wait(|ev| matches!(ev,E::Inspector(n,W::Ready) if *n==id))?;
+        thread::sleep(Duration::from_millis(650));
+        if id == 2 {
+            tab.host.freeze(true);
+            assert!(!tab.host.inspect(91, I::Open { at: None }));
+        } else {
+            assert!(tab.host.inspect(id, I::Close));
+        }
+        tab.wait(close(id))?;
+        if id == 2 {
+            tab.host.freeze(false);
+        }
+        assert!(
+            tab.seen.iter().all(|e| match e {
+                E::Title { url: origin, title } => origin == &url && title == "Target visible",
+                E::Open { .. }
+                | E::Failure { .. }
+                | E::Address { .. }
+                | E::Edited
+                | E::Refused
+                | E::Blocked => false,
+                _ => true,
+            }),
+            "{:#?}",
+            tab.seen
+        );
+    }
+    tab.host.web(A::Load(format!("{}/edit", site.origin)));
+    tab.title("Unchanged")?;
+    let mut private = Tab::open(&url)?;
+    private.title("Target visible")?;
+    assert!(!private.host.can_inspect());
+    assert!(!private.host.inspect(1, I::Open { at: None }));
+    Ok(())
+}

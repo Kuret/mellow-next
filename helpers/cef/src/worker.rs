@@ -26,6 +26,8 @@ mod edits;
 mod files;
 #[path = "input.rs"]
 mod input;
+#[path = "inspector.rs"]
+mod inspector;
 #[path = "output.rs"]
 mod output;
 #[path = "popup.rs"]
@@ -40,6 +42,8 @@ struct State {
     filtering: AtomicBool,
     web: bool,
     share: AtomicBool,
+    tools: Option<inspector::Instance>,
+    bootstrap: inspector::Bootstrap,
     favicon: Mutex<Option<(String, String)>>,
 }
 
@@ -57,6 +61,8 @@ impl State {
             output,
             web,
             share: AtomicBool::new(true),
+            tools: None,
+            bootstrap: Default::default(),
             favicon: Mutex::new(None),
             closed: AtomicBool::new(false),
             origin,
@@ -77,7 +83,7 @@ impl State {
         self.filtering.load(Ordering::Acquire)
     }
     fn emit(&self, event: WebEvent) {
-        if self.web && !self.output.event(event) {
+        if self.tools.is_none() && self.web && !self.output.event(event) {
             self.closed.store(true, Ordering::Release);
         }
     }
@@ -133,6 +139,9 @@ impl State {
         true
     }
     fn allowed(&self, raw: &str, main: bool) -> bool {
+        if self.tools.is_some() {
+            return inspector::allowed(raw, main);
+        }
         if self.web {
             let ok = web_resource(raw, main, self.filtering());
             if !ok && !main {
@@ -245,7 +254,13 @@ wrap_resource_request_handler! {
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
             if request.is_some_and(|request| {
-                self.state.permit(request,&CefString::from(&request.url()).to_string(),&self.origin)
+                let url=CefString::from(&request.url()).to_string();
+                if _browser.is_none() && _frame.is_none() && request.resource_type()==ResourceType::MAIN_FRAME
+                    && request.post_data().is_none()
+                    && self.state.bootstrap.consume(&url, &self.origin, &CefString::from(&request.method()).to_string()) {
+                    return true;
+                }
+                self.state.permit(request,&url,&self.origin)
             }) {
                 ReturnValue::CONTINUE
             } else {
@@ -460,7 +475,15 @@ wrap_life_span_handler! {
             self.state.open(url, disposition, gesture);
             1
         }
+        fn on_after_created(&self, _browser:Option<&mut Browser>) {
+            if let Some(tools)=&self.state.tools {
+                tools.attach(&self.state.output);
+            }
+        }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            if let Some(tools)=&self.state.tools {
+                tools.detach(&self.state.output);
+            }
             self.state.closed.store(true, Ordering::Release);
         }
     }
@@ -485,28 +508,25 @@ wrap_client! {
             0
         }
         fn render_handler(&self) -> Option<RenderHandler> {
-            Some(Painter::new(self.state.clone()))
+            self.state.tools.is_none().then(||Painter::new(self.state.clone()))
+        }
+        fn command_handler(&self) -> Option<CommandHandler> {
+            self.state.tools.is_some().then(inspector::Commands::new)
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(Requests::new(self.state.clone()))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(Loads::new(self.state.clone()))
+            self.state.tools.is_none().then(||Loads::new(self.state.clone()))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
-            self.state
-                .web
-                .then(|| display::Display::new(self.state.clone()))
+            (self.state.web && self.state.tools.is_none()).then(|| display::Display::new(self.state.clone()))
         }
         fn find_handler(&self) -> Option<FindHandler> {
-            self.state
-                .web
-                .then(|| display::Find::new(self.state.clone()))
+            (self.state.web && self.state.tools.is_none()).then(|| display::Find::new(self.state.clone()))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            self.state
-                .web
-                .then(|| display::Menus::new(self.state.clone()))
+            (self.state.web && self.state.tools.is_none()).then(|| display::Menus::new(self.state.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(files::Downloads::new(self.state.clone()))
@@ -614,8 +634,11 @@ fn run(probe: Option<String>) -> Result<()> {
         .context("CEF did not create a browser host.")?;
     host.set_focus(1);
     let mut seat = input::Seat::default();
+    let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+    let mut tools = inspector::Dock::default();
     while !state.closed.load(Ordering::Acquire) {
         do_message_loop_work();
+        tools.tick(&host, &state);
         match commands.recv_timeout(Duration::from_millis(3)) {
             Ok(Control::Input(Input::Resize(size))) => state.resize(&host, size),
             Ok(Control::Input(input)) => seat.apply(input, &host),
@@ -624,8 +647,12 @@ fn run(probe: Option<String>) -> Result<()> {
                 browser.reload_ignore_cache();
             }
             Ok(Control::Web(action)) if web => seat.web(action, &browser, &host),
+            Ok(Control::Inspector(id, action)) if inspectable => {
+                tools.command(id, action, &host, &state)
+            }
             Ok(Control::Web(_) | Control::Inspector(..)) => {}
             Ok(Control::Freeze(frozen)) => {
+                tools.freeze(frozen, &host, &state);
                 host.was_hidden(frozen as i32);
                 if web {
                     host.set_audio_muted(frozen as i32);
@@ -638,6 +665,7 @@ fn run(probe: Option<String>) -> Result<()> {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+    tools.close(&host, &state);
     if !state.closed.load(Ordering::Acquire) {
         host.close_browser(1);
         let deadline = Instant::now() + Duration::from_secs(2);
