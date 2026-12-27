@@ -1,8 +1,10 @@
 package app.mellownext.lab
 
 import app.mellownext.core.Action
+import app.mellownext.core.DropTarget
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
+import app.mellownext.core.address
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -25,7 +27,77 @@ class SessionTest {
 
     private fun Session.through(seq: ULong): Sidebar = awaitState {
         it.connected && it.sequence == seq && it.pending == 0uL
-    }.also { assertEquals(0uL, it.conflicts) }
+    }
+        .also { assertEquals(0uL, it.conflicts) }
+
+    @Test(timeout = 45000)
+    fun realAddressesSpacesAndOfflineTabRecovery() {
+        val profiles = File(folder.root, "browser")
+        val relay =
+            ProcessBuilder(System.getProperty("mellow.lab"), "local", profiles.path, "2")
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        fun client(n: Int) =
+            Session.open(
+                File(folder.root, "browser-$n").path,
+                File(profiles, "peer-$n.mellow.json").path,
+            )
+        try {
+            checkNotNull(relay.inputStream.bufferedReader().readLine())
+            client(1).use { a ->
+                client(2).use { b ->
+                    a.through(0u)
+                    b.through(0u)
+                    val work = a.createSpace("Work")
+                    val page = requireNotNull(address("example.test", "DuckDuckGo"))
+                    assertFalse(page.search)
+                    val first = a.openUrl(work, page.url)
+                    val second = a.openUrl(work, "https://docs.example.test/")
+                    a.splitTabs(first.id, second.id, false)
+                    a.describe(first.id, first.navigationId, "Documentation")
+                    a.rememberVisit(first.id, first.navigationId)
+                    b.through(5u)
+                    assertTrue(b.recent().isEmpty())
+                    assertEquals(1, a.recent().size)
+                    b.setOnline(false)
+                    b.awaitState { it.status == "Offline" }
+                    val layout = requireNotNull(b.layout(first.id))
+                    b.setDivider(
+                        layout.gridId,
+                        layout.revision,
+                        layout.dividers.first().id,
+                        60u,
+                        true,
+                    )
+                    val next = a.navigate(first.id, first.navigationId, "https://example.test/next")
+                    a.through(6u)
+                    b.setOnline(true)
+                    a.through(7u)
+                    b.through(7u)
+                    val view = b.workspace(work)
+                    assertEquals("Work", view.spaceName)
+                    assertEquals(next.url, view.rows.first().url)
+                    assertTrue(view.rows.first().vertical)
+                    assertEquals(60u.toUByte(), view.rows.first().firstPercent)
+                    assertFalse(b.describe(first.id, first.navigationId, "Old title"))
+                    b.closeTab(second.id)
+                    a.through(8u)
+                    assertNull(a.layout(first.id))
+                    val reopened = b.reopen(work)
+                    assertNotEquals(second.id, reopened.id)
+                    b.relocate(reopened.id, DropTarget.ESSENTIALS, "")
+                    a.through(10u)
+                    b.through(10u)
+                    assertEquals(reopened.url, a.sidebar().essentials.single().url)
+                    assertEquals(a.workspace(work), b.workspace(work))
+                    assertEquals(next.id, a.findTabs(work, "next", 10u).single().id)
+                }
+            }
+        } finally {
+            relay.destroy()
+            if (!relay.waitFor(2, TimeUnit.SECONDS)) relay.destroyForcibly().waitFor()
+        }
+    }
 
     @Test(timeout = 45000)
     fun offlineSplitAndLiveNavigationConverge() {

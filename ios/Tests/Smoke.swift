@@ -87,6 +87,18 @@ struct BindingSmoke {
     precondition(!copies.isSharedSplit && copies.reconcile([]) { _ in false } == copies)
     precondition(ordered.reconcile(paired.sidebar().rows) { _ in false }.isEmpty)
     precondition(session.sidebar().rows.isEmpty)
+    let studio = try session.createSpace(title: "Studio")
+    let target = address(input: "docs.example.test", provider: "DuckDuckGo")!
+    let guide = try session.openUrl(space: studio, url: target.url)
+    let doc = try session.navigate(tab: guide.id, expected: guide.navigationId, url: target.url + "guide")
+    _ = try session.describe(tab: guide.id, expected: doc.navigationId, title: "Guide")
+    try session.rememberVisit(tab: guide.id, expected: doc.navigationId)
+    precondition(session.recent().first?.title == "Guide")
+    try session.closeTab(tab: guide.id)
+    let restored = try session.reopen(space: studio)
+    precondition(restored.id != guide.id && restored.url == doc.url)
+    try session.relocate(item: restored.id, placement: .essentials, anchor: "")
+    precondition(session.workspace(space: studio).essentials.first?.id == restored.id)
     print("Swift session checks passed")
   }
 }
