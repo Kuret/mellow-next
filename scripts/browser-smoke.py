@@ -1063,6 +1063,131 @@ def exercise_large(root, mixed):
         )
 
 
+def exercise_isolated(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        space = "Workshop · Isolated Space · Mellow Next"
+        journal = "Lake journal · Mellow Next"
+
+        def ordinary(peer):
+            key("l", shift=True)
+            peer.title(journal)
+            assert len(windows(APP_ID)) == 2
+
+        left.focus()
+        key("t", value=base + "/lake")
+        left.title(journal)
+        left.pixel(BLUE)
+        checked("wtype", "-s", "150", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        wait("ordinary icon", left.has_site_icon)
+        key("t", value="> new isolated")
+        checked(
+            "wtype", "-s", "150", "-d", "10", "Workshop", "-s", "70", "-k", "Return"
+        )
+        left.title(space)
+        assert not left.has_site_icon()
+        key("1")
+        key("t", value=base + "/entry")
+        left.pixel(BLUE)
+        if mixed:
+            choose_engine(True)
+            left.pixel(GECKO)
+        assert not requests["cookie"]
+        ordinary(left)
+        left.pixel(GREEN)
+        assert left.has_site_icon()
+        assert visits["/lake"] == 1, visits
+        assert visits["/entry"] == (2 if mixed else 1), visits
+        print(
+            "Switching preserves a live draft. Isolated tabs have a separate sidebar and page storage."
+        )
+
+        right.focus()
+        key("1")
+        right.title(journal)
+        right.pixel(BLUE)
+        key("t", value="> isolated space 1")
+        right.title(space)
+        time.sleep(0.35)
+        assert not right.has_site_icon()
+        assert visits["/entry"] == (2 if mixed else 1), visits
+        key("1")
+        right.pixel(GECKO if mixed else BLUE)
+        key("t", value=base + "/lake?west")
+        right.pixel(BLUE)
+        wait("isolated icon", right.has_site_icon)
+        checked("wtype", "-s", "150", "-d", "18", DRAFT)
+        right.pixel(GREEN)
+        ordinary(right)
+
+        left.focus()
+        key("t", value="> workshop")
+        left.title(space)
+        left.pixel(GECKO if mixed else BLUE)
+        assert not left.has_site_icon()
+        assert visits["/lake?west"] == 1, visits
+        key("2")
+        left.pixel(BLUE)
+        key("w")
+        left.pixel(GECKO if mixed else BLUE)
+        time.sleep(0.4)
+        ordinary(left)
+        left.pixel(GREEN)
+        print(
+            "The other device can enter the Space without a password. Only a local selection loads a page."
+        )
+
+        right.focus()
+        key("t", value="> workshop")
+        right.title(space)
+        right.pixel(GREEN)
+        checked("wtype", "-s", "75", "s")
+        right.pixel("ffdddd")
+        checked("wtype", "-s", "75", "-k", "BackSpace")
+        right.pixel(GREEN)
+        key("t", value="> back to spaces")
+        right.title(journal)
+        right.pixel(BLUE)
+        right.title(journal)
+        assert not requests["cookie"], requests
+        assert visits == {"/lake": 2, "/entry": 3 if mixed else 2, "/lake?west": 2}, (
+            visits
+        )
+        for path in [*db.rglob("*.sqlite*"), *root.glob("db-*/**/*.sqlite*")]:
+            raw = path.read_bytes()
+            for secret in [
+                "Workshop",
+                "An outside link",
+                "West shore",
+                "/entry",
+                "/lake?west",
+            ]:
+                assert secret.encode() not in raw, path.name
+        print(
+            "A remote close while away preserves the editable draft inside its isolated Space."
+        )
+
+
 def exercise_protected(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -1246,6 +1371,9 @@ if __name__ == "__main__":
     )
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
+        "--isolated", action="store_true", help="exercise isolated Spaces"
+    )
+    mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"
     )
     mode.add_argument(
@@ -1269,6 +1397,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_tools
             if args.tools
+            else exercise_isolated
+            if args.isolated
             else exercise_protected
             if args.protected
             else exercise_large
