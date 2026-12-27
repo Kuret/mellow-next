@@ -213,7 +213,13 @@ impl Browser {
                         .text_size(px(12.5))
                         .truncate()
                         .text_color(p.ink)
-                        .child("uBlock Origin"),
+                        .child(
+                            if self.page().is_some_and(|p| p.panel == BlockerPanel::Logger) {
+                                "uBlock Origin · Logger"
+                            } else {
+                                "uBlock Origin"
+                            },
+                        ),
                 )
                 .child(
                     self.tool(

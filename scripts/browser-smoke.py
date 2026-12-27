@@ -179,6 +179,12 @@ class Window:
         ppm = checked("grim", "-g", f"{origin + 8},{top} 44x{height}", "-t", "ppm", "-")
         return ppm.count(ICON) >= 70
 
+    def logger_toolbar(self):
+        # The blue filter in the pinned logger sits above the request list.
+        origin = self.get()["rect"]["x"]
+        ppm = checked("grim", "-g", f"{origin + 598},12 325x115", "-t", "ppm", "-")
+        return ppm.count(bytes.fromhex("2d75db")) >= 48
+
     def pixel(self, shade, x=550):
         origin = self.get()["rect"]["x"]
         expected = bytes.fromhex(shade)
@@ -395,6 +401,18 @@ def exercise(root, mixed):
             print(
                 "Compare opens the same address in Gecko. The Chromium draft stays editable."
             )
+            key("t", value="> logger")
+            wait("uBlock Origin logger", right.logger_toolbar)
+            # A Finder left on screen would dim the neighboring pane.
+            right.pixel(GREEN, x=375)
+            checked("wtype", "-s", "90", "-k", "Escape")
+            right.pixel(GECKO, x=775)
+            right.pixel(GREEN, x=375)
+            assert visits == {"/lake": 11, "/ridge": 2}, visits
+            print(
+                "The uBlock Origin logger opens in one pane. Escape returns to the same page."
+            )
+
             key("t", value=base + "/lake")
             right.pixel(BLUE)
             left.focus()

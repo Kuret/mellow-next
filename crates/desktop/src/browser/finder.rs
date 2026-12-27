@@ -61,6 +61,11 @@ impl Browser {
                 .into_iter()
                 .chain(self.protected_entries())
                 .chain(self.items(&Panel::Settings))
+                .chain(
+                    self.items(&Panel::Protection)
+                        .into_iter()
+                        .filter(|e| matches!(e.op, Op::Web(Web::Blocker(_)))),
+                )
                 .chain(self.recovered().into_iter().map(|(id, page)| {
                     Entry::new(
                         "hard-drive",

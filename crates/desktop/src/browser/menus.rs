@@ -107,6 +107,7 @@ impl Browser {
                         ));
                     }
                     v.push(Item::new("link", "Copy address", Op::Copy(self.url())));
+                    v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 }
                 v.push(
                     Item::new(
@@ -619,6 +620,13 @@ impl Browser {
                             "settings",
                             "Extension dashboard",
                             Op::Web(Web::Blocker(BlockerPanel::Dashboard)),
+                        ));
+                    }
+                    if page.panel != BlockerPanel::Logger {
+                        v.push(Item::new(
+                            "list-filter",
+                            "uBlock Origin logger",
+                            Op::Web(Web::Blocker(BlockerPanel::Logger)),
                         ));
                     }
                 } else if let Some(page) = self.page() {
