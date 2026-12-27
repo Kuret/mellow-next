@@ -1,5 +1,6 @@
 //! Browser chrome for Windows, Linux and macOS. The page owns the whole
 //! canvas. Everything that persists on screen lives in one sidebar.
+mod address_move;
 mod command;
 mod drag;
 mod engine;
@@ -74,6 +75,7 @@ pub struct Browser {
     pointer: usize,
     mouse_page: Option<(String, WebButton)>,
     importing: bool,
+    interrupted: Vec<mellow_session::AddressMove>,
     transfer: Option<zen::Transfer>,
     recovery: u64,
     time: String,
@@ -162,6 +164,7 @@ impl Browser {
             pointer: 0,
             mouse_page: None,
             importing: false,
+            interrupted: vec![],
             transfer: None,
             recovery: 0,
             time: time.strftime("%H:%M").to_string(),
@@ -220,6 +223,9 @@ impl Browser {
         if self.sidebar.locked {
             self.drop_all(cx);
             return;
+        }
+        if !self.interrupted.is_empty() {
+            self.interrupted = self.core.pending_address_moves();
         }
         let mut retire = vec![];
         let mut detach = vec![];
@@ -321,7 +327,8 @@ impl Browser {
         }
     }
 
-    fn restore_icons(&self, cx: &mut Cx) {
+    fn restore_icons(&mut self, cx: &mut Cx) {
+        self.refresh_moves();
         if self.sidebar.locked {
             return;
         }
@@ -362,6 +369,7 @@ impl Browser {
         }
         self.forget_icons(cx);
         self.transfer = None;
+        self.interrupted.clear();
         self.history.clear();
         self.closed.clear();
         self.tab_list = Default::default();

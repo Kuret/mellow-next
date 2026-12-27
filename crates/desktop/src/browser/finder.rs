@@ -59,6 +59,13 @@ impl Browser {
             return self
                 .items(&Panel::App)
                 .into_iter()
+                .chain(self.row(&self.active).map(|row| {
+                    Entry::new(
+                        "arrow-up-right",
+                        "Move to…",
+                        Op::Menu(Panel::Move(row.id.clone())),
+                    )
+                }))
                 .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))
                 .chain(

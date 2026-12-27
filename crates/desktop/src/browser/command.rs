@@ -22,6 +22,8 @@ pub(super) enum Panel {
     History,
     Tab(String),
     Move(String),
+    ConfirmMove(Box<mellow_session::AddressMove>),
+    Interrupted,
     Space(String),
     Engine(Edit, String),
     Page(String, bool, bool, (u32, u32)),
@@ -58,6 +60,9 @@ pub(super) enum Op {
     Compare(String, String, String),
     Keep(String, String, String),
     Move(String, DropTarget, String),
+    ReviewMove(String, String),
+    MoveAddress(Box<mellow_session::AddressMove>),
+    StopMove(String, String),
     Compact,
     Flip,
     Wallpaper,
@@ -375,6 +380,14 @@ impl Browser {
                     self.tell(e.to_string());
                 }
                 self.update_side(cx);
+            }
+            Op::ReviewMove(tab, target) => self.review_move(tab, target, at),
+            Op::MoveAddress(request) => self.move_address(*request, cx),
+            Op::StopMove(tab, receipt) => {
+                if let Err(e) = self.core.stop_address_move(tab, receipt) {
+                    self.tell(e.to_string());
+                }
+                self.refresh_moves();
             }
             Op::Compact => {
                 self.prefs.compact = !self.prefs.compact;

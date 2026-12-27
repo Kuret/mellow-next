@@ -78,6 +78,9 @@ impl Browser {
                             .hint("Ctrl Shift N"),
                     );
                 }
+                if !self.interrupted.is_empty() {
+                    v.push(Item::new("history", "Unfinished moves", Menu(Interrupted)));
+                }
                 v.push(Item::new("house", "Start page", Op::NewHome));
                 v.push(
                     Item::new("history", "History", Menu(History))
@@ -403,6 +406,42 @@ impl Browser {
                     .danger(),
                 );
             }
+            ConfirmMove(m) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(Item::new(
+                    "arrow-up-right",
+                    if m.receipt.is_some() {
+                        "Finish move"
+                    } else {
+                        "Move address"
+                    },
+                    Op::MoveAddress(m.clone()),
+                ));
+                if let Some(receipt) = &m.receipt {
+                    v.push(
+                        Item::new(
+                            "square",
+                            "Stop move and keep existing tabs",
+                            Op::StopMove(m.tab.clone(), receipt.clone()),
+                        )
+                        .gap(),
+                    );
+                }
+            }
+            Interrupted => {
+                for m in &self.interrupted {
+                    if let Some(dest) = mellow_address::page(&m.url) {
+                        v.push(
+                            Item::new(
+                                "arrow-up-right",
+                                dest.host,
+                                Op::ReviewMove(m.tab.clone(), m.target.id.clone()),
+                            )
+                            .hint(&m.target.label),
+                        );
+                    }
+                }
+            }
             Move(id) => {
                 for sp in &s.spaces {
                     v.push(Item::new(
@@ -410,6 +449,25 @@ impl Browser {
                         &sp.name,
                         Op::Move(id.clone(), DropTarget::Space, sp.id.clone()),
                     ));
+                }
+                if let Some(row) = self.row(id)
+                    && !row.folder
+                    && self.can_move_address(id, &row.url, &row.navigation_id)
+                {
+                    for target in self.core.address_targets() {
+                        v.push(
+                            Item::new(
+                                if target.isolated { "box" } else { "layers" },
+                                target.label,
+                                Op::ReviewMove(id.clone(), target.id),
+                            )
+                            .hint(if target.isolated {
+                                "Isolated…"
+                            } else {
+                                "Ordinary…"
+                            }),
+                        );
+                    }
                 }
                 for folder in s.rows.iter().filter(|r| r.folder && &r.id != id) {
                     v.push(Item::new(
@@ -816,6 +874,29 @@ impl Browser {
                 "Recent pages and recently closed tabs will be erased on this device.",
             ),
             Move(_) => ("Move to", ""),
+            Interrupted => (
+                "Unfinished moves",
+                "Choose an address to finish or stop its move.",
+            ),
+            ConfirmMove(m) => {
+                let destination = if m.target.isolated {
+                    "isolated"
+                } else {
+                    "ordinary"
+                };
+                let title = if m.receipt.is_some() {
+                    "Finish this move?"
+                } else {
+                    "Move only the address?"
+                };
+                return (
+                    title.into(),
+                    format!(
+                        "A new tab in the {destination} Space “{}” gets the full address, including any query. Sign-ins, page history and unsaved edits stay here. The original tab closes once the new tab is saved.\n\n{}",
+                        m.target.label, m.url
+                    ),
+                );
+            }
             Keep(_) => (
                 "Choose a Space",
                 "Only the address will open in the new tab.",
@@ -877,7 +958,8 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About => 346.,
+            History | About | Interrupted => 346.,
+            ConfirmMove(_) => 370.,
             Protection => 316.,
             _ => 278.,
         };
