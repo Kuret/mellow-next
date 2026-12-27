@@ -375,7 +375,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.Hide -> {
                     Note(
                         if (state.protectedSpace)
-                            "Locking closes all pages in this Space and discards unsaved edits. You’ll need the password to reopen it."
+                            "Locking closes all pages in this Space and discards unsaved edits. You’ll need the password to unlock it."
                         else
                             "Open pages will stop and unsaved edits will be lost. Tabs stay in the sidebar. Anyone who can use this device can show the session again."
                     )

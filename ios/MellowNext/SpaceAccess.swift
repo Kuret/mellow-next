@@ -33,7 +33,7 @@ final class PasswordRequest {
     } else if value.unicodeScalars.count < 15
       || value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
-      error = "Choose a password with at least 15 characters."
+      error = "Choose a password of 15 to 256 characters."
     } else {
       first = value
     }

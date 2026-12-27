@@ -23,8 +23,8 @@ fn normalized(password: &str) -> Option<Zeroizing<String>> {
 // RFC 9106 section 4, second recommended Argon2id profile. Parameters are
 // fixed by the local format version and cannot be supplied by another peer.
 fn wrapping_key(password: &str, salt: &[u8; 16]) -> Result<Key> {
-    let password =
-        normalized(password).ok_or_else(|| anyhow!("Use a password of 15 to 256 characters."))?;
+    let password = normalized(password)
+        .ok_or_else(|| anyhow!("Choose a password of 15 to 256 characters."))?;
     let params = Params::new(65536, 3, 4, Some(32))?;
     let count = params.block_count();
     let mut blocks = Zeroizing::new(Vec::new());

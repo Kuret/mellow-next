@@ -8,14 +8,14 @@ impl Gate {
         let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {
             (
                 format!("Unlock {}", entry.label),
-                "The window locks as soon as you switch away or after five minutes without input. Locking discards unsaved edits.",
+                "Switching away or staying idle for five minutes locks the Space and discards unsaved edits.",
                 "Password",
                 "Unlock",
             )
         } else if confirm {
             (
                 "Confirm password".into(),
-                "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be recovered.",
+                "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked.",
                 "Repeat password",
                 "Create Space",
             )

@@ -44,9 +44,7 @@ class ProtectedActivityTest {
             compose.onNodeWithText("New protected Space").assertIsDisplayed()
             compose.onRoot().saveScreen("protected")
             submit("short")
-            compose
-                .onNodeWithText("Choose a password with at least 15 characters.")
-                .assertIsDisplayed()
+            compose.onNodeWithText("Choose a password of 15 to 256 characters.").assertIsDisplayed()
             submit(phrase)
             submit("a different password")
             assertTrue(root.protectedSpaces().isEmpty())

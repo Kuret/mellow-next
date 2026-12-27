@@ -48,7 +48,7 @@ impl Gate {
             }
             self.error("The passwords don’t match. Enter a new password.", cx);
         } else if value.trim().is_empty() || value.chars().count() < 15 {
-            self.error("Choose a password with at least 15 characters.", cx);
+            self.error("Choose a password of 15 to 256 characters.", cx);
         } else {
             self.first = Some(value);
             cx.notify();

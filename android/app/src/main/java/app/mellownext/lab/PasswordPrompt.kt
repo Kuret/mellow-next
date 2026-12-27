@@ -63,7 +63,7 @@ internal fun PasswordPrompt(
             accept(password)
         } else if (copy == null) {
             if (password.isBlank() || password.codePointCount(0, password.length) < 15)
-                issue = "Choose a password with at least 15 characters."
+                issue = "Choose a password of 15 to 256 characters."
             else first = password.toCharArray()
         } else {
             val matches = password.contentEquals(java.nio.CharBuffer.wrap(copy))
@@ -109,7 +109,7 @@ internal fun PasswordPrompt(
                         entry != null ->
                             "Enter this Space’s password. Tabs open in private GeckoView sessions without extensions."
                         confirm ->
-                            "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be recovered."
+                            "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked."
                         else ->
                             "Choose a unique password of 15 to 256 characters. There’s no reset. Use test data only."
                     },

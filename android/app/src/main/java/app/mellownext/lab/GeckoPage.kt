@@ -220,7 +220,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                     if (!closed && page.alive) {
                         if (safe) runCatching { open(null) }.onFailure { stopped() }
                         else {
-                            page.failure = "Couldn’t verify extension access to private tabs."
+                            page.failure =
+                                "Couldn’t confirm that extensions stay out of private GeckoView tabs."
                             page.finished(false)
                             close()
                         }

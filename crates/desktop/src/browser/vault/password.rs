@@ -75,7 +75,7 @@ impl Password {
         if text.len() > MAX_BYTES - n || text.chars().any(char::is_control) {
             // Reject the whole input, never create a silently truncated password.
             *self = Self::default();
-            self.error = Some("Enter a single line of up to 256 characters.".into());
+            self.error = Some("Enter a single line of 15 to 256 characters.".into());
             return;
         }
         if n != self.value.len() {

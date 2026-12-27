@@ -297,7 +297,7 @@ impl Browser {
                         self.update_side(cx);
                         self.select(visit.id, cx);
                         self.tell(
-                            "Opened the address in a new tab. Your draft is still in Recovered.",
+                            "Opened the address in a new tab. Your draft is still in Recovered on this device.",
                         );
                     }
                     Err(e) => self.tell(e.to_string()),

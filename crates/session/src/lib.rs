@@ -73,11 +73,11 @@ pub enum LabError {
     Destination,
     #[error("There are no recently closed tabs in this Space.")]
     NoClosed,
-    #[error("Use a password of 15 to 256 characters.")]
+    #[error("Choose a password of 15 to 256 characters.")]
     PasswordLength,
     #[error("Couldn’t unlock this Space. Check the password and try again.")]
     SpacePassword,
-    #[error("This Space is already open on this device. Close it before trying again.")]
+    #[error("This Space is already open on this device. Lock it before trying again.")]
     SpaceBusy,
     #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
     ZenFormat,

@@ -836,7 +836,7 @@ def exercise_protected(root, mixed):
         right.title(EMPTY)
         assert requests == before, requests
         print(
-            "Creation checks both passwords. The protected title stays private and the ordinary sidebar cannot reopen the page."
+            "Creating a Space requires the same password twice. The protected window title stays generic, and the ordinary sidebar cannot reopen the page."
         )
 
         child = unlock(right, wrong_first=True)
