@@ -118,6 +118,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.TabEngine -> "Tab engine"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
+        Card.Hide -> "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
         Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
@@ -182,10 +183,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Option(R.drawable.ic_cloud, "Sync", side.status) { state.show(Card.Sync) }
                     Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
-                    Option(R.drawable.ic_eye_off, "Hide session") {
-                        state.dismiss()
-                        actions.lock()
-                    }
+                    Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
                 }
                 Card.Settings -> Settings(state)
                 Card.Appearance -> {
@@ -327,6 +325,16 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         danger = true,
                     ) {
                         state.closeTab(id, false)
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                }
+                Card.Hide -> {
+                    Note(
+                        "Open pages will stop and unsaved edits will be lost. Tabs stay in the sidebar. Anyone who can use this device can show the session again."
+                    )
+                    Option(R.drawable.ic_eye_off, "Hide session") {
+                        state.dismiss()
+                        actions.lock()
                     }
                     Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                 }

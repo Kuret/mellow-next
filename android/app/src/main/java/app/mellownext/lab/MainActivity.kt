@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LabApplication : Application() {
+    internal val profiles by lazy { BrowserProfiles(this) }
     private val engine = lazy {
         val settings =
             org.mozilla.geckoview.GeckoRuntimeSettings.Builder()
@@ -177,7 +178,8 @@ class MainActivity : ComponentActivity() {
                                         resetTimeout()
                                     }
                                 }
-                            session.hasTrial() -> JoinTest { connect(null) }
+                            session.hasTrial() && !intent.getBooleanExtra("local", false) ->
+                                JoinTest { connect(null) }
                             else ->
                                 key(session) {
                                     MainScreen(session, ::lock) { choose.launch(arrayOf("*/*")) }

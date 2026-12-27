@@ -30,6 +30,7 @@ internal enum class Card {
     Info,
     Close,
     RemoveSpace,
+    Hide,
     Clear,
 }
 

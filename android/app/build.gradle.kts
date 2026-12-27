@@ -33,7 +33,7 @@ android {
     namespace = "app.mellownext.lab"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
-        applicationId = "app.mellownext.lab"
+        applicationId = "app.mellownext"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
