@@ -99,7 +99,7 @@ def _private_keyring(directory, start):
 
 
 @contextmanager
-def private_display(directory, count, width, height=760, *, keyring=False):
+def headless_display(directory, width, height=760, *, keyring=False):
     previous = os.environ.copy()
     children = []
 
@@ -139,7 +139,7 @@ def private_display(directory, count, width, height=760, *, keyring=False):
             _private_keyring(directory, start)
         config = directory / "sway.conf"
         config.write_text(
-            f"output * mode {count * width}x{height}\ndefault_border none\n"
+            f"output * mode {width}x{height}\ndefault_border none\n"
             "xwayland disable\nfocus_follows_mouse no\n"
         )
         start("compositor", "sway", "-c", config)
@@ -152,17 +152,7 @@ def private_display(directory, count, width, height=760, *, keyring=False):
         os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
         if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
             raise RuntimeError("The test display must have one headless output.")
-        db = directory / "profiles"
-        start("relay", BIN / "mellow-lab", "local", db, str(count))
-        wait_for(
-            lambda: (
-                (db / f"peer-{count}.mellow.json").is_file()
-                and (directory / "relay").stat().st_size
-            )
-        )
-        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
-        time.sleep(0.2)
-        yield start, db
+        yield start
     except BaseException:
         for path in (
             directory / "compositor",
@@ -184,3 +174,19 @@ def private_display(directory, count, width, height=760, *, keyring=False):
                 child.wait()
         os.environ.clear()
         os.environ.update(previous)
+
+
+@contextmanager
+def private_display(directory, count, width, height=760, *, keyring=False):
+    with headless_display(directory, count * width, height, keyring=keyring) as start:
+        db = directory / "profiles"
+        start("relay", BIN / "mellow-lab", "local", db, str(count))
+        wait_for(
+            lambda: (
+                (db / f"peer-{count}.mellow.json").is_file()
+                and (directory / "relay").stat().st_size
+            )
+        )
+        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.2)
+        yield start, db
