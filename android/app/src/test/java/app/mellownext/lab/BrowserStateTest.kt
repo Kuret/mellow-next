@@ -113,6 +113,28 @@ class BrowserStateTest {
     }
 
     @Test
+    fun newDefaultsAndPeerEngineChangesNeverReplaceMyLiveSession() = runBrowser {
+        open("lake.test")
+        drain()
+        val id = selected
+        val live = requireNotNull(current)
+        live.userInput()
+        core.perform(Action.GLOBAL_ENGINE, "", "Chromium")
+        observe()
+        select(id)
+        assertSame(live, current)
+        core.perform(Action.TAB_ENGINE, id, "Chromium")
+        observe()
+        home()
+        select(id)
+        assertSame(live, current)
+        assertTrue(recovered.isEmpty())
+        open("ridge.test")
+        drain()
+        assertEquals(Engine.Chromium, current?.engine)
+    }
+
+    @Test
     fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
         wide = true
         open("one.test")

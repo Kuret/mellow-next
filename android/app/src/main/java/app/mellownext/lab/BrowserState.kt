@@ -237,28 +237,26 @@ internal class BrowserState(
         save()
     }
 
-    private fun stage(id: String) {
+    private fun newPage(row: Row) =
+        MobileTab(
+            row,
+            engineFor(row.requested),
+            { page, event ->
+                queue {
+                    if (page.alive && !page.recovered) withContext(io) { page.document.event(core) }
+                }
+            },
+            { source, url -> if (source === current) open(url) },
+        )
+
+    private fun stage(id: String, changeEngine: Boolean = false) {
         if (id in recovered) return
         val row = side.item(id)?.takeUnless { it.folder } ?: return
-        val engine = engineFor(row.requested)
         val old = tabs[id]
-        if (old != null && old.engine != engine) {
-            if (old.edited) preserve(id, old) else discard(id)
+        if (changeEngine && old != null && old.engine != engineFor(row.requested)) {
+            if (old.edited || old.localResult) preserve(id, old) else discard(id)
         }
-        if (!tabs.containsKey(id)) {
-            tabs[id] =
-                MobileTab(
-                    row,
-                    engine,
-                    { page, event ->
-                        queue {
-                            if (page.alive && !page.recovered)
-                                withContext(io) { page.document.event(core) }
-                        }
-                    },
-                    { source, url -> if (source === current) open(url) },
-                )
-        }
+        if (id !in tabs) tabs[id] = newPage(row)
         tabs[id]?.lastUsed = ++generation
     }
 
@@ -382,7 +380,10 @@ internal class BrowserState(
         queue {
             withContext(io) { core.perform(action, id, value) }
             update()
-            if (action == Action.TAB_ENGINE && id == selected) select(id)
+            if (action == Action.TAB_ENGINE && id == selected) {
+                stage(id, changeEngine = true)
+                select(id)
+            }
         }
     }
 
