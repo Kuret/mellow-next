@@ -1,0 +1,292 @@
+use crate::document::Document;
+use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
+use image::{Frame, RgbaImage};
+use mellow_host::{Host, Input, Pointer, Size, WebAction, WebEvent};
+use mellow_session::{Row, Session, Visit};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub struct Page {
+    pub document: Document,
+    pub image: Option<Arc<RenderImage>>,
+    pub failure: Option<String>,
+    pub cursor: CursorStyle,
+    pub hover: String,
+    pub loading: bool,
+    pub back: bool,
+    pub forward: bool,
+    pub shield: bool,
+    pub blocked: u32,
+    pub matches: (u32, u32),
+    pub touched: Instant,
+    pub zoom: u16,
+    pub selection: String,
+    pub bounds: Bounds<Pixels>,
+    pub visible: bool,
+    pub engine: &'static str,
+    focused: bool,
+    size: Size,
+    host: Option<Box<dyn Host>>,
+    started: Instant,
+}
+
+pub enum Signal {
+    Open(String, bool),
+    Icon(Arc<RenderImage>),
+    Context {
+        link: String,
+        x: i32,
+        y: i32,
+        editable: bool,
+        selection: bool,
+    },
+    Refused,
+}
+
+fn image(width: u32, height: u32, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+    // GPUI's RenderImage stores BGRA data, including on the Windows D3D renderer.
+    let pixels = RgbaImage::from_raw(width, height, bytes)?;
+    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+}
+
+fn cursor(pointer: Pointer) -> CursorStyle {
+    match pointer {
+        Pointer::Hand => CursorStyle::PointingHand,
+        Pointer::Text => CursorStyle::IBeam,
+        Pointer::Cross => CursorStyle::Crosshair,
+        Pointer::Grab => CursorStyle::OpenHand,
+        Pointer::Grabbing => CursorStyle::ClosedHand,
+        Pointer::Horizontal => CursorStyle::ResizeLeftRight,
+        Pointer::Vertical => CursorStyle::ResizeUpDown,
+        Pointer::Forbidden => CursorStyle::OperationNotAllowed,
+        _ => CursorStyle::Arrow,
+    }
+}
+
+fn describe_failure(code: i32) -> String {
+    match code {
+        -299..=-200 => "The site’s certificate is invalid.",
+        -106 => "Check your internet connection.",
+        -105 => "We couldn’t find this site. Check the address.",
+        -102 => "This site refused the connection.",
+        -118 | -7 => "The site took too long to respond.",
+        -310 => "The site redirected too many times.",
+        _ => return format!("Chromium couldn’t load this page ({code})."),
+    }
+    .into()
+}
+
+impl Page {
+    pub fn open(row: &Row, bounds: Bounds<Pixels>) -> Self {
+        let size = viewport(bounds);
+        let visit = Visit {
+            id: row.id.clone(),
+            url: row.url.clone(),
+            navigation_id: row.navigation_id.clone(),
+        };
+        let result=mellow_host::cef_helper()
+            .ok_or_else(||"The Chromium helper is missing. Open Mellow Next from the extracted browser folder.".to_string())
+            .and_then(|path|mellow_host::browse(path,row.url.clone(),size,true).map_err(|e|e.to_string()));
+        let (host, failure) = match result {
+            Ok(host) => (Some(host), None),
+            Err(message) => (None, Some(message)),
+        };
+        Self {
+            document: Document::new(visit, row.title.clone()),
+            image: None,
+            failure,
+            cursor: CursorStyle::Arrow,
+            hover: String::new(),
+            selection: String::new(),
+            loading: host.is_some(),
+            back: false,
+            forward: false,
+            shield: true,
+            blocked: 0,
+            matches: (0, 0),
+            touched: Instant::now(),
+            zoom: 100,
+            bounds,
+            host,
+            visible: true,
+            focused: true,
+            size,
+            started: Instant::now(),
+            engine: "Chromium",
+        }
+    }
+
+    pub fn crashed(&self) -> bool {
+        self.host.is_none()
+    }
+    pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>) {
+        let Some(host) = &mut self.host else { return };
+        if visible {
+            self.bounds = bounds;
+            let size = viewport(bounds);
+            if size != self.size {
+                self.size = size;
+                host.send(Input::Resize(size));
+            }
+        }
+        if self.visible != visible {
+            if !visible {
+                self.hover.clear();
+            }
+            host.freeze(!visible);
+            self.visible = visible;
+        }
+        if self.focused != focused {
+            host.web(WebAction::Focus(focused));
+            self.focused = focused;
+            if focused {
+                self.touched = Instant::now();
+            }
+        }
+    }
+    pub fn action(&mut self, action: WebAction) {
+        match &action {
+            WebAction::Zoom(n) => self.zoom = *n,
+            WebAction::Find { next: false, .. } => self.matches = (0, 0),
+            WebAction::Key {
+                down: true, text, ..
+            } if !text.is_empty() => self.document.dirty = true,
+            WebAction::Text(_) | WebAction::Edit(mellow_host::Edit::Cut) => {
+                self.document.dirty = true
+            }
+            WebAction::Shield(active) => {
+                self.shield = *active;
+                self.blocked = 0;
+            }
+            WebAction::Leave => self.hover.clear(),
+            _ => {}
+        }
+        if let Some(host) = &self.host {
+            host.web(action);
+        }
+    }
+    pub fn motion(&mut self, position: Point<Pixels>) {
+        let local = position - self.bounds.origin;
+        let x = f32::from(local.x) / f32::from(self.bounds.size.width).max(1.);
+        let y = f32::from(local.y) / f32::from(self.bounds.size.height).max(1.);
+        self.input(Input::Motion(
+            x as f64 * self.size.width() as f64,
+            y as f64 * self.size.height() as f64,
+        ));
+    }
+    pub fn input(&mut self, input: Input) {
+        if let Some(host) = &mut self.host {
+            host.send(input);
+        }
+    }
+    fn clear(&mut self, cx: &mut App) {
+        if let Some(img) = self.image.take() {
+            cx.drop_image(img, None)
+        }
+    }
+    pub fn retire(&mut self, cx: &mut App) {
+        self.clear(cx);
+        if let Some(host) = self.host.take() {
+            host.stop();
+            cx.background_executor()
+                .spawn(async move { drop(host) })
+                .detach();
+        }
+    }
+
+    pub fn poll(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
+        let Some(host) = &self.host else { return false };
+        if let Some(error) = host.error().or_else(|| {
+            (self.image.is_none()
+                && self.visible
+                && self.started.elapsed() > Duration::from_secs(30))
+            .then(|| "Chromium didn’t start. Try opening the page again.".into())
+        }) {
+            self.retire(cx);
+            self.loading = false;
+            self.failure = Some(error);
+            return true;
+        }
+        let frame = host.take_frame();
+        let events = host.events();
+        let changed = frame.is_some() || !events.is_empty();
+        for event in events {
+            match event {
+                WebEvent::Address { url, share } => {
+                    self.document.committed(core, url, share);
+                    self.hover.clear();
+                    self.selection.clear();
+                }
+                WebEvent::Title { url, title } => self.document.title_changed(core, &url, title),
+                WebEvent::Loading {
+                    running,
+                    back,
+                    forward,
+                } => {
+                    self.back = back;
+                    self.forward = forward;
+                    if running && !self.loading {
+                        self.failure = None;
+                        self.blocked = 0;
+                    }
+                    self.loading = running;
+                    if !running {
+                        self.document.loaded(core, self.failure.is_none());
+                    }
+                }
+                WebEvent::Failure { code, .. } => {
+                    self.failure = Some(describe_failure(code));
+                    self.loading = false;
+                }
+                WebEvent::Open { url, background } if self.visible && !self.document.detached() => {
+                    out.push(Signal::Open(url, background))
+                }
+                WebEvent::Cursor(p) => self.cursor = cursor(p),
+                WebEvent::Hover(url) => self.hover = url,
+                WebEvent::Icon {
+                    url,
+                    width,
+                    height,
+                    bgra,
+                } if url == self.document.url => {
+                    if let Some(icon) = image(width, height, bgra) {
+                        out.push(Signal::Icon(icon));
+                    }
+                }
+                WebEvent::Matches { index, total } => self.matches = (index, total),
+                WebEvent::Context {
+                    link,
+                    x,
+                    y,
+                    editable,
+                    selection,
+                } if self.visible => out.push(Signal::Context {
+                    link,
+                    x,
+                    y,
+                    editable,
+                    selection,
+                }),
+                WebEvent::Selection(text) => self.selection = text,
+                WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
+                WebEvent::Refused if self.visible => out.push(Signal::Refused),
+                _ => {}
+            }
+        }
+        if let Some(f) = frame
+            && let Some(next) = image(f.size.width(), f.size.height(), f.pixels)
+        {
+            self.clear(cx);
+            self.image = Some(next);
+        }
+        changed
+    }
+}
+fn viewport(b: Bounds<Pixels>) -> Size {
+    Size::new(
+        f32::from(b.size.width.max(px(1.))).round() as u32,
+        f32::from(b.size.height.max(px(1.))).round() as u32,
+    )
+}
