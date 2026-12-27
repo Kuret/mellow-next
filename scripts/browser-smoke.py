@@ -40,7 +40,11 @@ def site():
 
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = {"/lake": JOURNAL, "/ridge": RIDGE}.get(self.path)
+            body = {
+                "/lake": JOURNAL,
+                "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
+                "/ridge": RIDGE,
+            }.get(self.path)
             if not body:
                 self.send_error(404)
                 return
@@ -119,6 +123,12 @@ def choose_engine(gecko):
     key("e")
     steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "80")
+
+
+def default_engine(gecko):
+    key("t", value="> default engine")
+    steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
+    checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
 
 
 def exercise(root, mixed):
@@ -278,6 +288,36 @@ def exercise(root, mixed):
             left.pixel(PLUM, x=775)
             assert visits == {"/lake": 10, "/ridge": 2}, visits
             print("Compare opens the same address in Gecko. The Chromium draft stays editable.")
+            key("t", value=base + "/lake")
+            right.pixel(BLUE)
+            left.focus()
+            default_engine(True)
+            right.pixel(BLUE)
+            assert visits["/lake"] == 11, visits
+            right.focus()
+            key("r")
+            right.pixel(GECKO)
+            assert visits["/lake"] == 12, visits
+            left.focus()
+            default_engine(False)
+            right.pixel(GECKO)
+            assert visits["/lake"] == 12, visits
+            right.focus()
+            key("l", value=base + "/lake?west")
+            right.pixel(BLUE)
+            right.title("West shore · Mellow Next")
+            assert visits["/lake?west"] == 1, visits
+            print("A remote default changes the next local reload or address entry. It never refreshes a live page.")
+
+            left.focus()
+            attempted.unlink()
+            key("l", value=base + "/lake?west")
+            checked("wtype", "-s", "80", "-k", "Down", "-s", "80", "-k", "Return")
+            wait("failed renderer navigation", attempted.exists)
+            time.sleep(0.35)
+            left.pixel("ffdddd", x=375)
+            assert visits["/lake?west"] == 1, visits
+            print("An unavailable renderer keeps the draft open without publishing a new address.")
         for window in (right, left):
             window.focus()
             key("q")

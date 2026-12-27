@@ -143,7 +143,12 @@ impl Browser {
                         .page()
                         .is_some_and(|p| !p.crashed() && !p.document.detached())
                 {
-                    self.web(Web::Load(dest.url));
+                    self.load_in_tab(
+                        self.active.clone(),
+                        Web::Load(dest.url),
+                        w.mouse_position(),
+                        cx,
+                    );
                 } else if matches!(kind, Sheet::Go)
                     && let Some(row) = self.row(&self.active)
                 {

@@ -29,7 +29,7 @@ pub(super) enum Panel {
     ClearHistory,
     Hide,
     Discard(String),
-    ConfirmEngine(String, String),
+    ConfirmEngine(SwitchRequest),
     CloseFolder(String),
 }
 #[derive(Clone, Debug)]
@@ -48,7 +48,7 @@ pub(super) enum Op {
     Paste,
     Web(Web),
     Edit(Edit, String, String),
-    SwitchEngine(String, String),
+    SwitchEngine(SwitchRequest),
     Compare(String, String, String),
     Move(String, DropTarget, String),
     Compact,
@@ -219,8 +219,8 @@ impl Browser {
                 if self.pages.get(&id).is_some_and(|p| p.crashed()) {
                     self.retire(&id, cx);
                     self.select(id, cx);
-                } else if let Some(p) = self.pages.get_mut(&id) {
-                    p.action(Web::Reload { fresh: false });
+                } else {
+                    self.load_in_tab(id, Web::Reload { fresh: false }, at, cx);
                 }
             }
             Op::Close(id) => {
@@ -257,9 +257,14 @@ impl Browser {
                 self.retire(&id, cx);
                 self.select(id, cx);
             }
+            Op::Web(action @ (Web::Reload { .. } | Web::Load(_))) => {
+                self.load_in_tab(self.active.clone(), action, at, cx);
+            }
             Op::Web(action) => self.web(action),
-            Op::Edit(Edit::TabEngine, id, value) => self.set_tab_engine(id, value, false, at, cx),
-            Op::SwitchEngine(id, value) => self.set_tab_engine(id, value, true, at, cx),
+            Op::Edit(Edit::TabEngine, id, value) => {
+                self.change_engine(id, EngineChange::Set(value), at, cx);
+            }
+            Op::SwitchEngine(request) => self.apply_engine(request, cx),
             Op::Edit(action, id, value) => {
                 if let Err(e) = self.core.perform(action, id, value) {
                     self.tell(e.to_string());

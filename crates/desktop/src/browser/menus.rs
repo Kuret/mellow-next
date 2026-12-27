@@ -522,12 +522,12 @@ impl Browser {
                 v.push(Item::new("info", "About Mellow Next", Menu(About)));
             }
             About => v.push(Item::new("settings", "Settings", Menu(Settings))),
-            ConfirmEngine(id, value) => {
+            ConfirmEngine(request) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 v.push(Item::new(
                     "refresh-cw",
                     "Switch engine",
-                    Op::SwitchEngine(id.clone(), value.clone()),
+                    Op::SwitchEngine(request.clone()),
                 ));
             }
             Discard(id) => v.push(
@@ -585,6 +585,10 @@ impl Browser {
             }
             Spaces => ("Spaces", ""),
             Space(_) => (&*s.space_name, ""),
+            ConfirmEngine(request) if matches!(request.change, EngineChange::Go(_)) => (
+                "Switch engines?",
+                "The new address will open in a fresh session. The original page will stay in Recovered on this device.",
+            ),
             ConfirmEngine(..) => (
                 "Switch engines?",
                 "Mellow will open the last shared address without resubmitting forms. The original page will stay in Recovered on this device.",

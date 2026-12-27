@@ -13,6 +13,7 @@ mod sidebar;
 mod theme;
 
 use command::{Entry, Op, Panel, Sheet};
+use engine::{EngineChange, SwitchRequest};
 use gpui::{Image, ImageFormat, prelude::*, *};
 use mellow_desktop::{
     document::Change,

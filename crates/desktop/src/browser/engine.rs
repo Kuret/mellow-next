@@ -1,69 +1,135 @@
 use super::*;
 
+/// A preference may arrive remotely. Only a deliberate user action in this
+/// window may instantiate a new engine. History traversal stays with its owner.
+#[derive(Clone, Debug)]
+pub(super) enum EngineChange {
+    Set(String),
+    Reload,
+    Go(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct SwitchRequest {
+    id: String,
+    revision: String,
+    engine: &'static str,
+    pub(super) change: EngineChange,
+}
+
 impl Browser {
-    pub(super) fn set_tab_engine(
-        &mut self,
-        id: String,
-        value: String,
-        confirmed: bool,
-        at: Pos,
-        cx: &mut Cx,
-    ) {
-        let Some(row) = self.row(&id) else { return };
-        let adapters = Adapters::installed();
-        let essential = self.sidebar.essentials.iter().any(|r| r.id == id);
-        let desired = if value != "Inherit" {
-            &value
-        } else if !essential && self.sidebar.space_engine != "Inherit" {
-            &self.sidebar.space_engine
-        } else {
-            &self.sidebar.global_engine
-        };
-        let effective = adapters.resolve(desired);
-        if !confirmed
-            && self
-                .pages
-                .get(&id)
-                .is_some_and(|p| p.visible && p.engine != effective && p.needs_recovery())
-        {
-            self.popup(Panel::ConfirmEngine(id, value), at);
-            return;
-        }
-        let was_live = self.pages.get(&id).is_some_and(|p| p.visible);
-        if row.tab_engine != value
-            && let Err(e) = self.core.perform(Edit::TabEngine, id.clone(), value)
-        {
-            self.tell(e.to_string());
-            return;
-        }
-        self.update_side(cx);
-        // Only this explicit local gesture may replace an existing renderer.
-        // Changes to defaults and remote edits apply on a later cold load.
-        if was_live {
-            if let Some(row) = self.row(&id).cloned()
-                && let Some(page) = self.pages.get_mut(&id)
+    fn target_engine(&self, row: &Row, change: &EngineChange) -> &'static str {
+        let desired = match change {
+            EngineChange::Set(value) if value != "Inherit" => value,
+            EngineChange::Set(_)
+                if !self.sidebar.essentials.iter().any(|r| r.id == row.id)
+                    && self.sidebar.space_engine != "Inherit" =>
             {
-                if page.crashed() {
-                    let new = Page::open(&row, page.bounds, self.scale);
-                    page.retire(cx);
-                    *page = new;
-                } else {
-                    page.begin_switch(&row, self.scale, cx);
-                }
+                &self.sidebar.space_engine
             }
-        } else if self
-            .pages
-            .get(&id)
-            .is_some_and(|p| p.engine != effective && !p.needs_recovery())
+            EngineChange::Set(_) => &self.sidebar.global_engine,
+            EngineChange::Reload | EngineChange::Go(_) => &row.requested,
+        };
+        Adapters::installed().resolve(desired)
+    }
+
+    pub(super) fn load_in_tab(&mut self, id: String, action: Web, at: Pos, cx: &mut Cx) {
+        let Some(page) = self.pages.get(&id) else {
+            return;
+        };
+        if !page.document.detached()
+            && !page.crashed()
+            && let Some(row) = self.row(&id)
+            && page.engine != Adapters::installed().resolve(&row.requested)
         {
-            self.retire(&id, cx);
+            let change = match action {
+                Web::Load(url) => EngineChange::Go(url),
+                Web::Reload { .. } => EngineChange::Reload,
+                _ => return,
+            };
+            self.change_engine(id, change, at, cx);
+        } else if let Some(page) = self.pages.get_mut(&id) {
+            page.action(action);
         }
-        if let Some(row) = self.row(&id)
-            && row.requested != "Inherit"
-            && row.requested != effective
+    }
+
+    pub(super) fn change_engine(&mut self, id: String, change: EngineChange, at: Pos, cx: &mut Cx) {
+        let Some(row) = self.row(&id) else { return };
+        let request = SwitchRequest {
+            revision: row.navigation_id.clone(),
+            engine: self.target_engine(row, &change),
+            change,
+            id,
+        };
+        if self.pages.get(&request.id).is_some_and(|p| {
+            p.visible && p.engine != request.engine && p.needs_recovery() && !p.crashed()
+        }) {
+            self.popup(Panel::ConfirmEngine(request), at);
+        } else {
+            self.apply_engine(request, cx);
+        }
+    }
+
+    pub(super) fn apply_engine(&mut self, request: SwitchRequest, cx: &mut Cx) {
+        let SwitchRequest {
+            id,
+            revision,
+            engine,
+            change,
+        } = request;
+        if self.revision != self.core.revision() {
+            self.update_side(cx);
+        }
+        let Some(row) = self.row(&id) else { return };
+        if row.navigation_id != revision || self.target_engine(row, &change) != engine {
+            self.tell("This tab changed elsewhere. Choose the engine again.");
+            return;
+        }
+        if let EngineChange::Set(value) = &change
+            && row.tab_engine != *value
         {
+            if let Err(e) = self
+                .core
+                .perform(Edit::TabEngine, id.clone(), value.clone())
+            {
+                self.tell(e.to_string());
+                return;
+            }
+            self.update_side(cx);
+        }
+        let Some(mut row) = self.row(&id).cloned() else {
+            return;
+        };
+        if row.navigation_id != revision || Adapters::installed().resolve(&row.requested) != engine
+        {
+            return;
+        }
+        // Keep the previous navigation revision until the candidate reports
+        // its own committed GET. A failed launch cannot publish the new URL.
+        if let EngineChange::Go(url) = change {
+            let Some(dest) = mellow_address::page(&url) else {
+                return;
+            };
+            row.url = dest.url;
+            row.host = dest.host;
+            row.title.clone_from(&row.host);
+        }
+        if let Some(page) = self.pages.get_mut(&id) {
+            if !page.visible {
+                if page.engine != engine && !page.needs_recovery() {
+                    self.retire(&id, cx);
+                }
+            } else if page.crashed() {
+                let new = Page::open(&row, page.bounds, self.scale);
+                page.retire(cx);
+                *page = new;
+            } else {
+                page.begin_switch(&row, self.scale, cx);
+            }
+        }
+        if row.requested != "Inherit" && row.requested != engine {
             self.tell(format!(
-                "{} is unavailable here. This tab will use {effective}.",
+                "{} is unavailable here. This tab will use {engine}.",
                 row.requested
             ));
         }
