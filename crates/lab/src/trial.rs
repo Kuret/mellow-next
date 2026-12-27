@@ -221,6 +221,35 @@ fn asset(mime: &'static str, data: &'static str) -> Response {
     ([(header::CONTENT_TYPE, mime)], data).into_response()
 }
 
+// Only static strings from our own two test pages enter this template.
+fn journal(ridge: bool) -> Html<String> {
+    let (place, time, entry, next, to) = if ridge {
+        (
+            "Marble Ridge",
+            "20:47",
+            "One last streak of pink across the western peaks.",
+            "/lake",
+            "Back to the lake",
+        )
+    } else {
+        (
+            "Stillwater Lake",
+            "19:18",
+            "A pair of swifts skims the water just beyond the reeds.",
+            "/ridge",
+            "Up to the ridge",
+        )
+    };
+    Html(
+        include_str!("trial/journal.html")
+            .replace("{place}", place)
+            .replace("{time}", time)
+            .replace("{entry}", entry)
+            .replace("{next}", next)
+            .replace("{to}", to),
+    )
+}
+
 fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
     let mut app = Router::new()
         .route(
@@ -237,14 +266,24 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         )
         .route(
             "/mark.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../../../artwork/mellow.svg")) }),
+            get(|| async { asset("image/svg+xml", include_str!("../../../artwork/dusk.svg")) }),
+        )
+        .route("/lake", get(|| async { journal(false) }))
+        .route("/ridge", get(|| async { journal(true) }))
+        .route(
+            "/stillwater.jpg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/jpeg")],
+                    include_bytes!("../../../artwork/stillwater.jpg").as_slice(),
+                )
+            }),
         )
         .route("/status", get(summary))
         .route("/v1/join", get(join))
         .with_state(trial.clone())
         .merge(mellow_relay::router(db).layer(Extension(trial.presence.clone())));
     for (name, mime) in [
-        ("Mellow-Next.exe", "application/octet-stream"),
         ("Mellow-Next.apk", "application/vnd.android.package-archive"),
         ("Mellow-Next-Windows.zip", "application/zip"),
         ("SHA256SUMS", "text/plain"),

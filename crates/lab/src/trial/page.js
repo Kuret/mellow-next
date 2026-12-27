@@ -20,11 +20,11 @@ async function refresh() {
       devices.forEach(device => show(device, status[device]));
       marker.textContent = status.last?.code ?? "—";
       const live = devices.filter(device => status[device] === "live");
-      let text = "Choose Join test in both apps. Keep Tailscale connected.";
+      let text = "Join the test on both devices. Keep Tailscale connected.";
       if (live.length === 2) {
         text = status.last
-          ? "Both apps are live. The relay committed edit " + status.sequence + " from " + status.last.from + "."
-          : "Both apps are live. Open a tab on your phone to start.";
+          ? "Both apps are live. The relay saved edit " + status.sequence + " from " + status.last.from + "."
+          : "Both apps are live. Open Stillwater Lake from the steps below.";
       } else if (live.length === 1) {
         text = live[0] === "windows"
           ? "Windows is live. Open Mellow Next on your phone."

@@ -21,3 +21,4 @@ url.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 futures-util.workspace = true
 tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }

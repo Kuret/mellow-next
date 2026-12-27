@@ -3,20 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>Mellow Next · Two-device sync test</title>
+  <meta name="color-scheme" content="light dark">
+  <title>Mellow Next · Browser preview</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/page.css">
   <script src="/page.js" defer></script>
 </head>
 <body>
-  <header>
-    <div class="brand"><img src="/mark.svg" alt="" width="34" height="34">Mellow <span>Next</span></div>
-    <div class="private"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>Private test</div>
-  </header>
+  <div class="sky">
+    <header>
+      <div class="brand"><img src="/mark.svg" alt="" width="34" height="34">Mellow <span>Next</span></div>
+      <div class="private"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/></svg>Tailscale only</div>
+    </header>
+    <div class="hero">
+      <h1>Browser preview</h1>
+      <p>Open this page on your PC and your Fold with Tailscale connected. Both builds join the same new test Space.</p>
+    </div>
+  </div>
   <main>
-    <h1>Sync your PC and phone</h1>
-    <p class="lead">Open this page on both devices with Tailscale connected. Download the app for each device, open it and choose <strong>Join test</strong>.</p>
     <section class="devices" aria-label="Test builds">
       <article id="windows">
         <div class="top">
@@ -24,11 +28,11 @@
           <span class="status">Checking…</span>
         </div>
         <h2>Windows PC</h2>
-        <p>Run the standalone app on one 64-bit PC. No installation needed.</p>
-        <a class="button" download href="/Mellow-Next.exe">Download for Windows
+        <p>Extract the whole ZIP. Run <strong>Mellow-Next.exe</strong> next to the <strong>cef</strong> folder. Open <strong>Sync</strong> in the sidebar and choose <strong>Join sync test</strong>.</p>
+        <a class="button" download href="/Mellow-Next-Windows.zip">Download for Windows
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
         </a>
-        <small>EXE · x64 · Unsigned test build</small>
+        <small>ZIP · x64 · Unsigned · Chromium</small>
       </article>
       <article id="android">
         <div class="top">
@@ -36,34 +40,31 @@
           <span class="status">Checking…</span>
         </div>
         <h2>Android phone</h2>
-        <p>Install the APK on your Fold and open Mellow Next. The app uses its own test profile.</p>
+        <p>Install the APK, open the new Mellow Next app and tap <strong>Join test</strong>. Swipe in from the edge to see the sidebar.</p>
         <a class="button" download href="/Mellow-Next.apk">Download for Android
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
         </a>
-        <small>APK · ARM64 · Debug build</small>
+        <small>APK · ARM64 · Debug · GeckoView &amp; WebView</small>
       </article>
     </section>
     <section class="check" aria-label="Relay status">
       <div>
-        <span class="tag">Last edit</span>
+        <span class="tag">Latest edit</span>
         <output id="marker">—</output>
       </div>
       <p id="progress" role="status">Checking both connections…</p>
     </section>
+    <aside>Use synthetic data only. Avoid signing in or entering private information. These builds store test keys in plain text. Keep both apps and profiles in place so they can reconnect.</aside>
     <section class="steps">
-      <h2>Try a round trip</h2>
+      <h2>Try it on both devices</h2>
       <ol>
-        <li>When both apps say <strong>Live</strong>, open a tab on your phone. Look for its name and matching edit ID on the PC.</li>
-        <li>Rename the tab on Windows. Check the new name on your phone, then close the tab there. It should disappear on Windows.</li>
-        <li>Choose <strong>Go offline</strong> on the phone. Add a different tab on each device. Choose <strong>Reconnect</strong> on the phone. Both tabs should appear on both devices.</li>
+        <li><strong>Follow a tab.</strong> Copy the <a href="/lake">Stillwater Lake</a> link into Mellow Next on Windows. The tab should appear on the Fold without taking focus. Tap it to load the page.</li>
+        <li><strong>Switch engines.</strong> On the Fold, press and hold the tab, then choose a rendering engine. Windows keeps using Chromium.</li>
+        <li><strong>Recover a draft.</strong> Type a few words in the lake journal on Windows. Close that tab on the Fold. Look for your local copy in the Windows sidebar.</li>
+        <li><strong>Catch up.</strong> In the Fold’s Sync menu, tap <strong>Work offline</strong>. Open a different page on each device. Tap <strong>Reconnect</strong> to bring the tabs back together.</li>
       </ol>
-      <p class="note">Use synthetic data only. This build saves the test key in the local profile. Keep both profiles on their devices for the duration of the test.</p>
     </section>
-    <details>
-      <summary>Optional Windows build with Chromium</summary>
-      <p>The standalone download tests the sidebar and sync. To load test pages in Chromium, close the standalone app, <a href="/Mellow-Next-Windows.zip" download>download the ZIP</a>, extract it and run <strong>Mellow-Next.exe</strong> in that folder. It uses the same profile.</p>
-    </details>
   </main>
-  <footer><span>Mellow Next · Sync test</span><a href="/SHA256SUMS">SHA-256 checksums</a></footer>
+  <footer><span>Mellow Next · Browser preview</span><a href="/SHA256SUMS">SHA-256 checksums</a></footer>
 </body>
 </html>

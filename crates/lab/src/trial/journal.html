@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{place} · Field notes</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="journal">
+  <div class="sky">
+    <header>
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34">Field <span>notes</span></a>
+      <div class="private">{time}</div>
+    </header>
+    <div class="hero">
+      <h1>{place}</h1>
+      <p>{entry}</p>
+    </div>
+  </div>
+  <main>
+    <article>
+      <div class="field">
+        <label for="notes">Journal</label>
+        <select aria-label="Weather">
+          <option>Clear</option>
+          <option>Low clouds</option>
+          <option>Light rain</option>
+          <option>Fog</option>
+          <option>Snow</option>
+        </select>
+      </div>
+      <textarea id="notes" autocomplete="off" spellcheck="false" placeholder="What caught your eye?" rows="4" aria-describedby="hint"></textarea>
+      <small id="hint">A practice draft. This page never saves or sends your text.</small>
+      <a href="{next}" class="next">{to} →</a>
+    </article>
+    <aside>To try recovery, type here, then close this tab on the other device. Copy any text you need from the local copy on this device before you close it.</aside>
+  </main>
+</body>
+</html>

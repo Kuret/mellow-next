@@ -146,3 +146,82 @@ async fn enrollment_checks_the_build_and_never_issues_a_revoked_profile() {
     assert!(matches!(connect("android",scope,id).await, Err(Error::Http(r)) if r.status()==DENIED));
     serving.abort();
 }
+#[tokio::test]
+async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+
+    let (dir, trial) = isolated();
+    let db = Log::open(&trial.db).unwrap();
+    let files = dir.path().join("files");
+    fs::create_dir(&files).unwrap();
+    for file in [
+        "Mellow-Next.apk",
+        "Mellow-Next-Windows.zip",
+        "SHA256SUMS",
+        "Mellow-Next.exe",
+        "private",
+    ] {
+        fs::write(files.join(file), "contents").unwrap();
+    }
+    let app = routes(Arc::new(trial), db, &files).unwrap();
+    let request = |path: &'static str, login: &'static str| {
+        let request = Request::builder()
+            .uri(path)
+            .header("tailscale-user-login", login)
+            .header("x-forwarded-host", "desk.example:9443")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", "100.64.0.1")
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request)
+    };
+    for path in [
+        "/",
+        "/lake",
+        "/ridge",
+        "/mark.svg",
+        "/stillwater.jpg",
+        "/Mellow-Next-Windows.zip",
+        "/Mellow-Next.apk",
+        "/SHA256SUMS",
+        "/status",
+    ] {
+        assert_eq!(request(path, "other").await.unwrap().status(), DENIED);
+        let response = request(path, "test").await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        assert_eq!(
+            response.headers().contains_key(header::CONTENT_DISPOSITION),
+            path.starts_with("/Mellow-Next")
+        );
+        assert!(
+            response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("form-action 'none'")
+        );
+        if matches!(path, "/lake" | "/ridge") {
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(html.contains("<textarea") && !html.contains("<script") && !html.contains('{'));
+            assert!(html.contains(if path == "/lake" {
+                "href=\"/ridge\""
+            } else {
+                "href=\"/lake\""
+            }));
+        }
+    }
+    for path in ["/Mellow-Next.exe", "/private", "/peers/peer-1.mellow.json"] {
+        assert_eq!(
+            request(path, "test").await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}
