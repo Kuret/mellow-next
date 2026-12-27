@@ -1,0 +1,496 @@
+package app.mellownext.lab
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.mellownext.core.Row as Item
+import app.mellownext.core.Sidebar
+
+internal fun Context.copyUrl(text: String) {
+    getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText("Address", text))
+}
+
+private val hues = listOf(0x4460a2, 0xa54a6a, 0x80622f, 0x35736b, 0x7648a2, 0x396b91)
+private val emblems =
+    listOf(
+        R.drawable.ic_house,
+        R.drawable.ic_compass,
+        R.drawable.ic_briefcase_business,
+        R.drawable.ic_mountain,
+        R.drawable.ic_coffee,
+        R.drawable.ic_book_open,
+    )
+
+internal fun marker(index: Int) = emblems[index.mod(emblems.size)]
+
+@Composable
+internal fun spaceTint(index: Int): Color {
+    val p = LocalShades.current
+    val color = Color(0xff000000L + hues[index.mod(hues.size)])
+    return if (p.dark) androidx.compose.ui.graphics.lerp(color, Color.White, .53f) else color
+}
+
+@Composable
+internal fun SiteSymbol(host: String, tab: MobileTab? = null, large: Boolean = false) {
+    val p = LocalShades.current
+    val icon = tab?.icon
+    val size = if (large) 26.dp else 21.dp
+    if (icon != null && !icon.isRecycled) {
+        Image(icon.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(5.dp)))
+    } else if (host.isBlank()) {
+        Glyph(R.drawable.ic_globe, size = size, color = p.quiet)
+    } else {
+        val tint = spaceTint(host.hashCode())
+        Box(
+            Modifier.size(size)
+                .background(
+                    tint.copy(alpha = if (p.dark) .20f else .12f),
+                    RoundedCornerShape(if (large) 8.dp else 6.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                host.removePrefix("www.").take(1).uppercase(),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = if (large) 15.sp else 12.sp,
+                color = tint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Tile(state: BrowserState, item: Item, modifier: Modifier) {
+    val p = LocalShades.current
+    val active = item.id == state.selected
+    val shape = RoundedCornerShape(13.dp)
+    Box(
+        modifier
+            .height(55.dp)
+            .clip(shape)
+            .background(if (active) p.active else p.field)
+            .border(1.dp, if (active) p.accent.copy(alpha = .6f) else p.edge, shape)
+            .semantics {
+                contentDescription = item.title
+                selected = active
+            }
+            .combinedClickable(
+                role = Role.Button,
+                onClick = { state.select(item.id) },
+                onLongClick = { state.show(Card.Tab, item.id) },
+                onLongClickLabel = "Tab options",
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        SiteSymbol(item.host, state.tabs[item.id], true)
+    }
+}
+
+@Composable
+private fun TabRow(state: BrowserState, id: String, row: Item?) {
+    val p = LocalShades.current
+    val page = state.tabs[id]
+    val active = state.selected == id
+    val title = row?.title ?: page?.title ?: return
+    val folder = row?.folder == true
+    val folded = id in state.folded
+    val depth = row?.depth?.toInt()?.coerceAtMost(5) ?: 0
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (active) p.active else Color.Transparent)
+            .semantics { selected = active }
+            .combinedClickable(
+                role = Role.Button,
+                onClick = { if (folder) state.collapse(id) else state.select(id) },
+                onLongClick = { state.show(Card.Tab, id) },
+                onLongClickLabel = if (folder) "Folder options" else "Tab options",
+            )
+            .drawBehind {
+                repeat(depth) { level ->
+                    val x = (18 + level * 14).dp.toPx()
+                    drawLine(p.line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                }
+            }
+            .padding(start = (12 + depth * 14).dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (folder)
+            Glyph(
+                if (folded) R.drawable.ic_folder else R.drawable.ic_folder_open,
+                size = 21.dp,
+                color = p.sub,
+            )
+        else SiteSymbol(row?.host ?: page?.host.orEmpty(), page)
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                color = if (active || folder) p.ink else p.sub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = if (active || folder) FontWeight.Medium else FontWeight.Normal,
+            )
+            if (page?.recovered == true)
+                Text("Only on this device", fontSize = 12.sp, color = p.quiet)
+        }
+        if (row?.split == true) {
+            Spacer(Modifier.width(4.dp))
+            Glyph(
+                if (row.vertical) R.drawable.ic_rows_2 else R.drawable.ic_columns_2,
+                "Split",
+                16.dp,
+                p.quiet,
+            )
+        }
+        if (folder) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                Glyph(
+                    if (folded) R.drawable.ic_chevron_right else R.drawable.ic_chevron_down,
+                    if (folded) "Expand" else "Collapse",
+                    17.dp,
+                )
+            }
+        } else if (active) {
+            Tool(R.drawable.ic_x, "Close tab", size = 18.dp) { state.closeTab(id) }
+        } else Spacer(Modifier.width(12.dp))
+    }
+}
+
+@Composable
+private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
+    val p = LocalShades.current
+    val rows = remember(side.rows, state.folded) { side.visibleRows(state.folded) }
+    LazyColumn(
+        modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+    ) {
+        if (side.essentials.isNotEmpty()) {
+            item("essentials") {
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    for (group in side.essentials.chunked(4)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            group.forEach { item ->
+                                key(item.id) { Tile(state, item, Modifier.weight(1f)) }
+                            }
+                            repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(top = 6.dp), color = p.line)
+                }
+            }
+        }
+        items(rows, key = { it.id }) { row -> TabRow(state, row.id, row) }
+        if (state.recovered.isNotEmpty()) {
+            item("recovered") {
+                Text(
+                    "Recovered",
+                    Modifier.padding(start = 12.dp, top = 14.dp, bottom = 3.dp),
+                    color = p.quiet,
+                    fontSize = 13.sp,
+                )
+            }
+            items(state.recovered.toList(), key = { it }) { TabRow(state, it, null) }
+        }
+        if (rows.isEmpty() && state.recovered.isEmpty()) {
+            item("empty") {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 52.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Glyph(R.drawable.ic_layers, size = 29.dp, color = p.quiet)
+                    Spacer(Modifier.height(12.dp))
+                    Text("No tabs in this Space", fontSize = 15.sp, color = p.sub)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Address(state: BrowserState) {
+    val p = LocalShades.current
+    val context = LocalContext.current
+    val entry = state.row
+    val tab = state.current
+    val host = tab?.host ?: entry?.host
+    val url = tab?.url ?: entry?.url
+    val shape = RoundedCornerShape(15.dp)
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .clip(shape)
+            .background(p.field)
+            .border(1.dp, p.edge, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (host == null)
+            Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
+                Glyph(R.drawable.ic_search)
+            }
+        else {
+            val http = url?.startsWith("http://") == true
+            Tool(
+                if (http) R.drawable.ic_triangle_alert else R.drawable.ic_shield,
+                "Page protections",
+                color = if (http) p.error else p.sub,
+            ) {
+                state.show(Card.Shield)
+            }
+        }
+        Row(
+            Modifier.weight(1f)
+                .heightIn(min = 50.dp)
+                .clickable(role = Role.Button, onClickLabel = "Edit address") {
+                    state.show(if (entry == null) Card.New else Card.Address)
+                }
+                .padding(vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                host ?: "Search or enter an address",
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (host == null) p.quiet else p.ink,
+            )
+        }
+        if (url != null)
+            Tool(R.drawable.ic_link, "Copy address", size = 18.dp) { context.copyUrl(url) }
+    }
+}
+
+@Composable
+private fun Tools(state: BrowserState) {
+    val p = LocalShades.current
+    val tab = state.current
+    Row(
+        Modifier.fillMaxWidth().height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Tool(R.drawable.ic_arrow_left, "Back", tab?.back == true) { tab?.driver?.back() }
+        Tool(R.drawable.ic_arrow_right, "Forward", tab?.forward == true) { tab?.driver?.forward() }
+        if (tab?.loading == true) Tool(R.drawable.ic_x, "Stop loading") { tab.driver?.stop() }
+        else
+            Tool(R.drawable.ic_rotate_cw, "Reload", state.row != null || tab != null) {
+                if (tab == null) state.select(state.selected)
+                else {
+                    tab.refresh()
+                    state.revealing = false
+                }
+            }
+        Tool(
+            R.drawable.ic_code_xml,
+            "Rendering engine",
+            state.row != null,
+            color = if (state.row?.tabEngine?.let { it != "Inherit" } == true) p.accent else p.sub,
+        ) {
+            state.show(Card.TabEngine)
+        }
+        Tool(R.drawable.ic_ellipsis, "Mellow Next menu") { state.show(Card.App) }
+    }
+}
+
+@Composable
+private fun Footer(state: BrowserState) {
+    val p = LocalShades.current
+    val side = state.side
+    val syncIcon =
+        when {
+            side.connected && side.pending == 0uL -> R.drawable.ic_cloud_check
+            side.pending > 0uL -> R.drawable.ic_cloud_sync
+            side.paired -> R.drawable.ic_cloud_off
+            else -> R.drawable.ic_cloud
+        }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Tool(
+            if (state.docked) R.drawable.ic_panel_left_close else R.drawable.ic_panel_left,
+            if (state.docked) "Hide sidebar" else "Dismiss sidebar",
+            size = 18.dp,
+        ) {
+            if (state.docked) state.preferences { it.copy(compact = true) }
+            state.revealing = false
+        }
+        val list = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(side.spaceId, side.spaces.size) {
+            val index = side.spaces.indexOfFirst { it.id == side.spaceId }
+            if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index })
+                list.scrollToItem(index)
+        }
+        LazyRow(
+            Modifier.weight(1f),
+            state = list,
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(side.spaces, key = { _, space -> space.id }) { i, space ->
+                val active = side.spaceId == space.id
+                Box(
+                    Modifier.width(42.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .semantics { selected = active }
+                        .clickable(role = Role.Button) { state.changeSpace(space.id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.size(35.dp)
+                            .background(
+                                if (active) p.active else Color.Transparent,
+                                RoundedCornerShape(12.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Glyph(marker(i), space.name, 19.dp, if (active) spaceTint(i) else p.quiet)
+                    }
+                }
+            }
+        }
+        Tool(
+            syncIcon,
+            "Sync, " + side.status,
+            size = 20.dp,
+            color = if (side.connected) p.accent else p.sub,
+        ) {
+            state.show(Card.Sync)
+        }
+    }
+}
+
+@Composable
+internal fun MobileSidebar(state: BrowserState, modifier: Modifier = Modifier) {
+    val side = state.side
+    val p = LocalShades.current
+    val spaces = side.spaces
+    if (spaces.isEmpty()) return
+    val index = spaces.indexOfFirst { it.id == side.spaceId }.coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = index) { spaces.size }
+    LaunchedEffect(index, spaces.size) { if (pager.settledPage != index) pager.scrollToPage(index) }
+    LaunchedEffect(pager.settledPage) {
+        if (pager.settledPage != index)
+            spaces.getOrNull(pager.settledPage)?.let { state.changeSpace(it.id) }
+    }
+    BoxWithConstraints(modifier.background(p.wash)) {
+        val short = maxHeight < 500.dp
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 10.dp).padding(top = 7.dp, bottom = 2.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button) { state.show(Card.Space, side.spaceId) }
+                        .padding(start = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(marker(index), size = 19.dp, color = spaceTint(index))
+                    Text(
+                        side.spaceName,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Glyph(R.drawable.ic_chevron_down, size = 15.dp)
+                }
+                Tool(R.drawable.ic_folder_plus, "New folder", size = 19.dp) {
+                    state.show(Card.NewFolder, side.spaceId)
+                }
+                if (short) Tool(R.drawable.ic_plus, "New tab") { state.show(Card.New) }
+                else
+                    Tool(R.drawable.ic_history, "History", size = 19.dp) {
+                        state.show(Card.History)
+                    }
+            }
+            HorizontalPager(
+                pager,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                key = { i -> spaces[i].id },
+            ) { i ->
+                val space = spaces[i]
+                val visible =
+                    if (i == index) side
+                    else remember(space.id, side) { state.core.workspace(space.id) }
+                Tree(state, visible, Modifier.fillMaxSize())
+            }
+            if (!short) {
+                HorizontalDivider(color = p.line)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .clickable(role = Role.Button) { state.show(Card.New) }
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Glyph(R.drawable.ic_plus, size = 20.dp, color = p.accent)
+                    Text(
+                        "New tab",
+                        Modifier.weight(1f),
+                        color = p.ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (side.rows.isNotEmpty())
+                        Text(
+                            side.rows.count { !it.folder }.toString(),
+                            color = p.quiet,
+                            fontSize = 13.sp,
+                        )
+                }
+            }
+            Address(state)
+            Tools(state)
+            if (!short) {
+                HorizontalDivider(color = p.line)
+                Footer(state)
+            }
+        }
+    }
+}
