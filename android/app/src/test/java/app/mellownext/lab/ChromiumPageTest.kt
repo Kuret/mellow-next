@@ -20,6 +20,91 @@ class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun fileInputReceivesOnlyPrivateReviewedCopies() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://lake.example/path")
+            val tab =
+                MobileTab(
+                    core.sidebar().rows.single(),
+                    Engine.Chromium,
+                    { page, action -> page.document.action(core) },
+                    { _, _ -> fail() },
+                    sites = MobileSites(core.mobileSiteId()),
+                )
+            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            tab.driver = adapter
+            val view = adapter.attach(screen.get()) as WebView
+            tab.lifecycle(true, true)
+            view.webViewClient.onPageStarted(view, start.url, null)
+            view.webViewClient.onPageCommitVisible(view, start.url)
+            val chrome = view.webChromeClient!!
+            val answers = mutableListOf<Array<android.net.Uri>?>()
+            fun request(mode: Int, capture: Boolean = false) {
+                val params =
+                    object : WebChromeClient.FileChooserParams() {
+                        override fun getMode() = mode
+
+                        override fun getAcceptTypes() = arrayOf("text/plain")
+
+                        override fun isCaptureEnabled() = capture
+
+                        override fun getTitle() = "Misleading title"
+
+                        override fun getFilenameHint() = "/my/private/path"
+
+                        override fun createIntent(): android.content.Intent =
+                            error("No website-supplied intents")
+                    }
+                assertTrue(chrome.onShowFileChooser(view, { answers.add(it) }, params))
+            }
+            val single = WebChromeClient.FileChooserParams.MODE_OPEN
+            request(single)
+            tab.uploads.userGesture()
+            request(single, true)
+            request(WebChromeClient.FileChooserParams.MODE_SAVE)
+            request(2) // directory
+            assertEquals(4, answers.size)
+            assertTrue(answers.all { it == null })
+            tab.uploads.userGesture()
+            request(WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+            val reviewed = checkNotNull(tab.uploads.current)
+            assertEquals("https://lake.example", reviewed.origin)
+            assertTrue(reviewed.multiple)
+            assertTrue(tab.uploads.choose(reviewed))
+            assertTrue(
+                kotlinx.coroutines.runBlocking {
+                    tab.uploads.read(reviewed, 2, { folder.newFolder() }) { i ->
+                        OpenedFile("Morning $i.txt", 5, "proof".byteInputStream())
+                    }
+                }
+            )
+            assertEquals(4, answers.size)
+            assertTrue(tab.uploads.share(reviewed))
+            val responses = answers.last()!!
+            assertEquals(
+                listOf("Morning 0.txt", "Morning 1.txt"),
+                responses.map { it.lastPathSegment },
+            )
+            for (file in responses) {
+                assertEquals("file", file.scheme)
+                assertEquals("proof", java.io.File(file.path!!).readText())
+            }
+            assertFalse(view.settings.allowContentAccess)
+            assertFalse(view.settings.allowFileAccess)
+            tab.uploads.userGesture()
+            request(single)
+            val next = requireNotNull(tab.uploads.current)
+            view.webViewClient.onPageStarted(view, start.url, null)
+            assertFalse(tab.uploads.share(next))
+            assertEquals(6, answers.size)
+            assertNull(answers.last())
+            tab.destroy()
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
     fun onlyTheActiveSiteCanReceivePromptReplies() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->

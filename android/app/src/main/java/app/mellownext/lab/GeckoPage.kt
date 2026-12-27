@@ -207,7 +207,10 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     override fun attach(context: Context): View {
         check(!closed)
         if (page.sites != null && session.promptDelegate == null) {
-            session.promptDelegate = GeckoQuestions(page, GeckoHeadings(context)) { it.valid() }
+            session.promptDelegate =
+                GeckoQuestions(page, GeckoHeadings(context), context.applicationContext) {
+                    it.valid()
+                }
         }
         val view =
             object : GeckoView(context) {
@@ -300,6 +303,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (closed) return
         closed = true
         page.questions.cancel()
+        page.uploads.close()
         session.promptDelegate = null
         screen?.releaseSession()
         screen = null

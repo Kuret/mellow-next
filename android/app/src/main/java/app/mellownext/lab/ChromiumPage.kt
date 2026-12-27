@@ -3,7 +3,9 @@ package app.mellownext.lab
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Message
 import android.view.KeyEvent
 import android.view.View
@@ -314,6 +316,41 @@ internal class ChromiumPage(
             return true
         }
 
+        override fun onShowFileChooser(
+            view: WebView,
+            receive: ValueCallback<Array<Uri>>,
+            parameters: FileChooserParams,
+        ): Boolean {
+            val mode = parameters.mode
+            val read =
+                Build.VERSION.SDK_INT < 37 ||
+                    parameters.permissionMode == FileChooserParams.PERMISSION_MODE_READ
+            val allowed =
+                read &&
+                    !parameters.isCaptureEnabled &&
+                    (mode == FileChooserParams.MODE_OPEN ||
+                        mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+            val requested =
+                if (
+                    allowed &&
+                        !closed &&
+                        view === browser &&
+                        committed != null &&
+                        view.url == committed
+                ) {
+                    page.uploads.offer(mode == FileChooserParams.MODE_OPEN_MULTIPLE) { copies ->
+                        // These URIs never go into an Intent. Only the engine gets
+                        // the private copies. File and content navigation stay off.
+                        val live = !closed && view === browser && view.url == committed
+                        receive.onReceiveValue(
+                            copies?.takeIf { live }?.map(Uri::fromFile)?.toTypedArray()
+                        )
+                    }
+                } else null
+            if (requested == null) receive.onReceiveValue(null)
+            return true
+        }
+
         override fun onPermissionRequest(request: PermissionRequest) = request.deny()
 
         override fun onGeolocationPermissionsShowPrompt(
@@ -392,6 +429,7 @@ internal class ChromiumPage(
     override fun close() {
         closed = true
         page.questions.cancel()
+        page.uploads.close()
         val old = browser ?: return
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)

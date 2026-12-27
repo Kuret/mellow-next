@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Context
+import android.net.Uri
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
@@ -23,6 +24,7 @@ internal class GeckoHeadings(context: Context) {
 internal class GeckoQuestions(
     private val page: MobileTab,
     private val headings: GeckoHeadings,
+    private val context: Context,
     private val valid: (GeckoSession) -> Boolean,
 ) : PromptDelegate {
 
@@ -55,6 +57,40 @@ internal class GeckoQuestions(
             object : PromptInstanceDelegate {
                 override fun onPromptDismiss(prompt: BasePrompt) {
                     page.questions.answer(question, null)
+                }
+            }
+        )
+        return response
+    }
+
+    override fun onFilePrompt(
+        session: GeckoSession,
+        prompt: FilePrompt,
+    ): GeckoResult<PromptResponse>? {
+        if (!valid(session) || prompt.isComplete || prompt.capture != FilePrompt.Capture.NONE)
+            return null
+        val multiple =
+            when (prompt.type) {
+                FilePrompt.Type.SINGLE -> false
+                FilePrompt.Type.MULTIPLE -> true
+                else -> return null
+            }
+        val response = GeckoResult<PromptResponse>()
+        val request =
+            page.uploads.offer(multiple) { copies ->
+                prompt.setDelegate(null)
+                if (!prompt.isComplete) {
+                    val result =
+                        if (copies != null && valid(session)) {
+                            prompt.confirm(context, copies.map(Uri::fromFile).toTypedArray())
+                        } else prompt.dismiss()
+                    response.complete(result)
+                }
+            } ?: return null
+        prompt.setDelegate(
+            object : PromptInstanceDelegate {
+                override fun onPromptDismiss(prompt: BasePrompt) {
+                    page.uploads.cancel(request)
                 }
             }
         )
