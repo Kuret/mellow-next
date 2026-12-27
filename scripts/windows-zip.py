@@ -56,7 +56,7 @@ def verify_shaders(desktop, folder):
     for name in SHADERS:
         code = (folder / name).read_bytes()
         if not code.startswith(b"DXBC") or code not in executable:
-            raise ValueError(f"Missing compiled GPUI shader {name}")
+            raise ValueError(f"The desktop binary is missing a matching compiled shader for {name}.")
 
 
 def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):

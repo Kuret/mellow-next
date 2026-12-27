@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-: "${GPUI_SHADERS_DIR:?Set GPUI_SHADERS_DIR to the GPUI release shader directory.}"
+: "${GPUI_SHADERS_DIR:?Set GPUI_SHADERS_DIR to the directory of 16 release GPUI .cso files.}"
 export GPUI_SHADERS_DIR
 GPUI_SHADERS_DIR=$(realpath -e "$GPUI_SHADERS_DIR")
 target=x86_64-pc-windows-gnullvm
