@@ -30,6 +30,7 @@ internal enum class Card {
     Sync,
     Split,
     Move,
+    Position,
     ConfirmMove,
     Unfinished,
     Shield,
@@ -686,8 +687,15 @@ internal class BrowserState(
         queue {
             if (space != side.spaceId || side.locked) return@queue
             withContext(io) { core.placeRow(item.id, item.positionId, space, placement, anchor) }
-            if (placement == DropTarget.INSIDE) folded -= anchor
             update()
+            if (folded.isNotEmpty()) {
+                val rows = side.rows.associateBy { it.id }
+                var parent = rows[item.id]?.parentId
+                val reveal = mutableSetOf<String>()
+                while (!parent.isNullOrEmpty() && reveal.add(parent)) parent =
+                    rows[parent]?.parentId
+                folded -= reveal
+            }
         }
     }
 

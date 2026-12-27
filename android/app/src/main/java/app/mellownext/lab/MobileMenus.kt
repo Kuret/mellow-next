@@ -337,16 +337,25 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                 }
                 Card.Move -> {
+                    Option(R.drawable.ic_arrow_down, "Choose position…") {
+                        state.show(Card.Position, id)
+                    }
                     Option(R.drawable.ic_corner_left_up, "Top level of ${side.spaceName}") {
                         state.mutate { relocate(id, DropTarget.SPACE, side.spaceId) }
                     }
-                    for (row in side.rows) {
-                        if (row.folder && row.id != id) {
-                            Option(R.drawable.ic_folder, row.title) {
-                                state.folded -= row.id
-                                state.mutate { relocate(id, DropTarget.INSIDE, row.id) }
+                    if (item != null) {
+                        val folders =
+                            remember(item, side.rows) {
+                                val excluded = side.descendants(item)
+                                side.rows.filter { it.folder && it.id != id && it.id !in excluded }
                             }
-                        }
+                        // Large trees use the searchable list in Choose position.
+                        if (folders.size <= 10)
+                            for (row in folders) {
+                                Option(R.drawable.ic_folder, row.title) {
+                                    state.place(item, side.spaceId, DropTarget.INSIDE, row.id)
+                                }
+                            }
                     }
                     Divider()
                     side.spaces.forEachIndexed { index, space ->

@@ -518,6 +518,30 @@ class MobileWindowTest {
     }
 
     @Test
+    fun chooseAPrecisePositionUnderACollapsedFolderWithoutDragging() =
+        window("Dusk") {
+            val folder = side.rows.single { it.title == "Inspiration" }.id
+            compose.runOnIdle {
+                revealing = true
+                collapse(folder)
+            }
+            compose.onNodeWithText("The Paris Review").performTouchInput { longClick() }
+            compose.onNodeWithText("Move to…").performScrollTo().performClick()
+            compose.onNodeWithText("Choose position…").performClick()
+            compose.onNodeWithText("After").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("almanac")
+            compose.onRoot().saveScreen("position")
+            compose.onNodeWithText("The Web Almanac").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                val i = side.rows.indexOfFirst { it.title == "The Web Almanac" }
+                assertEquals("The Paris Review", side.rows[i + 1].title)
+                assertEquals(folder, side.rows[i + 1].parentId)
+                assertTrue(revealing && sheet == null && selected.isEmpty() && folder !in folded)
+            }
+        }
+
+    @Test
     fun oneHandedSidebarAndFinder() = window {
         compose.onRoot().saveScreen("locked-edge")
         compose.onNodeWithContentDescription("Show sidebar").performTouchInput {

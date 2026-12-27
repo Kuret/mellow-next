@@ -38,6 +38,7 @@ internal val entryCards =
         Card.New,
         Card.Address,
         Card.History,
+        Card.Position,
         Card.Find,
         Card.Rename,
         Card.RenameSpace,
@@ -267,6 +268,7 @@ internal fun MobileFinder(
             Card.RenameSpace -> "New name"
             Card.Find -> "Find in page"
             Card.History -> "Search history"
+            Card.Position -> "Search tabs and folders"
             else -> "Search or enter an address"
         }
     val input = remember(sheet) { TextFieldState(initial, TextRange(0, initial.length)) }
@@ -274,7 +276,12 @@ internal fun MobileFinder(
     val requester = remember { FocusRequester() }
     val space = state.side.spaceId
     var group by remember(sheet, space) { mutableStateOf(HistoryGroup.Visits) }
-    var pointer by remember(query, group) { mutableIntStateOf(0) }
+    val arrange =
+        remember(sheet, state) {
+            if (kind == Card.Position) state.side.item(sheet.id)?.let { ArrangeTab(it, space) }
+            else null
+        }
+    var pointer by remember(query, group, arrange?.placement) { mutableIntStateOf(0) }
     if (find) LaunchedEffect(query) { state.current?.driver?.find(query, false) }
     val recent by
         produceState<List<Recent>>(emptyList(), state, kind) {
@@ -287,8 +294,9 @@ internal fun MobileFinder(
                 value = withContext(Dispatchers.IO) { state.core.savedTabs(space) }
         }
     val choices =
-        remember(sheet, state.side, query, recent, actions, saved, group) {
-            if (kind != Card.History || group == HistoryGroup.Visits)
+        remember(sheet, state.side, query, recent, actions, saved, group, arrange?.placement) {
+            if (kind == Card.Position) arrange?.choices(state, state.side, query).orEmpty()
+            else if (kind != Card.History || group == HistoryGroup.Visits)
                 state.suggestions(sheet, query, recent, actions)
             else
                 saved
@@ -409,6 +417,7 @@ internal fun MobileFinder(
                 color = p.sub,
                 modifier = Modifier.padding(12.dp),
             )
+        if (arrange != null) PlacementBar(arrange)
         if (choices.isNotEmpty() || kind == Card.History)
             HorizontalDivider(Modifier.padding(horizontal = 7.dp), color = p.line)
         if (kind == Card.History) {
@@ -420,7 +429,10 @@ internal fun MobileFinder(
                 recent.isNotEmpty() || saved.isNotEmpty(),
             )
         }
-        if (choices.isEmpty() && (kind == Card.History || input.text.isNotBlank())) {
+        if (
+            choices.isEmpty() &&
+                (kind == Card.History || kind == Card.Position || input.text.isNotBlank())
+        ) {
             Text(
                 if (kind == Card.History && input.text.isEmpty()) "No recent visits"
                 else "No matches",
