@@ -173,3 +173,46 @@ fn essentials_are_ordered_tabs_independent_of_space_lifetime_and_defaults() {
     assert_eq!(m.requested(two), Some(Engine::Gecko));
     assert_eq!(m.spaces[&HOME].roots, [two]);
 }
+#[test]
+fn the_space_pager_follows_creation_order_across_renames_and_deletions() {
+    let mut m = Model::default();
+    let a = Id::from_u128(22);
+    let b = Id::from_u128(11);
+    let c = Id::from_u128(33);
+    let _a = apply(
+        &mut m,
+        Command::CreateSpace {
+            id: a,
+            name: "Zebra".into(),
+        },
+    );
+    let b_rev = apply(&mut m, Command::NewSpace { id: b });
+    let c_rev = apply(
+        &mut m,
+        Command::CreateSpace {
+            id: c,
+            name: "Hills".into(),
+        },
+    );
+    apply(
+        &mut m,
+        Command::RenameSpace {
+            id: c,
+            prior: c_rev,
+            name: "Alpine".into(),
+        },
+    );
+    assert_eq!(m.space_order, [a, b, c]);
+    apply(
+        &mut m,
+        Command::RemoveEmptySpace {
+            id: b,
+            prior: b_rev,
+        },
+    );
+    assert_eq!(m.space_order, [a, c]);
+    for broken in [vec![a], vec![HOME, c], vec![a, a], vec![b, c]] {
+        m.space_order = broken;
+        assert!(m.validate().is_err());
+    }
+}

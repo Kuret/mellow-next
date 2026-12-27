@@ -213,6 +213,10 @@ pub struct Model {
     #[serde(default)]
     pub essentials: Vec<Id>,
     pub spaces: BTreeMap<Id, Space>,
+    /// Creation order after the fixed home Space. Renaming a Space must
+    /// never move its position in the pager.
+    #[serde(default)]
+    pub space_order: Vec<Id>,
     pub nodes: BTreeMap<Id, Node>,
     pub grids: BTreeMap<Id, Grid>,
     pub closed: BTreeSet<Id>,
@@ -224,6 +228,7 @@ impl Default for Model {
             global: Field::new(None, HOME),
             essentials: vec![],
             spaces: [(HOME, Space::new(HOME))].into(),
+            space_order: vec![],
             nodes: BTreeMap::new(),
             grids: BTreeMap::new(),
             closed: BTreeSet::new(),
@@ -440,6 +445,7 @@ impl Model {
             Command::NewSpace { id } => {
                 self.unused(id)?;
                 self.spaces.insert(id, Space::new(rev));
+                self.space_order.push(id);
             }
             Command::CreateSpace { id, ref name } => {
                 if !valid_space(name) {
@@ -449,6 +455,7 @@ impl Model {
                 let mut space = Space::new(rev);
                 space.name.value.clone_from(name);
                 self.spaces.insert(id, space);
+                self.space_order.push(id);
             }
             Command::RenameSpace {
                 id,
@@ -470,6 +477,7 @@ impl Model {
                     return Err(Conflict::Stale);
                 }
                 self.spaces.remove(&id);
+                self.space_order.retain(|other| *other != id);
                 self.closed.insert(id);
             }
             Command::Open {
@@ -599,6 +607,12 @@ impl Model {
     /// Check imported checkpoints before exposing their contents to a client.
     pub fn validate(&self) -> Result<(), Conflict> {
         if !self.spaces.contains_key(&HOME)
+            || self.space_order.len() + 1 != self.spaces.len()
+            || self
+                .space_order
+                .iter()
+                .any(|id| *id == HOME || !self.spaces.contains_key(id))
+            || self.space_order.iter().collect::<BTreeSet<_>>().len() != self.space_order.len()
             || self.spaces.values().any(|s| !valid_space(&s.name.value))
         {
             return Err(Conflict::Invalid);

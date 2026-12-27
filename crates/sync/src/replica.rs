@@ -168,8 +168,14 @@ impl Replica {
                     "The checkpoint is ahead of the journal."
                 );
                 let base: Base = key.open(("base", VERSION, self.binding, seq), &sealed)?;
-                base.model.validate()?;
-                (seq, base)
+                if base.model.spaces.len() > 1 && base.model.space_order.is_empty() {
+                    // Older checkpoints didn't retain Space order. This store
+                    // keeps the complete authenticated journal, checked on open.
+                    (0, Base::default())
+                } else {
+                    base.model.validate()?;
+                    (seq, base)
+                }
             }
             None => (0, Base::default()),
         };
@@ -607,6 +613,43 @@ mod tests {
         .unwrap();
         assert_eq!(old_base.nodes.len(), 2);
         assert_eq!(a.view().unwrap().nodes.len(), 3);
+    }
+
+    #[test]
+    fn pre_order_checkpoints_recover_space_order_from_the_journal() {
+        let binding = Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        };
+        let key = Key::generate();
+        let mut r = Replica::open(
+            Path::new(":memory:"),
+            binding,
+            Key::decode(&key.encode()).unwrap(),
+        )
+        .unwrap();
+        for (seq, id) in [(1, Id::from_u128(22)), (2, Id::from_u128(11))] {
+            let envelope = r.local(Command::NewSpace { id }).unwrap();
+            r.receive(Entry { seq, envelope }).unwrap();
+        }
+        let mut base = serde_json::to_value(&r.state.as_ref().unwrap().base).unwrap();
+        base["model"].as_object_mut().unwrap().remove("space_order");
+        let sealed = key
+            .seal(("base", VERSION, binding, r.applied()), &base)
+            .unwrap();
+        r.db.execute(
+            "INSERT INTO checkpoint VALUES(1,?,?)",
+            params![r.applied(), sealed],
+        )
+        .unwrap();
+        let expected = r.snapshot().unwrap();
+        r.lock();
+        r.unlock(key).unwrap();
+        assert_eq!(r.view(), Some(expected.as_ref()));
     }
 
     #[test]

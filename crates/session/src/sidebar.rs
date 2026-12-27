@@ -151,9 +151,13 @@ pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
     let space = model
         .filter(|m| m.spaces.contains_key(&selected))
         .map_or(HOME, |_| selected);
-    let mut spaces: Vec<_> = model
+    let spaces: Vec<_> = model
         .into_iter()
-        .flat_map(|m| m.spaces.iter())
+        .flat_map(|m| {
+            std::iter::once(&HOME)
+                .chain(&m.space_order)
+                .map(|id| (id, &m.spaces[id]))
+        })
         .map(|(id, s)| SpaceInfo {
             id: id.to_string(),
             name: s.name.value.clone(),
@@ -161,9 +165,6 @@ pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
             empty: s.roots.is_empty() && s.recovered.is_empty(),
         })
         .collect();
-    if let Some((_, others)) = spaces.split_first_mut() {
-        others.sort_by_cached_key(|s| s.name.to_lowercase());
-    }
     let (essentials, rows) = model.map(|m| flatten(m, space)).unwrap_or_default();
     let status = if !paired {
         "Local only"
