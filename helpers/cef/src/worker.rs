@@ -789,10 +789,16 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
-    let result = if profiled {
-        profile::run(store.is_some())
+    let result = if store.is_some() {
+        profile::run(true)
     } else {
-        run(probe)
+        profile::temporary_settings().and_then(|()| {
+            if profiled {
+                profile::run(false)
+            } else {
+                run(probe)
+            }
+        })
     };
     shutdown();
     result.map(|_| 0)

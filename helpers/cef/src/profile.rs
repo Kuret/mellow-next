@@ -42,6 +42,20 @@ fn set_bool(preferences: &impl ImplPreferenceManager, name: &str, enabled: bool)
     Ok(())
 }
 
+// Chromium evaluates this local-state preference per component. Unlike
+// --disable-component-update it exempts critical data such as CRLSets.
+// Do not override administrator policy or change a persistent profile.
+pub(super) fn temporary_settings() -> Result<()> {
+    const NAME: &str = "component_updates.component_updates_enabled";
+    let preferences =
+        preference_manager_get_global().context("Chromium settings are unavailable.")?;
+    let key = CefString::from(NAME);
+    if preferences.can_set_preference(Some(&key)) != 0 {
+        set_bool(&preferences, NAME, false)?;
+    }
+    Ok(())
+}
+
 pub(super) fn run(saved: bool) -> Result<()> {
     let (to_ui, commands) = mpsc::sync_channel(256);
     thread::spawn(move || {
