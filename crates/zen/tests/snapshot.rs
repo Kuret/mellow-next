@@ -355,3 +355,192 @@ fn ambiguous_container_numbers_never_fall_back_to_ordinary_tabs() {
         assert_eq!(p.summary().skipped_tabs, 1);
     }
 }
+#[test]
+fn containers_keep_their_own_tree_essentials_and_split_layout_in_home() {
+    let mut snapshot = source();
+    snapshot["spaces"][0]["containerTabId"] = json!(7);
+    snapshot["tabs"][0]["userContextId"] = json!("7");
+    snapshot["tabs"][0]["_zenPinnedInitialState"]["userContextId"] = json!(7);
+    snapshot["folders"][0]["userContextId"] = json!(7);
+    let mut other = ordinary("separate", "");
+    other["userContextId"] = json!(12);
+    snapshot["tabs"].as_array_mut().unwrap().push(other);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let plain = plan(&snapshot);
+    assert_eq!(plain.summary().tabs + plain.summary().essentials, 0);
+    let mut candidates =
+        mellow_zen::isolated(bytes.clone(), SCOPE, &Model::default(), false).unwrap();
+    assert_eq!(candidates.len(), 2);
+    let second = candidates.pop().unwrap();
+    assert_eq!(second.container, Some(12));
+    let separate = apply(second.plan.into_commands(&BTreeSet::new()));
+    let root = separate.children(Parent::Root(mellow_model::HOME))[0];
+    assert_eq!(labels(&separate, Parent::Folder(root)), ["separate"]);
+    let selected = candidates.pop().unwrap();
+    assert_eq!(selected.container, Some(7));
+    assert!(selected.locked_space.is_none());
+    let p = selected.plan;
+    assert_eq!(p.summary().spaces, 0);
+    assert_eq!(p.summary().tabs, 7);
+    assert_eq!(p.summary().folders, 4);
+    assert_eq!(p.summary().splits, 1);
+    let commands = p.into_commands(&BTreeSet::new());
+    let wire = serde_json::to_string(&commands).unwrap();
+    assert!(!wire.contains("separate") && !wire.contains("secret"));
+    let m = apply(commands);
+    assert_eq!(m.spaces.len(), 1);
+    assert_eq!(labels(&m, Parent::Essentials), ["Start"]);
+    assert_eq!(labels(&m, Parent::Root(mellow_model::HOME)), ["Travel"]);
+    let root = m.children(Parent::Root(mellow_model::HOME))[0];
+    assert_eq!(
+        labels(&m, Parent::Folder(root)),
+        ["first", "Research", "Empty", "last"]
+    );
+    assert_eq!(m.grids.values().next().unwrap().space, mellow_model::HOME);
+    let repeat = mellow_zen::isolated(bytes, SCOPE, &m, false).unwrap();
+    assert!(
+        repeat
+            .iter()
+            .find(|c| c.container == Some(7))
+            .unwrap()
+            .plan
+            .is_empty()
+    );
+}
+
+#[test]
+fn locked_sources_need_a_protected_destination_even_for_a_known_container() {
+    let mut data = source();
+    data["spaces"][0]["isLocked"] = json!(true);
+    data["tabs"][1]["userContextId"] = json!(8);
+    data["tabs"][1]["entries"][0]["title"] = json!("locked pin");
+    data["tabs"][2]["isPrivate"] = json!(true);
+    let mut second = ordinary("regular container", "");
+    second["zenWorkspace"] = json!("work");
+    second["userContextId"] = json!(8);
+    data["tabs"].as_array_mut().unwrap().push(second);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let mut candidates =
+        mellow_zen::isolated(bytes.clone(), SCOPE, &Model::default(), false).unwrap();
+    assert_eq!(candidates.len(), 1);
+    let regular = candidates.pop().unwrap();
+    assert_eq!(regular.container, Some(8));
+    let safe = serde_json::to_string(&regular.plan.into_commands(&BTreeSet::new())).unwrap();
+    assert!(safe.contains("regular container"));
+    assert!(!safe.contains("Travel") && !safe.contains("locked pin"));
+    let protected = mellow_zen::isolated(bytes, SCOPE, &Model::default(), true).unwrap();
+    assert_eq!(protected.len(), 3);
+    for choice in protected {
+        let wire = serde_json::to_string(&choice.plan.into_commands(&BTreeSet::new())).unwrap();
+        assert!(!wire.contains("plain") && !wire.contains("secret"));
+        assert_eq!(wire.contains("Travel"), choice.locked_space.is_some());
+        assert_eq!(
+            wire.contains("locked pin"),
+            choice.locked_space.is_some() && choice.container == Some(8)
+        );
+        assert_eq!(
+            wire.contains("regular container"),
+            choice.locked_space.is_none()
+        );
+    }
+}
+
+#[test]
+fn reject_cross_container_pins_and_ambiguous_workspace_or_folder_owners() {
+    let mut data = source();
+    data["tabs"][0]["userContextId"] = json!(7);
+    data["tabs"][0]["_zenPinnedInitialState"]["userContextId"] = json!(8);
+    data["tabs"][2]["userContextId"] = json!(7);
+    data["folders"][1]["userContextId"] = json!(9);
+    data["tabs"][1]["userContextId"] = json!(7);
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let choices = mellow_zen::isolated(bytes, SCOPE, &Model::default(), false).unwrap();
+    let p = choices
+        .into_iter()
+        .find(|c| c.container == Some(7))
+        .unwrap()
+        .plan;
+    assert!(p.differences().is_empty());
+    assert_eq!(p.summary().essentials, 0);
+    assert_eq!(p.summary().tabs, 1);
+    let wire = serde_json::to_string(&p.into_commands(&BTreeSet::new())).unwrap();
+    assert!(wire.contains("first"));
+    assert!(!wire.contains("start.test") && !wire.contains("plain") && !wire.contains("Research"));
+    data["spaces"][1]["uuid"] = json!("w");
+    assert!(
+        mellow_zen::isolated(
+            serde_json::to_vec(&data).unwrap(),
+            SCOPE,
+            &Model::default(),
+            true
+        )
+        .unwrap()
+        .is_empty()
+    );
+}
+
+#[test]
+fn never_join_different_source_workspaces_into_one_grid() {
+    let mut data = source();
+    for space in data["spaces"].as_array_mut().unwrap() {
+        space["containerTabId"] = json!(1);
+    }
+    data["folders"][2]["parentId"] = Value::Null;
+    data["tabs"][6]["zenWorkspace"] = json!("work");
+    let plans = mellow_zen::isolated(
+        serde_json::to_vec(&data).unwrap(),
+        SCOPE,
+        &Model::default(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].plan.summary().tabs, 7);
+    assert_eq!(plans[0].plan.summary().skipped_splits, 1);
+    assert_eq!(plans[0].plan.summary().splits, 0);
+}
+
+#[test]
+fn do_not_allocate_unlimited_review_plans_for_a_snapshot() {
+    let mut data = source();
+    data["tabs"] = Value::Array(
+        (1..=129)
+            .map(|id| {
+                let mut tab = ordinary(&format!("tab-{id}"), "");
+                tab["userContextId"] = json!(id);
+                tab
+            })
+            .collect(),
+    );
+    assert!(matches!(
+        mellow_zen::isolated(
+            serde_json::to_vec(&data).unwrap(),
+            SCOPE,
+            &Model::default(),
+            false
+        ),
+        Err(Error::Limit)
+    ));
+}
+#[test]
+fn isolated_headers_follow_the_space_order_when_tabs_are_interleaved() {
+    let mut data = source();
+    for space in data["spaces"].as_array_mut().unwrap() {
+        space["containerTabId"] = json!(2);
+    }
+    data["tabs"][1]["zenWorkspace"] = json!("work");
+    let mut choices = mellow_zen::isolated(
+        serde_json::to_vec(&data).unwrap(),
+        SCOPE,
+        &Model::default(),
+        false,
+    )
+    .unwrap();
+    let m = apply(choices.pop().unwrap().plan.into_commands(&BTreeSet::new()));
+    assert_eq!(
+        labels(&m, Parent::Root(mellow_model::HOME)),
+        ["Travel", "Design"]
+    );
+    let second = m.children(Parent::Root(mellow_model::HOME))[1];
+    assert_eq!(labels(&m, Parent::Folder(second)), ["first"]);
+}

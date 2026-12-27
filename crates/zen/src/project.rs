@@ -1,8 +1,10 @@
+mod isolated;
 use super::{
     Error, decode, id,
     raw::{self, context, parse, set},
     tree,
 };
+pub use isolated::{Selection, isolated};
 use mellow_address::{page, unsafe_text};
 use mellow_model::{Command, HOME, Id, Item, Model, Parent, Placement};
 use serde_json::value::RawValue;
@@ -154,6 +156,9 @@ struct Directory<'a> {
     model: &'a Model,
     spaces: BTreeMap<String, Id>,
     protected: BTreeSet<String>,
+    // Isolated destinations have just one Space. Keep the source workspaces
+    // as top-level folders within it, including on repeat imports.
+    headings: BTreeMap<String, (Id, String)>,
     folders: BTreeMap<String, raw::Folder>,
     folder_order: Vec<String>,
     splits: BTreeSet<String>,
@@ -166,6 +171,7 @@ impl<'m> Directory<'m> {
             model,
             spaces: BTreeMap::new(),
             protected: BTreeSet::new(),
+            headings: BTreeMap::new(),
             folders: BTreeMap::new(),
             folder_order: vec![],
             splits: BTreeSet::new(),
@@ -228,7 +234,12 @@ impl<'m> Directory<'m> {
 
     /// Resolve every ancestor before emitting anything. A corrupt link, a
     /// moved parent or an unsupported privacy boundary cannot redirect children.
-    fn chain<'a>(&'a self, space: &str, mut group: &'a str) -> Option<Vec<&'a raw::Folder>> {
+    fn chain<'a>(
+        &'a self,
+        space: &str,
+        mut group: &'a str,
+        container: u32,
+    ) -> Option<Vec<&'a raw::Folder>> {
         let mut path = vec![];
         let mut seen = BTreeSet::new();
         while !group.is_empty() {
@@ -245,7 +256,7 @@ impl<'m> Directory<'m> {
             if set(&folder.is_live_folder)
                 || set(&folder.locked)
                 || set(&folder.is_private)
-                || context(folder.user_context_id) != 0
+                || !matches!(context(folder.user_context_id), c if c == 0 || c == container)
             {
                 return None;
             }
@@ -300,13 +311,21 @@ impl<'m> Directory<'m> {
         &self,
         space: &str,
         group: &str,
+        container: u32,
         placed: &mut BTreeSet<Id>,
         plan: &mut Plan,
     ) -> Option<Placement> {
         let target = *self.spaces.get(space)?;
         let mut at = Placement::end(target);
-        for folder in self.chain(space, group)? {
-            let fid = id(self.namespace, "folder", &folder.id);
+        let chain = self.chain(space, group, container)?;
+        let heading = self
+            .headings
+            .get(space)
+            .map(|(id, name)| (*id, Some(name.as_str())));
+        let nested = chain
+            .into_iter()
+            .map(|f| (id(self.namespace, "folder", &f.id), f.name.as_deref()));
+        for (fid, title) in heading.into_iter().chain(nested) {
             if exists(self.model, fid) {
                 if self.model.space_of(fid) != Some(target)
                     || !self.model.nodes.get(&fid).is_some_and(|node| {
@@ -321,7 +340,7 @@ impl<'m> Directory<'m> {
             } else if placed.insert(fid) {
                 plan.commands.push(Command::Folder {
                     id: fid,
-                    title: label(folder.name.as_deref(), "Imported folder", 1024),
+                    title: label(title, "Imported folder", 1024),
                     at,
                 });
                 plan.summary.folders += 1;
@@ -332,9 +351,16 @@ impl<'m> Directory<'m> {
     }
 }
 
-type Groups = BTreeMap<String, BTreeMap<String, (Id, Id)>>;
+struct Member {
+    tab: Id,
+    destination: Id,
+    workspace: Id,
+}
+
+type Groups = BTreeMap<String, BTreeMap<String, Member>>;
 
 struct Board {
+    container: u32,
     plan: Plan,
     placed: BTreeSet<Id>,
     groups: Groups,
@@ -343,6 +369,7 @@ struct Board {
 impl Board {
     fn new(summary: Summary) -> Self {
         Self {
+            container: 0,
             plan: Plan {
                 summary,
                 commands: vec![],
@@ -355,6 +382,7 @@ impl Board {
 
     fn tab(&mut self, row: raw::Tab<'_>, ambiguous: &BTreeSet<String>, dir: &Directory<'_>) {
         let Self {
+            container,
             plan,
             placed,
             groups,
@@ -363,14 +391,15 @@ impl Board {
         let group = row.group_id.as_deref().unwrap_or_default();
         let essential = set(&row.zen_essential);
         let pinned = essential || set(&row.pinned);
-        if context(row.user_context_id) != 0
+        let accepts = |id: Option<raw::Container>| id.is_none_or(|v| v.0 == *container);
+        if !accepts(row.user_context_id)
             || set(&row.is_private)
             || dir.protected.contains(space)
             || pinned
                 && row
                     .pin
                     .as_ref()
-                    .is_some_and(|p| context(p.user_context_id) != 0)
+                    .is_some_and(|p| !accepts(p.user_context_id))
         {
             plan.summary.protected_tabs += 1;
             return;
@@ -386,7 +415,7 @@ impl Board {
                 } else {
                     space
                 };
-                dir.placement(owner, group, placed, plan);
+                dir.placement(owner, group, *container, placed, plan);
             }
             plan.summary.placeholders += 1;
             return;
@@ -430,7 +459,7 @@ impl Board {
                 ..Placement::end(HOME)
             }
         } else {
-            let Some(at) = dir.placement(space, group, placed, plan) else {
+            let Some(at) = dir.placement(space, group, *container, placed, plan) else {
                 plan.summary.skipped_tabs += 1;
                 return;
             };
@@ -439,10 +468,14 @@ impl Board {
                 plan.summary.only_pins = false;
             }
             if dir.splits.contains(group) {
-                groups
-                    .entry(group.to_owned())
-                    .or_default()
-                    .insert(key.to_owned(), (tab, at.space));
+                groups.entry(group.to_owned()).or_default().insert(
+                    key.to_owned(),
+                    Member {
+                        tab,
+                        destination: at.space,
+                        workspace: dir.headings.get(space).map_or(at.space, |(id, _)| *id),
+                    },
+                );
             }
             at
         };
@@ -473,6 +506,9 @@ impl Board {
         dir.apply_anchors(&mut plan.commands);
         let ambiguous = duplicates(splits.iter().map(|s| s.group_id.as_str()));
         for split in splits {
+            if !dir.headings.is_empty() && !groups.contains_key(&split.group_id) {
+                continue;
+            }
             let grid = id(dir.namespace, "grid", &split.group_id);
             if exists(dir.model, grid) {
                 plan.summary.existing += 1;
@@ -494,18 +530,18 @@ impl Board {
         Ok(plan)
     }
 }
-fn layout(
-    data: &raw::Split<'_>,
-    grid: Id,
-    members: &BTreeMap<String, (Id, Id)>,
-) -> Option<Command> {
-    let space = members.values().next()?.1;
-    if members.values().any(|m| m.1 != space) {
+fn layout(data: &raw::Split<'_>, grid: Id, members: &BTreeMap<String, Member>) -> Option<Command> {
+    let first = members.values().next()?;
+    let space = first.destination;
+    if members
+        .values()
+        .any(|m| m.workspace != first.workspace || m.destination != space)
+    {
         return None;
     }
     let sources = members
         .iter()
-        .map(|(key, (tab, _))| (key.clone(), *tab))
+        .map(|(key, member)| (key.clone(), member.tab))
         .collect();
     Some(Command::Grid {
         id: grid,
@@ -597,7 +633,13 @@ pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Err
             .as_deref()
             .unwrap_or_default();
         if dir
-            .placement(space, folder_id, &mut board.placed, &mut board.plan)
+            .placement(
+                space,
+                folder_id,
+                board.container,
+                &mut board.placed,
+                &mut board.plan,
+            )
             .is_none()
         {
             board.plan.summary.skipped_folders += 1;

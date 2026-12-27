@@ -4,7 +4,7 @@ mod project;
 mod raw;
 mod tree;
 
-pub use project::{PinChoice, Plan, Summary, prepare};
+pub use project::{PinChoice, Plan, Selection, Summary, isolated, prepare};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
