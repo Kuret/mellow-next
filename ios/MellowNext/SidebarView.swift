@@ -1,0 +1,338 @@
+import SwiftUI
+
+struct EngineChoice: View {
+  let browser: Browsing
+  let action: Action
+  let target: String
+  let value: String
+
+  var body: some View {
+    Menu {
+      ForEach(["Inherit", "WebKit", "Gecko", "Chromium"], id: \.self) { name in
+        let fallback =
+          action == .tabEngine
+          ? "Use Space default"
+          : (action == .spaceEngine ? "Use global default" : "Platform default")
+        let label = name == "Inherit" ? fallback : name
+        Button {
+          browser.edit(action, target, name)
+        } label: {
+          if name == value { Label(label, systemImage: "checkmark") } else { Text(label) }
+        }
+      }
+      Text("This device uses WebKit. Your choice syncs across devices.")
+    } label: {
+      Label(
+        action == .tabEngine
+          ? "Tab engine" : action == .spaceEngine ? "Space engine" : "Default engine",
+        systemImage: "chevron.left.forwardslash.chevron.right")
+    }
+  }
+}
+
+private struct TabCommands: View {
+  let browser: Browsing
+  let item: Row
+  let essential: Bool
+  var body: some View {
+    Button("Rename", systemImage: "pencil") { browser.sheet = .rename(item.id) }
+    if !item.folder {
+      Button(
+        essential ? "Remove from Essentials" : "Add to Essentials", systemImage: "square.grid.2x2"
+      ) {
+        let home = browser.side.spaceId
+        browser.write { [item, essential] core in
+          try core.relocate(
+            item: item.id, placement: essential ? .space : .essentials, anchor: home)
+        }
+      }
+      EngineChoice(browser: browser, action: .tabEngine, target: item.id, value: item.tabEngine)
+      if !essential {
+        Button("Split with…", systemImage: "rectangle.split.2x1") {
+          browser.sheet = .split(item.id)
+        }
+        if item.split {
+          Button("Swap panes", systemImage: "arrow.left.arrow.right") {
+            browser.edit(.swap, item.id)
+          }
+          Button("Remove split", systemImage: "rectangle") { browser.edit(.split, item.id) }
+        }
+      }
+    }
+    Button("Move to…", systemImage: "folder") { browser.sheet = .move(item.id) }
+    Menu("Reorder", systemImage: "arrow.up.arrow.down") {
+      Button("Move up", systemImage: "arrow.up") { browser.edit(.moveUp, item.id) }
+      Button("Move down", systemImage: "arrow.down") { browser.edit(.moveDown, item.id) }
+      if item.depth > 0 {
+        Button("Move out of folder", systemImage: "arrow.turn.up.left") {
+          browser.edit(.outdent, item.id)
+        }
+      }
+    }
+    Divider()
+    if item.folder {
+      if !browser.side.rows.contains(where: { $0.parentId == item.id }) {
+        Button("Remove empty folder", systemImage: "trash", role: .destructive) {
+          browser.edit(.close, item.id)
+        }
+      }
+    } else {
+      Button("Close tab", systemImage: "xmark", role: .destructive) { browser.close(item.id) }
+    }
+  }
+}
+
+private struct SpaceList: View {
+  let browser: Browsing
+  let side: Sidebar
+  @Environment(\.look) private var look
+
+  func activate(_ item: Row) {
+    browser.choose(side.spaceId)
+    if item.folder {
+      if browser.folded.contains(item.id) {
+        browser.folded.remove(item.id)
+      } else {
+        browser.folded.insert(item.id)
+      }
+    } else {
+      browser.select(item.id)
+    }
+  }
+
+  @ViewBuilder
+  private func tab(_ item: Row) -> some View {
+    let selected = browser.selected == item.id
+    let folded = browser.folded.contains(item.id)
+    Button {
+      activate(item)
+    } label: {
+      HStack(spacing: 10) {
+        if item.folder {
+          Image(systemName: folded ? "folder" : "folder.fill")
+            .font(.system(size: 16, weight: .medium)).foregroundStyle(look.sub).frame(width: 20)
+        } else {
+          SiteBadge(host: item.host)
+        }
+        Text(item.title).font(
+          .system(size: 15, weight: selected || item.folder ? .medium : .regular)
+        )
+        .foregroundStyle(selected || item.folder ? look.ink : look.sub).lineLimit(1)
+        Spacer(minLength: 2)
+        if item.folder {
+          Image(systemName: folded ? "chevron.right" : "chevron.down").font(
+            .caption2.weight(.semibold))
+        } else if item.split {
+          Image(systemName: "rectangle.split.2x1").font(.subheadline)
+        }
+      }
+      .padding(.leading, 11 + 13 * CGFloat(min(item.depth, 5))).padding(.trailing, 10)
+      .frame(minHeight: 44)
+      .background(
+        selected ? look.selected : Color.clear,
+        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .contextMenu { TabCommands(browser: browser, item: item, essential: false) }
+  }
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(spacing: 2) {
+        if !side.essentials.isEmpty {
+          LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6
+          ) {
+            ForEach(side.essentials, id: \.id) { item in
+              Button {
+                activate(item)
+              } label: {
+                SiteBadge(host: item.host, size: 24).frame(maxWidth: .infinity, minHeight: 52)
+                  .background(
+                    browser.selected == item.id ? look.selected : look.field,
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                  )
+                  .overlay(RoundedRectangle(cornerRadius: 13).stroke(look.edge, lineWidth: 0.6))
+              }.buttonStyle(.plain).accessibilityLabel(item.title)
+                .contextMenu { TabCommands(browser: browser, item: item, essential: true) }
+            }
+          }.padding(.bottom, 10)
+        }
+        if !browser.recovered.isEmpty {
+          Text("Recovered").font(.caption.weight(.medium)).frame(
+            maxWidth: .infinity, alignment: .leading
+          ).padding(10)
+          ForEach(browser.recovered, id: \.self) { id in
+            if let page = browser.pages[id] {
+              HStack {
+                Button {
+                  browser.select(id)
+                } label: {
+                  Label(page.title, systemImage: "arrow.counterclockwise").lineLimit(1).frame(
+                    maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
+                SymbolButton("Close local copy", "xmark") { browser.close(id) }
+              }.font(.subheadline).padding(.leading, 10)
+            }
+          }
+          Divider()
+        }
+        ForEach(side.visible(browser.folded), id: \.id) { item in tab(item) }
+      }
+    }.scrollIndicators(.hidden)
+  }
+}
+
+struct SidebarView: View {
+  let browser: Browsing
+  @Environment(\.look) private var look
+
+  private var paging: Binding<String> {
+    Binding(get: { browser.side.spaceId }, set: { browser.choose($0) })
+  }
+
+  private var structure: some View {
+    HStack(spacing: 0) {
+      Menu {
+        Button("New Space", systemImage: "plus") { browser.sheet = .createSpace }
+        Button("Rename Space", systemImage: "pencil") { browser.sheet = .renameSpace }
+        EngineChoice(
+          browser: browser, action: .spaceEngine, target: browser.side.spaceId,
+          value: browser.side.spaceEngine)
+        Divider()
+        ForEach(browser.side.spaces, id: \.id) { space in
+          Button {
+            browser.choose(space.id)
+          } label: {
+            if space.id == browser.side.spaceId {
+              Label(space.name, systemImage: "checkmark")
+            } else {
+              Text(space.name)
+            }
+          }
+        }
+        if let space = browser.side.spaces.first(where: { $0.id == browser.side.spaceId }),
+          space.empty, space.id != browser.side.spaces.first?.id
+        {
+          Button("Remove empty Space", systemImage: "trash", role: .destructive) {
+            browser.write { try $0.removeSpace(space: space.id) }
+          }
+        }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "square.stack.3d.up").foregroundStyle(look.accent)
+          Text(browser.side.spaceName).font(.headline.weight(.semibold)).lineLimit(1)
+          Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(look.sub)
+        }.padding(.leading, 9).frame(minHeight: 44)
+      }.foregroundStyle(look.ink)
+      Spacer(minLength: 4)
+      SymbolButton("New folder", "folder.badge.plus") { browser.sheet = .newFolder }
+      SymbolButton(
+        browser.docked ? "Collapse sidebar" : "Hide sidebar",
+        browser.prefs.rightSide ? "sidebar.right" : "sidebar.left"
+      ) {
+        if browser.docked { browser.settings { $0.compact = true } }
+        browser.reveal = false
+      }
+    }
+  }
+
+  private var locations: some View {
+    HStack(spacing: 6) {
+      Button {
+        browser.sheet = browser.row == nil ? .newTab : .location
+      } label: {
+        HStack(spacing: 9) {
+          Image(systemName: browser.row == nil ? "magnifyingglass" : "shield")
+          Text(
+            browser.active.flatMap { webAddress(url: $0.url)?.host } ?? browser.row?.host
+              ?? "Search or enter an address"
+          )
+          .font(.system(size: 14)).lineLimit(1)
+          Spacer(minLength: 0)
+        }.padding(.horizontal, 13).frame(minHeight: 44)
+          .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 12).stroke(look.edge, lineWidth: 0.6))
+      }
+      .buttonStyle(.plain).accessibilityLabel("Address and Finder")
+      SymbolButton("New tab", "plus") { browser.sheet = .newTab }
+        .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .keyboardShortcut("t")
+    }
+  }
+
+  private var tools: some View {
+    let active = browser.active
+    return HStack(spacing: 0) {
+      SymbolButton("Back", "chevron.left", enabled: active?.back == true) { active?.driver?.back() }
+      SymbolButton("Forward", "chevron.right", enabled: active?.forward == true) {
+        active?.driver?.forward()
+      }
+      SymbolButton(
+        active?.loading == true ? "Stop" : "Reload",
+        active?.loading == true ? "xmark" : "arrow.clockwise", enabled: active != nil
+      ) {
+        if active?.loading == true { active?.driver?.stop() } else { active?.driver?.reload() }
+      }
+      Spacer(minLength: 0)
+      Button {
+        browser.sheet = .sync
+      } label: {
+        Circle().fill(browser.side.connected ? Color.green : look.sub).frame(width: 8, height: 8)
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("Sync").accessibilityValue(browser.side.status)
+      Menu {
+        Button("Start page", systemImage: "house") { browser.home() }
+        Button("Reopen closed tab", systemImage: "arrow.uturn.backward") { browser.restore() }
+        Button("History", systemImage: "clock") { browser.sheet = .history }
+        if let active {
+          Button("Find on page", systemImage: "magnifyingglass") { browser.sheet = .find }
+          if let link = URL(string: active.url) { ShareLink(item: link) }
+          Button("Close tab", systemImage: "xmark") { browser.close(browser.selected) }
+        }
+        if !browser.docked && browser.wide {
+          Button("Dock sidebar", systemImage: "sidebar.left") {
+            browser.reveal = false
+            browser.settings { $0.compact = false }
+          }
+        }
+        Button("Settings", systemImage: "gearshape") { browser.sheet = .settings }
+      } label: {
+        Image(systemName: "ellipsis").font(.title3.weight(.medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("Menu")
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 5) {
+      structure
+      TabView(selection: paging) {
+        ForEach(browser.side.spaces, id: \.id) { space in
+          let current = space.id == browser.side.spaceId
+          SpaceList(
+            browser: browser,
+            side: current ? browser.side : browser.session.workspace(space: space.id)
+          )
+          .tag(space.id)
+        }
+      }.tabViewStyle(.page(indexDisplayMode: .never))
+      if browser.side.spaces.count > 1 {
+        HStack(spacing: 6) {
+          ForEach(browser.side.spaces.prefix(9), id: \.id) { space in
+            Capsule().fill(look.sub.opacity(browser.side.spaceId == space.id ? 0.9 : 0.35))
+              .frame(width: browser.side.spaceId == space.id ? 16 : 5, height: 5)
+          }
+        }.accessibilityHidden(true).padding(.bottom, 6)
+      }
+      locations
+      tools
+    }
+    .foregroundStyle(look.sub)
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .background(look.wash)
+  }
+}
