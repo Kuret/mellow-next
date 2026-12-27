@@ -1,6 +1,6 @@
 use crate::{Frame, Host, Input, Size};
 use anyhow::{Context, Result, bail, ensure};
-use mellow_surface::{Control, validate};
+use mellow_surface::{Control, Packet, WebAction, WebEvent, validate, web_url};
 use std::{
     io::{BufReader, BufWriter},
     path::{Path, PathBuf},
@@ -17,6 +17,7 @@ use std::{
 #[derive(Default)]
 struct State {
     frame: Mutex<Option<Frame>>,
+    events: Mutex<Vec<WebEvent>>,
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
@@ -27,21 +28,40 @@ pub struct Cef {
     control: SyncSender<Control>,
     worker: Option<JoinHandle<()>>,
     size: Size,
+    web: bool,
 }
 
 impl Cef {
-    pub fn launch(binary: PathBuf, url: String, size: Size, filtering: bool) -> Result<Self> {
-        validate(&url)?;
+    pub fn launch(
+        binary: PathBuf,
+        url: String,
+        size: Size,
+        filtering: bool,
+        web: bool,
+    ) -> Result<Self> {
+        if web {
+            ensure!(web_url(&url), "Invalid web address.");
+        } else {
+            validate(&url)?;
+        }
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a CEF host executable.");
         let (control, reader) = mpsc::sync_channel(256);
         control.try_send(Control::Input(Input::Resize(size)))?;
+        // The first address travels through the private input pipe. Child processes
+        // never inherit a user's URL in their environment or argument list.
+        let probe = if web {
+            control.try_send(Control::Web(WebAction::Load(url)))?;
+            None
+        } else {
+            Some(url)
+        };
         let state = Arc::new(State::default());
         let target = state.clone();
         let worker = thread::Builder::new()
             .name("mellow-cef".into())
             .spawn(move || {
-                if let Err(e) = serve(&target, reader, &binary, &url, filtering)
+                if let Err(e) = serve(&target, reader, &binary, probe.as_deref(), filtering)
                     && !target.stop.load(Ordering::Acquire)
                 {
                     *target.error.lock().unwrap() = Some(e.to_string());
@@ -52,6 +72,7 @@ impl Cef {
             control,
             worker: Some(worker),
             size,
+            web,
         })
     }
     fn post(&self, message: Control) {
@@ -63,6 +84,14 @@ impl Cef {
 }
 
 impl Host for Cef {
+    fn web(&self, action: WebAction) {
+        if self.web && action.valid() {
+            self.post(Control::Web(action));
+        }
+    }
+    fn events(&self) -> Vec<WebEvent> {
+        std::mem::take(&mut *self.state.events.lock().unwrap())
+    }
     fn send(&mut self, input: Input) {
         if let Input::Resize(size) = input {
             if self.size == size {
@@ -115,14 +144,14 @@ impl Drop for Cef {
     }
 }
 
-fn command(binary: &Path, home: &Path, url: &str, filtering: bool) -> Command {
+fn command(binary: &Path, home: &Path, probe: Option<&str>, filtering: bool) -> Command {
     let mut child = Command::new(binary);
     child
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .env_clear()
-        .env("MELLOW_PROBE", url)
+        .env("MELLOW_MODE", if probe.is_none() { "web" } else { "probe" })
         .env("MELLOW_HOST_HOME", home)
         .env("MELLOW_FILTER", if filtering { "1" } else { "0" })
         .env("HOME", home)
@@ -133,6 +162,9 @@ fn command(binary: &Path, home: &Path, url: &str, filtering: bool) -> Command {
             "--disable-gpu",
             "--no-first-run",
         ]);
+    if let Some(url) = probe {
+        child.env("MELLOW_PROBE", url);
+    }
     #[cfg(target_os = "linux")]
     child
         .arg("--ozone-platform=headless")
@@ -178,7 +210,7 @@ fn serve(
     target: &Arc<State>,
     reader: Receiver<Control>,
     binary: &Path,
-    url: &str,
+    probe: Option<&str>,
     filtering: bool,
 ) -> Result<()> {
     let mut builder = tempfile::Builder::new();
@@ -188,19 +220,32 @@ fn serve(
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
     let dir = builder.prefix("mellow-cef-").tempdir()?;
-    let mut child = Process(command(binary, dir.path(), url, filtering).spawn()?);
+    let mut child = Process(command(binary, dir.path(), probe, filtering).spawn()?);
     let output = child.0.stdout.take().context("Missing CEF output pipe.")?;
     let input = child.0.stdin.take().context("Missing CEF input pipe.")?;
     let frame_target = target.clone();
+    let web = probe.is_none();
     let frames = thread::Builder::new()
         .name("cef-frames".into())
         .spawn(move || {
             let mut incoming = BufReader::new(output);
-            while let Ok(frame) = Frame::read(&mut incoming) {
-                if !frame_target.stop.load(Ordering::Acquire)
-                    && !frame_target.frozen.load(Ordering::Acquire)
-                {
-                    *frame_target.frame.lock().unwrap() = Some(frame);
+            while let Ok(packet) = Packet::read(&mut incoming) {
+                if frame_target.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                match packet {
+                    Packet::Pixels(frame) if !frame_target.frozen.load(Ordering::Acquire) => {
+                        *frame_target.frame.lock().unwrap() = Some(frame);
+                    }
+                    Packet::Event(event) if web => {
+                        let mut events = frame_target.events.lock().unwrap();
+                        // Never let an unresponsive UI turn a stream into an unbounded allocation.
+                        if events.len() >= 512 {
+                            break;
+                        }
+                        events.push(event);
+                    }
+                    _ => {}
                 }
             }
         })?;

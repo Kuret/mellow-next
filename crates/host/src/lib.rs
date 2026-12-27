@@ -3,10 +3,16 @@ mod pipe;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
-pub use mellow_surface::{Frame, Input, Size};
+pub use mellow_surface::{
+    Button, Edit, Frame, Input, MAX_TEXT, Pointer, Size, WebAction, WebEvent,
+};
 use std::path::PathBuf;
 
 pub trait Host: Send {
+    fn web(&self, _action: WebAction) {}
+    fn events(&self) -> Vec<WebEvent> {
+        Vec::new()
+    }
     fn send(&mut self, input: Input);
     fn take_frame(&self) -> Option<Frame>;
     fn error(&self) -> Option<String>;
@@ -51,8 +57,13 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
         )?)),
         #[cfg(not(target_os = "linux"))]
         Mode::Wayland(_) => anyhow::bail!("Wayland is available only on Linux."),
-        Mode::Offscreen { filtering } => {
-            Ok(Box::new(pipe::Cef::launch(binary, url, size, filtering)?))
-        }
+        Mode::Offscreen { filtering } => Ok(Box::new(pipe::Cef::launch(
+            binary, url, size, filtering, false,
+        )?)),
     }
+}
+pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
+    Ok(Box::new(pipe::Cef::launch(
+        binary, url, size, shield, true,
+    )?))
 }
