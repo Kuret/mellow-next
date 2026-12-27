@@ -13,7 +13,7 @@ use smithay::{
 };
 use std::{
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -49,16 +49,39 @@ impl Host {
         );
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose an engine executable.");
+        Self::start(size, format!("pane-{engine:?}"), move |state, receiver| {
+            let dir = tempfile::Builder::new()
+                .prefix("mellow-pane-")
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()?;
+            let socket = ListeningSocket::bind_absolute(dir.path().join("wayland-0"))?;
+            let child = process::Browser::spawn(engine, &binary, &url, dir.path())?;
+            run(socket, size, state, receiver, Some((engine, child)))
+        })
+    }
+
+    /// Bind before starting the renderer. The caller owns the temporary
+    /// directory, process, control connection and all browser-level policy.
+    pub fn attach(directory: &Path, size: Size) -> Result<Self> {
+        let socket = ListeningSocket::bind_absolute(directory.join("wayland-0"))?;
+        Self::start(size, "pane-wayland".into(), move |state, receiver| {
+            run(socket, size, state, receiver, None)
+        })
+    }
+
+    fn start(
+        size: Size,
+        label: String,
+        worker: impl FnOnce(&Mailbox, Receiver<Input>) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(256);
         let state = Arc::new(Mailbox::default());
         let target = Arc::clone(&state);
-        let worker = thread::Builder::new()
-            .name(format!("pane-{engine:?}"))
-            .spawn(move || {
-                if let Err(e) = run(engine, binary, url, size, &target, receiver) {
-                    *target.error.lock().unwrap() = Some(e.to_string());
-                }
-            })?;
+        let worker = thread::Builder::new().name(label).spawn(move || {
+            if let Err(e) = worker(&target, receiver) {
+                *target.error.lock().unwrap() = Some(e.to_string());
+            }
+        })?;
         Ok(Self {
             state,
             sender,
@@ -124,33 +147,33 @@ impl Drop for Host {
 }
 
 fn run(
-    engine: Engine,
-    binary: PathBuf,
-    url: String,
+    socket: ListeningSocket,
     size: Size,
     target: &Mailbox,
     events: Receiver<Input>,
+    mut process: Option<(Engine, process::Browser)>,
 ) -> Result<()> {
-    let dir = tempfile::Builder::new()
-        .prefix("mellow-pane-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir()?;
-    let socket = ListeningSocket::bind_absolute(dir.path().join("wayland-0"))?;
     let mut display = Display::<Scene>::new()?;
     let mut handle = display.handle();
     let mut scene = Scene::new(&handle, size)?;
     let mut renderer = PixmanRenderer::new()?;
-    let mut child = process::Browser::spawn(engine, &binary, &url, dir.path())?;
     let start = Instant::now();
     let mut next = start;
     let mut frozen = false;
     while !target.stop.load(Ordering::Acquire) {
-        if let Some(status) = child.status()? {
+        if let Some((engine, child)) = &mut process
+            && let Some(status) = child.status()?
+        {
             bail!("{engine:?} stopped ({status}).")
         }
         let requested = target.frozen.load(Ordering::Acquire);
         if requested != frozen {
-            child.freeze(requested)?;
+            if let Some((_, child)) = &process {
+                child.freeze(requested)?;
+            }
+            if !requested {
+                scene.dirty = true;
+            }
             frozen = requested;
         }
         while let Some(stream) = socket.accept()? {
