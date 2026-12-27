@@ -41,6 +41,18 @@ pub fn blocked_request(url: String) -> bool {
     mellow_address::blocked(&url)
 }
 
+/// System WebView does not expose a Chromium resource type. Use its
+/// fetch metadata when available and otherwise pass "other".
+#[uniffi::export]
+pub fn blocked_resource(url: String, document: String, kind: String, method: String) -> bool {
+    mellow_blocking::blocked(&url, &document, &kind, &method)
+}
+
+#[uniffi::export]
+pub fn cosmetic_script(url: String) -> Option<String> {
+    mellow_blocking::cosmetic_script(&url)
+}
+
 #[uniffi::export]
 pub fn filter_domains() -> Vec<String> {
     mellow_address::filter_domains()

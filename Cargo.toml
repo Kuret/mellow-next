@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 mellow-address = { path = "crates/address" }
+mellow-blocking = { path = "crates/blocking" }
 mellow-session = { path = "crates/session" }
 mellow-probe = { path = "crates/probe" }
 mellow-model = { path = "crates/model" }
