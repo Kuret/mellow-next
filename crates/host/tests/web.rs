@@ -57,6 +57,13 @@ impl Site {
                             <a href="/download" download>Save file</a>
                             <p>Puffin and puffin</p>
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
+                        "/select" => br#"<!doctype html>
+                          <title>Pick</title><style>body{margin:0;background:#1470d0}
+                          select{display:block;font:24px sans-serif;width:224px;height:40px}</style>
+                          <select onchange="document.title='Chosen'">
+                           <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
+                           <option>Gannet</option><option>Fulmar</option>
+                          </select>"#.to_vec(),
                         "/screen" => br#"<!doctype html>
                           <style>body{margin:0;background:#1470d0}
                           button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
@@ -268,6 +275,31 @@ fn browser_navigation() -> Result<()> {
     tab.title("Private form")?;
     tab.host.web(A::Load(next.clone()));
     tab.address(&next, true)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
+fn browser_dropdown() -> Result<()> {
+    let a = Site::new(String::new())?;
+    for scale in [1.0, 1.5] {
+        let mut tab = Tab::at(
+            &format!("{}/select", a.origin),
+            Size::new(720, 460).scaled(scale),
+        )?;
+        tab.title("Pick")?;
+        let menu = |frame: &mellow_host::Frame| {
+            let at =
+                ((frame.size.width() * (106. * scale) as u32 + (40. * scale) as u32) * 4) as usize;
+            frame.pixels[at..at + 4] != [0xd0, 0x70, 0x14, 0xff]
+        };
+        tab.paint(|f| f.pixels.ends_with(&[0xd0, 0x70, 0x14, 0xff]) && !menu(f))?;
+        tab.click(18.);
+        tab.paint(menu)?;
+        tab.click(106.);
+        tab.title("Chosen")?;
+        tab.paint(|f| !menu(f))?;
+    }
     Ok(())
 }
 

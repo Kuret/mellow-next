@@ -26,9 +26,12 @@ mod files;
 mod input;
 #[path = "output.rs"]
 mod output;
+#[path = "popup.rs"]
+mod popup;
 
 struct State {
     size: Mutex<Viewport>,
+    popup: Mutex<popup::Popup>,
     output: Arc<output::Output>,
     closed: AtomicBool,
     origin: url::Origin,
@@ -110,29 +113,48 @@ wrap_render_handler! {
                 .unwrap_or_default();
             self.state.emit(WebEvent::Selection(text));
         }
+        fn on_popup_show(&self, browser: Option<&mut Browser>, show:i32) {
+            if show==0 {
+                *self.state.popup.lock().unwrap()=Default::default();
+                if let Some(host)=browser.and_then(|b|b.host()) {host.invalidate(PaintElementType::VIEW);}
+            }
+        }
+        fn on_popup_size(&self,_browser:Option<&mut Browser>,rect:Option<&Rect>) {
+            if let Some(rect)=rect {
+                let scale=self.state.size.lock().unwrap().factor();
+                self.state.popup.lock().unwrap().place(rect.x,rect.y,scale);
+            }
+        }
         fn on_paint(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             kind: PaintElementType,
             _dirty: Option<&[Rect]>,
             buffer: *const u8,
             width: i32,
             height: i32,
         ) {
-            let view = *self.state.size.lock().unwrap();
-            let size = Viewport::new(width as u32, height as u32);
-            if kind != PaintElementType::VIEW || buffer.is_null() || size.pair() != (width, height)
-                || !view.accepts(size) {
+            if buffer.is_null() || !(1..=4096).contains(&width) || !(1..=2560).contains(&height) {
                 return;
             }
-            // SAFETY: CEF provides width × height × 4 bytes in BGRA order for
-            // this callback only. Size was checked against the bounded viewport.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(buffer, (width * height * 4) as usize) };
-            self.state.output.frame(Pixels {
-                size,
-                pixels: bytes.to_vec(),
-            });
+            // SAFETY: CEF provides a full BGRA buffer valid for this callback
+            // only. Both extents are bounded above before computing its length.
+            let bytes=unsafe {std::slice::from_raw_parts(buffer,(width*height*4) as usize)};
+            if kind==PaintElementType::POPUP {
+                let changed=self.state.popup.lock().unwrap().update(width as usize,bytes);
+                if changed && let Some(host)=browser.and_then(|b|b.host()) {
+                    host.invalidate(PaintElementType::VIEW);
+                }
+                return;
+            }
+            let view=*self.state.size.lock().unwrap();
+            let size=Viewport::new(width as u32,height as u32);
+            if kind != PaintElementType::VIEW || size.pair()!=(width,height) || !view.accepts(size) {
+                return;
+            }
+            let mut pixels=bytes.to_vec();
+            self.state.popup.lock().unwrap().draw(width as usize,&mut pixels);
+            self.state.output.frame(Pixels {size,pixels});
         }
     }
 }
@@ -450,6 +472,7 @@ fn run(probe: Option<String>) -> Result<()> {
     };
     let state = Arc::new(State {
         size: Mutex::new(size),
+        popup: Mutex::default(),
         output,
         web,
         share: AtomicBool::new(true),
@@ -492,6 +515,7 @@ fn run(probe: Option<String>) -> Result<()> {
         do_message_loop_work();
         match commands.recv_timeout(Duration::from_millis(3)) {
             Ok(Control::Input(Input::Resize(size))) => {
+                *state.popup.lock().unwrap() = Default::default();
                 let previous = std::mem::replace(&mut *state.size.lock().unwrap(), size);
                 if previous.factor() != size.factor() {
                     host.notify_screen_info_changed();
