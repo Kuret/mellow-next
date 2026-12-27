@@ -224,7 +224,8 @@ internal fun EnginePanel(
                                 pane.chromium -> ChromiumPane(page, isolated) { failed = true }
                                 !blocker.inspected ->
                                     Text("Checking extensions…", modifier = Modifier.padding(12.dp))
-                                isolated && blocker.extension != null ->
+                                isolated &&
+                                    (blocker.inspectionFailed || blocker.extension != null) ->
                                     Text(
                                         "Remove uBlock Origin from the ordinary Space before testing isolated Gecko pages.",
                                         modifier = Modifier.padding(12.dp),

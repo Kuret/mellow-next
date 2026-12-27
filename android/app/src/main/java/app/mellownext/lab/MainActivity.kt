@@ -32,7 +32,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LabApplication : Application() {
-    internal val blocker by lazy { Blocker(org.mozilla.geckoview.GeckoRuntime.getDefault(this)) }
+    private val engine = lazy {
+        val settings =
+            org.mozilla.geckoview.GeckoRuntimeSettings.Builder()
+                .remoteDebuggingEnabled(false)
+                .extensionsProcessEnabled(true)
+                .isolatedProcessEnabled(true)
+                .build()
+        Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, settings), cacheDir)
+    }
+    internal val blocker by engine
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (engine.isInitialized()) blocker.runtime.configurationChanged(newConfig)
+    }
+
     private var active: Session? = null
 
     @Synchronized

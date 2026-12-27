@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -8,21 +9,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.mellownext.core.webAddress
+import java.io.File
+import kotlinx.coroutines.*
 import org.mozilla.geckoview.*
-
-private const val UBO = "uBlock0@raymondhill.net"
-private const val SIGNED_PACKAGE =
-    "https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi"
 
 // A single GeckoRuntime owns the extension even after the visible pane closes.
 // Never open an isolated test page while it may be able to enumerate the tab.
-internal class Blocker(val runtime: GeckoRuntime) :
-    WebExtensionController.PromptDelegate, WebExtension.ActionDelegate, WebExtension.TabDelegate {
+internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
+    WebExtensionController.PromptDelegate,
+    WebExtension.ActionDelegate,
+    WebExtension.TabDelegate,
+    WebExtension.SessionTabDelegate,
+    WebExtensionController.AddonManagerDelegate,
+    WebExtensionController.ExtensionProcessDelegate {
     private val controller = runtime.webExtensionController
-    private var active: GeckoSession? = null
-    private var defaults: WebExtension.Action? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var active by mutableStateOf<GeckoSession?>(null)
+    private var defaults by mutableStateOf<WebExtension.Action?>(null)
     private val tabs = linkedSetOf<GeckoSession>()
-    private val actions = mutableMapOf<GeckoSession, WebExtension.Action>()
+    private val actions = mutableStateMapOf<GeckoSession, WebExtension.Action>()
     private var installing = false
     var extension by mutableStateOf<WebExtension?>(null)
         private set
@@ -39,7 +45,34 @@ internal class Blocker(val runtime: GeckoRuntime) :
     var inspected by mutableStateOf(false)
         private set
 
+    var inspectionFailed by mutableStateOf(false)
+        private set
+
+    var ready by mutableStateOf(false)
+        private set
+
+    var stopped by mutableStateOf(false)
+        private set
+
+    val badge: String?
+        get() = active?.let { actions[it]?.badgeText }
+
+    val running: Boolean
+        get() =
+            extension?.let {
+                it.trusted() && it.metaData.enabled && it.metaData.disabledFlags == 0
+            } == true && !stopped
+
+    private fun WebExtension.trusted() =
+        id == UBO &&
+            !metaData.temporary &&
+            (metaData.signedState == WebExtension.SignedStateFlags.SIGNED ||
+                metaData.signedState == WebExtension.SignedStateFlags.PRIVILEGED) &&
+            metaData.blocklistState == WebExtension.BlocklistStateFlags.NOT_BLOCKED
+
     init {
+        controller.setAddonManagerDelegate(this)
+        controller.setExtensionProcessDelegate(this)
         controller.promptDelegate = this
         controller
             .list()
@@ -51,6 +84,8 @@ internal class Blocker(val runtime: GeckoRuntime) :
                     busy = false
                 },
                 {
+                    inspectionFailed = true
+                    inspected = true
                     message = "Could not check installed extensions."
                     busy = false
                 },
@@ -60,14 +95,62 @@ internal class Blocker(val runtime: GeckoRuntime) :
     private fun configure(addon: WebExtension) {
         if (addon.id != UBO) return
         extension = addon
+        if (!addon.trusted() || !addon.metaData.enabled || addon.metaData.disabledFlags != 0) {
+            message = "uBlock Origin is installed but unavailable. Gecko tracking protection is on."
+            ready = false
+            useProtection()
+            return
+        }
         addon.setActionDelegate(this)
         addon.setTabDelegate(this)
-        tabs.forEach { it.webExtensionController.setActionDelegate(addon, this) }
+        tabs.forEach { bind(it, addon) }
+        useProtection()
+    }
+
+    private fun bind(tab: GeckoSession, addon: WebExtension) {
+        tab.webExtensionController.setActionDelegate(addon, this)
+        tab.webExtensionController.setTabDelegate(addon, this)
+    }
+
+    private fun useProtection() {
+        tabs
+            .filter { it.isOpen }
+            .forEach { it.settings.useTrackingProtection = !(running && ready) }
+    }
+
+    override fun onReady(extension: WebExtension) {
+        if (extension.id != UBO) return
+        stopped = false
+        ready = true
+        configure(extension)
+    }
+
+    override fun onDisabled(extension: WebExtension) {
+        if (extension.id == UBO) {
+            ready = false
+            configure(extension)
+        }
+    }
+
+    override fun onUninstalled(extension: WebExtension) {
+        if (extension.id == UBO) forget()
+    }
+
+    override fun onDisabledProcessSpawning() {
+        stopped = true
+        ready = false
+        useProtection()
+        message = "The extension process stopped. Gecko tracking protection is on."
+    }
+
+    fun restart() {
+        controller.enableExtensionProcessSpawning()
+        message = "Restarting extensions…"
     }
 
     fun attach(tab: GeckoSession) {
         tabs.add(tab)
-        extension?.let { tab.webExtensionController.setActionDelegate(it, this) }
+        if (running) extension?.let { bind(tab, it) }
         if (active == null) activate(tab)
     }
 
@@ -90,27 +173,39 @@ internal class Blocker(val runtime: GeckoRuntime) :
     }
 
     fun install() {
-        if (busy || !inspected || extension != null || active == null) return
-        installing = true
+        if (busy || !inspected || inspectionFailed || extension != null) return
         busy = true
         message = ""
-        controller
-            .install(SIGNED_PACKAGE, WebExtensionController.INSTALLATION_METHOD_MANAGER)
-            .accept(
-                { result ->
-                    installing = false
-                    busy = false
-                    if (result != null && result.id == UBO) {
-                        configure(result)
-                        active?.reload()
-                    } else message = "Could not install uBlock Origin."
-                },
-                {
-                    installing = false
-                    busy = false
-                    message = "Could not install the signed add-on."
-                },
-            )
+        scope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) { downloadBlocker(cacheDir) }
+            }
+                .getOrNull()
+            if (file == null) {
+                busy = false
+                message = "Couldn’t download or verify uBlock Origin."
+                return@launch
+            }
+            installing = true
+            fun complete(addon: WebExtension?) {
+                file.delete()
+                busy = false
+                installing = false
+                if (addon != null && addon.trusted() && addon.metaData.version == UBO_VERSION) {
+                    configure(addon)
+                    message = "uBlock Origin is installed. Reload open pages to apply its filters."
+                } else message = "Couldn’t install the signed add-on."
+            }
+            runCatching {
+                controller
+                    .install(
+                        Uri.fromFile(file).toString(),
+                        WebExtensionController.INSTALLATION_METHOD_FROM_FILE,
+                    )
+                    .accept({ complete(it) }, { complete(null) })
+            }
+                .onFailure { complete(null) }
+        }
     }
 
     override fun onInstallPromptRequest(
@@ -120,8 +215,21 @@ internal class Blocker(val runtime: GeckoRuntime) :
         dataCollectionPermissions: Array<out String>,
     ): GeckoResult<WebExtension.PermissionPromptResponse> {
         val allowed =
-            installing && active != null && extension.id == UBO && !extension.metaData.temporary
+            installing &&
+                extension.trusted() &&
+                extension.metaData.version == UBO_VERSION &&
+                dataCollectionPermissions.all { it == "none" }
         return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(allowed, false, false))
+    }
+
+    override fun onUpdatePrompt(
+        extension: WebExtension,
+        permissions: Array<out String>,
+        origins: Array<out String>,
+        dataCollectionPermissions: Array<out String>,
+    ): GeckoResult<AllowOrDeny> {
+        // Never silently accept a broader grant.
+        return GeckoResult.fromValue(AllowOrDeny.DENY)
     }
 
     fun update() {
@@ -142,6 +250,16 @@ internal class Blocker(val runtime: GeckoRuntime) :
             )
     }
 
+    private fun forget() {
+        dismiss()
+        extension = null
+        defaults = null
+        actions.clear()
+        ready = false
+        message = ""
+        useProtection()
+    }
+
     fun remove() {
         val addon = extension ?: return
         dismiss()
@@ -150,10 +268,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
             .uninstall(addon)
             .accept(
                 {
-                    extension = null
-                    defaults = null
-                    actions.clear()
-                    message = ""
+                    forget()
                     busy = false
                 },
                 {
@@ -165,11 +280,14 @@ internal class Blocker(val runtime: GeckoRuntime) :
 
     fun show() {
         val tab = active ?: return
+        if (!running) return
         controller.setTabActive(tab, true)
         val global = defaults
         val specific = actions[tab]
         val action = if (global == null) specific else specific?.withDefault(global) ?: global
-        if (action == null) message = "The extension action is unavailable." else action.click()
+        if (action == null || action.enabled == false)
+            message = "The extension action is unavailable."
+        else action.click()
     }
 
     override fun onBrowserAction(
@@ -185,12 +303,25 @@ internal class Blocker(val runtime: GeckoRuntime) :
         val old = popup
         popup = null
         if (old?.isOpen == true) old.close()
+        if (old != null) active?.takeIf { it.isOpen }?.let { controller.setTabActive(it, true) }
     }
 
     private fun createPopup(open: Boolean): GeckoResult<GeckoSession>? {
-        if (active == null) return null
+        if (active == null || !running) return null
         dismiss()
         val window = GeckoSession()
+        extension?.let { window.webExtensionController.setTabDelegate(it, this) }
+        window.navigationDelegate =
+            object : GeckoSession.NavigationDelegate {
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest,
+                ): GeckoResult<AllowOrDeny> {
+                    return GeckoResult.fromValue(
+                        if (ownPage(request.uri)) AllowOrDeny.ALLOW else AllowOrDeny.DENY
+                    )
+                }
+            }
         window.contentDelegate =
             object : GeckoSession.ContentDelegate {
                 override fun onCloseRequest(session: GeckoSession) {
@@ -200,6 +331,50 @@ internal class Blocker(val runtime: GeckoRuntime) :
         if (open) window.open(runtime)
         popup = window
         return GeckoResult.fromValue(window)
+    }
+
+    private fun ownPage(link: String?): Boolean {
+        val base = extension?.metaData?.baseUrl ?: return false
+        return base.startsWith("moz-extension://") &&
+            link?.startsWith(base.trimEnd('/') + "/") == true
+    }
+
+    fun options() {
+        extension?.let(::onOpenOptionsPage)
+    }
+
+    override fun onOpenOptionsPage(extension: WebExtension) {
+        if (!extension.trusted()) return
+        val url = extension.metaData.optionsPageUrl ?: return
+        if (ownPage(url) && createPopup(true) != null) popup?.loadUri(url)
+    }
+
+    override fun onUpdateTab(
+        extension: WebExtension,
+        session: GeckoSession,
+        details: WebExtension.UpdateTabDetails,
+    ): GeckoResult<AllowOrDeny> {
+        val url = details.url
+        val allowed =
+            extension.trusted() &&
+                running &&
+                (session === popup && (url == null || ownPage(url)) ||
+                    session === active && (url == null || webAddress(url) != null))
+        if (allowed && session === active && details.active == true) {
+            dismiss()
+            controller.setTabActive(session, true)
+            session.setFocused(true)
+        }
+        return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+    }
+
+    override fun onCloseTab(
+        extension: WebExtension?,
+        session: GeckoSession,
+    ): GeckoResult<AllowOrDeny> {
+        val allowed = extension?.trusted() == true && session === popup
+        if (allowed) popup = null
+        return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
     }
 
     override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action) =
@@ -212,13 +387,7 @@ internal class Blocker(val runtime: GeckoRuntime) :
         source: WebExtension,
         details: WebExtension.CreateTabDetails,
     ): GeckoResult<GeckoSession>? {
-        val base = source.metaData.baseUrl
-        if (
-            source.id != UBO ||
-                !base.startsWith("moz-extension://") ||
-                details.url?.startsWith(base) != true
-        )
-            return null
+        if (!source.trusted() || !ownPage(details.url)) return null
         return createPopup(false)
     }
 }
@@ -238,28 +407,36 @@ internal fun BlockerButtons(blocker: Blocker) {
         TextButton(onClick = blocker::update, enabled = !blocker.busy) { Text("Update") }
         TextButton(onClick = blocker::remove, enabled = !blocker.busy) { Text("Remove") }
     }
-    if (consent) {
-        AlertDialog(
-            onDismissRequest = { consent = false },
-            title = { Text("Install uBlock Origin?") },
-            text = {
-                Text(
-                    "The signed Firefox add-on can read and change pages, inspect tabs and block requests in this test profile. Isolated Gecko pages stay unavailable until you remove it."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        consent = false
-                        blocker.install()
-                    }
-                ) {
-                    Text("Install")
+    if (consent) BlockerConsent(blocker) { consent = false }
+    BlockerPopup(blocker)
+}
+
+@Composable
+internal fun BlockerConsent(blocker: Blocker, dismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { dismiss() },
+        title = { Text("Install uBlock Origin?") },
+        text = {
+            Text(
+                "The signed Firefox add-on can read and change pages, inspect tabs and block requests in this test profile. Isolated Gecko pages stay unavailable until you remove it."
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    dismiss()
+                    blocker.install()
                 }
-            },
-            dismissButton = { TextButton(onClick = { consent = false }) { Text("Cancel") } },
-        )
-    }
+            ) {
+                Text("Install")
+            }
+        },
+        dismissButton = { TextButton(onClick = { dismiss() }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+internal fun BlockerPopup(blocker: Blocker) {
     blocker.popup?.let { session ->
         key(session) {
             Dialog(
@@ -271,7 +448,10 @@ internal fun BlockerButtons(blocker: Blocker) {
                         TextButton(onClick = blocker::dismiss) { Text("Close uBlock Origin") }
                         AndroidView(
                             factory = { context ->
-                                GeckoView(context).also { it.setSession(session) }
+                                GeckoView(context).also {
+                                    it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                                    it.setSession(session)
+                                }
                             },
                             modifier = Modifier.fillMaxSize(),
                             onRelease = { it.releaseSession() },
