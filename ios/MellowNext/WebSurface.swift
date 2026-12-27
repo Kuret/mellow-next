@@ -73,6 +73,31 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private let downloads = WebDownloads()
   private var changingToFile = false
 
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
+  func webView(
+    _ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo,
+    decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
+  @available(iOS 27.0, *)
+  func webView(
+    _ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo,
+    decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
   private func siteQuestion(
     _ kind: SiteQuestion.Kind, _ sender: WKWebView, _ frame: WKFrameInfo, _ message: String,
     initial: String? = nil, completion: @escaping @MainActor (String?) -> Void
