@@ -76,7 +76,7 @@ impl Guard {
 pub(super) fn activate() -> Result<()> {
     let protocol = format!("{}-ubo", mellow_surface::WEB_PROTOCOL);
     let mode = env::var("MELLOW_MODE")?;
-    let ordinary = mode == protocol && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
+    let profile = mode == protocol && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
     // A linked comparison has a single view, no external store and no
     // inspector. It cannot attach to or send input to an ordinary profile.
     let comparison = mode == format!("{protocol}-compare")
@@ -84,8 +84,8 @@ pub(super) fn activate() -> Result<()> {
             .iter()
             .all(|key| env::var_os(key).is_none());
     ensure!(
-        (ordinary || comparison) && env::var_os("MELLOW_PROBE").is_none(),
-        "This experimental Chromium build only runs in ordinary Spaces."
+        (profile || comparison) && env::var_os("MELLOW_PROBE").is_none(),
+        "Start the experimental Chromium helper from Mellow Next."
     );
     let root = env::current_exe()?.with_file_name("mellow-ublock");
     let path = root.to_str().context("Expected a UTF-8 extension path.")?;

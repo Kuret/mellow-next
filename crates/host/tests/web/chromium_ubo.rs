@@ -222,7 +222,9 @@ fn comparison_refuses_an_existing_profile() -> Result<()> {
             .output()?;
         assert!(!out.status.success());
         assert!(out.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("ordinary Spaces"));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Start the experimental Chromium helper")
+        );
         assert!(saved.path().read_dir()?.next().is_none());
     }
     Ok(())

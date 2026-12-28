@@ -97,8 +97,8 @@ impl SiteData {
         )
     }
 
-    /// A separately built Chromium, deliberately unavailable in Preview,
-    /// isolated and password-protected Spaces.
+    /// Ordinary and passwordless isolated Spaces have separate profile owners.
+    /// Protected Spaces and incoming previews stay on the standard helper.
     #[cfg(target_os = "linux")]
     pub fn chromium_ubo(
         &mut self,
@@ -108,7 +108,7 @@ impl SiteData {
     ) -> Result<Box<dyn Host>> {
         ensure!(
             !self.restricted,
-            "This experimental Chromium helper only runs in ordinary Spaces."
+            "Protected Spaces use the standard Chromium helper."
         );
         ensure!(
             binary.is_absolute(),
@@ -950,7 +950,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn protected_and_isolated_spaces_cannot_launch_experimental_chromium() {
+    fn protected_spaces_cannot_launch_experimental_chromium() {
         let mut restricted = SiteData::restricted(None);
         let result = restricted.chromium_ubo(
             std::env::current_exe().unwrap(),
