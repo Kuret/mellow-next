@@ -61,10 +61,22 @@ fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypa
         Err(LabError::PasswordLength)
     ));
     assert!(local.protected_spaces().is_empty());
+    assert!(matches!(
+        local.create_named_protected(
+            local.begin_protected().unwrap(),
+            "x".repeat(129),
+            PASSWORD.into()
+        ),
+        Err(LabError::LongSpace)
+    ));
+    assert!(local.protected_spaces().is_empty());
     let first = local.begin_protected().unwrap();
     let child = local
-        .create_protected(first.clone(), PASSWORD.into())
+        .create_named_protected(first.clone(), format!("  {NAME}  "), PASSWORD.into())
         .unwrap();
+    assert_eq!(local.protected_spaces()[0].label, "Protected Space 1");
+    assert_eq!(child.sidebar().space_name, NAME);
+    assert!(local.isolated_spaces().is_empty());
     assert!(matches!(
         local.create_protected(first, PASSWORD.into()),
         Err(LabError::Locked)
@@ -74,7 +86,6 @@ fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypa
     assert!(!child.has_trial() && child.protected_spaces().is_empty());
     assert!(child.begin_protected().is_err() && child.create_space("Nested".into()).is_err());
     assert!(child.review_zen(vec![]).is_err() && child.page(false).is_err());
-    child.rename_space(String::new(), NAME.into()).unwrap();
     let v = child.open_url(String::new(), LINK.into()).unwrap();
     child.remember_visit(v.id.clone(), v.navigation_id).unwrap();
     child

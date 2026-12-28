@@ -341,14 +341,34 @@ impl Session {
         ticket: String,
         password: String,
     ) -> Result<Arc<Session>, LabError> {
+        self.create_named_protected(ticket, String::new(), password)
+    }
+
+    /// The name is written only to the independently encrypted child stream.
+    /// The directory continues to use its numbered label while locked.
+    pub fn create_named_protected(
+        &self,
+        ticket: String,
+        title: String,
+        password: String,
+    ) -> Result<Arc<Session>, LabError> {
         let password = Zeroizing::new(password);
         let id = self.check_attempt(&ticket)?;
+        let name = self.protected_title(title)?;
         if !Key::valid_space_password(&password) {
             return Err(LabError::PasswordLength);
         }
         let (entry, key) =
             Key::protect_space(self.files.binding.stream, &password).map_err(|_| LabError::Save)?;
-        self.admit(id, entry, key, Some("Protected Space".into()))
+        self.admit(id, entry, key, Some(name))
+    }
+
+    pub fn protected_title(&self, title: String) -> Result<String, LabError> {
+        if title.trim().is_empty() {
+            Ok("Protected Space".into())
+        } else {
+            crate::organize::name(&title)
+        }
     }
 
     pub fn open_protected(
