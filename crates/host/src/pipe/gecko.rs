@@ -87,14 +87,6 @@ pub(super) fn connect(
     }
     let mut prefs = fs::File::create_new(prefs)?;
     prefs.write_all(include_bytes!("../../../../helpers/gecko/prefs.js"))?;
-    // In a secondary headless HWND Gecko hands default wheel scrolling to
-    // APZ, but that compositor never moves the viewport. Keep Gecko's own
-    // hit-testing, scroll chaining and cancellation on the main thread.
-    // Page zoom still uses BrowsingContext.fullZoom. Fission stays enabled.
-    #[cfg(target_os = "windows")]
-    if matches!(mode, Mode::Profile { .. }) {
-        prefs.write_all(b"\nuser_pref(\"apz.allow_zooming\", false);\n")?;
-    }
     let token = token();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
@@ -138,6 +130,11 @@ pub(super) fn connect(
             .env("WAYLAND_DISPLAY", "wayland-0")
             .env("MELLOW_WAYLAND", "1");
     } else {
+        // The shell owns the display. A kiosk fullscreen transition on a
+        // secondary headless widget can freeze its refresh driver after the
+        // first transaction. Let Gecko transition the DOM without resizing
+        // the synthetic monitor or waiting for a native window notification.
+        prefs.write_all(b"\nuser_pref(\"full-screen-api.ignore-widgets\", true);\n")?;
         command.arg("--headless").env("MOZ_HEADLESS", "1");
     }
     #[cfg(target_os = "windows")]
