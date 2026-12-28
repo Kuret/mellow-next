@@ -6,6 +6,9 @@ import app.mellownext.core.*
 import kotlinx.coroutines.delay
 
 internal interface ComparisonOutput {
+    val pressing: Boolean
+        get() = false
+
     fun deliver(step: ComparisonStep): Boolean
 
     fun cancel()
@@ -109,6 +112,13 @@ internal class MobileComparison(
         if (closed) return
         reset()
         apply(input.pause())
+    }
+
+    fun canLead(i: Int) =
+        i in pages.indices && i != leader && ready && reason == null && !confirming
+
+    fun chooseLeader(i: Int) {
+        if (canLead(i) && outputs.none { it?.pressing == true }) link(i)
     }
 
     fun link(i: Int) {

@@ -29,6 +29,9 @@ internal class ComparisonView(
     private val blocked
         get() = pair.closed || pair.confirming
 
+    override val pressing
+        get() = touching || start != null
+
     private val leading
         get() = pair.leader == pane && pair.reason == null
 

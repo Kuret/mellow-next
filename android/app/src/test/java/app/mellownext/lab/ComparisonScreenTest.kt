@@ -78,8 +78,10 @@ class ComparisonScreenTest {
                 compose.runOnIdle { assertEquals(0, pair.leader) }
                 compose.runOnIdle { pair.interrupt(1, ComparisonPause.CONTROL) }
                 compose.onNodeWithText("Input paused").assertIsDisplayed()
+                compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.onNodeWithText("Use separately").performClick()
                 compose.onNodeWithText("Independent").assertIsDisplayed()
+                compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.runOnIdle { pair.pages[1].userInput() }
                 compose.onNodeWithText("Link").performClick()
                 compose.onNodeWithContentDescription("Close comparison").performClick()

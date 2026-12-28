@@ -181,7 +181,7 @@ private fun ComparisonPane(
             else -> p.sub
         }
     val shape = RoundedCornerShape(14.dp)
-    val choose = pair.ready && (!lead || pair.reason != null)
+    val choose = pair.canLead(i)
     Column(
         modifier
             .clip(shape)
@@ -197,7 +197,7 @@ private fun ComparisonPane(
                     role = Role.Button,
                     onClickLabel = "Lead with ${page.engine}",
                 ) {
-                    pair.link(i)
+                    pair.chooseLeader(i)
                 }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
