@@ -25,6 +25,11 @@ runtime=()
 test_mode=(--four-engines)
 if [[ ${1:-} == --sites && $# == 1 ]]; then
     test_mode=(--ladybird --device-sites)
+    certs=$(mktemp -d)
+    trap 'rm -rf -- "$certs"' EXIT
+    scripts/tests/site-certificate.sh "$certs"
+    runtime+=(--ro-bind "$certs/root.crt" /etc/ssl/certs/ca-certificates.crt)
+    runtime+=(--ro-bind "$certs" /mellow-tls --setenv MELLOW_FIXTURE_TLS /mellow-tls)
     # Give the test bus its own identity without mounting /etc/passwd
     # or the host's machine ID. The test unlocks a disposable keyring.
     exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"

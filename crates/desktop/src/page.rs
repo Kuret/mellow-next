@@ -276,10 +276,12 @@ impl Adapters {
 // Keep this independent of saved, synced and Preview engine choices.
 #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
 fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
-    let origin = format!("http://127.0.0.1:{port}");
     matches!(
-        url.strip_prefix(&origin),
-        Some("/field-check" | "/field-check?save" | "/lookout" | "/preedit")
+        url.strip_prefix(&format!("https://127.0.0.1:{port}")),
+        Some("/field-check" | "/field-check?save")
+    ) || matches!(
+        url.strip_prefix(&format!("http://127.0.0.1:{port}")),
+        Some("/lookout" | "/preedit")
     )
 }
 
@@ -1074,14 +1076,16 @@ mod tests {
     #[test]
     fn only_the_offline_drivers_can_route_their_pages_to_ladybird() {
         let eligible = |url| ladybird_site(url, std::num::NonZeroU16::new(7890).unwrap());
-        assert!(eligible("http://127.0.0.1:7890/field-check"));
+        assert!(eligible("https://127.0.0.1:7890/field-check"));
+        assert!(!eligible("http://127.0.0.1:7890/field-check"));
+        assert!(!eligible("https://127.0.0.1:7890/lookout"));
         assert!(eligible("http://127.0.0.1:7890/lookout"));
         assert!(eligible("http://127.0.0.1:7890/preedit"));
-        assert!(eligible("http://127.0.0.1:7890/field-check?save"));
-        assert!(!eligible("http://127.0.0.1:7891/field-check"));
-        assert!(!eligible("http://127.0.0.1:7890@host.invalid/field-check"));
+        assert!(eligible("https://127.0.0.1:7890/field-check?save"));
+        assert!(!eligible("https://127.0.0.1:7891/field-check"));
+        assert!(!eligible("https://127.0.0.1:7890@host.invalid/field-check"));
         assert!(!eligible("http://127.0.0.1:7890/write-filter"));
-        assert!(!eligible("http://127.0.0.1:7890/field-check?save#x"));
+        assert!(!eligible("https://127.0.0.1:7890/field-check?save#x"));
     }
 
     #[test]

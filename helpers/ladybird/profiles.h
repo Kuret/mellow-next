@@ -17,14 +17,14 @@ namespace {
 
 bool profile_fixture(URL::URL const& url)
 {
-    if (url.scheme() != "http"sv || url.serialized_host() != "127.0.0.1"sv
+    if (url.serialized_host() != "127.0.0.1"sv
         || !url.username().is_empty() || !url.password().is_empty() || !url.port().value_or(0)
         || url.fragment().has_value())
         return false;
     auto path = url.serialize_path();
     if (path == "/field-check"sv)
-        return !url.query().has_value() || *url.query() == "save"sv;
-    if (url.query().has_value())
+        return url.scheme() == "https"sv && (!url.query().has_value() || *url.query() == "save"sv);
+    if (url.scheme() != "http"sv || url.query().has_value())
         return false;
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv

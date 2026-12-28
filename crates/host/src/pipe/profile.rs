@@ -261,8 +261,13 @@ pub(super) struct Hub {
 
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
+    let tls = url.starts_with("https://");
     let (port, path) = url
-        .strip_prefix("http://127.0.0.1:")
+        .strip_prefix(if tls {
+            "https://127.0.0.1:"
+        } else {
+            "http://127.0.0.1:"
+        })
         .and_then(|u| u.split_once('/'))
         .context("Ladybird requires a local test page.")?;
     ensure!(
@@ -270,10 +275,16 @@ fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
             .is_ok_and(|n| n.to_string() == port),
         "Ladybird requires a local test page."
     );
+    if tls {
+        ensure!(
+            matches!(path, "field-check" | "field-check?save"),
+            "Ladybird requires a local test page."
+        );
+        return Ok(None);
+    }
     match path {
         "write-state" | "read-state" | "write-saved" | "crash-view" | "permissions" | "observe"
-        | "screen" | "ime" | "busy" | "field-check" | "field-check?save" | "cinema" | "movie"
-        | "lookout" | "preedit" => Ok(None),
+        | "screen" | "ime" | "busy" | "cinema" | "movie" | "lookout" | "preedit" => Ok(None),
         "write-filter" => Ok(Some("install")),
         "read-filter" => Ok(Some("read")),
         _ => bail!("Ladybird requires a local test page."),

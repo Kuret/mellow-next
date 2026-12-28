@@ -54,9 +54,13 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
         "http://127.0.0.1:080/read-state",
         "http://127.0.0.1:8080/read-state#here",
         "http://127.0.0.1:8080/write-state?save",
-        "http://127.0.0.1:8080/field-check?",
-        "http://127.0.0.1:8080/field-check?save#x",
-        "http://127.0.0.1:8080/field-check?save&x",
+        "http://127.0.0.1:8080/field-check",
+        "http://127.0.0.1:8080/field-check?save",
+        "https://127.0.0.1:8080/field-check?",
+        "https://127.0.0.1:8080/field-check?save#x",
+        "https://127.0.0.1:8080/field-check?save&x",
+        "https://127.0.0.1:8080/write-state",
+        "https://127.0.0.1:8080@host.invalid/field-check",
         "http://127.0.0.1:8080@somewhere.invalid/read-state",
     ] {
         let error = profile

@@ -201,7 +201,7 @@ def site_icon():
 
 
 @contextmanager
-def site(*, leave_page=None, finish_download=None, webkit=False):
+def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
     visits = Counter()
     requests = Counter()
 
@@ -496,7 +496,8 @@ def site(*, leave_page=None, finish_download=None, webkit=False):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         scheme = "http"
-        if webkit and (directory := os.getenv("MELLOW_FIXTURE_TLS")):
+        if secure:
+            directory = os.environ["MELLOW_FIXTURE_TLS"]
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(Path(directory) / "site.crt", Path(directory) / "site.key")
             server.socket = tls.wrap_socket(server.socket, server_side=True)
@@ -3457,7 +3458,7 @@ def marker_counts(requests):
 
 def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
     with (
-        site(webkit=webkit) as (base, visits, requests),
+        site(webkit=webkit, secure=webkit or ladybird) as (base, visits, requests),
         headless_display(root, WIDTH, keyring=True) as start,
     ):
         home = root / "managed"
@@ -5173,6 +5174,8 @@ if __name__ == "__main__":
         )
     ):
         cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads or --device-sites.")
+    if args.ladybird and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
+        cli.error("Use scripts/ladybird-window.sh --sites to test Secure cookies over HTTPS.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
     if args.ladybird and (
