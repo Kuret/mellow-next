@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v17";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v18";
 
 /// Leave room for Chromium's Default directory, its subdirectories and
 /// SQLite sidecars in code paths that still use legacy Win32 APIs.
@@ -121,6 +121,17 @@ pub enum WebAction {
         down: bool,
     },
     Text(String),
+    /// UTF-16 offsets relative to this preedit. Continuations and final
+    /// commits must never start a transaction in a different control.
+    Compose {
+        text: String,
+        start: u32,
+        end: u32,
+        initial: bool,
+    },
+    CommitComposition(String),
+    FinishComposition,
+    CancelComposition,
     /// A clipboard action is distinct from typed input in an engine toolbox.
     Paste(String),
     Click {
@@ -131,6 +142,27 @@ pub enum WebAction {
     },
     Leave,
     Edit(Edit),
+}
+
+/// The IME selects complete code points. A boundary inside a surrogate
+/// pair would make the engine address a different selection.
+fn composition_range(text: &str, start: u32, end: u32) -> bool {
+    if text.is_empty() || text.len() > MAX_TEXT || start > end {
+        return false;
+    }
+    let mut offset = 0;
+    let mut seen = start == 0;
+    if end == 0 {
+        return true;
+    }
+    for ch in text.chars() {
+        offset += ch.len_utf16() as u32;
+        seen |= start == offset;
+        if offset >= end {
+            return seen && offset == end;
+        }
+    }
+    false
 }
 
 impl WebAction {
@@ -148,6 +180,10 @@ impl WebAction {
             Self::Click {
                 count, modifiers, ..
             } => (1..=3).contains(count) && *modifiers < 512,
+            Self::Compose {
+                text, start, end, ..
+            } => composition_range(text, *start, *end),
+            Self::CommitComposition(text) => !text.is_empty() && text.len() <= MAX_TEXT,
             Self::Text(text) | Self::Paste(text) => text.len() <= MAX_TEXT,
             _ => true,
         }
@@ -216,6 +252,12 @@ pub enum WebEvent {
         selection: bool,
     },
     Selection(String),
+    /// Local candidate window anchor, in view coordinates. No page text.
+    CompositionBounds {
+        x: u32,
+        y: u32,
+        height: u32,
+    },
     Blocked,
     Edited,
     Protection {
@@ -243,6 +285,9 @@ impl WebEvent {
                         .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             }
             Self::Inspector(id, _) => *id != 0,
+            Self::CompositionBounds { x, y, height } => {
+                *x < 16384 && *y < 16384 && (1..=16384).contains(height)
+            }
             Self::Selection(text) => text.len() <= MAX_TEXT,
             Self::Protection { badge, .. } => {
                 badge.len() <= 12
@@ -374,6 +419,37 @@ mod tests {
         assert!(!web_resource("https://ads.doubleclick.net/", false, true));
         assert!(web_resource("https://ads.doubleclick.net/", false, false));
         assert!(web_resource("https://mellow.test/ads/banner", false, true));
+    }
+
+    #[test]
+    fn composition_cannot_split_a_character_or_select_surrounding_page_text() {
+        let mark = |text: &str, start, end| {
+            WebAction::Compose {
+                text: text.into(),
+                start,
+                end,
+                initial: true,
+            }
+            .valid()
+        };
+        for (start, end) in [(0, 0), (0, 1), (1, 3), (3, 4), (4, 4)] {
+            assert!(mark("中🏞文", start, end));
+        }
+        for (start, end) in [(1, 2), (2, 4), (2, 2), (3, 1), (4, 5), (0, u32::MAX)] {
+            assert!(!mark("中🏞文", start, end));
+        }
+        assert!(!mark("", 0, 0));
+        assert!(!mark(&"水".repeat(MAX_TEXT), 0, 1));
+        assert!(!WebAction::CommitComposition(String::new()).valid());
+        assert!(!WebAction::CommitComposition("水".repeat(MAX_TEXT)).valid());
+        assert!(
+            !WebEvent::CompositionBounds {
+                x: u32::MAX,
+                y: 0,
+                height: 2
+            }
+            .valid()
+        );
     }
 
     #[test]
