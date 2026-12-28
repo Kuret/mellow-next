@@ -9,7 +9,6 @@ import select
 import shlex
 import shutil
 import signal
-import ssl
 import struct
 import subprocess as sp
 import tempfile
@@ -23,6 +22,8 @@ from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
 
+from site_tls import checks as tls_checks
+from site_tls import identity
 from typing_test import CHANGED, PRACTICE
 from wayland_test import (
     BIN,
@@ -368,6 +369,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                     body = (
                         (ROOT / "scripts/tests/field-browser.js")
                         .read_text()
+                        .replace("/* CHECK_TLS */[]", json.dumps(probes))
                         .replace("#EMPTY", "#" + PLUM)
                         .replace("#WRITTEN", "#" + written)
                         .replace("#MATCH", "#" + GREEN)
@@ -394,7 +396,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                 self.send_header(
                     "Content-Security-Policy",
                     "default-src 'none'; script-src 'self'; style-src 'self'; "
-                    "img-src 'self'; media-src blob:; connect-src 'none'; "
+                    f"img-src 'self'; media-src blob:; connect-src {origins}; "
                     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
                 )
                 self.end_headers()
@@ -494,13 +496,15 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
         def log_message(self, *_):
             pass
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+    directory = os.environ["MELLOW_FIXTURE_TLS"] if secure else None
+    with (
+        tls_checks(directory) as probes,
+        ThreadingHTTPServer(("127.0.0.1", 0), Page) as server,
+    ):
         scheme = "http"
-        if secure:
-            directory = os.environ["MELLOW_FIXTURE_TLS"]
-            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            tls.load_cert_chain(Path(directory) / "site.crt", Path(directory) / "site.key")
-            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        origins = " ".join(probes) or "'none'"
+        if directory:
+            server.socket = identity(directory).wrap_socket(server.socket, server_side=True)
             scheme = "https"
         thread = Thread(target=server.serve_forever)
         thread.start()
