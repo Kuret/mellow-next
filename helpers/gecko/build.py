@@ -378,14 +378,8 @@ def mac_helper_info(source):
     return plistlib.dumps(plist)
 
 
-def package_files(platform, stage):
-    if platform not in ("linux", "windows", "macos"):
-        raise ValueError("Unknown Gecko platform.")
-    mac = platform == "macos"
-    prefix = MAC_RUNTIME if mac else "gecko"
-    credits = "Resources/Credits" if mac else "credits"
+def runtime_files(stage, names, prefix):
     stage = Path(stage).resolve(strict=True)
-    names = (HERE / f"{platform}.files").read_text().splitlines()
     files = {}
     for name in names:
         path = stage / name
@@ -400,6 +394,18 @@ def package_files(platform, stage):
         ):
             raise ValueError(f"Missing or invalid Gecko runtime file {name}")
         files[f"{prefix}/{name}"] = path
+    return files
+
+
+def package_files(platform, stage):
+    if platform not in ("linux", "windows", "macos"):
+        raise ValueError("Unknown Gecko platform.")
+    mac = platform == "macos"
+    prefix = MAC_RUNTIME if mac else "gecko"
+    credits = "Resources/Credits" if mac else "credits"
+    stage = Path(stage).resolve(strict=True)
+    names = (HERE / f"{platform}.files").read_text().splitlines()
+    files = runtime_files(stage, names, prefix)
     verify_stage(stage / "Resources" if mac else stage)
     support = (
         "NOTICE.txt",
