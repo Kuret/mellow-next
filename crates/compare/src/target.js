@@ -48,13 +48,20 @@ function mellowTarget(doc, query) {
         ? { left, top, width, height }
         : el.getBoundingClientRect();
     const blocked =
-      "iframe,frame,embed,object,portal,textarea,select,option,label,dialog,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=dialog],[role=alertdialog],[aria-disabled=true],[inert]";
+      "iframe,frame,embed,object,portal,textarea,select,option,dialog,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=dialog],[role=alertdialog],[aria-disabled=true],[inert]";
     const control =
       "a,area,input,button,summary,[role],[tabindex],[draggable=true]";
     function unsafe(el) {
       if (!el || el.closest(blocked) || el.isContentEditable) return true;
       for (let e = el; e; e = e.parentElement) {
         if (e.shadowRoot || e.localName.includes("-")) return true;
+        // A label can activate a different target (including a file input).
+        // A direct hit on its own slider doesn't delegate through the label.
+        if (
+          e.localName === "label" &&
+          !(el.localName === "input" && el.type === "range" && e.control === el)
+        )
+          return true;
         if (
           e.localName === "input" &&
           !["range", "checkbox", "radio", "button"].includes(e.type)

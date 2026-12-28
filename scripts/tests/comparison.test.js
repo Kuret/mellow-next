@@ -207,3 +207,20 @@ test("refuse a stale document, internal page or subframe", () => {
   a.doc.URL = "about:blank";
   assert.equal(a.sample("Hover").Err, "Page");
 });
+test("a wrapped slider is safe only when directly hit and correctly labeled", () => {
+  const app = page();
+  const label = app.make("label", "level");
+  const slider = app.make("input", "light", 0, { type: "range" });
+  slider.type = "range";
+  slider.parentElement = label;
+  assert.equal(app.sample("Press").Err, "Sensitive");
+  label.control = slider;
+  const target = app.sample("Press").Ok.target;
+  assert.ok(app.sample("Drag", target).Ok);
+  assert.ok(app.sample("Release", target).Ok);
+  app.doc.elementFromPoint = () => label;
+  assert.equal(app.sample("Press").Err, "Sensitive");
+  app.doc.elementFromPoint = () => slider;
+  slider.type = "file";
+  assert.equal(app.sample("Press").Err, "Sensitive");
+});
