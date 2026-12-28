@@ -25,15 +25,19 @@ impl Session {
     /// An opaque key for named platform stores. Never derive it from a
     /// synced ID or reuse it between the local profile and a paired one.
     pub fn mobile_site_id(&self) -> Result<String, LabError> {
-        if self.is_protected() {
-            return Err(LabError::Locked);
-        }
+        self.mobile_site_storage()?.ok_or(LabError::Locked)
+    }
+
+    /// Ordinary Spaces share their local store. A password-protected Space
+    /// stays temporary until the user explicitly opts in on this device.
+    pub fn mobile_site_storage(&self) -> Result<Option<String>, LabError> {
+        self.require_site_access()?;
         let mut current = self
             .client
             .read_local::<Record>(MOBILE)
             .map_err(|_| LabError::Save)?
             .active;
-        if current.is_none() {
+        if current.is_none() && !self.is_protected() {
             let new = Id::new_v4();
             self.client
                 .update_local(MOBILE, |record: &mut Record| {
@@ -41,39 +45,54 @@ impl Session {
                 })
                 .map_err(|_| LabError::Save)?;
         }
-        Ok(current.ok_or(LabError::Save)?.to_string())
+        Ok(current.map(|id| id.to_string()))
+    }
+
+    pub fn reset_mobile_sites(&self, expected: String) -> Result<String, LabError> {
+        self.change_mobile_sites(Some(expected), true)?
+            .ok_or(LabError::Save)
     }
 
     /// Retire the platform store before deleting it. A process death mid-clear
-    /// must never make the next page use the old account again.
-    pub fn reset_mobile_sites(&self, expected: String) -> Result<String, LabError> {
-        if self.is_protected() || self.client.snapshot().model.is_none() {
-            return Err(LabError::Locked);
+    /// must never make the next page use the old account again. Opt-in and
+    /// opt-out start clean and never transfer cookies between generations.
+    pub fn change_mobile_sites(
+        &self,
+        expected: Option<String>,
+        remember: bool,
+    ) -> Result<Option<String>, LabError> {
+        self.require_site_access()?;
+        if expected.is_none() && !remember
+            || !self.is_protected() && (!remember || expected.is_none())
+        {
+            return Err(LabError::Changed);
         }
-        let expected = expected.parse::<Id>().map_err(|_| LabError::Changed)?;
-        let next = Id::new_v4();
+        let expected = expected
+            .map(|s| s.parse::<Id>().map_err(|_| LabError::Changed))
+            .transpose()?;
+        let next = remember.then(Id::new_v4);
         let mut applied = Err(LabError::Changed);
         self.client
             .update_local(MOBILE, |record: &mut Record| {
-                if record.active != Some(expected) {
+                if record.active != expected {
                     return;
                 }
-                if record.retired.len() >= MAX_PENDING {
-                    applied = Err(LabError::Save);
-                    return;
+                if let Some(id) = record.active {
+                    if record.retired.len() >= MAX_PENDING {
+                        applied = Err(LabError::Save);
+                        return;
+                    }
+                    record.retired.push(id);
                 }
-                record.retired.push(expected);
-                record.active = Some(next);
-                applied = Ok(next.to_string());
+                record.active = next;
+                applied = Ok(next.map(|id| id.to_string()));
             })
             .map_err(|_| LabError::Save)?;
         applied
     }
 
     pub fn retired_mobile_sites(&self) -> Result<Vec<String>, LabError> {
-        if self.is_protected() {
-            return Err(LabError::Locked);
-        }
+        self.require_site_access()?;
         let record = self
             .client
             .read_local::<Record>(MOBILE)
@@ -89,9 +108,7 @@ impl Session {
     }
 
     pub fn finish_mobile_reset(&self, retired: String) -> Result<(), LabError> {
-        if self.is_protected() {
-            return Err(LabError::Locked);
-        }
+        self.require_site_access()?;
         let id = retired.parse::<Id>().map_err(|_| LabError::Changed)?;
         self.client
             .update_local(MOBILE, |record: &mut Record| {
@@ -104,10 +121,17 @@ impl Session {
 }
 
 impl Session {
-    fn site_record(&self) -> Result<Record, LabError> {
-        if self.is_protected() && !self.protected_active() {
+    fn require_site_access(&self) -> Result<(), LabError> {
+        if (self.is_protected() && !self.protected_active())
+            || self.client.snapshot().model.is_none()
+        {
             return Err(LabError::Locked);
         }
+        Ok(())
+    }
+
+    fn site_record(&self) -> Result<Record, LabError> {
+        self.require_site_access()?;
         self.client.read_local(SITES).map_err(|_| LabError::Save)
     }
 
@@ -312,6 +336,77 @@ mod tests {
         assert!(work.retired_mobile_sites().unwrap().is_empty());
         assert_eq!(work.mobile_site_id().unwrap(), next);
         assert_eq!(core.mobile_site_id().unwrap(), regular);
+    }
+
+    #[test]
+    fn protected_mobile_persistence_is_opt_in_bound_to_one_grant_and_reversible() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let regular = core.mobile_site_id().unwrap();
+        let separate = core.create_isolated("Office".into()).unwrap();
+        let office = separate.mobile_site_id().unwrap();
+        let password = "Synthetic private test password";
+        let child = core
+            .create_protected(core.begin_protected().unwrap(), password.into())
+            .unwrap();
+        let id = child.partition_id().unwrap();
+        let sequence = child.sidebar().sequence;
+        assert_eq!(child.mobile_site_storage().unwrap(), None);
+        assert!(child.change_mobile_sites(None, false).is_err());
+        assert!(
+            core.change_mobile_sites(Some(regular.clone()), false)
+                .is_err()
+        );
+        assert!(separate.change_mobile_sites(None, true).is_err());
+        let saved = child.change_mobile_sites(None, true).unwrap().unwrap();
+        assert_ne!(saved, regular);
+        assert_ne!(saved, office);
+        assert_ne!(saved, id);
+        assert!(child.change_mobile_sites(None, true).is_err());
+        assert!(
+            child
+                .change_mobile_sites(Some(office.clone()), false)
+                .is_err()
+        );
+        assert_eq!(child.sidebar().sequence, sequence);
+        child.lock().unwrap();
+        assert!(child.mobile_site_storage().is_err());
+        assert!(
+            child
+                .change_mobile_sites(Some(saved.clone()), false)
+                .is_err()
+        );
+        assert!(child.retired_mobile_sites().is_err());
+        drop(child);
+        let reopen = || {
+            core.open_protected(core.begin_protected().unwrap(), id.clone(), password.into())
+                .unwrap()
+        };
+        let child = reopen();
+        assert_eq!(child.mobile_site_id().unwrap(), saved);
+        let fresh = child.reset_mobile_sites(saved.clone()).unwrap();
+        assert_ne!(saved, fresh);
+        assert!(child.reset_mobile_sites(saved.clone()).is_err());
+        assert_eq!(
+            child
+                .change_mobile_sites(Some(fresh.clone()), false)
+                .unwrap(),
+            None
+        );
+        child.lock().unwrap();
+        assert!(child.finish_mobile_reset(saved.clone()).is_err());
+        drop(child);
+        let child = reopen();
+        assert_eq!(child.mobile_site_storage().unwrap(), None);
+        assert_eq!(
+            child.retired_mobile_sites().unwrap(),
+            vec![saved.clone(), fresh.clone()]
+        );
+        child.finish_mobile_reset(saved).unwrap();
+        child.finish_mobile_reset(fresh).unwrap();
+        assert!(child.retired_mobile_sites().unwrap().is_empty());
+        assert_eq!(core.mobile_site_id().unwrap(), regular);
+        assert_eq!(separate.mobile_site_id().unwrap(), office);
     }
 
     #[test]
