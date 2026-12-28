@@ -12,6 +12,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from release_android import version_code
+
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = json.loads((ROOT / "crates/update/products.json").read_text())
 PRODUCTS = {name: key for key, name in NAMES.items()}
@@ -28,7 +30,7 @@ def validate_file(path):
         raise ValueError(f"Expected a regular release file at {path}.")
 
 
-def check_contents(path, product):
+def check_contents(path, product, build):
     # This is an extra check against accidentally including a paired test
     # package or a local profile. Build and verify the archive first.
     if product.startswith(("linux-", "relay-")):
@@ -69,9 +71,10 @@ def check_contents(path, product):
                 raise ValueError(f"Damaged ZIP or duplicate names at {path}.")
         if product == "android":
             subprocess.run(["apksigner", "verify", path], check=True)
-            data = subprocess.check_output(["aapt2", "dump", "badging", path])
-            if not data.startswith(b"package: name='app.mellownext' "):
-                raise ValueError("Choose the personal Android APK.")
+            if version_code(path) != build:
+                raise ValueError(
+                    "The Android version code must match the release build number."
+                )
             required = {"AndroidManifest.xml", "lib/arm64-v8a/libmellow_session.so"}
         elif product.startswith("macos-"):
             required = {"Mellow Next.app/Contents/MacOS/mellow-desktop"}
@@ -118,7 +121,7 @@ def create(args, work):
         name = f"{args.channel}-{args.build}-{path.name}"
         copy = packages / name
         shutil.copyfile(path, copy)
-        check_contents(copy, product)
+        check_contents(copy, product, args.build)
         expected[product] = (name, digest(copy))
 
     command = [

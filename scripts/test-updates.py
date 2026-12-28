@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from release_android import version_code
+
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
 from release_fixture import ROOT, Authority, mirror, run, signing_args
 
@@ -180,13 +182,23 @@ def exercise(work, verifier, real):
         )
 
         if real:
-            server.repo = v2.publish(
-                verifier, work / "actual", real, 4, 5, previous=latest
-            )
+            # Actual APKs already have a fixed version. Their build numbers
+            # belong in an independent channel, outside the rollback tests.
+            authority = Authority(work / "packages")
+            apk = next((p for p in real if p.name == PRODUCTS["android"]), None)
+            version = version_code(apk) if apk is not None else 1
+            if apk is not None:
+                authority.publish(
+                    verifier, work / "wrong-version", [apk], version + 1, 1, ok=False
+                )
+                assert not (work / "wrong-version").exists()
+            server.repo = authority.publish(verifier, work / "actual", real, version, 1)
+            trust = {"root": authority.root, "state": "personal"}
             for path in real:
                 product = next(k for k, v in PRODUCTS.items() if v == path.name)
-                details = json.loads(check(product=product))
-                verified = Path(download(details, product=product))
+                details = json.loads(check(product=product, **trust))
+                assert details["build"] == version
+                verified = Path(download(details, product=product, **trust))
                 assert sha256(path) == sha256(verified) == details["sha256"]
                 print(
                     f"{product} passed the signed HTTPS round trip ({details['bytes']} bytes)."
