@@ -1,3 +1,4 @@
+// Modified by Mellow Next. Gesture recognition is optional when unavailable.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::{
@@ -65,7 +66,7 @@ pub struct WindowsWindowState {
     pub last_reported_capslock: Cell<Option<Capslock>>,
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
-    pub direct_manipulation: DirectManipulationHandler,
+    pub direct_manipulation: Option<DirectManipulationHandler>,
 
     pub(crate) renderer: RefCell<GraphicsRenderer>,
     /// Set when the next `draw_window` call must be treated as a forced
@@ -159,8 +160,28 @@ impl WindowsWindowState {
         let fullscreen = None;
         let initial_placement = None;
 
-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
-            .context("initializing Direct Manipulation")?;
+        // A missing gesture provider must not disable keyboard and mouse
+        // input. Keep all other startup failures visible to the caller.
+        let direct_manipulation = match DirectManipulationHandler::new(hwnd, scale_factor) {
+            Ok(handler) => Some(handler),
+            Err(error)
+                if error
+                    .downcast_ref::<windows::core::Error>()
+                    .is_some_and(|inner| {
+                        matches!(
+                            inner.code(),
+                            E_NOTIMPL
+                                | E_NOINTERFACE
+                                | REGDB_E_CLASSNOTREG
+                                | CLASS_E_CLASSNOTAVAILABLE
+                        )
+                    }) =>
+            {
+                log::warn!("Direct Manipulation is unavailable. {error}");
+                None
+            }
+            Err(error) => return Err(error).context("initializing Direct Manipulation"),
+        };
 
         Ok(Self {
             origin: Cell::new(origin),
