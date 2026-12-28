@@ -378,6 +378,7 @@ def site(*, leave_page=None, finish_download=None):
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
                 }});
                 </script>""",
+                "/reader": (ROOT / "crates/host/tests/web/reader.html").read_text(),
                 "/preedit": PREEDIT,
                 "/practice": PRACTICE,
                 "/another": CHANGED,
@@ -2386,6 +2387,59 @@ def exercise_uploads(root, mixed):
         left.title("Marble Ridge · Mellow Next")
         assert requests["/shared"] == 2 and visits["/submit"] == 3, (requests, visits)
         print("After a remote close, a late picker result cannot reach a new tab.")
+
+
+def exercise_reader(root, mixed):
+    from reader_test import ScreenReader
+
+    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+        reader = ScreenReader(start, root)
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        left.focus()
+        time.sleep(0.35)
+        start_password_setup()
+        type_password()
+        type_password()
+        child = protected_space(left)
+        key("t", value=base + "/reader")
+        child.pixel(BLUE, x=600)
+        if mixed:
+            choose_engine(True)
+            child.pixel(GECKO, x=600)
+        reader.read("Save marker")
+        checked("wtype", "-k", "Return")
+        reader.read("Saved locally")
+        checked("wtype", "-k", "Tab")
+        reader.read("Another island")
+        key("l")
+        reader.covered()
+        checked("wtype", "-k", "Escape")
+        reader.read("Another island")
+        key("Page_Up", shift=True)
+        left.title(EMPTY)
+        reader.covered()
+        key("Page_Down", shift=True)
+        left.title(PROTECTED_TITLE)
+        reader.read("Another island")
+        key("l", shift=True)
+        wait("protected lock", no_protected_view)
+        reader.covered()
+        right.title(EMPTY)
+        assert visits == {"/reader": 2 if mixed else 1}, visits
+        print("AT-SPI read the page and followed keyboard focus.")
+        print("Finder, switching Spaces and locking removed the page from AT-SPI.")
 
 
 def exercise_preedit(root, mixed):
@@ -4628,6 +4682,9 @@ if __name__ == "__main__":
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
+        "--reader", action="store_true", help="check the platform accessibility tree"
+    )
+    mode.add_argument(
         "--preedit", action="store_true", help="check text composition on a private Wayland display"
     )
     mode.add_argument(
@@ -4732,6 +4789,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_uploads
             if args.uploads
+            else exercise_reader
+            if args.reader
             else exercise_preedit
             if args.preedit
             else exercise_login

@@ -1,17 +1,7 @@
 use super::*;
 use mellow_surface::{PageNode as N, PageRole as R};
 
-pub const PAGE: &[u8] = br#"<!doctype html><meta charset=utf-8><title>Field notes</title>
-<style>input{display:block}</style>
-<main><h2>Azores</h2><p>West of Pico</p>
-<button autofocus onclick="this.textContent='Saved locally'; document.title='Saved'">Save marker</button>
-<a href="/target">Another island</a>
-<input type=checkbox aria-label="Public" checked>
-<input aria-label="Name" value="DoNotReadThis">
-<input type=password aria-label="Passphrase" value="DoNotReadThis">
-<div contenteditable aria-label="Editor">DoNotReadThis</div>
-<span aria-hidden=true>DoNotReadThis</span><button hidden>DoNotReadThis</button>
-</main>"#;
+pub const PAGE: &[u8] = include_bytes!("reader.html");
 
 #[test]
 #[ignore = "Requires the CEF helper"]
