@@ -58,9 +58,13 @@ async fn locking_hides_the_published_model_even_if_the_journal_cannot_be_read() 
             .db
             .execute_batch("CREATE TEMP TABLE journal(unavailable)")
             .unwrap();
-        assert!(replica.pending_count().is_err());
+        // Publishing the unlocked overlay needs no further database read.
+        assert_eq!(replica.pending_count().unwrap(), 1);
+        client.shared.publish(&replica).unwrap();
     }
+    let _ = observer.borrow_and_update();
     let locked = client.lock();
+    assert!(client.shared.db.lock().unwrap().pending_count().is_err());
     assert!(client.snapshot().model.is_none());
     assert!(observer.has_changed().unwrap());
     assert!(observer.borrow().last_edit.is_none());

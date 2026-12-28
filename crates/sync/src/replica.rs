@@ -636,6 +636,12 @@ impl Replica {
     }
 
     pub fn pending_count(&self) -> Result<usize> {
+        // The unlocked overlay includes any accepted local commands behind
+        // a held prefix. Counting it avoids another fallible read after an
+        // edit has committed, as well as a scan of a long offline outbox.
+        if let Some(state) = &self.state {
+            return Ok(state.pending.len());
+        }
         if self.held.is_some() {
             return Ok(self.db.query_row(
                 "SELECT count(*) FROM journal WHERE local_counter IS NOT NULL AND (seq IS NULL OR seq>?)",
