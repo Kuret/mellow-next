@@ -25,6 +25,35 @@ const EDITED: &str = r#"
     addEventListener("change", edited, true);
 })();"#;
 
+const SELECTION: &str = r#"
+(() => {
+    let last = "", queued = false;
+    function selected() {
+        const node = document.activeElement;
+        if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+            if (node.type === "password" || /password|one-time-code|cc-/i.test(node.autocomplete)) return "";
+            return node.value.slice(node.selectionStart, node.selectionEnd);
+        }
+        if (node instanceof HTMLIFrameElement) return "";
+        return String(getSelection() || "");
+    }
+    function report() {
+        queued = false;
+        let text = selected();
+        if (text.length > 12288) text = "";
+        if (last !== text) {
+            last = text;
+            webkit.messageHandlers.selection.postMessage(text);
+        }
+    }
+    function schedule(){
+        if (!queued) { queued = true; requestAnimationFrame(report); }
+    }
+    document.addEventListener("selectionchange", schedule, true);
+    document.addEventListener("focusin", schedule, true);
+    document.addEventListener("select", schedule, true);
+})();"#;
+
 pub fn script(web: &WebView, source: &str) {
     web.evaluate_javascript(source, Some(WORLD), None, gio::Cancellable::NONE, |_| {});
 }
@@ -132,6 +161,31 @@ impl Page {
             manager.register_script_message_handler("edited", Some(WORLD)),
             "WebKit could not track form edits."
         );
+        manager.connect_script_message_received(Some("selection"), move |_, value| {
+            if !value.is_string() {
+                return;
+            }
+            let text = value.to_str();
+            out.send(Event::Selection(
+                if text.len() <= mellow_surface::MAX_TEXT {
+                    text.to_string()
+                } else {
+                    String::new()
+                },
+            ));
+        });
+        ensure!(
+            manager.register_script_message_handler("selection", Some(WORLD)),
+            "WebKit could not track selected text."
+        );
+        manager.add_script(&UserScript::for_world(
+            SELECTION,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            WORLD,
+            &[],
+            &[],
+        ));
         manager.add_script(&UserScript::for_world(
             EDITED,
             UserContentInjectedFrames::AllFrames,
@@ -186,7 +240,41 @@ impl Page {
         self.web.load_uri(uri);
     }
 
-    pub fn handle(&mut self, control: Control) {
+    // A native click can transfer focus. Let GTK apply the preceding
+    // Wayland events before applying an edit from the control pipe.
+    async fn settle_input(&self) -> bool {
+        use webkit6::glib::{ControlFlow, future_with_timeout};
+        if self.frozen || !self.web.is_mapped() {
+            return false;
+        }
+        let (send, receive) = async_channel::bounded(1);
+        self.web.display().sync();
+        let callback = self.web.add_tick_callback(move |_, _| {
+            let _ = send.try_send(());
+            ControlFlow::Break
+        });
+        if future_with_timeout(std::time::Duration::from_millis(250), receive.recv())
+            .await
+            .is_err()
+        {
+            callback.remove();
+            return false;
+        }
+        // GTK may already have handed a pointer move to WebKit while
+        // WebKit waits for the page to acknowledge it before forwarding
+        // the button press. Cross the web process too, without reading
+        // anything from the page.
+        matches!(
+            future_with_timeout(
+                std::time::Duration::from_millis(250),
+                self.web.can_execute_editing_command_future("InsertText")
+            )
+            .await,
+            Ok(Ok(()))
+        )
+    }
+
+    pub async fn handle(&mut self, control: Control) {
         let out = self.out;
         let web = &self.web;
         match control {
@@ -213,7 +301,20 @@ impl Page {
                 self.scale.set(f64::from(size.factor()));
                 self.apply_scale();
             }
-            Control::Web(command) => self.action(command),
+            Control::Web(command) => {
+                if matches!(
+                    command,
+                    Action::Text(_)
+                        | Action::Paste(_)
+                        | Action::CommitComposition(_)
+                        | Action::Edit(_)
+                ) && !self.settle_input().await
+                {
+                    out.send(Event::Refused);
+                } else {
+                    self.action(command)
+                }
+            }
             _ => {}
         }
     }

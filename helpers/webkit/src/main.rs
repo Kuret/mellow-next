@@ -116,7 +116,7 @@ fn main() -> Result<()> {
                 }
                 ProfileCommand::Send { id, command } => {
                     let pane = pages.get_mut(&id).context("Unknown WebKit window.")?;
-                    pane.handle(command);
+                    pane.handle(command).await;
                 }
                 ProfileCommand::Shutdown => break,
             }
