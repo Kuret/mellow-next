@@ -338,3 +338,82 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
     assert_eq!(fs::read_dir(output.path())?.count(), 0);
     Ok(())
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn migrate_between_proxy_and_direct_transport_via_a_fresh_relay() -> Result<()> {
+    use mellow_relay::{installation::DirectRelay, serve_direct};
+    use mellow_sync::restore::restore_direct;
+    use mellow_wire::link::Transport;
+
+    let (origin, owner) = setup().await;
+    owner.client.edit(page())?;
+    settle(&owner.client, 1).await;
+    let code = reserve(&owner).await;
+    let backup = origin.path().join("proxy.sqlite");
+    Log::open(&origin.path().join("relay.sqlite"))?.backup(&backup)?;
+    let dir = tempdir()?;
+    let target = dir.path().join("new");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let host = listener.local_addr()?.to_string();
+    assert!(restore_direct(&backup, &target, "https://bad", &code, |_| unreachable!()).is_err());
+    assert!(!target.exists());
+
+    restore_direct(&backup, &target, &host, &code, |_| unreachable!())?;
+    let files = target.join("relay");
+    private(&files.join("relay.key"), 0o600);
+    let next = fs::read_to_string(target.join("recovery-code.txt"))?;
+    let direct = DirectRelay::open(&files)?;
+    assert_eq!(
+        LinkCode::parse_recovery(&next).unwrap().transport(),
+        Transport::Direct(direct.identity.fingerprint())
+    );
+    let server = tokio::spawn(serve_direct(listener, direct.log, direct.identity));
+    let receiver = recover(&next, &dir.path().join("direct-device")).await;
+    settle(&receiver.client, 1).await;
+    assert!(receiver.profile.token.starts_with("ml65:"));
+    receiver.client.edit(page())?;
+    settle(&receiver.client, 2).await;
+    let code = reserve(&receiver).await;
+    let archive = dir.path().join("direct.sqlite");
+    Log::open(&files.join("relay.sqlite"))?.backup(&archive)?;
+    let secret = fs::read(files.join("relay.key"))?;
+    assert!(
+        !fs::read(&archive)?
+            .windows(secret.len())
+            .any(|s| s == secret)
+    );
+    server.abort();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    let target = dir.path().join("return");
+    assert!(
+        restore(
+            &archive,
+            &target,
+            &direct.endpoint,
+            &code,
+            |_| unreachable!()
+        )
+        .is_err()
+    );
+    assert!(!target.exists());
+    restore(&archive, &target, &endpoint, &code, |_| unreachable!())?;
+    let log = Log::open(&target.join("relay/relay.sqlite"))?;
+    assert_eq!(log.transport()?, Transport::Proxy);
+    assert!(!target.join("relay/relay.key").exists());
+    let server = tokio::spawn(async move { axum::serve(listener, router(log)).await.unwrap() });
+    let next = fs::read_to_string(target.join("recovery-code.txt"))?;
+    let final_device = recover(&next, &dir.path().join("proxy-device")).await;
+    settle(&final_device.client, 2).await;
+    assert!(mellow_wire::link::valid_bearer(&final_device.profile.token));
+    assert_ne!(
+        receiver.profile.binding.stream.server,
+        final_device.profile.binding.stream.server
+    );
+    assert_eq!(
+        receiver.client.snapshot().model,
+        final_device.client.snapshot().model
+    );
+    server.abort();
+    Ok(())
+}
