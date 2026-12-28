@@ -53,6 +53,12 @@ Use two controlled pages with separate audio controls. Open **Page protections**
 
 Test website permissions only with a [simulated camera and microphone](BUILD.md).
 
+## Check a page with a screen reader
+
+Use Narrator or NVDA on Windows, VoiceOver on Apple devices, Orca on Linux and TalkBack on Android. Start in an ordinary Space. On a practice page, read a heading, follow a link, move between form controls and toggle a checkbox. Check the name, role and state after each action. On desktop, press Tab to focus a control before activating it. Repeat with the other engine in a split.
+
+Try the same page in a protected Space with made-up form data. Switch Spaces, come back and lock the Space. Check that the screen reader can no longer read the page or activate any of its controls. Record the device, engine and screen reader version with any missing labels, stale announcements or changes in focus.
+
 ## Check a practice login
 
 Follow [Try a desktop password manager](BROWSER.md#try-a-desktop-password-manager) with a disposable test item. Compare the exact site shown in the manager and in Mellow. Return to the same window and check that each sample value reaches the intended field. Try Chromium and Gecko separately. Reload during sign-in mode, then repeat with a navigation from a second device. After each change, check that Mellow pauses typing before the new page receives any text. End sign-in mode before trying again.

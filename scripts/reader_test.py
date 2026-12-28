@@ -24,8 +24,8 @@ def binary(name):
 
 class ScreenReader:
     def __init__(self, start, root):
-        # Never inspect the login session. Both daemons and their sockets
-        # belong to this temporary directory, including accessibility data.
+        # Never inspect the login session. The daemons, their sockets and
+        # the accessibility data all stay in this temporary directory.
         assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={root}/bus"
         assert Path(os.environ["XDG_RUNTIME_DIR"]) == root
         os.environ.pop("AT_SPI_BUS_ADDRESS", None)

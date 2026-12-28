@@ -242,7 +242,7 @@ function makeReader(isVisible) {
         return;
       if (valid() && node.actionCount > 0) node.doAction(0);
     } catch {
-      // The control may disappear on its own focus or navigation event.
+      // The control may disappear when it takes focus or the page navigates.
     }
   }
 

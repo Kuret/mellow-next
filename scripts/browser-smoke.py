@@ -2447,7 +2447,7 @@ def exercise_reader(root, mixed):
         right.title(EMPTY)
         assert visits == {"/reader": 2 if mixed else 1}, visits
         print("AT-SPI read the page and followed keyboard focus.")
-        print("Finder, switching Spaces and locking removed the page from AT-SPI.")
+        print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 
 
 def exercise_preedit(root, mixed):

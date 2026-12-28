@@ -241,6 +241,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --reader
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
@@ -276,6 +278,8 @@ The `--cleanup` runs terminate one browser with its page helper suspended, then 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
 
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
+
+The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. Use `--mixed --reader` for Gecko.
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
