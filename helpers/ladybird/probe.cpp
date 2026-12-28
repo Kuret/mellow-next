@@ -39,6 +39,23 @@ class ProbeApp final : public WebView::Application {
     bool should_coordinate_browser_process() const override { return false; }
 };
 
+// The alpha still has individual setters. The newer settings service
+// takes the same JSON change that the native preferences page uses.
+bool install_test_rules(auto& settings)
+{
+    auto rules = "/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n"_string;
+    if constexpr (requires { settings.set_custom_content_blocker_filters(rules); }) {
+        settings.set_custom_content_blocker_filters(rules);
+    } else {
+        JsonObject blocker;
+        blocker.set("customFilters"sv, rules);
+        JsonObject changes;
+        changes.set("contentBlockers"sv, move(blocker));
+        settings.apply_changes(changes.serialized());
+    }
+    return settings.custom_content_blocker_filters() == rules;
+}
+
 // Uses a fresh temporary profile. The launcher mounts only the
 // checksum-verified Mozilla package and the synthetic test site.
 ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme)
@@ -237,18 +254,16 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     auto app = TRY(ProbeApp::create({ .strings = arguments }));
     auto& settings = WebView::Application::settings();
     settings.set_background_networking_enabled(false);
-    settings.set_filter_list_updates_enabled(false);
+    if (settings.automatic_filter_list_updates_allowed())
+        return 7;
     auto filter = Core::Environment::get("MELLOW_FILTER"sv);
     bool extension = filter == "ublock"sv;
     bool filtering = filter == "native"sv;
     if (!extension && !filtering && filter != "off"sv)
         return 7;
     settings.set_content_blocker_enabled(filtering);
-    if (filtering) {
-        settings.set_custom_content_blocker_filters("/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n"_string);
-        if (!app->content_blocking_enabled())
-            return 7;
-    }
+    if (filtering && (!install_test_rules(settings) || !app->content_blocking_enabled()))
+        return 7;
     auto theme = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
     if (extension)
         TRY(configure_ublock(*app, loop, theme.string()));
