@@ -1,0 +1,171 @@
+//! Local, short-lived input matching between disposable engine panes.
+//! There is no tab, profile, URL, typed text or network client on this channel.
+use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
+
+/// Fractions of the visible viewport. The same representation describes a
+/// point within an element, even when the panes have different scale factors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Point {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl Point {
+    pub fn from_ratio(x: f64, y: f64) -> Option<Self> {
+        fn ratio(t: f64) -> Option<u16> {
+            (0.0..=1.0)
+                .contains(&t)
+                .then(|| (t * u16::MAX as f64).round() as u16)
+        }
+        Some(Self {
+            x: ratio(x)?,
+            y: ratio(y)?,
+        })
+    }
+
+    pub fn pixels(self, w: f64, h: f64) -> (f64, f64) {
+        let scale = |p: u16, len: f64| (p as f64 * len / u16::MAX as f64).min((len - 1.).max(0.));
+        (scale(self.x, w), scale(self.y, h))
+    }
+}
+
+/// A hint from the source engine for a single action. These opaque checksums
+/// detect unintended differences. Never use them as a security boundary.
+/// A receiver must also hit-test and enforce its own control restrictions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub page: [u32; 2],
+    pub node: [u32; 2],
+    pub focus: [u32; 2],
+    pub within: Point,
+    /// Signed for right-to-left horizontal scroll containers.
+    pub offset: i16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Purpose {
+    Hover,
+    Press,
+    Drag,
+    Release,
+    ScrollX,
+    ScrollY,
+    AlignX,
+    AlignY,
+    Keyboard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Probe {
+    pub id: NonZeroU32,
+    pub at: Point,
+    pub purpose: Purpose,
+    pub expected: Option<Target>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sample {
+    pub at: Point,
+    pub target: Target,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reason {
+    Page,
+    Focus,
+    Layout,
+    Control,
+    Sensitive,
+    Prompt,
+    Interrupted,
+    Timeout,
+    Paused,
+}
+
+impl Target {
+    pub fn matches(self, other: Self) -> Result<(), Reason> {
+        if self.page != other.page {
+            return Err(Reason::Page);
+        }
+        if self.focus != other.focus {
+            return Err(Reason::Focus);
+        }
+        if self.node != other.node {
+            return Err(Reason::Control);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub id: NonZeroU32,
+    pub result: Result<Sample, Reason>,
+}
+
+impl Reply {
+    pub fn stopped(id: NonZeroU32, reason: Reason) -> Self {
+        Self {
+            id,
+            result: Err(reason),
+        }
+    }
+
+    pub fn parse(json: &str) -> Option<Self> {
+        if json.len() > 1024 {
+            return None;
+        }
+        serde_json::from_str(json).ok()
+    }
+}
+
+impl Probe {
+    pub fn json(self) -> String {
+        // Only fixed enums and bounded numbers can reach the renderer.
+        serde_json::to_string(&self).expect("serializable comparison query")
+    }
+
+    pub fn parse(json: &str) -> Option<Self> {
+        if json.len() > 1024 {
+            return None;
+        }
+        serde_json::from_str(json).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edges_stay_in_view() {
+        let end = Point::from_ratio(1., 1.).unwrap();
+        assert_eq!(end.pixels(320., 200.), (319., 199.));
+        assert!(Point::from_ratio(f64::NAN, 0.).is_none());
+        assert!(Point::from_ratio(0., -0.01).is_none());
+        let (x, y) = Point::from_ratio(0.5, 0.25).unwrap().pixels(768., 540.);
+        assert!((x - 384.).abs() < 0.01 && (y - 135.).abs() < 0.01);
+    }
+
+    #[test]
+    fn strict_probe_has_no_script_or_text_parameter() {
+        let query = r#"{"id":7,"at":{"x":1,"y":65535},"purpose":"Press","expected":null}"#;
+        assert_eq!(Probe::parse(query).unwrap().json(), query);
+        for bad in [
+            query.replace("65535", "65536"),
+            query.replace("Press", "Text"),
+            query.replace(":7", ":0"),
+            query.replace("{\"id\"", "{\"text\":\"do not replay\",\"id\""),
+        ] {
+            assert_eq!(Probe::parse(&bad), None);
+        }
+        assert!(Reply::parse(r#"{"id":1,"result":{"Err":"Sensitive"}}"#).is_some());
+        assert!(Reply::parse(r#"{"id":1,"result":{"Err":"Click"}}"#).is_none());
+        assert!(Reply::parse(&" ".repeat(1025)).is_none());
+    }
+}
