@@ -429,6 +429,73 @@ fn ladybird_popup_opens_extension_tools() -> Result<()> {
     exercise_tools(true)
 }
 
+fn type_key(tab: &Tab, code: u16, modifiers: u32, text: &str) {
+    for down in [true, false] {
+        tab.host.web(A::Key {
+            code,
+            modifiers,
+            text: text.into(),
+            down,
+        });
+    }
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_dashboard_edits() -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store.clone());
+    let host = launch(
+        &mut profile,
+        format!("{}/write-filter", site.origin),
+        Size::new(720, 780),
+    )?;
+    let mut tab = Tab { host, seen: vec![] };
+    tab.host.web(A::Focus(true));
+    tab.title("blocked hidden marked")?;
+    tab.host.web(A::Blocker(Dashboard));
+    expect_panel(&mut tab, Dashboard, true)?;
+    // Wait for Settings to finish opening before selecting My filters.
+    let color = |f: &mellow_host::Frame, x: usize, y: usize| {
+        let i = (720 * y + x) * 4;
+        [f.pixels[i], f.pixels[i + 1], f.pixels[i + 2]]
+    };
+    let blue = |p: [u8; 3]| p[0] > 145 && p[1] < 135 && p[2] < 70;
+    tab.paint(|f| blue(color(f, 15, 63)) && blue(color(f, 15, 94)))?;
+    tab.click_at(267., 18., Button::Left);
+    // Wait for the loaded rules in the editor and an inactive Apply button.
+    let active = |f: &mellow_host::Frame| blue(color(f, 18, 77));
+    tab.paint(|f| {
+        !active(f)
+            && color(f, 80, 380) == [255; 3]
+            && (273..322).any(|y| (65..335).filter(|&x| color(f, x, y)[2] < 105).count() > 28)
+    })?;
+    tab.click_at(112., 280., Button::Left);
+    type_key(&tab, 65, 4, "");
+    for c in "127.0.0.1##.lighting-sample".chars() {
+        let (code, flags) = match c {
+            '#' => (51, 2),
+            '-' => (189, 0),
+            '.' => (190, 0),
+            _ => (c.to_ascii_uppercase() as u16, 0),
+        };
+        type_key(&tab, code, flags, &c.to_string());
+    }
+    tab.paint(active)?;
+    tab.click_at(78., 71., Button::Left);
+    tab.paint(|f| !active(f))?;
+    tab.host.web(A::Blocker(Closed));
+    expect_panel(&mut tab, Closed, true)?;
+    drop(profile.retire());
+    profile = SiteData::saved(store);
+    history_page(&mut profile, &format!("{}/read-filter", site.origin))?
+        .title("loaded hidden unmarked")?;
+    Ok(())
+}
+
 fn exercise_tools(popup: bool) -> Result<()> {
     use mellow_host::BlockerPanel::*;
     let dir = tempfile::tempdir()?;
@@ -684,16 +751,6 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.click(25.);
     tab.title("First field")?;
-    let type_key = |tab: &mut Tab, code, modifiers, text: &str| {
-        for down in [true, false] {
-            tab.host.web(A::Key {
-                code,
-                modifiers,
-                text: text.into(),
-                down,
-            });
-        }
-    };
     for (code, flags, text) in [
         (65, 0, "a"),
         (53, 2, "%"),
@@ -701,13 +758,13 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
         (0, 0, "é"),
         (0, 0, "🗾"),
     ] {
-        type_key(&mut tab, code, flags, text);
+        type_key(&tab, code, flags, text);
     }
     tab.title("0/0:a%.é🗾/")?;
-    type_key(&mut tab, 37, 0, "");
-    type_key(&mut tab, 8, 0, "");
+    type_key(&tab, 37, 0, "");
+    type_key(&tab, 8, 0, "");
     tab.title("0/0:a%.🗾/")?;
-    type_key(&mut tab, 9, 0, "");
-    type_key(&mut tab, 66, 2, "B");
+    type_key(&tab, 9, 0, "");
+    type_key(&tab, 66, 2, "B");
     tab.title("0/0:a%.🗾/B")
 }
