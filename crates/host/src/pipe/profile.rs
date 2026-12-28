@@ -392,7 +392,7 @@ impl Hub {
         let frames = display.dispatch(layout, events, flushed)?;
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
-                *route.state.frame.lock().unwrap() = Some(Surface::Pixels(frame));
+                route.state.publish(Some(Surface::Pixels(frame)));
             }
         }
         Ok(())
@@ -486,6 +486,9 @@ impl Hub {
                     } else {
                         (command, None)
                     };
+                    if self.stop.load(Ordering::Acquire) {
+                        return ProfileCommand::Shutdown.write(&mut writer);
+                    }
                     command.write(&mut writer)?;
                     #[cfg(target_os = "linux")]
                     if let Some(edit) = edit {
@@ -577,15 +580,15 @@ impl Hub {
                 Some(Packet::Pixels(frame))
                     if !self.native && !target.frozen.load(Ordering::Acquire) =>
                 {
-                    *target.frame.lock().unwrap() = Some(Surface::Pixels(frame))
+                    target.publish(Some(Surface::Pixels(frame)))
                 }
                 #[cfg(target_os = "linux")]
                 Some(Packet::Texture) if !target.frozen.load(Ordering::Acquire) => {
-                    *target.frame.lock().unwrap() = texture.map(Surface::Texture);
+                    target.publish(texture.map(Surface::Texture));
                 }
                 #[cfg(target_os = "windows")]
                 Some(Packet::Direct3D(_)) if !target.frozen.load(Ordering::Acquire) => {
-                    *target.frame.lock().unwrap() = texture.map(Surface::Texture);
+                    target.publish(texture.map(Surface::Texture));
                 }
                 Some(Packet::Event(event)) => {
                     #[cfg(target_os = "linux")]
@@ -629,15 +632,26 @@ impl Hub {
         Ok(())
     }
 
-    fn finish(&self, reason: String) {
-        self.capture.clear();
-        self.stop.store(true, Ordering::Release);
-        let routes = std::mem::take(&mut *self.routes.lock().unwrap());
-        for route in routes.into_values() {
-            *route.state.error.lock().unwrap() = Some(reason.clone());
-            route.state.stop.store(true, Ordering::Release);
-            route.state.frame.lock().unwrap().take();
+    // Invalidate every borrowed host synchronously. A saved engine may
+    // still be flushing its database in the background for several seconds.
+    fn invalidate_views(&self, reason: &str) {
+        let mut routes = self.routes.lock().unwrap();
+        let now = Instant::now();
+        for &id in routes.keys() {
+            self.capture.close(id, now);
         }
+        self.stop.store(true, Ordering::Release);
+        let retiring = std::mem::take(&mut *routes);
+        drop(routes);
+        for route in retiring.into_values() {
+            route.state.discard();
+            *route.state.error.lock().unwrap() = Some(reason.into());
+        }
+    }
+
+    fn finish(&self, reason: String) {
+        self.invalidate_views(&reason);
+        self.capture.clear();
     }
 }
 
@@ -727,7 +741,7 @@ impl Pool {
     }
 
     fn stop(&self) {
-        self.hub.stop.store(true, Ordering::Release);
+        self.hub.invalidate_views("The browser session ended.");
         let _ = self.wake.try_send(());
         if let Some(worker) = &self.worker {
             worker.thread().unpark();
@@ -988,10 +1002,14 @@ fn supervise(
         if let Some(status) = child.try_wait()? {
             bail!("{label} stopped ({status}).")
         }
-        ensure!(
-            !frames.is_finished() && !commands.is_finished(),
-            "The {label} host connection closed."
-        );
+        // A release can race the loop condition above. If the writer
+        // just sent Shutdown, still allow the process to flush its store.
+        if frames.is_finished() || commands.is_finished() {
+            if hub.stop.load(Ordering::Acquire) {
+                break;
+            }
+            bail!("The {label} host connection closed.");
+        }
         #[cfg(target_os = "linux")]
         if let Some(display) = display.as_mut() {
             hub.paint(display)?;
@@ -1072,6 +1090,46 @@ mod tests {
             },
         );
         (state, control)
+    }
+
+    #[test]
+    fn closing_a_profile_immediately_disables_existing_views() {
+        use mellow_surface::{CaptureEvent, CaptureRequest, Devices};
+
+        let hub = Hub::default();
+        let id = ViewId::MIN;
+        let (first, control) = insert(&hub, id);
+        let (other, _) = insert(&hub, ViewId::MAX);
+        let frame = || {
+            Some(Surface::Pixels(Frame {
+                size: Size::new(410, 290),
+                pixels: vec![0; 410 * 290 * 4],
+            }))
+        };
+        let grant = CaptureRequest {
+            id,
+            origin: "https://team.test".into(),
+            devices: Devices::Camera,
+        };
+        hub.capture.observe(id, &CaptureEvent::Asked(grant.clone()));
+        assert!(hub.capture.authorize(id, &grant));
+        control.push(Control::Web(WebAction::Text("private".into())));
+        first.publish(frame());
+        other.enqueue(WebEvent::Edited);
+        hub.invalidate_views("Closed");
+        // A receiver could have selected either view before shutdown.
+        first.enqueue(WebEvent::Edited);
+        other.publish(frame());
+        assert!(hub.capture.releasing());
+        assert!(hub.next().is_empty());
+        for state in [first, other] {
+            assert!(state.stop.load(Ordering::Acquire));
+            assert!(state.events.lock().unwrap().is_empty());
+            assert!(state.frame.lock().unwrap().is_none());
+            assert_eq!(state.error.lock().unwrap().as_deref(), Some("Closed"));
+        }
+        hub.finish("Done".into());
+        assert!(!hub.capture.releasing());
     }
 
     #[test]

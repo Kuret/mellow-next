@@ -53,6 +53,9 @@ impl State {
     // pending copy, preserving the relative order of every discrete event.
     fn enqueue(&self, event: WebEvent) -> bool {
         let mut events = self.events.lock().unwrap();
+        if self.stop.load(Ordering::Acquire) {
+            return true;
+        }
         if matches!(
             event,
             WebEvent::Accessibility(_)
@@ -72,6 +75,21 @@ impl State {
         }
         events.push(event);
         true
+    }
+
+    // A receiver may already have selected a route when its owner locks
+    // the Space. Check the flag under the same lock used for discarding.
+    fn publish(&self, surface: Option<Surface>) {
+        let mut slot = self.frame.lock().unwrap();
+        if !self.stop.load(Ordering::Acquire) {
+            *slot = surface;
+        }
+    }
+
+    fn discard(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.frame.lock().unwrap().take();
+        self.events.lock().unwrap().clear();
     }
 
     fn set_frozen(&self, frozen: bool) {
@@ -507,6 +525,10 @@ impl Host for PipeHost {
     }
 
     fn take_download(&self, id: crate::DownloadId) -> Result<std::fs::File> {
+        ensure!(
+            !self.state.stop.load(Ordering::Acquire),
+            "This session has ended."
+        );
         let view = self.view.context("Downloads are unavailable here.")?;
         let root = self
             .profile
@@ -627,7 +649,7 @@ impl Host for PipeHost {
             ) {
                 hub.capture.close(id, Instant::now());
             }
-            self.state.frame.lock().unwrap().take();
+            self.state.discard();
             self.control.push(Control::Close);
             let _ = self.wake.try_send(());
             self.notify();
@@ -818,7 +840,7 @@ fn serve(
                     Packet::Pixels(frame)
                         if !native && !frame_target.frozen.load(Ordering::Acquire) =>
                     {
-                        *frame_target.frame.lock().unwrap() = Some(Surface::Pixels(frame));
+                        frame_target.publish(Some(Surface::Pixels(frame)));
                     }
                     Packet::Event(event) if web => {
                         #[cfg(target_os = "linux")]
@@ -870,7 +892,7 @@ fn serve(
                 && !frozen
                 && let Some(frame) = host.take_frame()
             {
-                *target.frame.lock().unwrap() = Some(Surface::Pixels(frame));
+                target.publish(Some(Surface::Pixels(frame)));
             }
         }
         // The socket readers and renderer run independently. Only the
