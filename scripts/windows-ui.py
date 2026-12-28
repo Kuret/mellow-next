@@ -14,6 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from PIL import ImageGrab
+from typing_test import PRACTICE
 from wayland_test import ROOT, checked, headless_display, wait_for
 from webgl_test import PAGE, matches, site
 
@@ -339,6 +340,62 @@ def check_window(options, start, env, root):
             and not covered(image)
         )
 
+    if options.login:
+
+        def type_name():
+            checked("xdotool", "type", "--delay", "28", "moorhen")
+
+        def background():
+            return pixel(snapshot(), width - 70 * scale, 70 * scale)
+
+        def start_login():
+            key("ctrl+shift+p")
+            key("Down")
+            key("Return")
+
+        blue = (73, 121, 188)
+        orange = (220, 109, 38)
+        with site(
+            PRACTICE.encode(), gecko=PRACTICE.replace("#4979bc", "#dc6d26").encode()
+        ) as url:
+            for engine in ("Chromium", "Gecko"):
+                key("ctrl+t")
+                checked("xdotool", "type", "--delay", "18", url)
+                key("Return")
+                wait_for(lambda: matches(background(), blue), 25)
+                if engine == "Gecko":
+                    key("ctrl+e")
+                    key("Down")
+                    key("Down")
+                    key("Return")
+                    wait_for(lambda: matches(background(), orange), 25)
+                time.sleep(0.6)
+                start_login()
+                key("ctrl+r")
+                time.sleep(1)
+                initial = blue if engine == "Chromium" else orange
+                wait_for(lambda color=initial: matches(background(), color))
+                type_name()
+                time.sleep(0.25)
+                assert matches(background(), initial), (
+                    f"Typing reached reloaded {engine}"
+                )
+                key("Escape")
+                start_login()
+                type_name()
+                wait_for(lambda: matches(background(), (145, 98, 195)))
+                key("Tab")
+                checked("xdotool", "type", "--delay", "28", "river5")
+                wait_for(lambda: matches(background(), (37, 172, 130)))
+                key("Escape")
+                print(f"{engine} kept the sample text on the reviewed page.")
+            key("alt+F4")
+            key("Right")
+            key("Return")
+            if process.wait(timeout=12) != 0:
+                raise RuntimeError("The window closed with an error.")
+        return
+
     if options.wheel:
         with site(WHEEL) as url:
             key("ctrl+t")
@@ -528,18 +585,20 @@ def check_window(options, start, env, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--wheel", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wheel", action="store_true")
+    mode.add_argument("--login", action="store_true")
     parser.add_argument(
         "--system-wine",
         action="store_true",
-        help="Run the wheel test under system Wine with Proton’s DXVK for the shell.",
+        help="Run the wheel or sign-in test with system Wine and Proton’s DXVK.",
     )
-    parser.add_argument("--registration", action="store_true")
+    mode.add_argument("--registration", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
-    if args.system_wine and not (args.proton and args.wheel):
-        parser.error("--system-wine requires --wheel and --proton.")
+    if args.system_wine and not (args.proton and (args.wheel or args.login)):
+        parser.error("Use --system-wine with --proton and either --wheel or --login.")
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
     if args.proton:

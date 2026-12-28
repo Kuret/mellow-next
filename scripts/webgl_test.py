@@ -36,7 +36,7 @@ PAGE = b"""<!doctype html>
 
 
 @contextmanager
-def site(page=PAGE):
+def site(page=PAGE, *, gecko=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -45,11 +45,17 @@ def site(page=PAGE):
             if self.path != "/animation":
                 self.send_error(404)
                 return
+            body = (
+                gecko
+                if gecko and "Firefox/" in self.headers.get("User-Agent", "")
+                else page
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(page)
+            self.wfile.write(body)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever)
