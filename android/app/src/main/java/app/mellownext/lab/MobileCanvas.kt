@@ -62,10 +62,7 @@ private class PageContainer(context: Context) : FrameLayout(context) {
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            var flags = MotionEvent.FLAG_WINDOW_IS_OBSCURED
-            if (android.os.Build.VERSION.SDK_INT >= 29)
-                flags = flags or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
-            selectPane(event.flags and flags == 0)
+            selectPane(event.unobscured())
         }
         return false
     }

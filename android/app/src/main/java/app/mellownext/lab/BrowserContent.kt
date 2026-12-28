@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.content.Context
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewStructure
 import androidx.activity.ComponentActivity
@@ -12,6 +13,12 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+
+internal fun MotionEvent.unobscured(): Boolean {
+    var mask = MotionEvent.FLAG_WINDOW_IS_OBSCURED
+    if (Build.VERSION.SDK_INT >= 29) mask = mask or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
+    return flags and mask == 0
+}
 
 internal fun View.excludeForms() {
     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -63,6 +70,13 @@ internal fun PrivateDialog(
         AndroidView(
             factory = { context ->
                 object : BrowserContent(context) {
+                    init {
+                        filterTouchesWhenObscured = true
+                    }
+
+                    override fun onFilterTouchEventForSecurity(event: MotionEvent): Boolean =
+                        event.unobscured() && super.onFilterTouchEventForSecurity(event)
+
                     @Composable override fun Content() = current()
                 }
             }

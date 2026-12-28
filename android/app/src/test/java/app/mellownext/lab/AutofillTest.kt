@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.app.assist.AssistStructure
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewStructure
@@ -69,7 +70,40 @@ class AutofillTest {
             compose.runOnIdle {
                 val root = window.get().findViewById<ViewGroup>(android.R.id.content)
                 checkPrivateForm(root.getChildAt(0))
-                checkPrivateForm(requireNotNull(dialog).parent as View)
+                val protected = requireNotNull(dialog).parent as View
+                checkPrivateForm(protected)
+                val point =
+                    MotionEvent.PointerProperties().apply {
+                        id = 0
+                        toolType = MotionEvent.TOOL_TYPE_FINGER
+                    }
+                fun accepts(flags: Int): Boolean {
+                    val down =
+                        MotionEvent.obtain(
+                            1,
+                            1,
+                            MotionEvent.ACTION_DOWN,
+                            1,
+                            arrayOf(point),
+                            arrayOf(MotionEvent.PointerCoords()),
+                            0,
+                            0,
+                            1f,
+                            1f,
+                            0,
+                            0,
+                            android.view.InputDevice.SOURCE_TOUCHSCREEN,
+                            flags,
+                        )
+                    return try {
+                        protected.onFilterTouchEventForSecurity(down)
+                    } finally {
+                        down.recycle()
+                    }
+                }
+                assertTrue(accepts(0))
+                assertFalse(accepts(MotionEvent.FLAG_WINDOW_IS_OBSCURED))
+                assertFalse(accepts(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED))
             }
         } finally {
             window.pause().stop().destroy()
