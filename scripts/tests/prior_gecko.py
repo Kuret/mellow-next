@@ -2,11 +2,14 @@
 
 import importlib.util
 import os
-import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIOR = ROOT / "target/upgrade-fixture/gecko-162.0.1"
+PRIOR_UBO = (
+    "https://addons.mozilla.org/firefox/downloads/file/5440433/ublock_origin-1.78.0.xpi",
+    "47351e2b1a14e7843153a2b8a7dc16d58b9152348abbf81562b631c818d06c2d",
+)
 PINS = {
     "source.tar.xz": (
         "source/firefox-162.0.1.source.tar.xz",
@@ -36,6 +39,30 @@ def helper():
             f"https://archive.mozilla.org/pub/firefox/releases/162.0.1/{path}",
             sha,
         )
+    # Keep the older signed package out of the regular Gecko archive
+    # cache. The test host still checks ID, version, digest and AMO signature.
+    current_pin = builder.FILES["ublock.xpi"][1]
+    fixture = "ublock-1.78.0.xpi"
+    builder.FILES[fixture] = builder.FILES["ublock.xpi"] = PRIOR_UBO
+    fetch = builder.fetch
+    builder.fetch = lambda name: fetch(fixture if name == "ublock.xpi" else name)
+    modules = builder.modules
+
+    def earlier_modules():
+        contents = modules()
+        host = contents["mellow-host.js"]
+        pins = (
+            (current_pin.encode(), PRIOR_UBO[1].encode()),
+            (b'install.addon.version !== "1.78.2"', b'install.addon.version !== "1.78.0"'),
+        )
+        for before, after in pins:
+            if host.count(before) != 1:
+                raise ValueError("Check the signed Gecko extension pins.")
+            host = host.replace(before, after)
+        contents["mellow-host.js"] = host
+        return contents
+
+    builder.modules = earlier_modules
     return builder
 
 
@@ -48,9 +75,6 @@ def main():
     os.umask(0o077)
     worker = helper()
     worker.CACHE.mkdir(parents=True, exist_ok=True)
-    addon = ROOT / "target/gecko-build/archives/ublock.xpi"
-    if addon.is_file() and not (worker.CACHE / addon.name).exists():
-        shutil.copyfile(addon, worker.CACHE / addon.name)
     worker.prepare_source()
     worker.install_modules()
     worker.build("linux", refresh=True)

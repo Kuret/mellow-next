@@ -673,7 +673,7 @@ fn supervise(
     let _gecko = if matches!(backend, Backend::Gecko { .. }) {
         lease
             .as_ref()
-            .map(|l| gecko::Saved::prepare(l.path()))
+            .map(|l| gecko::Saved::prepare(l.path(), binary))
             .transpose()?
     } else {
         None
