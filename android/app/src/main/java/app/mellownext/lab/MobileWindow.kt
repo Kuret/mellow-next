@@ -143,6 +143,14 @@ internal fun MobileWindow(
     actions: MobileActions,
     modifier: Modifier = Modifier,
 ) {
+    Box(modifier) {
+        WindowContent(state, actions, Modifier.fillMaxSize())
+        DeviceStatus(state, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
+    }
+}
+
+@Composable
+private fun WindowContent(state: BrowserState, actions: MobileActions, modifier: Modifier) {
     val p = LocalShades.current
     val right = state.prefs.rightSide
     state.comparing?.let { pair ->
@@ -180,7 +188,8 @@ internal fun MobileWindow(
         val uploads = state.current?.uploads
         val request = uploads?.current
         val hidden =
-            link != null ||
+            state.current?.reviewingDevices == true ||
+                link != null ||
                 question != null ||
                 request != null ||
                 sheet != null ||

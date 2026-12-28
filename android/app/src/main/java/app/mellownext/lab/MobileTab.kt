@@ -179,7 +179,7 @@ internal class MobileTab(
     var alive = true
         private set
 
-    var visible = false
+    var visible by mutableStateOf(false)
     var focused = false
     var lastUsed = 0L
     var localResult by mutableStateOf(false)
@@ -338,12 +338,15 @@ internal class MobileTab(
         if (!alive) return
         // A replacement may paint in a hidden view before we commit the
         // engine switch. It can't play audio or ask for user input yet.
+        val wasFocused = focused
         visible = show && !candidate
         focused = visible && select
         forms.update()
         syncSound()
         if (!focused) {
-            media?.cancel(this)
+            // The shield can recompose while returning focus to the page.
+            // Cancel on actual focus loss, hiding, or a pending native prompt.
+            if (wasFocused || !visible || reviewingDevices) media?.cancel(this)
             exitFullscreen()
             links.reset()
             questions.cancel()

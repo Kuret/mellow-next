@@ -96,7 +96,7 @@ internal fun Option(
 }
 
 @Composable
-private fun Note(value: String) {
+internal fun Note(value: String) {
     Text(
         value,
         Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
@@ -976,7 +976,10 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             }
             Text(origin, color = shades.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
-        if (!state.separate) FormPermission(state, tab)
+        if (!state.separate) {
+            DeviceSetup(state, tab)
+            FormPermission(state, tab)
+        }
         if (!state.protectedSpace)
             Option(R.drawable.ic_link, "Copy origin") {
                 if (state.current === tab && tab.activeOrigin == origin)

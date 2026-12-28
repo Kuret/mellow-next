@@ -360,6 +360,166 @@ class MobileWindowTest {
         }
 
     @Test
+    fun deviceConsentCanStopABackgroundPageWithoutRemovingItsSharedTab() =
+        window(theme = "Dusk", factory = { Surface(it, form = false) }) {
+            val granted = mutableListOf<Boolean>()
+            val permissions = DeviceInput.Both.permissions.toTypedArray()
+            val app =
+                org.robolectric.Shadows.shadowOf(
+                    org.robolectric.RuntimeEnvironment.getApplication()
+                )
+            app.grantPermissions(*permissions)
+            try {
+                compose.runOnIdle {
+                    open("https://lake.test:8443/path?private")
+                    runBlocking { drain() }
+                }
+                val tab = compose.runOnIdle {
+                    current!!.also {
+                        it.committed(it.url, true)
+                        it.finished(true)
+                        show(Card.Shield)
+                    }
+                }
+                fun ask() {
+                    compose.onNodeWithText("Camera and microphone…").performClick()
+                    compose.onNodeWithText("Review both").performScrollTo().performClick()
+                    compose.onRoot().saveScreen("waiting-capture")
+                    compose.onNodeWithText("Waiting for site · Cancel").assertIsDisplayed()
+                    compose.runOnIdle {
+                        media.gesture(tab)
+                        assertTrue(
+                            media.offer(tab, tab.url, DeviceInput.Both, Any()) { granted += it }
+                        )
+                    }
+                    compose
+                        .onNodeWithText("Allow camera and microphone access?")
+                        .assertIsDisplayed()
+                    compose.onNodeWithText("https://lake.test:8443").assertIsDisplayed()
+                    compose.onNodeWithText("?private", substring = true).assertDoesNotExist()
+                }
+                ask()
+                compose.onNodeWithText("Block").performClick()
+                compose.runOnIdle {
+                    assertEquals(listOf(false), granted)
+                    assertNull(media.grant)
+                    show(Card.Shield)
+                }
+                ask()
+                compose.mainClock.advanceTimeBy(500)
+                compose.onNode(isDialog()).saveScreen("camera")
+                compose.onNodeWithText("Allow for this tab").performClick()
+                compose.runOnIdle {
+                    assertEquals(listOf(false, true), granted)
+                    open("https://ridge.test/")
+                    runBlocking { drain() }
+                }
+                compose.onNodeWithText("Camera and microphone allowed").assertIsDisplayed()
+                compose.onRoot().saveScreen("device-access")
+                compose.onNodeWithText("Camera and microphone allowed").performClick()
+                compose.mainClock.advanceTimeBy(500)
+                compose.onNodeWithText("Stop and unload page").performClick()
+                compose.runOnIdle {
+                    assertFalse(tab.alive)
+                    assertNull(media.grant)
+                    assertNotNull(side.item(tab.id))
+                    assertTrue(current!!.alive)
+                    assertEquals("https://ridge.test/", current!!.url)
+                }
+            } finally {
+                app.denyPermissions(*permissions)
+            }
+        }
+
+    @Test fun androidDevicePermissionDenialEndsTheAttempt() = androidDevicePermission(allow = false)
+
+    @Test
+    fun androidDevicePermissionCannotFollowANewDocumentAtTheSameAddress() =
+        androidDevicePermission(allow = true, reload = true)
+
+    @Test fun androidDevicePermissionNeverGrantsSiteAccess() = androidDevicePermission(allow = true)
+
+    private fun androidDevicePermission(allow: Boolean, reload: Boolean = false) {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = screen.get()
+        val shadow = org.robolectric.Shadows.shadowOf(activity)
+        val app =
+            org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        val mic = android.Manifest.permission.RECORD_AUDIO
+        val camera = android.Manifest.permission.CAMERA
+        app.grantPermissions(camera) // May already be allowed for QR scanning.
+        app.denyPermissions(mic)
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://lake.test/meeting")
+            val state = BrowserState(core)
+            try {
+                state.select(start.id)
+                runBlocking { state.drain() }
+                val actions = MobileActions(factory = { Surface(it, form = false) })
+                activity.setContent {
+                    MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
+                }
+                val tab = compose.runOnIdle {
+                    checkNotNull(state.current).also {
+                        it.committed(start.url, true)
+                        it.finished(true)
+                        state.show(Card.Shield)
+                    }
+                }
+                fun answer() {
+                    compose.onNodeWithText("Review both").performScrollTo().performClick()
+                    compose.runOnIdle {
+                        val request = checkNotNull(shadow.lastRequestedPermission)
+                        assertArrayEquals(arrayOf(mic), request.requestedPermissions)
+                        assertNull(state.media.listening)
+                        state.foreground = false
+                        tab.lifecycle(false, false)
+                        if (reload) {
+                            tab.started()
+                            tab.committed(start.url, true)
+                            tab.finished(true)
+                        }
+                        if (allow) app.grantPermissions(mic)
+                        @Suppress("DEPRECATION")
+                        activity.onRequestPermissionsResult(
+                            request.requestCode,
+                            request.requestedPermissions,
+                            intArrayOf(
+                                if (allow) android.content.pm.PackageManager.PERMISSION_GRANTED
+                                else android.content.pm.PackageManager.PERMISSION_DENIED
+                            ),
+                        )
+                    }
+                    compose.runOnIdle {
+                        assertNull(state.media.listening)
+                        state.foreground = true
+                    }
+                    compose.waitForIdle()
+                    assertNull(state.media.grant)
+                    assertNull(state.media.request)
+                }
+                assertNull(shadow.lastRequestedPermission)
+                compose.onNodeWithText("Camera and microphone…").performClick()
+                answer()
+                if (allow && !reload) {
+                    compose.onNodeWithText("Waiting for site · Cancel").performClick()
+                }
+                compose.runOnIdle {
+                    assertNull(state.media.listening)
+                    state.media.gesture(tab)
+                    assertFalse(
+                        state.media.offer(tab, start.url, DeviceInput.Both, Any()) { fail() }
+                    )
+                }
+            } finally {
+                screen.pause().stop().destroy()
+                state.close()
+                app.denyPermissions(camera, mic)
+            }
+        }
+    }
+
+    @Test
     fun autofillNeedsAnEnabledService() =
         window(factory = { Surface(it, form = false) }) {
             compose.runOnIdle {
