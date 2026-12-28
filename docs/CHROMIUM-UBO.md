@@ -66,7 +66,9 @@ scripts/desktop-lab.sh target/release/mellow-lab demo 2
 unset MELLOW_CEF_UBO
 ```
 
-Only Chromium tabs in ordinary Spaces use this helper. Those Spaces share this helper’s site data, separate from stock Chromium and Gecko. Isolated Spaces (with or without a password) and Preview stay on the standard helpers. This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading.
+With the optional helper, ordinary Spaces share one Chromium profile. Each passwordless isolated Space has its own profile and uBlock Origin settings. These profiles are separate from stock Chromium and Gecko. Protected Spaces and Preview use the standard helpers. This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading.
+
+For a saved profile test, set `MELLOW_CEF_UBO` to `$MELLOW_BIN/cef-ubo/mellowcef` and run `python3 scripts/browser-smoke.py --device-sites`. The test opens the uBlock Origin logger in a passwordless isolated Space. It checks which profile each Space used, restarts the browser and verifies that clearing the isolated profile leaves the ordinary sign-in intact.
 
 ## Remaining checks
 

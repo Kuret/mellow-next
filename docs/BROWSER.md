@@ -119,7 +119,7 @@ Temporary Chromium profiles skip optional component updates when Chromium policy
 
 If the extracted Linux x64 package includes `cef-ubo`, quit Mellow Next and run `./Mellow-Next --chromium-ubo`. Choose the shield to open the extension or its logger. Run `./Mellow-Next` without the flag to go back to the built-in Chromium blocker.
 
-The experimental helper has its own Chromium profile. Ordinary Spaces share that profile, so you may need to sign in again the first time you launch with this helper. Linked comparisons still use fresh profiles. Preview and isolated Spaces keep using their standard helpers. If uBlock Origin stops, Chromium tabs in that profile stop too. Choose **Try again** to repeat the blocker check. Save your work before you try this helper.
+The experimental helper keeps its site data separate from the standard Chromium helper. You may need to sign in again the first time you use it. Ordinary Spaces share one profile on this helper. Each passwordless isolated Space gets its own profile and its own uBlock Origin settings. Linked comparisons use fresh profiles. Preview and protected Spaces keep using the standard Chromium helper. If uBlock Origin stops in a profile, Chromium tabs in that profile stop too. Choose **Try again** to repeat the blocker check. Save your work before you try this helper.
 
 ### Try WebKit on Linux
 
