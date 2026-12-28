@@ -58,6 +58,8 @@ pub struct Page {
     pub image: Option<Arc<RenderImage>>,
     #[cfg(target_os = "linux")]
     texture: Option<gpui_renderer_wgpu::external::Registration>,
+    #[cfg(target_os = "windows")]
+    texture: Option<gpui_renderer_d3d11::external::Registration>,
     pub failure: Option<String>,
     pub cursor: CursorStyle,
     pub hover: String,
@@ -269,7 +271,7 @@ impl Page {
             attachment: None,
             document,
             image: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             texture: None,
             failure,
             cursor: CursorStyle::Arrow,
@@ -487,7 +489,7 @@ impl Page {
         if let Some(img) = self.image.take() {
             cx.drop_image(img, None)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         self.texture.take();
     }
     pub fn retire(&mut self, cx: &mut App) {
@@ -713,12 +715,7 @@ impl Page {
             self.clear(cx);
             self.image = match frame {
                 mellow_host::Surface::Pixels(f) => image(f.size.width(), f.size.height(), f.pixels),
-                #[cfg(target_os = "windows")]
-                mellow_host::Surface::Texture(source) => source
-                    .readback()
-                    .ok()
-                    .and_then(|f| image(f.size.width(), f.size.height(), f.pixels)),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 mellow_host::Surface::Texture(source) => {
                     // A tiny placeholder supplies GPUI's cache identity. The
                     // atlas imports the full texture on demand during paint.

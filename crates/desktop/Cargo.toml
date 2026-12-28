@@ -30,6 +30,7 @@ rustix = { version = "1", features = ["time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 arboard = { version = "3.7.0", default-features = false }
 raw-window-handle = "0.6"
+gpui_renderer_d3d11 = "=0.3.0"
 windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop"
 ] }

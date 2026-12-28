@@ -31,6 +31,8 @@ impl Trace {
         self.count += 1;
         let mode = if fallback.is_some() {
             "Readback"
+        } else if cfg!(target_os = "windows") {
+            "Direct3D"
         } else {
             "Vulkan"
         };
