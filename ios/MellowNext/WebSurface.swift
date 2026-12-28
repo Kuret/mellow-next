@@ -553,14 +553,6 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     downloads.cancel()
     failed("WebKit stopped. Reload this page to try again.")
   }
-
-  func webView(
-    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
-  ) {
-    decisionHandler(.deny)
-  }
 }
 
 /// One shell mount per pane. The WKWebView can outlive a mount or change
