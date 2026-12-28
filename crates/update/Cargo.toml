@@ -4,7 +4,17 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[[bin]]
+name = "mellow-update"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
+clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context"], optional = true }
 anyhow.workspace = true
 futures-util.workspace = true
 hex = "0.4"
