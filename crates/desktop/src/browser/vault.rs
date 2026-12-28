@@ -111,7 +111,8 @@ impl Browser {
         .detach();
     }
 
-    fn deactivate(&mut self, _window: &mut Window, cx: &mut Cx) {
+    fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
+        cx.stop_active_drag(window);
         if let Some(page) = self.page_mut() {
             page.decline_capture();
         }

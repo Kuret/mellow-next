@@ -292,6 +292,11 @@ impl Browser {
             return;
         }
         if keyname == "escape" {
+            if cx.stop_active_drag(w) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.editing.is_some() || self.menu.is_some() {
                 if matches!(self.editing, Some(Sheet::Find)) {
                     self.web(Web::Find {
