@@ -185,16 +185,81 @@ def prepare(files, archive, root, scale):
             run("wineserver", "-w")
 
 
+def check_registration(root, env, key):
+    # All registry queries and the tested app must share this one-use prefix.
+    if env.get("WINEPREFIX") != str(root / "wine") or root.is_symlink():
+        raise RuntimeError("The test lost its private prefix.")
+
+    def query(path, *args):
+        result = sp.run(
+            ["wine", "reg", "query", "HKCU\\Software\\" + path, *args],
+            env=env,
+            cwd=root,
+            capture_output=True,
+            check=False,
+            timeout=6,
+        )
+        return result.stdout if result.returncode == 0 else None
+
+    def review():
+        key("ctrl+t")
+        checked("xdotool", "type", "--delay", "30", ">windows web links")
+        key("Return")
+
+    def defaults():
+        return [
+            query(
+                r"Microsoft\Windows\Shell\Associations\UrlAssociations"
+                + "\\"
+                + scheme
+                + "\\UserChoice"
+            )
+            for scheme in ("http", "https")
+        ]
+
+    clients = r"Clients\StartMenuInternet\Mellow Next"
+    handler = r"Classes\MellowNext.Preview"
+    command = handler + r"\shell\open\command"
+    previous = defaults()
+    assert query(clients) is None and query(handler) is None
+    review()
+    assert query(handler) is None
+    key("Down")
+    key("Return")
+    assert b"Mellow Next" in (
+        query("RegisteredApplications", "/v", "Mellow Next") or b""
+    )
+    assert rb'"C:\Mellow\mellow-desktop.exe" --preview "%1"' in query(command, "/ve")
+    for scheme in ["http", "https"]:
+        assert b"MellowNext.Preview" in query(
+            clients + r"\Capabilities\URLAssociations", "/v", scheme
+        )
+    assert previous == defaults()
+    key("Escape")
+    review()
+    key("Down")
+    key("Return")
+    assert query(handler) is not None
+    key("End")
+    key("Return")
+    assert query(clients) is None and query(handler) is None
+    assert query("RegisteredApplications", "/v", "Mellow Next") is None
+    assert previous == defaults()
+    print(
+        "Added and removed the HTTP and HTTPS listing without changing Windows defaults."
+    )
+
+
 def check_window(options, start, env, root):
     gpu = options.proton is not None
     scale = options.scale
+    profile = [] if options.registration else ["--data", DATA]
     log = root / "peer-1"
     process = start(
         "peer-1",
         "wine",
         APP,
-        "--data",
-        DATA,
+        *profile,
         "--exit-after",
         "100",
         env=env,
@@ -258,6 +323,8 @@ def check_window(options, start, env, root):
             and not covered(image)
         )
 
+    if options.registration:
+        check_registration(root, env, key)
     with site(PAGE if gpu else SOFTWARE) as url:
         key("ctrl+t")
         checked("xdotool", "type", "--delay", "18", url)
@@ -328,7 +395,7 @@ def check_window(options, start, env, root):
             checked("xdotool", "type", "--delay", "24", "Marble Ridge")
             wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
             sp.run(
-                ["wine", APP, "--data", DATA, "--preview", link],
+                ["wine", APP, *profile, "--preview", link],
                 env=env,
                 cwd=root,
                 check=True,
@@ -349,6 +416,7 @@ def check_window(options, start, env, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--registration", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
