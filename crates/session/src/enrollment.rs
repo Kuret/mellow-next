@@ -6,12 +6,14 @@ pub use devices::SyncDevice;
 mod page;
 mod qr;
 mod recovery;
+mod server;
 use crate::{LabError, Session, profile::PAIRED, storage::Storage};
 use mellow_sync::devices::{DeviceError, KeyHistory};
 use mellow_sync::link::{self, InviteStage, Inviting, JoinStage, Joining};
 use mellow_wire::Id;
 pub use page::{DeviceLink, LinkStep};
 use serde::{Deserialize, Serialize};
+pub(super) use server::ServerPrompt;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -27,6 +29,8 @@ pub enum LinkCommand {
     Approve,
     Cancel,
     Backup,
+    ChangeServer,
+    ConfirmServer,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -112,7 +116,21 @@ impl Session {
     }
 
     fn enrollment(&self) -> Result<Option<Pending>> {
-        self.client.read_local(PENDING).map_err(|_| LabError::Save)
+        let pending: Option<Pending> = self
+            .client
+            .read_local(PENDING)
+            .map_err(|_| LabError::Save)?;
+        // A crash between switching the address and discarding an invalid
+        // invitation must never make that old invitation available again.
+        if let Some(Pending {
+            role: Role::Trusted(offer),
+            ..
+        }) = &pending
+            && self.client.personal_endpoint() != Some(offer.endpoint()?)
+        {
+            return Ok(None);
+        }
+        Ok(pending)
     }
 
     pub(super) fn has_pending_link(&self) -> Result<bool> {
@@ -259,10 +277,25 @@ impl Session {
         let Some(endpoint) = self.eligibility()? else {
             return Ok(DeviceLink::unavailable());
         };
-        DeviceLink::state(self.paired, endpoint, self.enrollment()?)
+        let mut prompt = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
+        let pending = self.enrollment()?;
+        let source = server::source(self.paired, &endpoint, pending.as_ref())?;
+        if let Some(active) = prompt.as_ref() {
+            if active.matches(&source, pending.as_ref()) {
+                return active.page();
+            }
+            *prompt = None;
+        }
+        let mut page = DeviceLink::state(self.paired, endpoint, pending)?;
+        page.can_change_server = source.is_some();
+        Ok(page)
     }
 
     pub fn device_link_text(&self, id: String) -> Result<String> {
+        let prompt = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
+        if prompt.is_some() {
+            return Err(LabError::LinkChanged);
+        }
         self.eligibility()?.ok_or(LabError::LinkChanged)?;
         let pending = self
             .enrollment()?
@@ -287,9 +320,27 @@ impl Session {
         value: String,
     ) -> Result<Option<Arc<Session>>> {
         let value = Zeroizing::new(value);
-        let _guard = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
-        self.eligibility()?.ok_or(LabError::LinkChanged)?;
-        match self.enrollment()? {
+        let mut prompt = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
+        let endpoint = self.eligibility()?.ok_or(LabError::LinkChanged)?;
+        let pending = self.enrollment()?;
+        if command == LinkCommand::ChangeServer
+            || command == LinkCommand::ConfirmServer
+            || prompt.is_some()
+        {
+            let source = server::source(self.paired, &endpoint, pending.as_ref())?;
+            self.edit_server(
+                &mut prompt,
+                source,
+                pending,
+                server::Input {
+                    id: &id,
+                    command,
+                    value: &value,
+                },
+            )?;
+            return Ok(None);
+        }
+        match pending {
             Some(pending)
                 if pending.id.to_string() == id
                     && matches!(

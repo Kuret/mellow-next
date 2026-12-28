@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod change;
 mod local_copy;
 use super::*;
 use crate::{DeviceStorage, peers::wait_for, storage::tests::MemoryStore};

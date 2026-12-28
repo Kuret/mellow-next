@@ -17,6 +17,8 @@ pub enum LinkStep {
     BeforeBackup,
     BackupCode,
     Restore,
+    ServerEntry,
+    ServerReview,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -27,6 +29,7 @@ pub struct DeviceLink {
     pub title: String,
     pub detail: String,
     pub primary: String,
+    pub can_change_server: bool,
 }
 
 impl DeviceLink {
@@ -38,6 +41,7 @@ impl DeviceLink {
             title: String::new(),
             detail: String::new(),
             primary: String::new(),
+            can_change_server: false,
         }
     }
 
@@ -96,6 +100,7 @@ impl DeviceLink {
         };
         let (title, detail, primary) = match step {
             Unavailable => return Ok(Self::unavailable()),
+            ServerEntry | ServerReview => return Err(LabError::LinkChanged),
             Enter => (
                 "Link this device",
                 "Enter a setup code from your relay, a link code from another device or a recovery code.",
@@ -190,6 +195,7 @@ impl DeviceLink {
             title: title.into(),
             detail: detail.into(),
             primary: primary.into(),
+            can_change_server: false,
         })
     }
 }

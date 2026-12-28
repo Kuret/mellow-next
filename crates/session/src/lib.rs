@@ -142,6 +142,12 @@ pub enum LabError {
     LinkMismatch,
     #[error("The link request changed. Open Sync again.")]
     LinkChanged,
+    #[error("Use the server key change code for the server ID shown on this device.")]
+    ServerCode,
+    #[error(
+        "The relay couldn’t verify this device and its saved changes. The server address and key are unchanged."
+    )]
+    ServerHistory,
     #[error("This device no longer has access to personal sync.")]
     DeviceAccess,
     #[error("The device list changed. Refresh it before trying again.")]
@@ -189,7 +195,7 @@ pub struct Session {
     client: Arc<Client>,
     vault: Option<std::sync::Weak<Client>>,
     moving: std::sync::Mutex<()>,
-    enrolling: std::sync::Mutex<()>,
+    enrolling: std::sync::Mutex<Option<enrollment::ServerPrompt>>,
     files: Files,
     fresh_on_device: bool,
     access: protected::Access,
