@@ -287,7 +287,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False):
                 self.end_headers()
                 self.wfile.write(content)
                 return
-            if self.path == "/compare":
+            if self.path in ("/compare", "/case/compare"):
                 visits[self.path] += 1
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
@@ -299,7 +299,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False):
                 self.wfile.write(b"""<script>
                   const agent=navigator.userAgent;
                   const webkit=agent.includes("AppleWebKit")&&!agent.includes("Chrome/");
-                  const lane=CSS.supports("-moz-appearance","none")?1:webkit?2:0;
+                  const lane=agent.includes("Ladybird/")?3:CSS.supports("-moz-appearance","none")?1:webkit?2:0;
                   const signal=name=>fetch("/observe/"+lane+"/"+name);
                   signal("ready");
                   document.getElementById("secret").oninput=()=>signal("typed");
@@ -1711,8 +1711,15 @@ def exercise_linked(left, right, send, base, visits, mixed):
     time.sleep(0.35)
     title = left.get()["name"]
     assert visits["/compare"] == 1
-    key("e")
-    choose(5)
+    def choose_pair():
+        key("e")
+        if os.getenv("MELLOW_WEBKIT"):
+            choose(6)
+            choose(2)  # Chromium and Gecko
+        else:
+            choose(5)
+
+    choose_pair()
     time.sleep(0.32)
     capture("start")
     assert visits["/compare"] == 1
@@ -1793,8 +1800,7 @@ def exercise_linked(left, right, send, base, visits, mixed):
             lambda: sum(visits[f"/observe/{i}/trailready"] for i in [0, 1]) == 1,
         )
         time.sleep(0.35)
-        key("e")
-        choose(5)
+        choose_pair()
         time.sleep(0.2)
         choose(2 if mixed else 1)
         left.title("Compare engines · Mellow Next")
@@ -1830,7 +1836,9 @@ def exercise_linked(left, right, send, base, visits, mixed):
     )
 
 
-def exercise_three(left, right, send, base, visits, mixed):
+def exercise_multi(left, right, send, base, visits, mixed, four):
+    route = "/case/compare" if four else "/compare"
+    lanes = list(range(4 if four else 3))
     bounds = left.get()["rect"]
     width, height = bounds["width"], bounds["height"]
 
@@ -1870,7 +1878,7 @@ def exercise_three(left, right, send, base, visits, mixed):
 
     try:
         # Change a real tab to WebKit before starting the private sessions.
-        key("t", value=base + "/compare")
+        key("t", value=base + route)
         left.pixel("1470d0", x=560, y=50)
         observed("ready", [int(mixed)])
         key("e")
@@ -1878,18 +1886,22 @@ def exercise_three(left, right, send, base, visits, mixed):
         observed("ready", [2])
         time.sleep(0.4)
         title = left.get()["name"]
-        assert visits["/compare"] == 2, visits
+        assert visits[route] == 2, visits
         capture("switched")
-        open_comparison(1, 3)
-        for x in (480, 870, 1250):
-            left.pixel("1470d0", x=x, y=50)
+        previous = [visits[f"/observe/{i}/ready"] for i in lanes]
+        open_comparison(1, len(lanes))
+        for lane in lanes:
+            left.pixel("1470d0", x=480 + lane * 390, y=50)
+        wait(
+            "all comparison engines",
+            lambda: all(visits[f"/observe/{i}/ready"] > previous[i] for i in lanes),
+        )
         time.sleep(0.55)
         capture("together")
-        assert visits["/compare"] == 5, visits
-        lanes = [0, 1, 2]
-        observed("ready", lanes)
-        # WebKit is the leader. Gecko places the same button on the other side.
-        move(1110, 118)
+        assert visits[route] == 2 + len(lanes), visits
+        # The Ladybird snapshot also supports -moz-appearance and puts
+        # the same button on the right, like Gecko.
+        move(1670 if four else 1110, 118)
         observed("hover", lanes)
         send("press")
         send("release")
@@ -1921,13 +1933,28 @@ def exercise_three(left, right, send, base, visits, mixed):
         left.title(title)
         # The selected pair must exclude Chromium and keep the original page.
         previous = [visits[f"/observe/{i}/ready"] for i in lanes]
-        open_comparison(4, 2)
-        wait("selected pair", lambda: visits["/compare"] == 7)
+        open_comparison(11 if four else 4, 2)
+        wait("selected pair", lambda: visits[route] == 4 + len(lanes))
         for x in (740, 1280):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.5)
-        assert [visits[f"/observe/{i}/ready"] - previous[i] for i in lanes] == [0, 1, 1]
+        selected = [0, 0, 1, 1] if four else [0, 1, 1]
+        assert [visits[f"/observe/{i}/ready"] - previous[i] for i in lanes] == selected
         capture("pair")
+        if four:
+            # Exercise the new adapter without either Chromium or Gecko.
+            # Both comparisons are independent of the original WebKit tab.
+            click(1525, 118)
+            wait(
+                "Ladybird and WebKit linked",
+                lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [2, 3]),
+            )
+            time.sleep(0.35)
+            click(1440, 674)
+            time.sleep(0.4)
+            assert not any("wrong" in path for path in visits), visits
+            assert all(visits[f"/observe/{i}/click"] == 1 for i in [0, 1])
+            capture("pair-mismatch")
         checked("wtype", "-k", "Escape")
         left.title(title)
         right.focus()
@@ -1937,23 +1964,21 @@ def exercise_three(left, right, send, base, visits, mixed):
             "only the original tab synced",
             lambda: visits["/observe/2/ready"] == previous[2] + 2,
         )
-        assert visits["/compare"] == 8, visits
+        assert visits[route] == 5 + len(lanes), visits
     except Exception:
         capture("error")
         print(visits)
         raise
-    print(
-        "WebKit led three engines. All matched hover, click, route change, drag and scroll."
-    )
-    print(
-        "The selected pair loaded only Gecko and WebKit. Only the original tab synced."
-    )
+    lead = "Ladybird" if four else "WebKit"
+    print(f"{lead} led {len(lanes)} engines through hover, click, navigation, drag and scroll.")
+    print("Only the chosen pair loaded. The peer received only the original tab.")
 
 
 def exercise_pointer(
-    root, mixed, links=False, fullscreen=False, groups=False, linked=False, three=False, webkit=False
+    root, mixed, links=False, fullscreen=False, groups=False, linked=False,
+    three=False, four=False, webkit=False
 ):
-    width = 1430 if three else WIDTH
+    width = 1820 if four else 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -2012,8 +2037,8 @@ def exercise_pointer(
         left.focus()
         if mixed or webkit:
             default_engine(mixed, webkit=webkit)
-        if three:
-            return exercise_three(left, right, send, base, visits, mixed)
+        if three or four:
+            return exercise_multi(left, right, send, base, visits, mixed, four)
         if linked:
             return exercise_linked(left, right, send, base, visits, mixed)
         if groups:
@@ -5018,6 +5043,11 @@ if __name__ == "__main__":
         help="compare Chromium, Gecko and WebKit",
     )
     mode.add_argument(
+        "--four-engines",
+        action="store_true",
+        help="include Ladybird in the offline comparison",
+    )
+    mode.add_argument(
         "--groups",
         action="store_true",
         help="select multiple tabs and split panes by dragging",
@@ -5047,9 +5077,11 @@ if __name__ == "__main__":
         cli.error("Use --webkit with --preedit, --fullscreen or --device-sites.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
-    if (args.webkit or args.three_engines) and not os.getenv("MELLOW_WEBKIT"):
+    if args.four_engines and not os.getenv("MELLOW_LADYBIRD"):
+        cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
+    if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
-    if (args.mixed or args.linked or args.three_engines) and not (
+    if (args.mixed or args.linked or args.three_engines or args.four_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -5069,6 +5101,7 @@ if __name__ == "__main__":
                 groups=args.groups,
                 linked=args.linked,
                 three=args.three_engines,
+                four=args.four_engines,
                 webkit=args.webkit,
             )
             if args.organize
@@ -5077,6 +5110,7 @@ if __name__ == "__main__":
             or args.groups
             or args.linked
             or args.three_engines
+            or args.four_engines
             else exercise_offline
             if args.offline
             else exercise_history
