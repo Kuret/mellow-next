@@ -125,7 +125,7 @@ impl Session {
         remember: bool,
         named_profiles: bool,
     ) -> Result<Option<String>, LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         if expected.is_none() && !remember
             || !self.is_protected() && (!remember || expected.is_none())
         {
@@ -160,7 +160,7 @@ impl Session {
     }
 
     pub fn retired_android_sites(&self) -> Result<Vec<RetiredAndroidSite>, LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         let record = self
             .client
             .read_local::<Record>(MOBILE)
@@ -179,7 +179,7 @@ impl Session {
     }
 
     pub fn finish_mobile_reset(&self, retired: String) -> Result<(), LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         let id = retired.parse::<Id>().map_err(|_| LabError::Changed)?;
         self.client
             .update_local(MOBILE, |record: &mut Record| {
@@ -193,17 +193,8 @@ impl Session {
 }
 
 impl Session {
-    fn require_site_access(&self) -> Result<(), LabError> {
-        if (self.is_protected() && !self.protected_active())
-            || self.client.snapshot().model.is_none()
-        {
-            return Err(LabError::Locked);
-        }
-        Ok(())
-    }
-
     fn recorded_sites(&self) -> Result<Option<Record>, LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         self.client.read_local(SITES).map_err(|_| LabError::Save)
     }
 

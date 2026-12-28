@@ -222,6 +222,17 @@ impl Files {
 }
 
 impl Session {
+    // Check access before taking a review or storage lock. Expiry itself
+    // clears open reviews and locks the local store.
+    fn require_unlocked(&self) -> Result<(), LabError> {
+        if (self.is_protected() && !self.protected_active())
+            || self.client.snapshot().model.is_none()
+        {
+            return Err(LabError::Locked);
+        }
+        Ok(())
+    }
+
     fn inherited_engine(&self) -> Option<mellow_model::Engine> {
         self.vault
             .as_ref()?

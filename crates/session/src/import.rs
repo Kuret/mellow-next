@@ -218,15 +218,6 @@ impl Session {
         self.client.lock().map_err(|_| LabError::Save)
     }
 
-    fn import_access(&self) -> Result<(), LabError> {
-        if (self.is_protected() && !self.protected_active())
-            || self.client.snapshot().model.is_none()
-        {
-            return Err(LabError::Locked);
-        }
-        Ok(())
-    }
-
     // Opening a remote Space for the first time starts a replay. Capturing
     // the placeholder sidebar here would invalidate the review as soon as
     // its actual name or the first imported tab arrives. Wait off the UI
@@ -260,7 +251,7 @@ impl Session {
         &self,
         read: impl FnOnce() -> Result<Vec<u8>, LabError>,
     ) -> Result<ZenReport, LabError> {
-        self.import_access()?;
+        self.require_unlocked()?;
         let ticket = Id::new_v4().to_string();
         {
             let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
@@ -277,7 +268,7 @@ impl Session {
             });
         }
         self.catch_up_for_import();
-        self.import_access()?;
+        self.require_unlocked()?;
         let base = self
             .client
             .snapshot()
@@ -295,7 +286,7 @@ impl Session {
             .map_err(import_error)
         });
 
-        self.import_access()?;
+        self.require_unlocked()?;
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
         if !active.as_ref().is_some_and(|d| d.ticket == ticket) {
             return Err(LabError::ZenChanged);
@@ -347,7 +338,7 @@ impl Session {
     /// Commit requires a second, fresh ticket. Neither the chooser nor a
     /// second window can turn an unreviewed container into an import.
     pub fn select_zen_source(&self, ticket: String, index: u32) -> Result<ZenReport, LabError> {
-        self.import_access()?;
+        self.require_unlocked()?;
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
         let index = index as usize;
         if !active.as_ref().is_some_and(|d| {
@@ -385,7 +376,7 @@ impl Session {
         ticket: String,
         use_current: Vec<String>,
     ) -> Result<String, LabError> {
-        self.import_access()?;
+        self.require_unlocked()?;
         let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
         if !active
             .as_ref()
@@ -425,7 +416,7 @@ impl Session {
     /// Read-only, device-local view. Never replace a live synchronized list
     /// with a stale snapshot or broadcast compensating deletes.
     pub fn before_import(&self, space: String) -> Result<Option<Sidebar>, LabError> {
-        self.import_access()?;
+        self.require_unlocked()?;
         let Some(model) = self
             .client
             .read_local::<Option<Model>>(BEFORE_IMPORT)
@@ -453,7 +444,7 @@ impl Session {
     }
 
     pub fn forget_before_import(&self) -> Result<(), LabError> {
-        self.import_access()?;
+        self.require_unlocked()?;
         self.client
             .forget_local(BEFORE_IMPORT..=BEFORE_IMPORT)
             .map_err(|_| LabError::Save)

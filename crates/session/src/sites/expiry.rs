@@ -68,7 +68,7 @@ impl Session {
         days: u16,
         at: u64,
     ) -> Result<(), LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         if !matches!(days, 0 | 1 | 7 | 30) {
             return Err(LabError::Changed);
         }
@@ -91,7 +91,7 @@ impl Session {
         named: bool,
         at: u64,
     ) -> Result<MobileSiteStorage, LabError> {
-        self.require_site_access()?;
+        self.require_unlocked()?;
         let saved = self
             .client
             .read_local::<Record>(MOBILE)
