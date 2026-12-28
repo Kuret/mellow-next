@@ -67,6 +67,23 @@ impl Transport {
             .then(|| url.into())
     }
 
+    /// Display only. The short identifier helps compare the scanned code
+    /// with the issuing host. TLS always verifies the entire 32-byte pin.
+    pub fn direct_label(endpoint: &str) -> Option<String> {
+        let Self::Direct(pin) = Self::parse(endpoint)? else {
+            return None;
+        };
+        let (origin, _) = endpoint.strip_prefix("wss://")?.split_once(DIRECT)?;
+        let id = pin[..12]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|b| format!("{:02X}{:02X}{:02X}", b[0], b[1], b[2]))
+            .collect::<Vec<_>>()
+            .join("-");
+        Some(format!("{origin}\nServer ID {id}"))
+    }
+
     /// The caller must put this secret only in the local protected profile or
     /// in an out-of-band setup code. Only its verifier is stored by the relay.
     pub fn issue(self) -> Zeroizing<String> {
@@ -121,6 +138,21 @@ pub fn valid_bearer(secret: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn address_review_preserves_host_and_port_without_an_internal_route() {
+        let a = Transport::direct_endpoint("[::1]:9443", [0x73; 32]).unwrap();
+        assert_eq!(
+            Transport::direct_label(&a).unwrap(),
+            "[::1]:9443\nServer ID 737373-737373-737373-737373"
+        );
+        let b = Transport::direct_endpoint("Sync.test:443", [0x5C; 32]).unwrap();
+        assert_eq!(
+            Transport::direct_label(&b).unwrap(),
+            "sync.test\nServer ID 5C5C5C-5C5C5C-5C5C5C-5C5C5C"
+        );
+        assert!(Transport::direct_label("wss://sync.test/v1/live").is_none());
+    }
+
     #[test]
     fn refuses_ambiguous_origins_and_missing_pins() {
         let pin = [1; 32];

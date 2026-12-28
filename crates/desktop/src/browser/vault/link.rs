@@ -357,8 +357,8 @@ impl LinkSheet {
                 // Show even a long relay hostname in full. Endpoints are ASCII.
                 let address = card
                     .endpoint
-                    .as_bytes()
-                    .chunks(43)
+                    .lines()
+                    .flat_map(|line| line.as_bytes().chunks(43))
                     .map(|s| String::from_utf8_lossy(s))
                     .collect::<Vec<_>>()
                     .join("\n");

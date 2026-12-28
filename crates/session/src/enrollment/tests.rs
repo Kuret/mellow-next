@@ -556,3 +556,58 @@ fn one_time_recovery_survives_failed_storage_without_unlocking_a_protected_space
         ],
     );
 }
+#[test]
+fn direct_tls_review_shows_the_same_relay_id_before_either_device_connects() {
+    use LinkCommand::*;
+    use mellow_wire::{direct::Identity, link::Transport};
+    let root = tempdir().unwrap();
+    let service = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = service.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let identity = Identity::from_seed(&[4; 32]).unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let endpoint = Transport::direct_endpoint(&host, identity.fingerprint()).unwrap();
+    let label = Transport::direct_label(&endpoint).unwrap();
+    let mut relay = Log::create(&root.path().join("relay.sqlite")).unwrap();
+    let setup = relay.first_device(&endpoint, false).unwrap().encode();
+    let create =
+        |name| Session::managed(&root.path().join(name), Arc::new(MemoryStore::default())).unwrap();
+    let desktop = create("desktop");
+    choose(&desktop, Review, &setup).unwrap();
+    let page = step(&desktop, LinkStep::First);
+    assert_eq!(page.endpoint, label);
+    assert!(page.endpoint.starts_with(&host) && !page.endpoint.contains("/v1/"));
+    assert!(page.detail.contains("server ID"));
+    service.spawn(mellow_relay::serve_direct(listener, relay, identity));
+    let owner = choose(&desktop, Next, "").unwrap().unwrap();
+    choose(&owner, Invite, "").unwrap();
+    let card = step(&owner, LinkStep::Share);
+    assert_eq!(card.endpoint, label);
+    assert!(
+        owner
+            .device_link_qr(card.id.clone())
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+    let code = Zeroizing::new(owner.device_link_text(card.id).unwrap());
+    let phone = create("phone");
+    choose(&phone, Review, &code).unwrap();
+    assert_eq!(step(&phone, LinkStep::Review).endpoint, label);
+    choose(&phone, Next, "").unwrap();
+    let digits = Zeroizing::new(
+        phone
+            .device_link_text(step(&phone, LinkStep::Verify).id)
+            .unwrap(),
+    );
+    choose(&owner, Next, "").unwrap();
+    choose(&owner, Approve, &digits).unwrap();
+    let peer = choose(&phone, Next, "").unwrap().unwrap();
+    owner
+        .open_url("".into(), "https://ridge.test/photo".into())
+        .unwrap();
+    wait_for("the first direct edit", || !peer.sidebar().rows.is_empty());
+    assert_eq!(peer.sidebar().rows[0].url, "https://ridge.test/photo");
+}

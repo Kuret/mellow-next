@@ -5,7 +5,7 @@ use mellow_relay::{
     installation::{DirectRelay, PORT, directory, private_file, provision_direct},
     serve_direct,
 };
-use mellow_wire::link::LinkCode;
+use mellow_wire::link::{LinkCode, Transport};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     fs::{self, File, Permissions},
@@ -19,7 +19,14 @@ use zeroize::Zeroizing;
 
 const SETUP: &str = "setup-code.txt";
 
-fn ready(dir: &Path) {
+fn identify(endpoint: &str) {
+    if let Some(label) = Transport::direct_label(endpoint) {
+        println!("{label}");
+    }
+}
+
+fn ready(dir: &Path, endpoint: &str) {
+    identify(endpoint);
     println!(
         "Read {} privately. Use the code within one hour and delete the file after linking.",
         dir.join(SETUP).display()
@@ -52,7 +59,7 @@ pub(super) fn init(dir: &Path, host: &str) -> Result<()> {
     renameat_with(CWD, stage.path(), CWD, dir, RenameFlags::NOREPLACE)?;
     let _ = stage.keep();
     File::open(parent)?.sync_all()?;
-    ready(dir);
+    ready(dir, &endpoint);
     Ok(())
 }
 
@@ -81,7 +88,7 @@ pub(super) fn reissue(dir: &Path) -> Result<()> {
     output.as_file().sync_all()?;
     output.persist(&path)?;
     home.sync_all()?;
-    ready(dir);
+    ready(dir, &relay.endpoint);
     Ok(())
 }
 
@@ -96,6 +103,7 @@ pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
     guard.try_lock().context("This relay is already running.")?;
     let relay = DirectRelay::open(dir)?;
     let listener = TcpListener::bind(address).await?;
+    identify(&relay.endpoint);
     println!(
         "Mellow relay listening with mutual TLS on {}",
         listener.local_addr()?
