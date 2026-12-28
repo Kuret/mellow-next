@@ -6,6 +6,8 @@ mod lifetime;
 pub use lifetime::wait_for_renderers;
 mod process;
 mod profile;
+#[cfg(target_os = "linux")]
+mod seat;
 mod temporary;
 mod upload;
 use crate::{Frame, Host, Input, InspectorCommand, Size, Surface};

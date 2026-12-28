@@ -217,6 +217,8 @@ pub(super) struct Hub {
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
+    seat: Option<Mutex<seat::Seat>>,
+    #[cfg(target_os = "linux")]
     graphics: std::sync::OnceLock<std::os::unix::net::UnixStream>,
     #[cfg(target_os = "windows")]
     graphics: std::sync::OnceLock<Mutex<mellow_surface::direct3d::Imports>>,
@@ -288,6 +290,11 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn paint(&self, display: &mut mellow_wayland::Profile) -> Result<()> {
+        let events = self
+            .seat
+            .as_ref()
+            .map(|seat| seat.lock().unwrap().take())
+            .unwrap_or_default();
         let routes = self.routes.lock().unwrap();
         let mut focus = None;
         let mut layout = BTreeMap::new();
@@ -316,7 +323,7 @@ impl Hub {
         }
         // The compositor thread owns GTK buffers and does the expensive
         // composition asynchronously. Exchange only the latest frames.
-        let frames = display.update(layout)?;
+        let frames = display.dispatch(layout, events)?;
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
                 *route.state.frame.lock().unwrap() = Some(Surface::Pixels(frame));
@@ -394,6 +401,17 @@ impl Hub {
                     break;
                 }
                 for command in batch {
+                    #[cfg(target_os = "linux")]
+                    let command = if let Some(seat) = &self.seat {
+                        let mut command = command;
+                        if seat.lock().unwrap().route(&mut command)? {
+                            self.notify();
+                            continue;
+                        }
+                        command
+                    } else {
+                        command
+                    };
                     command.write(&mut writer)?;
                 }
             }
@@ -543,6 +561,8 @@ impl Pool {
         let (wake, reader) = mpsc::sync_channel(1);
         let hub = Arc::new(Hub {
             native: backend.native(),
+            #[cfg(target_os = "linux")]
+            seat: (engine == Engine::WebKit).then(Mutex::default),
             can_capture: !restricted
                 && engine != Engine::WebKit
                 && cfg!(any(target_os = "linux", target_os = "windows")),

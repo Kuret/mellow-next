@@ -1526,25 +1526,23 @@ fn gecko_tools() -> Result<()> {
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_video_fullscreen() -> Result<()> {
-    check_fullscreen(false)
+    check_fullscreen(|p, url, size| p.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true))
 }
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_video_fullscreen() -> Result<()> {
-    check_fullscreen(true)
+    check_fullscreen(|p, url, size| p.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
 
-fn check_fullscreen(gecko: bool) -> Result<()> {
+fn check_fullscreen(
+    open: impl FnOnce(&mut mellow_host::SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let a = Site::new(String::new())?;
     let url = format!("{}/cinema", a.origin);
     let bounds = Size::new(720, 460);
     let mut profile = mellow_host::SiteData::default();
-    let host = if gecko {
-        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, bounds)?
-    } else {
-        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, bounds, true)?
-    };
+    let host = open(&mut profile, url, bounds)?;
     let mut tab = Tab { host, seen: vec![] };
     tab.title("Player")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -1570,17 +1568,19 @@ fn check_fullscreen(gecko: bool) -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_wheel() -> Result<()> {
+    check_wheel(|p, url, size| p.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
+}
+fn check_wheel(
+    open: impl FnOnce(&mut mellow_host::SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let a = Site::new(String::new())?;
     let url = format!("{}/wheel", a.origin);
     let mut profile = mellow_host::SiteData::default();
-    let host = profile.gecko(
-        env::var("MELLOW_GECKO")?.into(),
-        url,
-        Size::new(720, 460).scaled(1.5),
-    )?;
+    let host = open(&mut profile, url, Size::new(720, 460).scaled(1.5))?;
     let mut tab = Tab { host, seen: vec![] };
     tab.title("Trail")?;
-    tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;
+    // WebKit can anti-alias the viewport's outside pixel at fractional scale.
+    tab.paint(|f| f.pixels[128..132] == [0xd0, 0x70, 0x14, 0xff])?;
     for (x, dx, dy, title) in [
         (200., 0., 120., "Down"),
         (200., 0., -180., "Top"),

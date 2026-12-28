@@ -1,0 +1,263 @@
+//! Translate shell input for a private GTK seat. Mellow's keys carry both
+//! a virtual key and the composed text. The private keymap is fixed, so an
+//! unrepresentable character must use the view's text input path instead.
+use super::{Control, Input, WebAction};
+use anyhow::{Result, ensure};
+use mellow_surface::{Button, ProfileCommand, ViewId};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Seat {
+    sizes: BTreeMap<ViewId, f64>,
+    events: Vec<(ViewId, Input)>,
+}
+
+fn evdev(code: u16) -> Option<u32> {
+    Some(match code {
+        8 => 14,
+        9 => 15,
+        13 => 28,
+        27 => 1,
+        32 => 57,
+        33 => 104,
+        34 => 109,
+        35 => 107,
+        36 => 102,
+        37 => 105,
+        38 => 103,
+        39 => 106,
+        40 => 108,
+        45 => 110,
+        46 => 111,
+        48 => 11,
+        49..=57 => u32::from(code - 47),
+        65..=90 => [
+            30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47,
+            17, 45, 21, 44,
+        ][(code - 65) as usize],
+        112..=121 => u32::from(code - 53),
+        122 => 87,
+        123 => 88,
+        186 => 39,
+        187 => 13,
+        188 => 51,
+        189 => 12,
+        190 => 52,
+        191 => 53,
+        192 => 41,
+        219 => 26,
+        220 => 43,
+        221 => 27,
+        222 => 40,
+        _ => return None,
+    })
+}
+
+fn key(code: u16, modifiers: u32, text: &str) -> Option<(u32, u32)> {
+    let key = evdev(code)?;
+    if text.is_empty() || text == "\r" || text == "\t" {
+        return Some((key, modifiers));
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() != 1 {
+        return None;
+    }
+    const ROWS: &[(u32, &[u8], &[u8])] = &[
+        (2, b"1234567890-=", b"!@#$%^&*()_+"),
+        (16, b"qwertyuiop[]", b"QWERTYUIOP{}"),
+        (30, b"asdfghjkl;'\x60", b"ASDFGHJKL:\"\x7e"),
+        (43, b"\\zxcvbnm,./", b"|ZXCVBNM<>?"),
+        (57, b" ", b" "),
+    ];
+    for &(first, plain, shift) in ROWS {
+        let Some(n) = key
+            .checked_sub(first)
+            .map(|k| k as usize)
+            .filter(|n| *n < plain.len())
+        else {
+            continue;
+        };
+        let shifted = match bytes[0] {
+            b if b == plain[n] && b == shift[n] => modifiers & 2,
+            b if b == plain[n] => 0,
+            b if b == shift[n] => 2,
+            _ => return None,
+        };
+        return Some((key, (modifiers & !2) | shifted));
+    }
+    None
+}
+
+impl Seat {
+    pub(super) fn take(&mut self) -> Vec<(ViewId, Input)> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
+        if let Some((view, prior @ Input::Motion(..))) = self.events.last_mut()
+            && *view == id
+            && matches!(event, Input::Motion(..))
+        {
+            *prior = event;
+            return Ok(());
+        }
+        ensure!(
+            self.events.len() < 1024,
+            "The engine stopped accepting input."
+        );
+        self.events.push((id, event));
+        Ok(())
+    }
+
+    fn with_modifiers(&mut self, id: ViewId, flags: u32, down: bool, event: Input) -> Result<()> {
+        // Key releases need not include the same flags as their press.
+        // Release all four modifiers at the end of the gesture. The
+        // compositor suppresses unmatched releases as well as duplicate downs.
+        if !down {
+            self.push(id, event)?;
+        }
+        for (mask, code) in [(2, 42), (4, 29), (8, 56), (128, 125)] {
+            if !down || flags & mask != 0 {
+                self.push(id, Input::Key(code, down))?;
+            }
+        }
+        if down {
+            self.push(id, event)?;
+        }
+        Ok(())
+    }
+
+    /// True if the command went to the display instead of the GTK control
+    /// channel. Resize and focus still update WebKit's own widget state.
+    pub(super) fn route(&mut self, message: &mut ProfileCommand) -> Result<bool> {
+        let (id, command) = match message {
+            ProfileCommand::Open { id, size, .. } => {
+                self.sizes.insert(*id, f64::from(size.factor()));
+                return Ok(false);
+            }
+            ProfileCommand::Send { id, command } => (*id, command),
+            ProfileCommand::Shutdown => return Ok(false),
+        };
+        let Some(&scale) = self.sizes.get(&id) else {
+            return Ok(false);
+        };
+        match command {
+            Control::Close => {
+                self.sizes.remove(&id);
+                self.events.retain(|(view, _)| *view != id);
+                return Ok(false);
+            }
+            Control::Input(Input::Resize(size)) => {
+                self.sizes.insert(id, f64::from(size.factor()));
+                return Ok(false);
+            }
+            Control::Input(Input::Motion(x, y)) => {
+                self.push(id, Input::Motion(*x * scale, *y * scale))?
+            }
+            Control::Input(Input::Scroll(x, y)) => {
+                self.push(id, Input::Scroll(*x * scale, *y * scale))?
+            }
+            Control::Input(event) => self.push(id, *event)?,
+            Control::Web(WebAction::Leave) => self.push(id, Input::Motion(-20., -20.))?,
+            Control::Web(WebAction::Click {
+                button,
+                down,
+                modifiers,
+                ..
+            }) => {
+                let code = match button {
+                    Button::Left => 0x110,
+                    Button::Right => 0x111,
+                    Button::Middle => 0x112,
+                };
+                self.with_modifiers(id, *modifiers, *down, Input::Button(code, *down))?;
+            }
+            Control::Web(WebAction::Key {
+                code,
+                modifiers,
+                text,
+                down,
+            }) => {
+                if let Some((code, modifiers)) =
+                    key(*code, *modifiers, if *down { text } else { "" })
+                {
+                    self.with_modifiers(id, modifiers, *down, Input::Key(code, *down))?;
+                } else if *down && !text.is_empty() && !text.chars().any(char::is_control) {
+                    *command = Control::Web(WebAction::Text(std::mem::take(text)));
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface::Size;
+
+    #[test]
+    fn plain_text_and_non_us_keys_never_turn_into_navigation() {
+        for (vk, text, linux, flags) in [
+            (53, "%", 6, 2),
+            (65, "A", 30, 2),
+            (90, "z", 44, 0),
+            (187, "+", 13, 2),
+            (220, "|", 43, 2),
+            (38, "", 103, 0),
+        ] {
+            assert_eq!(key(vk, 0, text), Some((linux, flags)));
+        }
+        for (vk, text) in [
+            (53, "€"),
+            (69, "é"),
+            (65, "界"),
+            (0, "?"),
+            (81, "a"),
+            (66, "áa"),
+        ] {
+            assert!(key(vk, 0, text).is_none());
+        }
+    }
+
+    #[test]
+    fn scroll_scales_with_the_target_not_the_active_view() -> Result<()> {
+        let mut seat = Seat::default();
+        for (key, factor) in [(1, 1.), (2, 1.5)] {
+            let id = ViewId::new(key).unwrap();
+            assert!(!seat.route(&mut ProfileCommand::Open {
+                id,
+                url: "https://site.test".into(),
+                size: Size::new(700, 400).scaled(factor),
+                shield: true
+            })?);
+        }
+        for n in [2, 1] {
+            let id = ViewId::new(n).unwrap();
+            for action in [
+                Input::Motion(1., 1.),
+                Input::Motion(2., 2.),
+                Input::Scroll(4., -10.),
+            ] {
+                assert!(seat.route(&mut ProfileCommand::Send {
+                    id,
+                    command: Control::Input(action)
+                })?);
+            }
+        }
+        let first = ViewId::MIN;
+        let second = ViewId::new(2).unwrap();
+        assert_eq!(
+            seat.take(),
+            [
+                (second, Input::Motion(3., 3.)),
+                (second, Input::Scroll(6., -15.)),
+                (first, Input::Motion(2., 2.)),
+                (first, Input::Scroll(4., -10.))
+            ]
+        );
+        Ok(())
+    }
+}

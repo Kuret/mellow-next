@@ -92,3 +92,90 @@ fn webkit_ordinary_and_two_isolated_profiles() -> Result<()> {
     protected.erase()?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_fullscreen() -> Result<()> {
+    check_fullscreen(launch)
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_wheel() -> Result<()> {
+    check_wheel(launch)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_routes_clicks_to_the_requested_view() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut make = || -> Result<Tab> {
+        let host = launch(
+            &mut profile,
+            format!("{}/edit", site.origin),
+            Size::new(720, 460).scaled(1.5),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Unchanged")?;
+        tab.painted([208, 112, 20, 255])?;
+        assert!(!tab.seen.contains(&E::Edited));
+        Ok(tab)
+    };
+    let mut first = make()?;
+    let mut second = make()?;
+    first.click(20.);
+    first.title("On")?;
+    first.wait(|e| *e == E::Edited)?;
+    second.click(20.);
+    second.title("On")?;
+    first.host.freeze(true);
+    first.click(20.);
+    second.click(20.);
+    second.title("Off")?;
+    first.host.freeze(false);
+    first.click(20.);
+    first.title("Off")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_keeps_keyboard_focus_in_one_view() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut make = || -> Result<Tab> {
+        let host = launch(
+            &mut profile,
+            format!("{}/read-state", site.origin),
+            Size::new(720, 460),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Ready guest - - - - -")?;
+        tab.painted([208, 112, 20, 255])?;
+        Ok(tab)
+    };
+    let mut first = make()?;
+    let mut second = make()?;
+    let type_key = |tab: &Tab, code, text: &str| {
+        for down in [true, false] {
+            tab.host.web(A::Key {
+                code,
+                modifiers: 0,
+                text: text.into(),
+                down,
+            });
+        }
+    };
+    type_key(&first, 65, "a");
+    type_key(&second, 66, "B");
+    second.title("Typed B")?;
+    type_key(&second, 53, "%");
+    second.title("Typed B%")?;
+    first.host.web(A::Focus(true));
+    type_key(&first, 67, "c");
+    first.title("Typed c")?;
+    type_key(&first, 69, "é");
+    first.title("Typed cé")?;
+    first.key(8);
+    first.title("Typed c")?;
+    Ok(())
+}
