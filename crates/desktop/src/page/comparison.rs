@@ -47,8 +47,7 @@ impl Pane {
         let host = match engine {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
-            "Chromium" => mellow_host::cef_helper()
-                .and_then(|path| mellow_host::browse(path, url.into(), size, true).ok()),
+            "Chromium" => mellow_host::compare_chromium(url.into(), size).ok(),
             _ => None,
         };
         if let Some(renderer) = host.as_ref() {

@@ -247,12 +247,10 @@ impl Page {
         let engine = Adapters::installed().resolve(requested);
         // The experiment never changes the engine of an incoming Preview
         // or a restricted Space. It has its own helper and site-data lease.
-        let experiment = (cfg!(target_os = "linux")
-            && engine == "Chromium"
+        let experiment = (engine == "Chromium"
             && storage.as_ref().is_some_and(|p| !p.is_restricted()))
-        .then(|| std::env::var_os("MELLOW_CEF_UBO"))
-        .flatten()
-        .map(std::path::PathBuf::from);
+        .then(mellow_host::ubo_helper)
+        .flatten();
         let ublock = engine == "Gecko" || experiment.is_some();
         let path = if engine == "Gecko" {
             mellow_host::gecko_helper()
