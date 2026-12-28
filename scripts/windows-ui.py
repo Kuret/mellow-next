@@ -267,6 +267,101 @@ def check_registration(root, env, key):
     )
 
 
+def check_linked(key, left, top, width, height, scale, wait_page, read_title):
+    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+    w = (width / scale - 232 - 7 - 6) // 2
+    h = height / scale - 14
+
+    def move(x, y):
+        checked(
+            "xdotool",
+            "mousemove",
+            str(round(left + scale * x)),
+            str(round(top + scale * y)),
+        )
+        time.sleep(0.08)
+
+    def point(pane, x, y):
+        move(232 + pane * (w + 6) + x * w, 7 + y * h)
+
+    def click():
+        checked("xdotool", "click", "1")
+        time.sleep(0.12)
+
+    def choose(n):
+        for _ in range(n):
+            key("Down")
+        key("Return")
+
+    with checks["site"]() as (base, visits, _):
+
+        def both(label):
+            wait_for(lambda: all(visits[f"/observe/{i}/{label}"] for i in [0, 1]), 12)
+
+        key("ctrl+t")
+        checked("xdotool", "type", "--delay", "18", base + "/compare")
+        key("Return")
+        wait_page()
+        time.sleep(0.5)
+        title = read_title()
+        try:
+            key("ctrl+e")
+            choose(5)
+            assert visits["/compare"] == 1
+            choose(1)
+            wait_for(lambda: read_title().startswith(b"Compare engines"), 12)
+            wait_for(lambda: visits["/compare"] == 3, 25)
+            wait_page()
+            time.sleep(0.75)
+            point(0, 0.19, 0.15)
+            both("hover")
+            click()
+            both("click")
+            move(72, 185)
+            click()
+            point(1, 0.17, 0.36)
+            checked("xdotool", "mousedown", "1")
+            point(1, 0.65, 0.36)
+            checked("xdotool", "mouseup", "1")
+            both("drag")
+            point(1, 0.46, 0.66)
+            checked("xdotool", "click", "--repeat", "3", "--delay", "100", "5")
+            both("scroll")
+            down = checks["check_nested_scroll"](visits)
+            checked("xdotool", "click", "4")
+            assert checks["check_nested_scroll"](visits) < down
+            for i in [0, 1]:
+                for label in ["click", "drag"]:
+                    assert visits[f"/observe/{i}/{label}"] == 1
+            # The button says Remove on the left and Keep on the right.
+            point(1, 0.52, 0.9)
+            click()
+            time.sleep(0.36)
+            click()
+            time.sleep(0.15)
+            assert not any("wrong" in path for path in visits)
+            move(95, 335)
+            click()
+            point(1, 0.52, 0.9)
+            click()
+            wait_for(lambda: visits["/observe/1/wrong"] == 1)
+            point(1, 0.23, 0.9)
+            click()
+            checked("xdotool", "type", "--delay", "25", "x")
+            wait_for(lambda: visits["/observe/1/typed"] == 1)
+            time.sleep(0.3)
+            assert not visits["/observe/0/typed"] and not visits["/observe/0/wrong"]
+            key("Escape")
+            choose(1)
+            wait_for(lambda: read_title() == title)
+            print(
+                "Compared both Windows engines through a hover, click, drag, scroll, mismatch and independent input."
+            )
+        except Exception:
+            print("Window size", width, height, "title", read_title(), "events", visits)
+            raise
+
+
 def check_window(options, start, env, root):
     gpu = options.proton is not None
     scale = options.scale
@@ -339,6 +434,33 @@ def check_window(options, start, env, root):
             and matches(center(image), (64, None, 191))
             and not covered(image)
         )
+
+    if options.linked:
+
+        def wait_page():
+            def both_ready():
+                image = snapshot()
+                return all(
+                    matches(pixel(image, width * x, height * 0.06), (20, 112, 208))
+                    for x in (0.4, 0.8)
+                )
+
+            wait_for(both_ready, 25)
+
+        check_linked(
+            key,
+            left,
+            top,
+            width,
+            height,
+            scale,
+            wait_page,
+            lambda: checked("xdotool", "getwindowname", window).strip(),
+        )
+        key("alt+F4")
+        if process.wait(timeout=12) != 0:
+            raise RuntimeError("The window closed with an error.")
+        return
 
     if options.login:
 
@@ -586,19 +708,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--login", action="store_true")
     parser.add_argument(
         "--system-wine",
         action="store_true",
-        help="Run the wheel or sign-in test with system Wine and Proton’s DXVK.",
+        help="Run a two-engine test with system Wine and Proton’s DXVK.",
     )
     mode.add_argument("--registration", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
-    if args.system_wine and not (args.proton and (args.wheel or args.login)):
-        parser.error("Use --system-wine with --proton and either --wheel or --login.")
+    if args.system_wine and not (
+        args.proton and (args.wheel or args.login or args.linked)
+    ):
+        parser.error(
+            "Use --system-wine with --proton and --wheel, --linked or --login."
+        )
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
     if args.proton:
