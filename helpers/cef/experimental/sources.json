@@ -1,0 +1,81 @@
+{
+  "chromium": {
+    "url": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-158.0.8127.108.tar.xz",
+    "sha256": "599f17abc63ad485a1aad779ed1f6086273cd0bb3785edd5e3a1a7073c6a71f3"
+  },
+  "cef": {
+    "repository": "https://github.com/chromiumembedded/cef.git",
+    "revision": "89004482e7003e635a6178275ac8c294c1512103",
+    "master": "0b90c4d83ffa46c74dade86a4b1c8e89f057978f",
+    "version": "158.0.7+g8900448+chromium-158.0.8127.108"
+  },
+  "tools": [
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/gn/gn/linux-amd64/+/git_revision:938087829fcbcc8fd87835ee301dd522c7637685",
+      "sha256": "2d755b51f98e70a8d13cad6ec3b4c3b03fa5df0e657fcd0c444dedb4f2276de8",
+      "filename": "gn-linux-amd64.zip",
+      "dest": "buildtools/linux64"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-nodejs/744e6926ffdd4a4fb2080ae2b9ce4575490261e7",
+      "sha256": "bdea62a6857735d62165ec97242d79a693564c72d551890c4d009d2355abf14c",
+      "filename": "node-linux-x64.tar.gz",
+      "dest": "third_party/node/linux"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-nodejs/8b170cc9b6a9725b4082b7b2255ca797bc80ea5f",
+      "sha256": "5b5e38c58094ee898b1eceb29df7d3a2a2e6b07add6a05b4c554eef0dfb56465",
+      "filename": "node_modules.tar.gz",
+      "dest": "third_party/node/node_modules"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-linux-runtime-library-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "38338f434311fcd12a070757c23830d6076529f4dcbefebc9d094804dc4eca63",
+      "filename": "clang-linux-runtime-library-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "0b76afc1a29b0583f7723e966b9b65a22b15d8fdcd38e7c567ae32343c68944d",
+      "filename": "clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "2282c8a4bdc6e12242989525039a36e7eeb4335b22d39d3b5d624c38083881c5",
+      "filename": "llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "3f62ea86b027923b1fce17ac2ef002d1788b608245003440b46558a8e735b83d",
+      "filename": "rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/rust-toolchain"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "505dfa0b8c6c7abb332437c83e1ba169595e53aa8eef8f0aa1ea7adce4576835",
+      "filename": "rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/llvm-libclang"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chrome-linux-sysroot/f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+      "sha256": "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+      "filename": "debian_bullseye_amd64_sysroot.tar.xz",
+      "dest": "build/linux/debian_bullseye_amd64-sysroot"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-fonts/9c07d19d9c5ee1ff94f717e6fb17e0c8c354e6f9",
+      "sha256": "f0e9628f9e43e3f3476cde06a1849058de460e0e037b7449ce0d42b9a73c37d5",
+      "filename": "fonts.tgz",
+      "dest": "third_party/test_fonts/test_fonts"
+    }
+  ],
+  "before_patch": {
+    "extensions/browser/manifest_v2_util.cc": "c93867d533f1d3b939d3f0214963974bdf420a59c7a4008a2399f07ab3d5e413",
+    "extensions/browser/manifest_v2_util.h": "a6209e5ddd02e13d99e8639b73221bded12f4edc71d4a161c68d5e4310de0130",
+    "extensions/browser/unpacked_installer.cc": "3c33871fe0e517ed54a931b214c0b80eee2f2f30bc8c1f61d26991e38bc7473a",
+    "chrome/browser/extensions/api/tabs/tabs_api.cc": "8766fbe332a80b2ee12ca41c7dcd7ced9eb6bd71437292f53166bbd39ee48dbc",
+    "cef/libcef/browser/browser_info_manager.cc": "dcbfb5e09605af4dd14f62114b9ff2a55f9c9f6731d3b33d06f523058bdfdf07"
+  }
+}

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Build a separate Linux x64 CEF for the uBlock Origin experiment."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess as sp
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+SOURCES = json.loads((HERE / "sources.json").read_bytes())
+PATCH = HERE / "ublock-origin.patch"
+SETTINGS = HERE / "args.gn"
+VERSION = Path("out/Mellow/gen/cef/include/cef_version.h")
+
+
+def run(cwd, *args, capture=False):
+    return sp.run(
+        args, cwd=cwd, check=True, text=True, stdout=sp.PIPE if capture else None
+    ).stdout
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify(path, expected):
+    if path.is_symlink() or digest(path) != expected:
+        raise ValueError(f"Unexpected SHA-256 or symbolic link at {path}")
+
+
+def download(cache, item):
+    target = cache / item.get("filename", Path(item["url"]).name)
+    if not target.exists():
+        part = target.with_suffix(target.suffix + ".part")
+        run(
+            cache,
+            "curl",
+            "--fail",
+            "--location",
+            "--show-error",
+            "--silent",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--retry",
+            "2",
+            "--output",
+            part,
+            item["url"],
+        )
+        verify(part, item["sha256"])
+        part.rename(target)
+    else:
+        verify(target, item["sha256"])
+    return target
+
+
+def unpack(archive, dest, *options):
+    dest.mkdir(parents=True, exist_ok=True)
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as source:
+            (dest / "gn").write_bytes(source.read("gn"))
+        (dest / "gn").chmod(0o700)
+    else:
+        run(
+            dest,
+            "tar",
+            "--extract",
+            "--file",
+            archive,
+            "--no-same-owner",
+            "--no-same-permissions",
+            *options,
+        )
+
+
+def prepare(work, source):
+    cache = work / "cache"
+    cache.mkdir(exist_ok=True)
+    archive = download(cache, SOURCES["chromium"])
+    tools = [(download(cache, tool), tool["dest"]) for tool in SOURCES["tools"]]
+    source.mkdir()
+    unpack(archive, source, "--strip-components=1")
+
+    # Several official LLVM archives share the same destination.
+    for archive, dest in tools:
+        unpack(archive, source / dest)
+    revision = source / "third_party/llvm-build/Release+Asserts/cr_build_revision"
+    if revision.read_text().strip() != "llvmorg-24-init-14453-ge063be79-1":
+        raise ValueError("Unexpected Chromium LLVM toolchain")
+
+    cef = source / "cef"
+    manifest = SOURCES["cef"]
+    # CEF uses the branch history and merge base to generate the version.
+    run(source, "git", "init", "--quiet", "-b", "master", cef)
+    run(cef, "git", "remote", "add", "origin", manifest["repository"])
+    run(
+        cef,
+        "git",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "origin",
+        f"{manifest['revision']}:refs/remotes/origin/8127",
+        f"{manifest['master']}:refs/remotes/origin/master",
+    )
+    run(cef, "git", "checkout", "--quiet", "--detach", manifest["revision"])
+    run(cef, "python3", "tools/version_manager.py", "-u", "--fast-check")
+    report = run(cef, "python3", "tools/patcher.py", capture=True)
+    if "118 patches total (118 applied, 0 skipped, 0 failed)" not in report:
+        raise ValueError(report)
+    for name, sha256 in SOURCES["before_patch"].items():
+        verify(source / name, sha256)
+    run(source, "patch", "-p1", "--fuzz=0", "--forward", "--batch", "-i", PATCH)
+    (source / "out/Mellow").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(SETTINGS, source / "out/Mellow/args.gn")
+
+
+def build(work, jobs, prepare_only):
+    source = work / "src"
+    stamp = work / "prepared.json"
+    os.environ.update(
+        GIT_CEILING_DIRECTORIES=str(work),
+        PATH=f"{source}/buildtools/linux64:{os.environ['PATH']}",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    files = [HERE / "sources.json", PATCH, SETTINGS]
+    pinned = {p.name: digest(p) for p in files}
+    if not source.exists():
+        prepare(work, source)
+        pinned["prepared"] = {p: digest(source / p) for p in SOURCES["before_patch"]}
+        stamp.write_text(json.dumps(pinned, sort_keys=True))
+    else:
+        if not stamp.is_file():
+            raise ValueError(
+                f"No completed preparation found. Choose a new --work directory outside {source}."
+            )
+        pinned["prepared"] = {p: digest(source / p) for p in SOURCES["before_patch"]}
+        if json.loads(stamp.read_bytes()) != pinned:
+            raise ValueError("CEF inputs changed. Start with a new --work directory.")
+        verify(source / "out/Mellow/args.gn", pinned["args.gn"])
+    run(source, "buildtools/linux64/gn", "gen", "out/Mellow", f"--threads={jobs}")
+    ninja = ["ninja", "-C", "out/Mellow", "-j", str(jobs)]
+    if prepare_only:
+        ninja.append("-n")
+    run(source, *ninja, "libcef", "cef_resources")
+    if not prepare_only:
+        expected = f'#define CEF_VERSION "{SOURCES["cef"]["version"]}"'
+        if expected not in (source / VERSION).read_text().splitlines():
+            raise ValueError("Built a different CEF version than expected")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=REPO / "target/cef-ubo")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--prepare-only", action="store_true")
+    args = parser.parse_args()
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        parser.error("Use an x86_64 Linux host.")
+    if os.getuid() == 0:
+        parser.error("Build CEF under an unprivileged user account.")
+    if args.jobs < 1:
+        parser.error("Use a positive number of jobs.")
+    os.umask(0o077)
+    work = args.work.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    build(work, args.jobs, args.prepare_only)
+
+
+if __name__ == "__main__":
+    main()

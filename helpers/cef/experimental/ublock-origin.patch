@@ -1,0 +1,135 @@
+--- a/extensions/browser/manifest_v2_util.cc
++++ b/extensions/browser/manifest_v2_util.cc
+@@ -5,7 +5,11 @@
+ #include "extensions/browser/manifest_v2_util.h"
+
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/path_service.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/manifest.h"
++#include "extensions/common/switches.h"
+
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+@@ -13,5 +17,22 @@
+ namespace extensions::manifest_v2_util {
+
++bool IsMellowUblockPath(const base::FilePath& path) {
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  base::FilePath exe;
++  return command->HasSwitch("mellow-ublock") &&
++         base::PathService::Get(base::DIR_EXE, &exe) &&
++         path == exe.AppendASCII("mellow-ublock") &&
++         command->GetSwitchValuePath(switches::kLoadExtension) == path;
++}
++
+ bool IsExtensionAffected(const Extension& extension) {
++  // The Mellow helper checks the packaged extension before starting CEF.
++  if (extension.manifest_version() == 2 &&
++      extension.GetType() == Manifest::Type::kExtension &&
++      extension.location() == mojom::ManifestLocation::kCommandLine &&
++      extension.version().GetString() == "1.78.2" &&
++      IsMellowUblockPath(extension.path())) {
++    return false;
++  }
+   return IsExtensionAffected(extension.manifest_version(), extension.GetType(),
+                              extension.location());
+--- a/extensions/browser/manifest_v2_util.h
++++ b/extensions/browser/manifest_v2_util.h
+@@ -12,4 +12,8 @@
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+
++namespace base {
++class FilePath;
++}
++
+ namespace extensions {
+ class Extension;
+@@ -22,4 +26,6 @@
+ namespace manifest_v2_util {
+
++bool IsMellowUblockPath(const base::FilePath& path);
++
+ // Returns true if the given `extension` is a manifest v2 extension that should
+ // be restricted from installation.
+--- a/extensions/browser/unpacked_installer.cc
++++ b/extensions/browser/unpacked_installer.cc
+@@ -29,4 +29,5 @@
+ #include "extensions/browser/extension_management_client.h"
+ #include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/manifest_v2_util.h"
+ #include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
+@@ -400,5 +401,10 @@
+ void UnpackedInstaller::LoadWithFileAccessOnFileThread(int flags) {
+   std::u16string error;
+-  if (!LoadExtension(mojom::ManifestLocation::kUnpacked, flags, &error)) {
++  // uBO reloads itself on the first startup. Keep its original location
++  // through that reload without enabling developer mode for this profile.
++  const auto location = manifest_v2_util::IsMellowUblockPath(extension_path_)
++                            ? mojom::ManifestLocation::kCommandLine
++                            : mojom::ManifestLocation::kUnpacked;
++  if (!LoadExtension(location, flags, &error)) {
+     // Set priority explicitly to avoid unwanted task priority inheritance.
+     content::GetUIThreadTaskRunner({base::TaskPriority::USER_BLOCKING})
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -24,4 +24,5 @@
+ #include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
++#include "cef/libcef/browser/chrome/extensions/chrome_extension_util.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/extensions/open_tab_helper.h"
+@@ -65,4 +66,5 @@
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_features.h"
++#include "extensions/browser/manifest_v2_util.h"
+ #include "extensions/common/manifest_constants.h"
+ #include "extensions/common/manifest_handlers/incognito_info.h"
+@@ -2885,12 +2887,19 @@
+   bool success = tabs_util::GetTabById(execute_tab_id_, browser_context(),
+                                        include_incognito_information(), &window,
+-                                       &contents, nullptr, error) &&
+-                 contents && window;
+-
+-  if (!success) {
++                                       &contents, nullptr, error);
++  if (!success || !contents) {
+     return nullptr;
+   }
+-
+-  return TabHelper::FromWebContents(contents)->script_executor();
++  // Alloy browser tabs have no Chrome WindowController. This exception
++  // is only for CSS in their primary contents, after the normal extension
++  // permission, tab, frame and URL checks in CanExecuteScriptOnPage.
++  if (!window && !((ShouldInsertCSS() || ShouldRemoveCSS()) &&
++                   extension() &&
++                   manifest_v2_util::IsMellowUblockPath(extension()->path()) &&
++                   cef::IsAlloyContents(contents, /*primary_only=*/true))) {
++    return nullptr;
++  }
++  auto* helper = TabHelper::FromWebContents(contents);
++  return helper ? helper->script_executor() : nullptr;
+ }
+
+--- a/cef/libcef/browser/browser_info_manager.cc
++++ b/cef/libcef/browser/browser_info_manager.cc
+@@ -5,4 +5,6 @@
+ #include "cef/libcef/browser/browser_info_manager.h"
+
++#include "extensions/browser/view_type_utils.h"
++
+ #include <utility>
+
+@@ -625,4 +627,10 @@
+
+   auto* web_contents = content::WebContents::FromRenderFrameHost(rfh);
++  // Extension background pages have no CefBrowser owner. Complete
++  // their renderer lookup immediately, like other non-tab surfaces.
++  if (extensions::GetViewType(web_contents) ==
++      extensions::mojom::ViewType::kExtensionBackgroundPage) {
++    return true;
++  }
+   if (WebUIContentsPreloadState::FromWebContents(web_contents)) {
+     // WebUIContentsPreloadManager creates non-tab contents for Chrome UI
