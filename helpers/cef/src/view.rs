@@ -7,6 +7,8 @@ pub(super) struct View {
     browser: Browser,
     host: BrowserHost,
     seat: input::Seat,
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    blocker: ubo::Guard,
     tools: inspector::Dock,
     inspectable: bool,
     closing: bool,
@@ -88,7 +90,11 @@ impl View {
         host.set_focus(1);
 
         let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        let blocker = ubo::Guard::new(&browser, &state).inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
+            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            blocker,
             state,
             browser,
             host,
@@ -110,6 +116,11 @@ impl View {
             return;
         }
         if self.state.failed.load(Ordering::Acquire) {
+            self.close();
+            return;
+        }
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if !self.blocker.check(&self.browser, &self.state) {
             self.close();
             return;
         }

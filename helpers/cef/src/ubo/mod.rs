@@ -6,9 +6,62 @@ use std::sync::OnceLock;
 
 mod canary;
 mod package;
+mod status;
 pub(super) use canary::check_ready;
+pub(super) use status::Status;
 
 static PATH: OnceLock<String> = OnceLock::new();
+static API: OnceLock<status::Api> = OnceLock::new();
+
+fn status(browser: &Browser) -> Option<Status> {
+    API.get()?.status(browser)
+}
+
+pub(super) struct Guard {
+    tab: Status,
+    checked: Instant,
+    panel: mellow_surface::BlockerPanel,
+}
+
+impl Guard {
+    pub fn new(browser: &Browser, page: &State) -> Result<Self> {
+        let tab =
+            status(browser).context("Chromium couldn’t connect uBlock Origin to this tab.")?;
+        let guard = Self {
+            tab,
+            checked: Instant::now(),
+            panel: Default::default(),
+        };
+        guard.report(page);
+        Ok(guard)
+    }
+
+    fn report(&self, page: &State) {
+        page.emit(WebEvent::Protection {
+            enabled: self.tab.enabled,
+            badge: self.tab.badge.clone(),
+            panel: self.panel,
+        });
+    }
+
+    pub fn check(&mut self, browser: &Browser, page: &State) -> bool {
+        if self.checked.elapsed() < Duration::from_millis(250) {
+            return true;
+        }
+        let Some(tab) = status(browser) else {
+            return false;
+        };
+        if self.tab.tab_id != tab.tab_id {
+            return false;
+        }
+        if tab != self.tab {
+            self.tab = tab;
+            self.report(page);
+        }
+        self.checked = Instant::now();
+        true
+    }
+}
 
 pub(super) fn activate() -> Result<()> {
     ensure!(
@@ -24,6 +77,8 @@ pub(super) fn activate() -> Result<()> {
         "The extension path can’t contain a comma."
     );
     package::check(&root)?;
+    API.set(status::Api::load(path)?)
+        .map_err(|_| anyhow::anyhow!("The Chromium tab API is already loaded."))?;
     PATH.set(path.to_owned())
         .map_err(|_| anyhow::anyhow!("The extension is already loaded."))
 }

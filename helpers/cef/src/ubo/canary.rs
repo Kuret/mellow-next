@@ -184,7 +184,7 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
                 browser.reload_ignore_cache();
             }
             Status::Ready => {
-                passed = true;
+                passed = super::status(&browser).is_some();
                 break;
             }
             Status::Loading => {}
