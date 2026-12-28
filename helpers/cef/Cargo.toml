@@ -23,7 +23,7 @@ helper_name = "mellowcef_helper"
 [features]
 default = ["sandbox"]
 sandbox = ["cef/sandbox"]
-experimental-ubo = ["dep:sha2", "dep:libloading"]
+experimental-ubo = ["dep:sha2", "dep:libloading", "dep:rustix"]
 
 [dependencies]
 anyhow = "1"
@@ -40,6 +40,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = { version = "0.8", optional = true }
 sha2 = { version = "0.10", optional = true }
+rustix = { version = "1", features = ["event", "process"], optional = true }
 # CEF also links libgbm. Load EGL only when using native pixmaps.
 khronos-egl = { version = "6.0", features = ["dynamic"] }
 glow = "0.18"
