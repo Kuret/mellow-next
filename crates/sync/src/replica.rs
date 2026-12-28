@@ -393,6 +393,15 @@ impl Replica {
             .or(state.base.last_edit)
     }
 
+    /// An offline edit can leave the projected tree before its conflicting
+    /// receipt arrives. Protect it both while pending and once rejected.
+    pub(crate) fn settled(&self, revision: Id) -> bool {
+        self.state.as_ref().is_some_and(|s| {
+            !s.pending.iter().any(|(op, _)| *op == revision)
+                && !s.base.lost.iter().any(|edit| edit.op == revision)
+        })
+    }
+
     pub fn lost(&self) -> Option<&[LostEdit]> {
         self.state.as_ref().map(|s| s.base.lost.as_slice())
     }

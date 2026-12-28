@@ -199,6 +199,9 @@ fn a_competing_branch_keeps_only_the_last_local_address() {
                 phone.receive(first).unwrap();
                 let middle = desk.local(navigate(id, start, "step")).unwrap();
                 let last = desk.local(navigate(id, middle.header.op, "last")).unwrap();
+                let revision = last.header.op;
+                assert!(desk.settled(start));
+                assert!(!desk.settled(revision));
                 let winner = phone
                     .local(navigate(id, start, if same_url { "last" } else { "other" }))
                     .unwrap();
@@ -233,6 +236,8 @@ fn a_competing_branch_keeps_only_the_last_local_address() {
                 desk.receive_batch(&log).unwrap();
                 phone.receive_batch(&log).unwrap();
                 assert_eq!(desk.lost().unwrap().len(), 2);
+                assert!(!desk.settled(revision));
+                assert!(desk.settled(log[0].envelope.header.op));
                 assert_eq!(desk.view(), phone.view());
                 assert!(
                     phone

@@ -238,6 +238,11 @@ impl Client {
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.shared.view.borrow().clone()
     }
+    /// Called only when a live page is about to be replaced by a peer.
+    pub fn settled(&self, revision: Id) -> bool {
+        self.shared.db.lock().is_ok_and(|db| db.settled(revision))
+    }
+
     pub fn network_enabled(&self) -> bool {
         *self.online.borrow()
     }
