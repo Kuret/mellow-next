@@ -551,8 +551,8 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.ClearSites -> {
                     Note(
                         if (state.separate)
-                            "Only this isolated Space will be signed out of sites on this device."
-                        else "All ordinary Spaces will be signed out of sites on this device."
+                            "This signs you out of sites in this Space on this device."
+                        else "This signs you out of sites in all ordinary Spaces on this device."
                     )
                     Note(
                         "Open pages will stop. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."

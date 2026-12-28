@@ -290,8 +290,8 @@ private struct PreferencesView: View {
           } message: {
             Text(
               browser.separate
-                ? "This signs you out of sites in this isolated Space on this device. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
-                : "This signs you out of sites in all ordinary Spaces on this device. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
+                ? "This signs you out of sites in this Space on this device. This closes open pages. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
+                : "This signs you out of sites in all ordinary Spaces on this device. This closes open pages. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
             )
           }
         Button("Clear history", role: .destructive) { question = true }
