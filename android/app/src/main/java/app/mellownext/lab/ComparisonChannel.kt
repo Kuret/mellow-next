@@ -88,37 +88,39 @@ internal class ComparisonChannel(
         ?.takeIf { it in 1..4294967295L }
 
     fun install(view: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD))
-            throw UnsupportedOperationException()
-        val world = WebViewCompat.getExecutionWorld(view, "MellowComparison")
-        val origins = setOf("*")
-        WebViewCompat.addWebMessageListener(view, "mellowChecks", origins, world) {
-            source,
-            message,
-            origin,
-            top,
-            proxy ->
-            if (
-                source !== view ||
-                    !top ||
-                    origin.scheme !in setOf("https", "http") ||
-                    message.type != WebMessageCompat.TYPE_STRING
-            )
-                return@addWebMessageListener
-            when (val json = message.data ?: return@addWebMessageListener) {
-                "ready" -> connect(proxy, proxy::postMessage)
-                "gone" -> disconnect(proxy)
-                else -> receive(proxy, json)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
+            val world = WebViewCompat.getExecutionWorld(view, "MellowComparison")
+            val origins = setOf("*")
+            WebViewCompat.addWebMessageListener(view, "mellowChecks", origins, world) {
+                source,
+                message,
+                origin,
+                top,
+                proxy ->
+                if (
+                    source !== view ||
+                        !top ||
+                        origin.scheme !in setOf("https", "http") ||
+                        message.type != WebMessageCompat.TYPE_STRING
+                )
+                    return@addWebMessageListener
+                when (val json = message.data ?: return@addWebMessageListener) {
+                    "ready" -> connect(proxy, proxy::postMessage)
+                    "gone" -> disconnect(proxy)
+                    else -> receive(proxy, json)
+                }
             }
-        }
-        fun asset(file: String) =
-            view.context.assets.open("navigation/$file.js").bufferedReader().use { it.readText() }
-        WebViewCompat.addJavaScriptOnEvent(
-            view,
-            asset("target") + "\n" + asset("webview"),
-            WebViewCompat.INJECTION_EVENT_DOCUMENT_START,
-            origins,
-            world,
-        )
+            fun asset(file: String) =
+                view.context.assets.open("navigation/$file.js").bufferedReader().use {
+                    it.readText()
+                }
+            WebViewCompat.addJavaScriptOnEvent(
+                view,
+                asset("target") + "\n" + asset("webview"),
+                WebViewCompat.INJECTION_EVENT_DOCUMENT_START,
+                origins,
+                world,
+            )
+        } else throw UnsupportedOperationException()
     }
 }
