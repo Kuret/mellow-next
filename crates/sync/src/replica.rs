@@ -529,7 +529,20 @@ impl Replica {
         {
             let mut insert =
                 tx.prepare_cached("INSERT INTO journal(op,local_counter,envelope) VALUES(?,?,?)")?;
+            let mut removal = false;
             for (op, command) in commands {
+                // An importer or a layout action must never turn a stale
+                // list into a batch of deletes. Only pre-existing items count.
+                let removes = match command {
+                    Command::Close { id } => state.view().nodes.contains_key(&id),
+                    Command::RemoveEmptySpace { id, .. } => state.view().spaces.contains_key(&id),
+                    _ => false,
+                };
+                ensure!(
+                    !(removal && removes),
+                    "Review the selected tabs before closing them."
+                );
+                removal |= removes;
                 view.apply(op, &command)?;
                 counter = counter
                     .checked_add(1)

@@ -396,3 +396,45 @@ fn own_unconfirmed_edits_cannot_be_ignored_during_unlock() {
     assert!(desk.view().is_none());
     assert!(desk.held.is_none());
 }
+#[test]
+fn a_generic_batch_cannot_remove_several_existing_items() {
+    let (mut owner, _, _) = peers();
+    let ids = [Id::new_v4(), Id::new_v4()];
+    for id in ids {
+        owner.local(open(id)).unwrap();
+    }
+    let before = owner.pending().unwrap();
+    let proposal = || ids.map(|id| Command::Close { id });
+    assert!(
+        owner
+            .local_batch(|_, add| {
+                for close in proposal() {
+                    add(close);
+                }
+                Ok(())
+            })
+            .is_err()
+    );
+    assert!(
+        owner
+            .local_group_with(17, |_| Ok((proposal().to_vec(), "data")))
+            .is_err()
+    );
+    assert_eq!(owner.read_local::<String>(17).unwrap(), "");
+    assert_eq!(owner.pending().unwrap(), before);
+    assert_eq!(owner.view().unwrap().nodes.len(), 2);
+    // Opening and retiring a transient item inside one transaction
+    // cannot remove any existing tab.
+    owner
+        .local_batch(|_, add| {
+            for _ in 0..3 {
+                let id = Id::new_v4();
+                add(open(id));
+                add(Command::Close { id });
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(owner.view().unwrap().nodes.len(), 2);
+    assert_eq!(owner.pending().unwrap().last().unwrap().header.counter, 8);
+}
