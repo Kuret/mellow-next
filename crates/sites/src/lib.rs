@@ -19,6 +19,7 @@ pub enum Engine {
     Chromium,
     ChromiumUblock,
     Gecko,
+    WebKit,
 }
 
 impl Engine {
@@ -27,6 +28,7 @@ impl Engine {
             Self::Chromium => "chromium",
             Self::ChromiumUblock => "chromium-ubo",
             Self::Gecko => "gecko",
+            Self::WebKit => "webkit",
         }
     }
 }
@@ -231,7 +233,11 @@ mod tests {
         let read = Store::recorded(dir.path(), owner, store.id())?;
         let cef = store.claim(Engine::Chromium)?;
         let gecko = read.claim(Engine::Gecko)?;
+        let webkit = store.claim(Engine::WebKit)?;
         assert_ne!(cef.path(), gecko.path());
+        assert_ne!(webkit.path(), gecko.path());
+        assert_ne!(webkit.path(), cef.path());
+        assert!(read.claim(Engine::WebKit).is_err());
         assert!(read.claim(Engine::Chromium).is_err());
         assert!(read.try_claim(Engine::Chromium)?.is_none());
         assert!(store.claim(Engine::Gecko).is_err());
@@ -242,6 +248,8 @@ mod tests {
         let again = store.claim(Engine::Gecko)?;
         assert_eq!(fs::read(again.path().join("entry"))?, b"value");
         drop((again, cef));
+        assert!(read.erase().is_err());
+        drop(webkit);
         read.erase()?;
         assert!(!store.root().exists());
         assert!(!store.marker().exists());
