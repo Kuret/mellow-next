@@ -45,20 +45,17 @@ impl SiteData {
         self.saved.as_ref().map(Store::id)
     }
 
+    fn pools(&self) -> impl Iterator<Item = &Pool> {
+        let active = self.chromium.iter().chain(&self.gecko).chain(&self.webkit);
+        active.chain(&self.draining)
+    }
+
     pub fn releasing_capture(&self) -> bool {
-        self.chromium
-            .iter()
-            .chain(self.gecko.iter())
-            .chain(self.draining.iter())
-            .any(|pool| pool.hub.capture.releasing())
+        self.pools().any(|pool| pool.hub.capture.releasing())
     }
 
     pub fn in_use(&self) -> bool {
-        self.saved.is_some()
-            || self.chromium.is_some()
-            || self.gecko.is_some()
-            || self.webkit.is_some()
-            || !self.draining.is_empty()
+        self.saved.is_some() || self.pools().next().is_some()
     }
 
     /// Signal all supervisors before joining any of them. The caller drops
@@ -66,13 +63,7 @@ impl SiteData {
     #[must_use]
     pub fn retire(&mut self) -> Self {
         let retired = std::mem::take(self);
-        for pool in retired
-            .chromium
-            .iter()
-            .chain(&retired.gecko)
-            .chain(&retired.webkit)
-            .chain(&retired.draining)
-        {
+        for pool in retired.pools() {
             pool.stop();
         }
         retired
