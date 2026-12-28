@@ -192,12 +192,8 @@ def build(source, tools, jobs):
     return directory
 
 
-def linux_command(directory, home, binary):
+def linux_command(directory, binary):
     # Match the loopback tests. No host files from the developer's home.
-    config = home / "fonts.conf"
-    config.write_text(
-        "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>"
-    )
     args = [
         "bwrap",
         "--die-with-parent",
@@ -224,7 +220,7 @@ def linux_command(directory, home, binary):
         "--tmpfs",
         "/dev/shm",
         "--ro-bind",
-        config,
+        HELPER / "fonts.conf",
         "/etc/fonts/fonts.conf",
     ]
     for path in (
@@ -288,7 +284,7 @@ def check(directory, system):
                 LOCALAPPDATA=work,
             )
         elif system == "Linux":
-            command = linux_command(directory, Path(work), binary)
+            command = linux_command(directory, binary)
         result = sp.run(
             command,
             cwd=work,

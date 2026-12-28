@@ -94,8 +94,6 @@ runtime=()
 for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
     runtime+=(--ro-bind "$build/$sub" "$build/$sub")
 done
-# Use a minimal font configuration for the copy of Fontconfig supplied by vcpkg.
-printf '%s\n' '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' >"$stage/fonts.conf"
 run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
@@ -119,7 +117,7 @@ run_checks() {
         --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv XDG_RUNTIME_DIR /tmp --setenv TMPDIR /tmp \
         --setenv MELLOW_LADYBIRD "$build/bin/$helper" \
         --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
-        --ro-bind "$stage/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+        --ro-bind "$repo/helpers/ladybird/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
         --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
         --ro-bind "$testbin" /test --ro-bind "$root/$xpi" /mellow-fixture/ublock.xpi \
