@@ -103,6 +103,12 @@ pub enum WebAction {
     Focus(bool),
     /// A positive, view-local subscription token or zero to stop reporting.
     Accessibility(u32),
+    /// Focus a published control, or invoke its current default action.
+    Assist {
+        generation: u32,
+        id: u32,
+        activate: bool,
+    },
     /// Percent of standard page scale.
     Zoom(u16),
     Shield(bool),
@@ -172,6 +178,7 @@ impl WebAction {
         match self {
             Self::Load(url) => web_url(url),
             Self::Zoom(n) => (25..=500).contains(n),
+            Self::Assist { generation, id, .. } => *generation != 0 && *id != 0,
             Self::Find { text, .. } => text.len() <= 1024,
             Self::Key {
                 code,

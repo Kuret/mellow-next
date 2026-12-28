@@ -65,13 +65,33 @@ impl PageNode {
     pub const SELECTED: u16 = 16;
     pub const EXPANDED: u16 = 32;
     pub const COLLAPSED: u16 = 64;
+    pub const FOCUSABLE: u16 = 128;
     pub const MAX_LABEL: usize = 1024;
+
+    pub fn can_focus(&self) -> bool {
+        self.flags & (Self::FOCUSABLE | Self::DISABLED) == Self::FOCUSABLE
+    }
+
+    /// Activation follows keyboard focus. A stale accessibility request can
+    /// never dispatch Return into a text field or an unrelated control.
+    pub fn can_activate(&self) -> bool {
+        self.can_focus()
+            && self.flags & Self::FOCUSED != 0
+            && matches!(
+                self.role,
+                PageRole::Link
+                    | PageRole::Button
+                    | PageRole::CheckBox
+                    | PageRole::Radio
+                    | PageRole::Switch
+            )
+    }
 
     fn valid(&self) -> bool {
         self.id != 0
             && self.label.len() <= Self::MAX_LABEL
             && !self.label.chars().any(unsafe_text)
-            && self.flags < 128
+            && self.flags < 256
             && (self.flags & Self::CHECKED == 0 || self.flags & Self::MIXED == 0)
             && (self.flags & Self::EXPANDED == 0 || self.flags & Self::COLLAPSED == 0)
             && self.level <= 9
@@ -149,6 +169,37 @@ mod tests {
         let mut larger = doc;
         larger.nodes.last_mut().unwrap().label.push('x');
         assert!(!larger.valid());
+    }
+
+    #[test]
+    fn only_a_focused_enabled_control_can_be_activated() {
+        let mut node = PageNode {
+            id: 1,
+            role: PageRole::Link,
+            label: "Nearby".into(),
+            flags: PageNode::FOCUSABLE,
+            level: 0,
+        };
+        assert!(node.can_focus());
+        assert!(!node.can_activate());
+        node.flags |= PageNode::FOCUSED;
+        assert!(node.can_activate());
+        node.role = PageRole::TextField;
+        assert!(!node.can_activate());
+        node.role = PageRole::CheckBox;
+        node.flags |= PageNode::DISABLED;
+        assert!(!node.can_focus());
+        assert!(!node.can_activate());
+        for (generation, id) in [(0, 1), (1, 0)] {
+            assert!(
+                !crate::WebAction::Assist {
+                    generation,
+                    id,
+                    activate: true
+                }
+                .valid()
+            );
+        }
     }
 
     #[test]
