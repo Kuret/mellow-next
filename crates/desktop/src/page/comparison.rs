@@ -27,7 +27,7 @@ pub struct Pane {
     text_focus: TextFocus,
     port: ComparisonPort,
     health: Health,
-    awaiting_frame: Option<Instant>,
+    awaiting_frame: bool,
     shared: bool,
 }
 
@@ -113,7 +113,7 @@ impl Pane {
             text_focus: TextFocus::default(),
             port: ComparisonPort::default(),
             health: Health::default(),
-            awaiting_frame: Some(Instant::now()),
+            awaiting_frame: true,
             shared: false,
         }
     }
@@ -159,7 +159,7 @@ impl Pane {
         if self.size != size {
             // Display the previous image during resize, but never let a
             // click on it authorize a hit against the new layout.
-            self.awaiting_frame = Some(Instant::now());
+            self.awaiting_frame = true;
             self.size = size;
             if let Some(host) = self.host.as_mut() {
                 host.send(Input::Resize(size));
@@ -168,7 +168,7 @@ impl Pane {
     }
 
     fn presented(&self) -> bool {
-        !self.failed && self.image.is_some() && self.awaiting_frame.is_none() && !self.stalled()
+        !self.failed && self.image.is_some() && !self.awaiting_frame && !self.stalled()
     }
 
     pub fn ready(&self) -> bool {
@@ -182,11 +182,7 @@ impl Pane {
         let Some(host) = self.host.as_ref() else {
             return false;
         };
-        if host.error().is_some()
-            || self
-                .awaiting_frame
-                .is_some_and(|t| t.elapsed() > Duration::from_secs(30))
-        {
+        if host.error().is_some() {
             self.close(cx);
             self.failed = true;
             return true;
@@ -204,16 +200,14 @@ impl Pane {
         if let Some(pulse) = self.health.check(now, !self.loading) {
             host.pulse(pulse, !self.loading);
         }
+        let changed = next.is_some();
         if let Some(frame) = next {
             self.clear(cx);
             self.image = image(frame.size.width(), frame.size.height(), frame.pixels);
-            if self.image.is_some() {
-                self.awaiting_frame = None;
-            }
-            true
-        } else {
-            stalled != self.stalled()
+            self.awaiting_frame = self.image.is_none();
         }
+        self.health.need_frame(now, self.awaiting_frame);
+        changed || stalled != self.stalled()
     }
 }
 
@@ -614,7 +608,7 @@ mod tests {
         pane.loading = false;
         pane.failed = false;
         pane.image = image(1, 1, vec![0; 4]);
-        pane.awaiting_frame = None;
+        pane.awaiting_frame = false;
         let size = pane.viewport_size();
         pane.resize(size);
         assert!(pane.ready());
@@ -625,7 +619,7 @@ mod tests {
         // another frame, even when the displayed dimensions match.
         pane.resize(size);
         assert!(!pane.ready());
-        pane.awaiting_frame = None;
+        pane.awaiting_frame = false;
         assert!(pane.ready());
     }
 

@@ -1698,6 +1698,19 @@ def check_nested_scroll(visits, panes=(0, 1)):
     return sum(results) / len(results)
 
 
+def comparison_item(n):
+    checked("wtype", "-s", "180", *(["-k", "Down", "-s", "60"] * n), "-k", "Return")
+
+
+def choose_pair():
+    key("e")
+    if os.getenv("MELLOW_WEBKIT"):
+        comparison_item(6)
+        comparison_item(2)  # Chromium and Gecko
+    else:
+        comparison_item(5)
+
+
 def exercise_linked(left, right, send, base, visits, mixed):
     bounds = left.get()["rect"]
     height = bounds["height"]
@@ -1723,27 +1736,16 @@ def exercise_linked(left, right, send, base, visits, mixed):
     def both(label):
         wait(label, lambda: all(visits[f"/observe/{i}/{label}"] for i in [0, 1]))
 
-    def choose(n):
-        checked("wtype", "-s", "150", *(["-k", "Down", "-s", "60"] * n), "-k", "Return")
-
     key("t", value=base + "/compare")
     left.pixel("1470d0", x=560, y=50)
     time.sleep(0.35)
     title = left.get()["name"]
     assert visits["/compare"] == 1
-    def choose_pair():
-        key("e")
-        if os.getenv("MELLOW_WEBKIT"):
-            choose(6)
-            choose(2)  # Chromium and Gecko
-        else:
-            choose(5)
-
     choose_pair()
     time.sleep(0.32)
     capture("start")
     assert visits["/compare"] == 1
-    choose(2 if mixed else 1)
+    comparison_item(2 if mixed else 1)
     left.title("Compare engines · Mellow Next")
     try:
         for x in (480, 840):
@@ -1818,7 +1820,7 @@ def exercise_linked(left, right, send, base, visits, mixed):
         checked("wtype", "-s", "40", "-k", "Escape")
         time.sleep(0.2)
         capture("discard")
-        choose(1)
+        comparison_item(1)
         left.title(title)
         left.pixel("1470d0", x=560, y=50)
         right.focus()
@@ -1838,7 +1840,7 @@ def exercise_linked(left, right, send, base, visits, mixed):
         time.sleep(0.35)
         choose_pair()
         time.sleep(0.2)
-        choose(2 if mixed else 1)
+        comparison_item(2 if mixed else 1)
         left.title("Compare engines · Mellow Next")
         both("trailready")
         wait(
@@ -1895,21 +1897,18 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         send("press")
         send("release")
 
-    def choose(n):
-        checked("wtype", "-s", "180", *(["-k", "Down", "-s", "50"] * n), "-k", "Return")
-
     def observed(label, lanes):
         wait(label, lambda: all(visits[f"/observe/{i}/{label}"] for i in lanes))
 
     def open_comparison(selection, lead):
         key("e")
-        choose(6)
+        comparison_item(6)
         time.sleep(0.18)
         capture("engines")
-        choose(selection)
+        comparison_item(selection)
         time.sleep(0.18)
         capture("leader")
-        choose(lead)
+        comparison_item(lead)
         left.title("Compare engines · Mellow Next")
 
     try:
@@ -1918,7 +1917,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         left.pixel("1470d0", x=560, y=50)
         observed("ready", [int(mixed)])
         key("e")
-        choose(3)
+        comparison_item(3)
         observed("ready", [2])
         time.sleep(0.4)
         title = left.get()["name"]
@@ -3989,6 +3988,33 @@ def exercise_stall(root, mixed):
             )
         assert visits == before + Counter({"/lake": 1}), (before, visits)
         print("Restarting the stalled pane reloads only its saved address.")
+        if mixed:
+            key("t", value=base + "/compare")
+            left.pixel("1470d0", x=560, y=50)
+            time.sleep(0.35)
+            existing = renderer_children(first, binary)
+            choose_pair()
+            comparison_item(1)
+            left.title("Compare engines · Mellow Next")
+            for x in (480, 840):
+                left.pixel("1470d0", x=x, y=50)
+            time.sleep(0.4)
+            (gecko,) = renderer_children(first, binary) - existing
+            with suspended(first, binary, gecko):
+                checked("wtype", "-k", "F11")
+                wait("Chromium resized", lambda: visits["/observe/0/wide"])
+                time.sleep(31)
+                assert not visits["/observe/1/wide"], visits
+                assert gecko in renderer_children(first, binary)
+            wait("Gecko resumed", lambda: visits["/observe/1/wide"])
+            # Replay stays paused, so the shell still dims both pages.
+            left.pixel("1468c1", x=WIDTH + 180, y=50)
+            checked("wtype", "-k", "F11")
+            wait("both panes", lambda: all(visits[f"/observe/{i}/narrow"] for i in [0, 1]))
+            assert visits["/compare"] == 3, visits
+            checked("wtype", "-k", "Escape")
+            left.pixel("1470d0", x=560, y=50)
+            print("Both comparison panes survived a long pause during a resize.")
         for window in (right, left):
             window.focus()
             key("q")
