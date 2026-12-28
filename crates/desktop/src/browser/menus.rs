@@ -597,11 +597,13 @@ impl Browser {
                     v.push(Item::new(
                         "link-2",
                         "Compare with linked input…",
-                        Menu(LinkedSetup(id.clone(), row.navigation_id.clone())),
+                        Menu(if adapters.available().count() > 2 {
+                            LinkedEngines(id.clone(), row.navigation_id.clone())
+                        } else {
+                            LinkedSetup(id.clone(), row.navigation_id.clone(), adapters)
+                        }),
                     ));
-                } else if matches!(action, Edit::TabEngine)
-                    && (!adapters.supports("Chromium") || !adapters.supports("Gecko"))
-                {
+                } else if matches!(action, Edit::TabEngine) && adapters.available().count() < 2 {
                     v.push(
                         Item::new(
                             "link-2",
@@ -946,13 +948,24 @@ impl Browser {
                 }
                 v.push(Item::new("settings", "Settings", Menu(Settings)));
             }
-            LinkedSetup(id, revision) => {
+            LinkedEngines(id, revision) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
-                for (i, name) in ["Chromium", "Gecko"].iter().enumerate() {
+                for engines in Adapters::installed().comparisons() {
+                    let names = engines.available().collect::<Vec<_>>().join(" · ");
+                    v.push(Item::new(
+                        "columns-2",
+                        names,
+                        Menu(LinkedSetup(id.clone(), revision.clone(), engines)),
+                    ));
+                }
+            }
+            LinkedSetup(id, revision, engines) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                for (i, name) in engines.available().enumerate() {
                     v.push(Item::new(
                         "mouse-pointer-2",
                         format!("Lead with {name}"),
-                        Op::StartComparison(id.clone(), revision.clone(), i),
+                        Op::StartComparison(id.clone(), revision.clone(), *engines, i),
                     ));
                 }
             }
@@ -1083,21 +1096,25 @@ impl Browser {
                 };
                 return ("Switch engines?".into(), message);
             }
-            LinkedSetup(..) => (
-                "Compare Chromium with Gecko",
-                "Open two test pages on this device. Pointer actions run in both engines and can make real changes twice. Use a test site. Pause to type in one pane.",
+            LinkedEngines(..) => (
+                "Choose engines",
+                "Compare the current address in temporary sessions on this device.",
             ),
+            LinkedSetup(_, _, engines) => {
+                let names = engines.available().collect::<Vec<_>>().join(" · ");
+                return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
+            }
             DiscardComparison(reset) => (
                 if *reset {
                     "Restart the comparison?"
                 } else {
                     "Close the comparison?"
                 },
-                "Both test pages and any text you entered will be discarded. Your original tabs will stay open.",
+                "All test pages and any text you entered will be discarded. Your original tabs will stay open.",
             ),
             ComparisonUnavailable => (
                 "Two engines required",
-                "Install both Chromium and Gecko to use linked input on this device.",
+                "Install at least two engines to use linked input on this device.",
             ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
@@ -1258,7 +1275,8 @@ impl Browser {
             File(_) => 374.,
             ConfirmMove(_) | ConfirmClose(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
-            Protection | Destination(_) | LinkedSetup(..) | DiscardComparison(_) => 336.,
+            Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
+            | DiscardComparison(_) => 336.,
             Media(_) | Passwords(_) => 370.,
             #[cfg(windows)]
             WebLinks(_) => 358.,

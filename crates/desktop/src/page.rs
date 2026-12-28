@@ -231,6 +231,30 @@ impl Adapters {
             .filter(move |name| self.supports(name))
     }
 
+    /// Keep the full set first. When all three are present, also offer
+    /// each pair in the same display order as the engine menu.
+    pub fn comparisons(self) -> Vec<Self> {
+        match self.available().count() {
+            0 | 1 => vec![],
+            2 => vec![self],
+            _ => vec![
+                self,
+                Self {
+                    webkit: false,
+                    ..self
+                },
+                Self {
+                    gecko: false,
+                    ..self
+                },
+                Self {
+                    chromium: false,
+                    ..self
+                },
+            ],
+        }
+    }
+
     pub fn resolve(self, requested: &str) -> &'static str {
         self.available()
             .find(|&name| name == requested)
@@ -982,6 +1006,28 @@ mod tests {
         ] {
             pending.send(&action, start);
             assert!(!pending.active(start));
+        }
+    }
+
+    #[test]
+    fn comparisons_only_offer_distinct_installed_engines() {
+        for mask in 0..8 {
+            let installed = Adapters {
+                chromium: mask & 1 != 0,
+                gecko: mask & 2 != 0,
+                webkit: mask & 4 != 0,
+            };
+            let options = installed.comparisons();
+            let count = installed.available().count();
+            assert_eq!(options.len(), [0, 0, 1, 4][count]);
+            for (index, option) in options.iter().enumerate() {
+                assert!(!options[..index].contains(option));
+                assert_eq!(
+                    option.available().count(),
+                    if index == 0 { count } else { 2 }
+                );
+                assert!(option.available().all(|e| installed.supports(e)));
+            }
         }
     }
 

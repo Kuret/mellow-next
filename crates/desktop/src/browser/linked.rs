@@ -30,11 +30,11 @@ fn status(scene: &Comparison) -> String {
         }
     } else if scene.can_link() {
         format!(
-            "Use {} to control both panes.",
+            "Use {} to control all panes.",
             scene.panes[scene.leader()].engine
         )
     } else {
-        "Waiting for both pages to be ready…".into()
+        "Waiting for the pages to load…".into()
     }
 }
 
@@ -43,12 +43,14 @@ impl Browser {
         &mut self,
         id: String,
         revision: String,
+        engines: Adapters,
         pane: usize,
         w: &Window,
         cx: &mut Cx,
     ) {
         let Some((row, _)) = self.comparison_source(&id).filter(|(row, _)| {
-            pane < 2
+            Adapters::installed().comparisons().contains(&engines)
+                && pane < engines.available().count()
                 && row.navigation_id == revision
                 && self
                     .pages
@@ -59,6 +61,17 @@ impl Browser {
             return;
         };
         let address = row.url.clone();
+        let area = layout::canvas(
+            w.viewport_size(),
+            self.prefs.sidebar_width,
+            self.prefs.right_side,
+            true,
+            self.full,
+        );
+        let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor()) else {
+            self.tell("This engine is unavailable on this device.");
+            return;
+        };
         self.dismiss();
         self.selection.clear();
         self.mouse_page = None;
@@ -67,22 +80,10 @@ impl Browser {
         self.edge = None;
         self.outlet = None;
         self.message = None;
-        let area = layout::canvas(
-            w.viewport_size(),
-            self.prefs.sidebar_width,
-            self.prefs.right_side,
-            true,
-            self.full,
-        );
         for page in self.pages.values_mut() {
             page.display(false, false, page.bounds, w.scale_factor());
         }
-        self.linked = Some(Box::new(Comparison::new(
-            address,
-            pane,
-            area,
-            w.scale_factor(),
-        )));
+        self.linked = Some(Box::new(scene));
         cx.notify();
     }
 
@@ -311,7 +312,12 @@ impl Browser {
                         cx,
                     )),
             )
-            .child(self.comparison_button("refresh-cw", "Restart both", Control::Reset(false), cx));
+            .child(self.comparison_button(
+                "refresh-cw",
+                "Restart comparison",
+                Control::Reset(false),
+                cx,
+            ));
         if !short {
             content = content.child(
                 div()
@@ -321,9 +327,9 @@ impl Browser {
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .child(if paused {
-                        "Choose an engine to lead when both addresses match."
+                        "Choose an engine to lead once all addresses match."
                     } else {
-                        "Pointer actions run twice. Pause to type in one pane."
+                        "Pointer actions run in every pane. Pause to type in one pane."
                     }),
             );
         }
@@ -396,7 +402,10 @@ impl Browser {
             }
             if pane.image.is_none() || pane.stalled() {
                 let label = if pane.failed {
-                    format!("{} stopped. Restart both to try again.", pane.engine)
+                    format!(
+                        "{} stopped. Restart the comparison to try again.",
+                        pane.engine
+                    )
                 } else if pane.stalled() {
                     format!("{} isn’t responding.", pane.engine)
                 } else {

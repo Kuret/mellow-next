@@ -1,6 +1,6 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
-use super::{TextFocus, cursor, health::Health, image, viewport};
+use super::{Adapters, TextFocus, cursor, health::Health, image, viewport};
 use crate::layout::{GAP, Pos, Rect, rect};
 use gpui::{App, CursorStyle, RenderImage};
 use mellow_host::{
@@ -30,14 +30,16 @@ pub struct Pane {
     shared: bool,
 }
 
-fn split(bounds: Rect, index: usize) -> Rect {
+fn split(bounds: Rect, index: usize, count: usize) -> Rect {
     let (x, y) = (f32::from(bounds.left()), f32::from(bounds.top()));
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if width < 620. && height > width {
-        let h = ((height - GAP) * 0.5).floor();
+    let lanes = count as f32;
+    let share = |extent: f32| ((extent - GAP * (lanes - 1.)) / lanes).floor().max(1.);
+    if width < 310. * lanes && height > width {
+        let h = share(height);
         rect(x, y + index as f32 * (h + GAP), width, h)
     } else {
-        let w = ((width - GAP) * 0.5).floor();
+        let w = share(width);
         rect(x + index as f32 * (w + GAP), y, w, height)
     }
 }
@@ -49,6 +51,9 @@ impl Pane {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
             "Chromium" => mellow_host::compare_chromium(url.into(), size).ok(),
+            #[cfg(target_os = "linux")]
+            "WebKit" => mellow_host::webkit_helper()
+                .and_then(|path| mellow_host::browse_webkit(path, url.into(), size).ok()),
             _ => None,
         };
         if let Some(renderer) = host.as_ref() {
@@ -152,7 +157,8 @@ impl Pane {
 }
 
 pub struct Comparison {
-    pub panes: [Pane; 2],
+    pub panes: Vec<Pane>,
+    engines: Adapters,
     pub focus: usize,
     pub zoom: u16,
     pub char_key: Option<(u16, u32)>,
@@ -166,28 +172,46 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    pub fn new(url: String, leader: usize, bounds: Rect, scale: f32) -> Self {
-        Self {
-            panes: [
-                Pane::new("Chromium", &url, split(bounds, 0), scale),
-                Pane::new("Gecko", &url, split(bounds, 1), scale),
-            ],
+    pub fn new(
+        url: String,
+        engines: Adapters,
+        leader: usize,
+        bounds: Rect,
+        scale: f32,
+    ) -> Option<Self> {
+        let count = engines.available().count();
+        let replay = Replay::new(count, leader)?;
+        let panes = engines
+            .available()
+            .enumerate()
+            .map(|(index, engine)| Pane::new(engine, &url, split(bounds, index, count), scale))
+            .collect();
+        Some(Self {
+            engines,
+            panes,
             original: url,
             start: Instant::now(),
             focus: leader,
             zoom: 100,
             char_key: None,
             mismatch: None,
-            replay: Replay::new(2, leader).expect("two installed engines"),
+            replay,
             pressed: None,
             pointer: None,
             edited: false,
-        }
+        })
     }
 
     pub fn restart(&mut self, bounds: Rect, scale: f32, cx: &mut App) {
         self.close(cx);
-        *self = Self::new(self.original.clone(), self.leader(), bounds, scale);
+        *self = Self::new(
+            self.original.clone(),
+            self.engines,
+            self.leader(),
+            bounds,
+            scale,
+        )
+        .expect("preserve a valid engine selection");
     }
 
     pub fn close(&mut self, cx: &mut App) {
@@ -205,7 +229,11 @@ impl Comparison {
         self.stopped().is_none()
     }
     pub fn can_link(&self) -> bool {
-        self.panes.iter().all(Pane::ready) && self.panes[0].url == self.panes[1].url
+        self.panes.iter().all(Pane::ready) && self.diverged().is_none()
+    }
+    fn diverged(&self) -> Option<usize> {
+        let leader = &self.panes[self.leader()].url;
+        self.panes.iter().position(|pane| pane.url != *leader)
     }
     fn now(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
@@ -260,8 +288,9 @@ impl Comparison {
         }
     }
     pub fn resize(&mut self, bounds: Rect, scale: f32) {
-        for n in 0..2 {
-            let b = split(bounds, n);
+        let count = self.panes.len();
+        for n in 0..count {
+            let b = split(bounds, n, count);
             let size = viewport(b).scaled(scale);
             if self.panes[n].size != size || self.panes[n].bounds != b {
                 self.invalidate(n, Reason::Layout);
@@ -296,7 +325,7 @@ impl Comparison {
             changed |= pane.poll(&mut events, i, cx);
         }
         let mut answers = Vec::new();
-        // Drain navigation and prompt events from *both* windows before
+        // Drain navigation and prompt events from every pane before
         // committing any pending gesture. IPC arrival order is unrelated.
         for (i, event) in events {
             match event {
@@ -357,13 +386,16 @@ impl Comparison {
         if let Some(i) = self.panes.iter().position(|p| p.failed || p.stalled()) {
             self.pause(i, Reason::Interrupted);
         }
-        if self.linked() && self.panes.iter().all(Pane::ready) && !self.can_link() {
+        if self.linked()
+            && self.panes.iter().all(Pane::ready)
+            && let Some(index) = self.diverged()
+        {
             // A click can commit at slightly different times in each engine.
             // Suppress input throughout the gap. Never navigate the slower pane.
             if self.mismatch.get_or_insert_with(Instant::now).elapsed()
                 >= Duration::from_millis(450)
             {
-                self.pause(1 - self.leader(), Reason::Page);
+                self.pause(index, Reason::Page);
             }
         } else {
             self.mismatch = None;
@@ -509,11 +541,15 @@ mod tests {
     fn comparison_never_gives_one_engine_an_extra_pixel() {
         for w in 311..1400 {
             let area = rect(7., 11., w as f32, 811.);
-            let a = split(area, 0);
-            let b = split(area, 1);
-            assert_eq!(a.size, b.size);
-            assert!(a.right() < b.left() || a.bottom() < b.top());
-            assert!(b.right() <= area.right() && b.bottom() <= area.bottom());
+            for count in [2, 3] {
+                for n in 1..count {
+                    let a = split(area, n - 1, count);
+                    let b = split(area, n, count);
+                    assert_eq!(a.size, b.size);
+                    assert!(a.right() < b.left() || a.bottom() < b.top());
+                    assert!(b.right() <= area.right() && b.bottom() <= area.bottom());
+                }
+            }
         }
     }
 }

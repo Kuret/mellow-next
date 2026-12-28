@@ -291,8 +291,11 @@ def site(*, leave_page=None, finish_download=None):
                     (ROOT / "crates/host/tests/web/compare.html").read_bytes()
                 )
                 self.wfile.write(b"""<script>
-                  const lane=CSS.supports("-moz-appearance","none")?1:0;
+                  const agent=navigator.userAgent;
+                  const webkit=agent.includes("AppleWebKit")&&!agent.includes("Chrome/");
+                  const lane=CSS.supports("-moz-appearance","none")?1:webkit?2:0;
                   const signal=name=>fetch("/observe/"+lane+"/"+name);
+                  signal("ready");
                   document.getElementById("secret").oninput=()=>signal("typed");
                   next.addEventListener("mouseenter",()=>signal("hover"));
                   next.addEventListener("click",()=>signal("click"));
@@ -1642,13 +1645,13 @@ def exercise_groups(left, right, send, base, visits, mixed):
     )
 
 
-def check_nested_scroll(visits):
+def check_nested_scroll(visits, panes=(0, 1)):
     # The lists have different content heights. Compare the final scroll
     # fractions after both engines have processed the wheel gesture.
     time.sleep(0.65)
     results = []
     observed = list(visits.copy())
-    for pane in (0, 1):
+    for pane in panes:
         prefix = f"/observe/{pane}/offset/"
         values = [
             tuple(int(n) for n in path.removeprefix(prefix).split("/"))
@@ -1656,12 +1659,11 @@ def check_nested_scroll(visits):
             if path.startswith(prefix)
         ]
         results.append(max(values)[1])
-    a, b = results
-    print(
-        f"Nested scroll position in Chromium and Gecko: {a / 100:.2f}%, {b / 100:.2f}%."
-    )
-    assert min(a, b) > 0 and max(a, b) < 10000 and abs(a - b) <= 15, results
-    return (a + b) / 2
+    print("Nested scroll positions", [f"{n / 100:.2f}%" for n in results])
+    assert (
+        min(results) > 0 and max(results) < 10000 and max(results) - min(results) <= 15
+    ), results
+    return sum(results) / len(results)
 
 
 def exercise_linked(left, right, send, base, visits, mixed):
@@ -1816,9 +1818,130 @@ def exercise_linked(left, right, send, base, visits, mixed):
     )
 
 
+def exercise_three(left, right, send, base, visits, mixed):
+    bounds = left.get()["rect"]
+    width, height = bounds["width"], bounds["height"]
+
+    def capture(name):
+        if folder := os.getenv("MELLOW_COMPARISON_CAPTURE"):
+            checked(
+                "grim",
+                "-g",
+                f"{bounds['x']},0 {width}x{height}",
+                str(Path(folder) / f"{name}.png"),
+            )
+
+    def move(x, y):
+        send(f"move {bounds['x'] + x} {y} {2 * width} {height}")
+
+    def click(x, y):
+        move(x, y)
+        send("press")
+        send("release")
+
+    def choose(n):
+        checked("wtype", "-s", "180", *(["-k", "Down", "-s", "50"] * n), "-k", "Return")
+
+    def observed(label, lanes):
+        wait(label, lambda: all(visits[f"/observe/{i}/{label}"] for i in lanes))
+
+    def open_comparison(selection, lead):
+        key("e")
+        choose(6)
+        time.sleep(0.18)
+        capture("engines")
+        choose(selection)
+        time.sleep(0.18)
+        capture("leader")
+        choose(lead)
+        left.title("Compare engines · Mellow Next")
+
+    try:
+        # Change a real tab to WebKit before starting the private sessions.
+        key("t", value=base + "/compare")
+        left.pixel("1470d0", x=560, y=50)
+        observed("ready", [int(mixed)])
+        key("e")
+        choose(3)
+        observed("ready", [2])
+        time.sleep(0.4)
+        title = left.get()["name"]
+        assert visits["/compare"] == 2, visits
+        capture("switched")
+        open_comparison(1, 3)
+        for x in (480, 870, 1250):
+            left.pixel("1470d0", x=x, y=50)
+        time.sleep(0.55)
+        capture("together")
+        assert visits["/compare"] == 5, visits
+        lanes = [0, 1, 2]
+        observed("ready", lanes)
+        # WebKit is the leader. Gecko places the same button on the other side.
+        move(1110, 118)
+        observed("hover", lanes)
+        send("press")
+        send("release")
+        observed("click", lanes)
+        time.sleep(0.3)
+        # Switch leaders during the comparison, then test drag and wheel input.
+        click(78, 105)
+        time.sleep(0.15)
+        move(315, 276)
+        send("press")
+        move(526, 276)
+        send("release")
+        observed("drag", lanes)
+        move(402, 492)
+        send("wheel 3")
+        observed("scroll", lanes)
+        down = check_nested_scroll(visits, lanes)
+        send("wheel -1")
+        assert check_nested_scroll(visits, lanes) < down
+        capture("matched")
+        for lane in lanes:
+            for kind in ("click", "drag"):
+                assert visits[f"/observe/{lane}/{kind}"] == 1, visits
+        click(435, 674)
+        time.sleep(0.4)
+        capture("mismatch")
+        assert not any("wrong" in path for path in visits), visits
+        checked("wtype", "-k", "Escape")
+        left.title(title)
+        # The selected pair must exclude Chromium and keep the original page.
+        previous = [visits[f"/observe/{i}/ready"] for i in lanes]
+        open_comparison(4, 2)
+        wait("selected pair", lambda: visits["/compare"] == 7)
+        for x in (740, 1280):
+            left.pixel("1470d0", x=x, y=50)
+        time.sleep(0.5)
+        assert [visits[f"/observe/{i}/ready"] - previous[i] for i in lanes] == [0, 1, 1]
+        capture("pair")
+        checked("wtype", "-k", "Escape")
+        left.title(title)
+        right.focus()
+        key("1")
+        right.pixel("1470d0", x=560, y=50)
+        wait(
+            "only the original tab synced",
+            lambda: visits["/observe/2/ready"] == previous[2] + 2,
+        )
+        assert visits["/compare"] == 8, visits
+    except Exception:
+        capture("error")
+        print(visits)
+        raise
+    print(
+        "WebKit led three engines. All matched hover, click, route change, drag and scroll."
+    )
+    print(
+        "The selected pair loaded only Gecko and WebKit. Only the original tab synced."
+    )
+
+
 def exercise_pointer(
-    root, mixed, links=False, fullscreen=False, groups=False, linked=False
+    root, mixed, links=False, fullscreen=False, groups=False, linked=False, three=False
 ):
+    width = 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -1827,7 +1950,7 @@ def exercise_pointer(
     change = Event()
     with (
         site(leave_page=change) as (base, visits, _),
-        private_display(root, 2, WIDTH) as (start, db),
+        private_display(root, 2, width) as (start, db),
     ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
         wait(
@@ -1872,11 +1995,13 @@ def exercise_pointer(
             )
             wait("window layout", lambda count=i: len(windows(APP_ID)) == count)
             clients.append(process)
-        left, right = map(Window, clients)
+        left, right = (Window(client, width) for client in clients)
         time.sleep(0.35)
         left.focus()
         if mixed:
             default_engine(True)
+        if three:
+            return exercise_three(left, right, send, base, visits, mixed)
         if linked:
             return exercise_linked(left, right, send, base, visits, mixed)
         if groups:
@@ -4873,6 +4998,11 @@ if __name__ == "__main__":
         "--linked", action="store_true", help="test linked input in two local engines"
     )
     mode.add_argument(
+        "--three-engines",
+        action="store_true",
+        help="compare Chromium, Gecko and WebKit",
+    )
+    mode.add_argument(
         "--groups",
         action="store_true",
         help="select multiple tabs and split panes by dragging",
@@ -4898,7 +5028,9 @@ if __name__ == "__main__":
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
-    if (args.mixed or args.linked) and not (
+    if args.three_engines and not os.getenv("MELLOW_WEBKIT"):
+        raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
+    if (args.mixed or args.linked or args.three_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -4917,12 +5049,14 @@ if __name__ == "__main__":
                 fullscreen=args.fullscreen,
                 groups=args.groups,
                 linked=args.linked,
+                three=args.three_engines,
             )
             if args.organize
             or args.links
             or args.fullscreen
             or args.groups
             or args.linked
+            or args.three_engines
             else exercise_offline
             if args.offline
             else exercise_history

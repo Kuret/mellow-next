@@ -55,7 +55,8 @@ pub(super) enum Panel {
     Discard(String),
     ConfirmRestart(String, Instant),
     ConfirmEngine(SwitchRequest),
-    LinkedSetup(String, String),
+    LinkedEngines(String, String),
+    LinkedSetup(String, String, Adapters),
     DiscardComparison(bool),
     ComparisonUnavailable,
     Keep(String),
@@ -88,7 +89,7 @@ pub(super) enum Op {
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
-    StartComparison(String, String, usize),
+    StartComparison(String, String, Adapters, usize),
     Linked(linked::Control),
     KeepIsolated(String, String),
     KeepProtected(String, mellow_session::ProtectedEntry),
@@ -688,8 +689,8 @@ impl Browser {
             Op::Minimize => w.minimize_window(),
             Op::ZoomWindow => super::frame::toggle_maximized(w),
             Op::Exit => self.request_close(w, cx),
-            Op::StartComparison(id, revision, pane) => {
-                self.start_comparison(id, revision, pane, w, cx)
+            Op::StartComparison(id, revision, engines, pane) => {
+                self.start_comparison(id, revision, engines, pane, w, cx)
             }
             Op::Linked(control) => self.comparison_control(control, at, w, cx),
             Op::Compare(id, navigation_id, engine) => {
