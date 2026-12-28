@@ -10,6 +10,16 @@ fn launch(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Hos
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_available() -> Result<()> {
+    ensure!(
+        mellow_host::webkit_helper().as_deref()
+            == Some(std::path::Path::new(&env::var("MELLOW_WEBKIT")?))
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_partition() -> Result<()> {
     partitions::exercise(launch)
 }

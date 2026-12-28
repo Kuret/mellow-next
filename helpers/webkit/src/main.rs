@@ -49,6 +49,10 @@ fn main() -> Result<()> {
     );
     let mut args = env::args_os().skip(1);
     if let Some(command) = args.next() {
+        if command == "--probe" {
+            println!("{}-webkit", mellow_surface::WEB_PROTOCOL);
+            return Ok(());
+        }
         if command == "--version" {
             println!("WebKitGTK {a}.{b}.{c}");
             return Ok(());

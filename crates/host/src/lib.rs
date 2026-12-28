@@ -216,6 +216,99 @@ pub fn gecko_helper() -> Option<PathBuf> {
     helper.is_file().then_some(helper)
 }
 
+/// WebKitGTK is optional on Linux. An executable on disk is insufficient:
+/// dynamic dependencies and the surface protocol must both be usable.
+pub fn webkit_helper() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        static PROBED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        PROBED
+            .get_or_init(|| {
+                let path = PathBuf::from(std::env::var_os("MELLOW_WEBKIT")?);
+                probe_webkit(&path).then_some(path)
+            })
+            .clone()
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn probe_webkit(path: &std::path::Path) -> bool {
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    let Ok(mut child) = Command::new(path)
+        .env_clear()
+        .current_dir("/")
+        .arg("--probe")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
+        return false;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return false;
+                }
+                let expected = format!("{}-webkit\n", mellow_surface::WEB_PROTOCOL);
+                use rustix::fs::{OFlags, fcntl_setfl};
+                use std::io::Read;
+                let Some(mut pipe) = child.stdout.take() else {
+                    return false;
+                };
+                // A stale binary could leave another process holding the
+                // pipe open. The probe must never wait for that process.
+                if fcntl_setfl(&pipe, OFlags::NONBLOCK).is_err() {
+                    return false;
+                }
+                let mut reply = [0; 128];
+                return pipe
+                    .read(&mut reply)
+                    .is_ok_and(|n| reply[..n] == *expected.as_bytes());
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn webkit_requires_the_exact_helper_protocol() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("mellow-webkit");
+    assert!(!probe_webkit(&path));
+    let install = |reply: &str| {
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n[ \"$1\" = --probe ] || exit 1\necho '{reply}'\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    install("old-webkit");
+    assert!(!probe_webkit(&path));
+    install(&format!("{}-webkit", mellow_surface::WEB_PROTOCOL));
+    assert!(probe_webkit(&path));
+}
+
 /// Experimental build for ordinary tabs and disposable local comparisons.
 pub fn ubo_helper() -> Option<PathBuf> {
     cfg!(target_os = "linux")
