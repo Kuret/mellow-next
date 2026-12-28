@@ -70,15 +70,7 @@ private class PageContainer(context: Context) : FrameLayout(context) {
 
 @Composable
 private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, actions: MobileActions) {
-    val showing = state.foreground && !state.side.locked
     val candidate = state.replacement === page
-    val focused =
-        showing &&
-            !candidate &&
-            id == state.selected &&
-            state.sheet == null &&
-            !state.revealing &&
-            (state.downloads.active == null || state.downloads.active?.phase == SavePhase.Writing)
     val driver = page.driver
     if (driver == null) {
         LaunchedEffect(page) {
@@ -122,6 +114,17 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
             },
             update = {
                 it.pending(candidate)
+                // A queued AndroidView update can run while the old pane
+                // is being unmounted to show a comparison.
+                val showing = state.foreground && state.comparing == null && !state.side.locked
+                val focused =
+                    showing &&
+                        !candidate &&
+                        id == state.selected &&
+                        state.sheet == null &&
+                        !state.revealing &&
+                        (state.downloads.active == null ||
+                            state.downloads.active?.phase == SavePhase.Writing)
                 page.lifecycle(showing, focused, candidate)
             },
             onRelease = { it.release() },
