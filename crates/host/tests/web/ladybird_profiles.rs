@@ -285,3 +285,53 @@ fn ladybird_responds_around_a_busy_renderer() -> Result<()> {
         })
     })
 }
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_keeps_sibling_views_alive_after_an_unsupported_shortcut() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut open = || -> Result<Tab> {
+        let host = launch(
+            &mut profile,
+            format!("{}/ime", site.origin),
+            Size::new(720, 460),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Preedit")?;
+        Ok(tab)
+    };
+    let mut editor = open()?;
+    let mut second = open()?;
+    let enter = |down| A::Key {
+        code: 13,
+        modifiers: 0,
+        text: "\r".into(),
+        down,
+    };
+    second.host.web(enter(false));
+    second.host.web(A::Leave);
+    second.host.web(A::Mute(true));
+    second.host.web(A::Zoom(125));
+    for action in [
+        enter(true),
+        A::Click {
+            button: Button::Middle,
+            down: true,
+            count: 1,
+            modifiers: 0,
+        },
+        A::Load(format!("{}/another", site.origin)),
+        A::Back,
+    ] {
+        second.host.web(action);
+        second.wait(|e| *e == E::Refused)?;
+    }
+    second.host.web(A::Zoom(100));
+    second.click(25.);
+    second.title("First field")?;
+    editor.host.web(A::Focus(true));
+    editor.click(25.);
+    editor.title("First field")?;
+    Ok(())
+}

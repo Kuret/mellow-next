@@ -205,11 +205,24 @@ struct ProfileTest {
                 pane.composition.cancel();
             else if (*simple == "FinishComposition"sv)
                 pane.composition.finish();
+            else if (*simple == "Leave"sv)
+                pane.controls.leave();
             else
-                return false;
+                return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
             return true;
         }
         if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto key = event->get_object("Key"sv); key.has_value()) {
+                // A release can arrive after focus switches to this view.
+                return Comparison::navigate(page, *key) || !key->get_bool("down"sv).value_or(true)
+                    || Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
+            }
+            if (auto zoom = event->get_u32("Zoom"sv); zoom.has_value() && *zoom >= 50 && *zoom <= 200) {
+                page.set_zoom(*zoom / 100.);
+                return true;
+            }
+            if (event->get_bool("Mute"sv).has_value())
+                return true;
             if (auto compose = event->get_object("Compose"sv); compose.has_value()) {
                 if (!pane.composition.compose(*compose, stream, id))
                     return false;
@@ -222,7 +235,9 @@ struct ProfileTest {
                 auto down = click->get_bool("down"sv);
                 if (down.value_or(false))
                     pane.composition.cancel();
-                return down.has_value() && click->get_string("button"sv) == "Left"sv && pane.controls.press(*down);
+                if (click->get_string("button"sv) != "Left"sv)
+                    return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
+                return down.has_value() && pane.controls.press(*down);
             }
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
                 if (!*focus)
@@ -234,6 +249,7 @@ struct ProfileTest {
                 page.commit_text_from_input_method(Utf16String::from_utf8(*text));
                 return true;
             }
+            return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
         }
         return false;
     }

@@ -249,6 +249,12 @@ struct Controls {
     }
 
 #ifdef MELLOW_LADYBIRD_LINKED
+    void leave()
+    {
+        using Mouse = Web::MouseEvent;
+        view.enqueue_input_event(Mouse { .type = Mouse::Type::MouseLeave, .position = position, .screen_position = position });
+    }
+
     FILE* linked_output { nullptr };
 
     bool web(JsonObject const& command)
@@ -292,8 +298,7 @@ struct Controls {
             if (auto event = command.get_object("Web"sv); event.has_value())
                 return web(*event);
             if (command.get_string("Web"sv) == "Leave"sv) {
-                using Mouse = Web::MouseEvent;
-                view.enqueue_input_event(Mouse { .type = Mouse::Type::MouseLeave, .position = position, .screen_position = position });
+                leave();
                 return true;
             }
             if (command.has_string("Web"sv))
