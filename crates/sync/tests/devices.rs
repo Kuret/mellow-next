@@ -565,6 +565,8 @@ mod drill;
 
 #[path = "devices/checkpoint.rs"]
 mod checkpoint;
+#[path = "devices/join.rs"]
+mod join;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;

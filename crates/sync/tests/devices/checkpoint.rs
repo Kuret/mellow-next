@@ -2,7 +2,7 @@ use super::*;
 use mellow_wire::checkpoint::{CHUNK, INTERVAL, Point};
 use rusqlite::{Connection as Db, OptionalExtension};
 
-async fn stored(
+pub(super) async fn stored(
     dir: &TempDir,
     stream: Stream,
     target: u64,
@@ -81,7 +81,7 @@ async fn sealed_checkpoints_republish_after_removal_even_without_a_new_edit() {
 }
 // The device omits the prefix, but always retains the real overlapping
 // entry for rollback detection.
-fn journal(path: &std::path::Path) -> (u64, u64) {
+pub(super) fn journal(path: &std::path::Path) -> (u64, u64) {
     Db::open(path)
         .unwrap()
         .query_row("SELECT min(seq),count(seq) FROM journal", [], |r| {
