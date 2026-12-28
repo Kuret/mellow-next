@@ -136,7 +136,15 @@ fn measure_animation(mut host: Box<dyn Host>, mut size: Size, chromium: bool) ->
             "Too few distinct frames at {scale}x, {} of {count}",
             distinct.len()
         );
-        if chromium && env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
+        let shared = env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared");
+        let require_textures = if chromium {
+            shared
+        } else {
+            cfg!(windows)
+                && env::var("MELLOW_GECKO_COMPOSITOR").as_deref() == Ok("1")
+                && (shared || env::var("MELLOW_GECKO_D3D11").as_deref() == Ok("1"))
+        };
+        if require_textures {
             ensure!(textures >= 10, "No hardware buffers at {scale}x");
         }
         let mut gaps = distinct.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
