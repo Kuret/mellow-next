@@ -122,3 +122,64 @@ fn ladybird_lock_during_a_stalled_profile_preserves_the_last_save() -> Result<()
     store.erase()?;
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
+    use mellow_surface::{Packet, ProfileCommand, ProfileReply, ViewId};
+    use std::process::{Command, Stdio};
+
+    ensure!(std::process::id() == 2 && fs::read_to_string("/proc/1/comm")?.trim() == "bwrap");
+    let site = Site::new(String::new())?;
+    let dir = tempfile::tempdir()?;
+    let home = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let lease = store.claim(mellow_sites::Engine::LadybirdLab)?;
+    let size = Size::new(720, 460);
+    let mut child = Command::new(env::var("MELLOW_LADYBIRD")?)
+        .env_clear()
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("XDG_RUNTIME_DIR", home.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("MELLOW_MODE", "ladybird-profile-1")
+        .env("MELLOW_SITES", lease.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap());
+    ProfileCommand::Open {
+        id: ViewId::MIN,
+        size,
+        url: format!("{}/write-saved", site.origin),
+        shield: true,
+    }
+    .write(&mut input)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        ensure!(Instant::now() < deadline);
+        let Some(reply) = ProfileReply::read(&mut replies)? else {
+            continue;
+        };
+        if matches!(reply.packet, Some(Packet::Event(E::Title {title,..})) if title == "Ready cookie local page index cache worker")
+        {
+            break;
+        }
+    }
+    // A close can drop the reader first. Force a write to the closed
+    // pipe by keeping the command side open through the next heartbeat.
+    drop(replies);
+    let status = child.wait()?;
+    drop(input);
+    drop(lease);
+    let mut saved = SiteData::restricted(Some(store));
+    let host = launch(&mut saved, format!("{}/read-state", site.origin), size)?;
+    Tab { host, seen: vec![] }
+        .title("Ready cookie local - index cache worker")
+        .with_context(|| format!("Previous helper exited with {status}"))?;
+    assert_eq!(status.code(), Some(4));
+    Ok(())
+}

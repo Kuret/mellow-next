@@ -7,6 +7,7 @@
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Notifier.h>
+#include <LibCore/System.h>
 #include <LibCore/Timer.h>
 #include <LibGfx/SharedImageBuffer.h>
 #include <LibGfx/SystemTheme.h>
@@ -19,6 +20,7 @@
 #include <LibWebView/Utilities.h>
 #include <cerrno>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -395,6 +397,9 @@ int run_commands(Core::EventLoop& loop, int input, auto dispatch)
 
 ErrorOr<int> ladybird_main(Main::Arguments)
 {
+    // A final paint may race the shell retiring its reply reader. Let
+    // fwrite fail normally so the saved profile still flushes on exit.
+    TRY(Core::System::signal(SIGPIPE, SIG_IGN));
     auto address = Core::Environment::get("MELLOW_PROBE"sv);
     auto mode = Core::Environment::get("MELLOW_MODE"sv);
     bool linked = false;
