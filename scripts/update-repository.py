@@ -66,7 +66,7 @@ def check_contents(path, product):
         with zipfile.ZipFile(path) as archive:
             files = set(archive.namelist())
             if len(files) != len(archive.infolist()) or archive.testzip():
-                raise ValueError(f"Damaged or ambiguous ZIP at {path}.")
+                raise ValueError(f"Damaged ZIP or duplicate names at {path}.")
         if product == "android":
             subprocess.run(["apksigner", "verify", path], check=True)
             data = subprocess.check_output(["aapt2", "dump", "badging", path])

@@ -124,7 +124,7 @@ impl Updates {
             Phase::Failed(reason) => (*reason).into(),
             Phase::Current => "You’re up to date.".into(),
             Phase::Available(release) => format!(
-                "Build {} is available ({:.1} MiB). Mellow Next verifies the package and saves it in Downloads. You choose when to install it.",
+                "Build {} is available ({:.1} MiB). Mellow Next verifies the package and saves it in Downloads. You choose when to download it.",
                 release.build,
                 release.bytes as f64 / 1048576.
             ),
@@ -171,7 +171,7 @@ impl Browser {
                     if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
                         cx.reveal_path(path);
                     } else {
-                        self.tell("This file is no longer in the folder where it was saved.");
+                        self.tell("This file is no longer in Downloads.");
                     }
                 }
                 return;
@@ -230,7 +230,7 @@ impl Distribution {
         percent: Arc<AtomicU8>,
         quit: watch::Receiver<bool>,
     ) -> Phase {
-        const CHECK: &str = "Couldn’t verify a current release. Check your connection and the system clock, then try again.";
+        const CHECK: &str = "Couldn’t verify the latest release. Check your connection and the system clock, then try again.";
         let Ok(client) = Client::https(
             self.root.as_bytes().to_vec(),
             self.channel,

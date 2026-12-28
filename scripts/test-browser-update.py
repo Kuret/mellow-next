@@ -137,7 +137,7 @@ def inspect(work, browser, server, package, output):
         checked("wtype", "-k", "Escape", "-M", "ctrl", "-k", "q", "-m", "ctrl")
         assert window.wait(timeout=10) == 0
         print(
-            "The desktop waited for both actions, verified the archive and saved it in a temporary Downloads folder."
+            "The desktop waited for the update check and the download, verified the archive and saved it in a temporary Downloads folder."
         )
 
 
@@ -154,7 +154,7 @@ def main():
         k.startswith("MELLOW_RELEASE_") or k == "MELLOW_TRIAL" for k in os.environ
     ):
         parser.error(
-            "Use normal Python assertions and an environment without a trial or release configuration."
+            "Run with Python assertions enabled, and without MELLOW_TRIAL or MELLOW_RELEASE_*."
         )
     os.umask(0o077)
     build = ["cargo", "build", "--locked", "--release", "-p", "mellow-desktop"]

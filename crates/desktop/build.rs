@@ -52,7 +52,7 @@ fn release() {
     }
     assert!(
         env::var_os("MELLOW_TRIAL").is_none(),
-        "Paired trials cannot use the personal release channel."
+        "Trial builds cannot use the personal release channel."
     );
     let [path, url, track, id] =
         KEYS.map(|key| env::var(key).unwrap_or_else(|_| panic!("Set {key} for this release.")));
@@ -78,7 +78,7 @@ fn release() {
             && base.password().is_none()
             && base.query().is_none()
             && base.fragment().is_none(),
-        "Use a public HTTPS directory without credentials."
+        "Use an HTTPS directory without credentials."
     );
     let path = PathBuf::from(&path);
     assert!(
@@ -99,7 +99,7 @@ fn release() {
                         let value = &k["keyval"];
                         value["public"].is_string() && value.get("private").is_none()
                     })),
-        "Choose signed public TUF root metadata."
+        "Use signed public TUF root metadata."
     );
     fs::write(out,format!("Some(Distribution {{ channel: Channel::{channel}, build: {number}, base: {url:?}, root: {raw:?} }})")).unwrap();
 }

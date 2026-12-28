@@ -128,7 +128,7 @@ def exercise(work, verifier, real):
         server.redirect = None
         assert json.loads(check(offline=True)) == info
         print(
-            "Metadata checks downloaded no package. Expired trust, untrusted TLS, redirects and wrong channels were rejected."
+            "Metadata checks did not download a package. Expired trust, untrusted TLS, redirects and wrong channels were rejected."
         )
 
         server.repo = two

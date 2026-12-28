@@ -108,7 +108,7 @@ class Authority:
         if ok and (
             not out.is_dir() or any(item.is_symlink() for item in out.rglob("*"))
         ):
-            raise AssertionError("The test release must contain ordinary files.")
+            raise AssertionError("The test release must contain regular files.")
         return out
 
 
