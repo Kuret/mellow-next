@@ -17,7 +17,7 @@ struct PasswordView: View {
     let prompt = request.entry != nil ? "Password" : confirming ? "Repeat password" : "New password"
     let heading =
       request.entry.map { "Unlock \($0.label)" }
-      ?? (confirming ? "Confirm password" : "New protected Space")
+      ?? (confirming ? "Confirm password" : "Set password")
     let busy = request.ticket != nil
     ViewThatFits(in: .vertical) {
       form(heading, prompt: prompt, busy: busy)
@@ -90,10 +90,6 @@ struct AccessControls: View {
         }
       }
       Button("New isolated Space", systemImage: "cube") { browser.sheet = .createIsolated }
-      Button("New protected Space", systemImage: "key") {
-        browser.sheet = nil
-        access.start()
-      }
     } else if browser.isolatedID != nil {
       Button("Back to Spaces", systemImage: "square.stack.3d.up") { browser.hide() }
         .keyboardShortcut("l", modifiers: [.command, .shift])

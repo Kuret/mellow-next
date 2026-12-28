@@ -176,12 +176,25 @@ private struct EditName: View {
     Form {
       if panel == .createIsolated {
         Text(
-          "Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password."
+          "This Space has its own tabs, history, cookies and site data."
         )
       }
       TextField("Name", text: $name).focused($focus).onSubmit(submit)
-      Button("Save", action: submit).disabled(
-        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button(panel == .createIsolated ? "Create without password" : "Save", action: submit)
+        .disabled(
+          name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      if panel == .createIsolated {
+        Button("Set password…", systemImage: "key") {
+          do {
+            let title = try browser.session.protectedTitle(title: name)
+            browser.sheet = nil
+            browser.access?.start(title: title)
+          } catch {
+            browser.message = error.localizedDescription
+          }
+        }
+        Text("A password hides the name until you unlock this Space.").font(.footnote)
+      }
     }
     .onAppear {
       if panel == .renameSpace { name = browser.side.spaceName }

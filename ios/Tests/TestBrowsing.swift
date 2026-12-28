@@ -422,7 +422,7 @@ private func exerciseProtectedWindow() async throws {
   let ordinary = Browsing(session: root)
   let phrase = "cedar trees under the snow"
   guard let access = ordinary.access else { fatalError("Missing Space access") }
-  access.start()
+  access.start(title: "Private climbs")
   guard let request = access.prompt else { fatalError("Missing password prompt") }
   request.password = "short"
   await access.submit(request)
@@ -438,6 +438,8 @@ private func exerciseProtectedWindow() async throws {
   }
   guard let entry = root.protectedSpaces().first else { fatalError("No protected Space") }
   precondition(request.password.isEmpty && request.first == nil && access.prompt == nil)
+  precondition(entry.label == "Protected Space 1" && request.title.isEmpty)
+  precondition(access.child?.side.spaceName == "Private climbs")
 
   func edit() async {
     guard let child = access.child else { fatalError("Missing private browser") }

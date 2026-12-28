@@ -9,16 +9,19 @@ final class PasswordRequest {
   var error: String?
   var ticket: String?
 
+  private(set) var title: String
   private(set) var snapshot: URL?
   private(set) var link: Address?
 
-  init(entry: ProtectedEntry?, snapshot: URL? = nil, link: Address? = nil) {
+  init(entry: ProtectedEntry?, title: String = "", snapshot: URL? = nil, link: Address? = nil) {
     self.entry = entry
+    self.title = title
     self.snapshot = snapshot
     self.link = link
   }
 
   func clear() {
+    title = ""
     snapshot = nil
     link = nil
     password = ""
@@ -69,10 +72,10 @@ final class SpaceAccess {
     self.root = root
   }
 
-  func start(_ entry: ProtectedEntry? = nil, snapshot: URL? = nil) {
+  func start(_ entry: ProtectedEntry? = nil, title: String = "", snapshot: URL? = nil) {
     guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
     request = nil
-    prompt = PasswordRequest(entry: entry, snapshot: snapshot)
+    prompt = PasswordRequest(entry: entry, title: title, snapshot: snapshot)
   }
 
   func open(_ id: String?, title: String, from parent: Browsing) {
@@ -190,12 +193,13 @@ final class SpaceAccess {
       let attempt = try root.beginProtected()
       request.ticket = attempt
       let scope = request.entry?.id
+      let title = request.title
       let parent = root
       let session = try await Task.detached(priority: .userInitiated) {
         if let scope {
           return try parent.openProtected(ticket: attempt, space: scope, password: password)
         }
-        return try parent.createProtected(ticket: attempt, password: password)
+        return try parent.createNamedProtected(ticket: attempt, title: title, password: password)
       }.value
       guard prompt === request, request.ticket == attempt, !Task.isCancelled,
         session.protectedActive()
