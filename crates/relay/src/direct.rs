@@ -1,6 +1,6 @@
 //! Private WebSocket API on a dedicated mutual TLS port. Only the local TLS
 //! acceptor can attach a Peer. A reverse proxy must pass the TCP stream intact.
-use crate::{Log, Peer, router};
+use crate::{Log, Peer, bound_router};
 use anyhow::{Result, ensure};
 use axum::{Extension, Router};
 use hyper::server::conn::http1;
@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
     time::{sleep, timeout},
 };
 use tokio_rustls::TlsAcceptor;
@@ -92,15 +92,63 @@ impl Budget {
     }
 }
 
+// Track the accepted sockets, upgraded WebSockets and database tasks of
+// each TLS identity. A proxy listener has no in-process key transition.
+#[derive(Clone, Default)]
+pub(super) struct Generation(Option<watch::Receiver<bool>>);
+
+impl Generation {
+    pub(super) async fn during(self, work: impl Future) {
+        if let Some(mut live) = self.0 {
+            tokio::select! {
+                biased;
+                _ = live.wait_for(|retired| *retired) => {},
+                _ = work => {},
+            }
+        } else {
+            work.await;
+        }
+    }
+}
+
 /// Check the identity against durable state before accepting any connection.
 /// The direct protocol has no test enrollment, static pages or health route.
 pub async fn serve_direct(listener: TcpListener, db: Log, identity: Identity) -> Result<()> {
+    serve_direct_until(&listener, db, identity, std::future::pending()).await
+}
+
+/// Keep the listener bound across a planned key change. Stop accepting
+/// connections, close all old sessions and drain outstanding commits before
+/// the caller publishes the new address.
+pub async fn serve_direct_until(
+    listener: &TcpListener,
+    db: Log,
+    identity: Identity,
+    stop: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    let (retire, live) = watch::channel(false);
+    let result = tokio::select! {
+        biased;
+        result = stop => result,
+        result = listen(listener,db,identity,Generation(Some(live))) => result,
+    };
+    retire.send_replace(true);
+    retire.closed().await;
+    result
+}
+
+async fn listen(
+    listener: &TcpListener,
+    db: Log,
+    identity: Identity,
+    generation: Generation,
+) -> Result<()> {
     ensure!(
         db.is_personal() && db.transport()? == Transport::Direct(identity.fingerprint()),
         "The relay identity does not match this database."
     );
     let accept = TlsAcceptor::from(Arc::new(identity.server()?));
-    let routes = router(db);
+    let routes = bound_router(db, None, generation.clone());
     let mut budget = Budget::new();
     loop {
         let (socket, addr) = match listener.accept().await {
@@ -125,10 +173,15 @@ pub async fn serve_direct(listener: TcpListener, db: Log, identity: Identity) ->
         };
         let accept = accept.clone();
         let routes = routes.clone();
+        let live = generation.clone();
         tokio::spawn(async move {
             // One deadline for TLS, headers and upgrade. This future finishes
             // once hyper hands the socket to the bounded session in the router.
-            let _ = timeout(SETUP_TIMEOUT, upgrade(socket, lease, accept, routes)).await;
+            live.during(timeout(
+                SETUP_TIMEOUT,
+                upgrade(socket, lease, accept, routes),
+            ))
+            .await;
         });
     }
 }

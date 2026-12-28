@@ -1,7 +1,8 @@
 mod admission;
 mod checkpoint;
 mod direct;
-pub use direct::serve_direct;
+use direct::Generation;
+pub use direct::{serve_direct, serve_direct_until};
 #[cfg(target_os = "linux")]
 pub mod installation;
 mod log;
@@ -34,6 +35,7 @@ use tokio::{
 
 #[derive(Clone)]
 struct Relay {
+    generation: Generation,
     transport: Option<mellow_wire::link::Transport>,
     db: Arc<Mutex<Log>>,
     transfers: Arc<tokio::sync::Semaphore>,
@@ -54,6 +56,14 @@ pub fn router(db: Log) -> Router {
 
 /// The optional observer is for the in-process lab. Never let it delay a real write.
 pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>) -> Router {
+    bound_router(db, trace, Generation::default())
+}
+
+fn bound_router(
+    db: Log,
+    trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
+    generation: Generation,
+) -> Router {
     let (events, _) = broadcast::channel(128);
     let mut routes = Router::new().route("/v1/live", get(upgrade));
     if db.is_personal() {
@@ -64,6 +74,7 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
             .route("/v1/recovery", get(register::upgrade));
     }
     routes.with_state(Relay {
+        generation,
         transport: db.transport().ok(),
         db: Arc::new(Mutex::new(db)),
         transfers: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -79,7 +90,11 @@ impl Relay {
         work: impl FnOnce(&mut Log) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let db = self.db.clone();
+        let generation = self.generation.clone();
         tokio::task::spawn_blocking(move || {
+            // Cancelling a socket does not cancel work already queued on
+            // the blocking pool. Finish it before the database key changes.
+            let _generation = generation;
             let mut guard = db.lock().map_err(|_| anyhow!("Relay storage stopped."))?;
             work(&mut guard)
         })
@@ -143,9 +158,11 @@ async fn upgrade(
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .write_buffer_size(0)
-        .on_upgrade(move |mut ws| async move {
-            let _lease = lease;
-            let _ = session(&relay, device, &mut ws, observer.map(|e| e.0)).await;
+        .on_upgrade(move |mut ws| {
+            relay.generation.clone().during(async move {
+                let _lease = lease;
+                let _ = session(&relay, device, &mut ws, observer.map(|e| e.0)).await;
+            })
         }))
 }
 
@@ -421,6 +438,7 @@ mod tests {
         let (device, _) = db.enroll(stream).unwrap();
         let (events, mut live) = broadcast::channel(16);
         let relay = Relay {
+            generation: Generation::default(),
             transport: db.transport().ok(),
             db: Arc::new(Mutex::new(db)),
             transfers: Arc::new(tokio::sync::Semaphore::new(4)),

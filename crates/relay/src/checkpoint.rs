@@ -24,10 +24,12 @@ pub(super) async fn upgrade(
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .write_buffer_size(0)
-        .on_upgrade(move |mut ws| async move {
-            let _lease = lease;
-            let _slot = slot;
-            let _ = timeout(Duration::from_secs(30), transfer(&relay, device, &mut ws)).await;
+        .on_upgrade(move |mut ws| {
+            relay.generation.clone().during(async move {
+                let _lease = lease;
+                let _slot = slot;
+                let _ = timeout(Duration::from_secs(30), transfer(&relay, device, &mut ws)).await;
+            })
         }))
 }
 

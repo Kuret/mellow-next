@@ -177,3 +177,105 @@ async fn a_different_pinned_server_stops_automatic_retries() {
     );
     serving.abort();
 }
+#[tokio::test]
+async fn retiring_a_key_drains_connections_before_the_next_listener_starts() {
+    use futures_util::StreamExt;
+    use mellow_relay::serve_direct_until;
+    use mellow_wire::{
+        Id,
+        link::{Action, Candidate, Reply, Request, VERSION},
+    };
+    use tokio::{
+        io::AsyncReadExt,
+        net::TcpStream,
+        sync::oneshot,
+        time::{Duration, timeout},
+    };
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("relay.sqlite");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let identity = Identity::from_seed(&[21; 32]).unwrap();
+    let mut db = Log::create(&path).unwrap();
+    let address = Transport::direct_endpoint(&host, identity.fingerprint()).unwrap();
+    let code = db.first_device(&address, false).unwrap();
+    let ticket = code.ticket();
+    let mode = code.transport();
+    let secret = mode.issue();
+    let device = Id::new_v4();
+    let credential = mode.credential(&secret).unwrap();
+    let request = |action| Request {
+        version: VERSION,
+        ticket,
+        action,
+    };
+    assert!(
+        db.register(
+            ticket.permit,
+            request(Action::Apply(Candidate {
+                device,
+                credential,
+                proof: String::new()
+            }))
+        )
+        .unwrap()
+            == Reply::Approved
+    );
+    assert!(
+        db.register(credential, request(Action::Activate(device)))
+            .unwrap()
+            == Reply::Active(device)
+    );
+    let (finish, drain) = oneshot::channel();
+    let runner = tokio::spawn(async move {
+        serve_direct_until(&listener, db, identity, async {
+            drain.await.unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        listener
+    });
+    let mut pending = TcpStream::connect(&host).await.unwrap();
+    let Authentication::Key { identity, pin } = mode.authenticate(&secret).unwrap() else {
+        panic!()
+    };
+    let tls = Connector::Rustls(Arc::new(identity.client(pin).unwrap()));
+    let mut connections = Vec::new();
+    for route in [
+        "/v1/live",
+        "/v1/link",
+        "/v1/devices",
+        mellow_wire::checkpoint::PATH,
+    ] {
+        let (channel, _) = connect_async_tls_with_config(
+            format!("wss://{host}{route}"),
+            None,
+            true,
+            Some(tls.clone()),
+        )
+        .await
+        .unwrap();
+        connections.push(channel);
+    }
+    finish.send(()).unwrap();
+    let limit = Duration::from_secs(2);
+    let listener = timeout(limit, runner).await.unwrap().unwrap();
+    assert!(matches!(
+        timeout(limit, pending.read(&mut [0])).await.unwrap(),
+        Ok(0) | Err(_)
+    ));
+    for mut channel in connections {
+        assert!(matches!(
+            timeout(limit, channel.next()).await.unwrap(),
+            None | Some(Err(_))
+        ));
+    }
+    let second = Identity::from_seed(&[21; 32]).unwrap();
+    let server = tokio::spawn(serve_direct(listener, Log::open(&path).unwrap(), second));
+    assert_eq!(
+        upgrade(&host, "/v1/live", mode.authenticate(&secret).unwrap(), None).await,
+        101
+    );
+    server.abort();
+}
