@@ -467,6 +467,10 @@ def build(platform, refresh):
             if digest(stage / path.with_suffix("")) != digest(sig.with_suffix("")):
                 raise ValueError(f"Upstream binary changed for {path}")
             shutil.copyfile(sig, stage / path)
+    stage_runtime(stage, obj, addon)
+
+
+def stage_runtime(stage, obj, addon):
     policies = stage / "distribution/policies.json"
     policies.parent.mkdir(exist_ok=True)
     policies.write_text(json.dumps({"policies": POLICIES}, indent=2) + "\n")
