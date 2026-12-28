@@ -264,6 +264,9 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     if (extension)
         TRY(configure_ublock(*app, loop, theme.string(), linked ? FixtureRules::ReadOnly : FixtureRules::Install));
 #ifdef MELLOW_LADYBIRD_LINKED
+    ExtensionGuard blocker;
+    if (extension && !blocker.start())
+        return 7;
     bool ready = false;
 #endif
     auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, extension ? WebView::IsPrivate::No : WebView::IsPrivate::Yes));

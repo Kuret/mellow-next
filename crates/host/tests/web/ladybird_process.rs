@@ -3,7 +3,7 @@
 use super::*;
 use anyhow::Context;
 use rustix::process::{self, Pid, PidfdFlags, Signal};
-use std::fs;
+use std::{fs, os::fd::OwnedFd};
 
 fn field<'a>(status: &'a str, name: &str) -> Result<&'a str> {
     status
@@ -17,12 +17,20 @@ struct Paused {
     processes: Vec<std::path::PathBuf>,
 }
 
-fn observe_and_suspend() -> Result<Paused> {
+struct Observed {
+    home: std::path::PathBuf,
+    parent: String,
+    renderer: String,
+    helper: OwnedFd,
+    view: OwnedFd,
+}
+
+fn observe(name: &str) -> Result<Observed> {
     ensure!(std::process::id() == 2 && fs::read_to_string("/proc/1/comm")?.trim() == "bwrap");
     let homes = env::temp_dir().join(format!("mellow-next-{}", process::geteuid().as_raw()));
     let mut markers = fs::read_dir(homes)?.filter_map(|entry| {
         let home = entry.ok()?.path();
-        let marker = fs::read_to_string(home.join("profile-observer")).ok()?;
+        let marker = fs::read_to_string(home.join(name)).ok()?;
         Some((home, marker))
     });
     let (home, marker) = markers.next().context("Missing test observer")?;
@@ -34,7 +42,7 @@ fn observe_and_suspend() -> Result<Paused> {
     let page = Pid::from_raw(renderer.parse()?).context("Invalid test renderer")?;
     ensure!(hub.as_raw_nonzero().get() > 2 && page.as_raw_nonzero().get() > 2 && page != hub);
     let helper = process::pidfd_open(hub, PidfdFlags::empty())?;
-    let _view = process::pidfd_open(page, PidfdFlags::empty())?;
+    let view = process::pidfd_open(page, PidfdFlags::empty())?;
     ensure!(process::getpgid(Some(hub))? == hub && process::getpgid(Some(page))? == page);
     let app = fs::read_to_string(format!("/proc/{parent}/status"))?;
     ensure!(field(&app, "PPid:")? == "2");
@@ -50,6 +58,23 @@ fn observe_and_suspend() -> Result<Paused> {
     ensure!(field(&content, "Seccomp:")? == "2");
     let filters = |text: &str| -> Result<u32> { Ok(field(text, "Seccomp_filters:")?.parse()?) };
     ensure!(filters(&content)? > filters(&app)?);
+    Ok(Observed {
+        home,
+        parent: parent.into(),
+        renderer: renderer.into(),
+        helper,
+        view,
+    })
+}
+
+fn observe_and_suspend() -> Result<Paused> {
+    let Observed {
+        home,
+        parent,
+        renderer,
+        helper,
+        view: _view,
+    } = observe("profile-observer")?;
     process::pidfd_send_signal(helper, Signal::STOP)?;
     // Each child has its own process group. Check that the direct
     // children disappear with the helper when the grace period expires.
@@ -61,7 +86,7 @@ fn observe_and_suspend() -> Result<Paused> {
         let raw = fs::read_to_string(path.join("status")).ok()?;
         (field(&raw, "PPid:").ok()? == parent).then_some(path)
     }));
-    ensure!(processes.iter().any(|entry| entry.ends_with(renderer)));
+    ensure!(processes.iter().any(|entry| entry.ends_with(&renderer)));
     Ok(Paused { home, processes })
 }
 
@@ -194,4 +219,93 @@ fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
         .with_context(|| format!("Previous helper exited with {status}"))?;
     assert_eq!(status.code(), Some(4));
     Ok(())
+}
+
+enum Interruption {
+    Crash,
+    Stall,
+    CrashWhileStalled,
+}
+
+fn interrupt_blocker(failure: Interruption) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store.clone());
+    let mut first = history_page(&mut profile, &format!("{}/write-filter", site.origin))?;
+    first.title("blocked hidden marked")?;
+
+    use blocker_stop::Response::{Hold, Serve};
+    let mut control = false;
+    let mut shutdown = None;
+    let interrupted = blocker_stop::interrupt(
+        first,
+        |port| history_page(&mut profile, &format!("http://127.0.0.1:{port}/read-state")),
+        |path| {
+            Ok(match path {
+                "/read-state" => Serve(
+                    "text/html",
+                    "<!doctype html><link rel=icon href=data:,><body><script src=/lighting-sample.js></script><script src=/ordinary.js></script>",
+                ),
+                "/ordinary.js" => {
+                    control = true;
+                    Serve(
+                        "text/javascript",
+                        "const f=document.createElement('iframe'); f.src='/pending'; document.body.append(f);",
+                    )
+                }
+                "/pending" if control => Hold(
+                    "<!doctype html><script src=/lighting-sample.js></script><script src=/after.js></script>",
+                ),
+                _ => bail!("Unexpected request before the extension stopped: {path}"),
+            })
+        },
+        |_| {
+            let observed = observe("extension-observer")?;
+            let signal = match failure {
+                Interruption::Crash => Signal::KILL,
+                _ => Signal::STOP,
+            };
+            process::pidfd_send_signal(&observed.view, signal)?;
+            if matches!(failure, Interruption::CrashWhileStalled) {
+                // Release the response with the extension still
+                // suspended. It cannot answer the next script check.
+                shutdown = Some(thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(110));
+                    process::pidfd_send_signal(observed.view, Signal::KILL)
+                }));
+            }
+            Ok(())
+        },
+    );
+    if let Some(task) = shutdown {
+        task.join().unwrap()?;
+    }
+    interrupted?;
+    drop(profile.retire());
+    history_page(
+        &mut SiteData::saved(store.clone()),
+        &format!("{}/read-filter", site.origin),
+    )?
+    .title("blocked hidden marked")?;
+    store.erase()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_filter_crash() -> Result<()> {
+    interrupt_blocker(Interruption::Crash)
+}
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_filter_stall() -> Result<()> {
+    interrupt_blocker(Interruption::Stall)
+}
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_filter_pending() -> Result<()> {
+    interrupt_blocker(Interruption::CrashWhileStalled)
 }

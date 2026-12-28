@@ -12,6 +12,7 @@
 #include "keyboard.h"
 #include "history.h"
 #include "ublock.h"
+#include "extension_guard.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -507,6 +508,7 @@ ErrorOr<int> run_profile_probe()
     if (settings.automatic_filter_list_updates_allowed() || app->tab_processes() != WebView::TabProcesses::PerTab
         || settings.tab_settings().discard_hidden_tabs_after_minutes != 0)
         return 7;
+    ExtensionGuard blocker;
     if (auto filter = Core::Environment::get("MELLOW_FILTER"sv); filter.has_value()) {
         if (!saved.has_value() || (*filter != "install"sv && *filter != "read"sv))
             return 7;
@@ -516,6 +518,11 @@ ErrorOr<int> run_profile_probe()
         auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
         auto action = *filter == "install"sv ? FixtureRules::Install : FixtureRules::ReadOnly;
         TRY(configure_ublock(*app, loop, theme_path.string(), action));
+        if (!blocker.start())
+            return 7;
+        auto fd = ::open("extension-observer", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0 || dprintf(fd, "%d %d", getpid(), blocker.pid()) < 0 || ::close(fd) != 0)
+            return 7;
         app->begin_extension_window();
     }
     ProfileTest test { loop, stream, {} };
