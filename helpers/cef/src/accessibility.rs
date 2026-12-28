@@ -102,6 +102,23 @@ impl Tree {
         }
     }
 
+    fn control(&self, generation: u32, id: u32) -> Option<&N> {
+        if self.generation != generation || self.root == 0 || id > i32::MAX as u32 {
+            return None;
+        }
+        let row = self.nodes.get(&(id as i32))?;
+        let old = self.sent.as_ref()?.1.nodes.iter().find(|n| n.id == id)?;
+        if row.hidden
+            || row.role != Some(old.role)
+            || row.label != old.label
+            || row.flags != old.flags & !N::FOCUSED
+            || !old.can_focus()
+        {
+            return None;
+        }
+        Some(old)
+    }
+
     fn snapshot(&mut self) -> Option<PageSemantics> {
         if self.generation == 0
             || !self.dirty
@@ -203,6 +220,36 @@ impl State {
         if generation != 0 {
             host.set_accessibility_state(cef::State::ENABLED);
         }
+    }
+
+    /// Only a live, focusable node in the projected document can request
+    /// focus. In Blink 158 positive AX IDs correspond to DOM node IDs.
+    /// No page script, inspector window or debugging socket is involved.
+    pub(super) fn assist(
+        &self,
+        host: &BrowserHost,
+        generation: u32,
+        id: u32,
+        activate: bool,
+    ) -> Option<(u16, &'static str)> {
+        let reader = self.reader.lock().unwrap();
+        let node = reader.control(generation, id)?;
+        if activate {
+            if reader.focus != id as i32 || !node.can_activate() {
+                return None;
+            }
+            return match node.role {
+                PageRole::Link | PageRole::Button => Some((13, "\r")),
+                PageRole::Radio | PageRole::Switch | PageRole::CheckBox => Some((32, " ")),
+                _ => None,
+            };
+        }
+        drop(reader);
+        let mut args = dictionary_value_create()?;
+        if args.set_int(Some(&CefString::from("backendNodeId")), id as i32) != 0 {
+            host.execute_dev_tools_method(0, Some(&CefString::from("DOM.focus")), Some(&mut args));
+        }
+        None
     }
 
     pub(super) fn send_accessibility(&self) {

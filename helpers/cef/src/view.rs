@@ -180,6 +180,28 @@ impl View {
             }
             return;
         }
+        if let Control::Web(WebAction::Assist {
+            generation,
+            id,
+            activate,
+        }) = command
+        {
+            if state.web
+                && !self.hidden
+                && !state.covered()
+                && let Some((code, text)) = state.assist(host, generation, id, activate)
+            {
+                for down in [true, false] {
+                    self.dispatch(Control::Web(WebAction::Key {
+                        code,
+                        text: text.into(),
+                        modifiers: 0,
+                        down,
+                    }));
+                }
+            }
+            return;
+        }
         if state.web && state.composition(host, &command, self.hidden) {
             return;
         }

@@ -27,6 +27,7 @@ impl Record {
                 match CefString::from(&states.string(i)).to_string().as_str() {
                     "invisible" => row.hidden = true,
                     "ignored" => ignored = true,
+                    "focusable" if int(&node, "id") > 0 => row.flags |= N::FOCUSABLE,
                     "protected" => secret = true,
                     "editable" | "richlyEditable" => editable = true,
                     "multiline" => multiline = true,
