@@ -28,6 +28,44 @@ class SourceBuild(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, flag):
                         compositor.verify_config(self.root)
 
+    def test_windows_test_runtime_contains_only_this_build(self):
+        obj = self.root / "windows"
+        stage = obj / "dist/firefox"
+        dest = self.root / "dest"
+        dest.mkdir()
+        (obj / "config").mkdir(parents=True)
+        (obj / "config/autoconf.mk").write_text(
+            "".join(f"{flag} = 1\n" for flag in compositor.SANDBOXES)
+        )
+        stamp = obj / "mellow-compositor.sha256"
+        stamp.write_text("stale")
+        names = (compositor.HERE / "windows.files").read_text().splitlines()
+        self.assertIn("xul.dll", names)
+        self.assertIn("mellow-ubo.xpi", names)
+        self.assertFalse(any(name.endswith(".sig") for name in names))
+        for name in (*names, "firefox.exe.sig", "profile/cookies.sqlite"):
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"test")
+        with (
+            patch.object(compositor, "OUT", self.root),
+            patch.object(compositor.build, "verify_stage") as verify,
+        ):
+            with self.assertRaisesRegex(ValueError, "WebRender patch"):
+                compositor.copy_windows_for_test(dest)
+            stamp.write_text(compositor.build.digest(compositor.PATCH))
+            compositor.copy_windows_for_test(dest)
+            verify.assert_called_once_with(stage)
+            self.assertEqual((dest / "gecko/xul.dll").read_bytes(), b"test")
+            self.assertFalse((dest / "gecko/profile").exists())
+            self.assertFalse((dest / "gecko/firefox.exe.sig").exists())
+            with self.assertRaises(FileExistsError):
+                compositor.copy_windows_for_test(dest)
+            (stage / "firefox.exe").unlink()
+            (stage / "firefox.exe").symlink_to(stage / "xul.dll")
+            with self.assertRaisesRegex(ValueError, "invalid Gecko"):
+                compositor.copy_windows_for_test(dest)
+
     def test_private_version_history(self):
         with self.assertRaisesRegex(ValueError, "Git index"):
             compositor.version_file(self.root)

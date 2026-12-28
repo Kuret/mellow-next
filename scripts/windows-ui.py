@@ -108,7 +108,7 @@ def start_x(root, start, gpu, width, height):
 
 
 @contextmanager
-def prepare(files, archive, root, scale, system_wine=False):
+def prepare(files, archive, root, scale, system_wine=False, compositor=False):
     prefix = root / "wine"
     env = {
         "HOME": str(root / "home"),
@@ -138,7 +138,11 @@ def prepare(files, archive, root, scale, system_wine=False):
         run("wine", "wineboot", "--init")
         run("wineserver", "-w")
         folder = prefix / "drive_c/Mellow"
-        runpy.run_path(ROOT / "scripts/windows-smoke.py")["extract"](archive, folder)
+        runpy.run_path(ROOT / "scripts/windows-smoke.py")["extract"](
+            archive, folder, compositor
+        )
+        if compositor:
+            env["MELLOW_GECKO_COMPOSITOR"] = "1"
         with ZipFile(archive) as source:
             # Only ordinary local builds. Never join a configured trial.
             source.extract("mellow-desktop.exe", folder)
@@ -860,6 +864,11 @@ def check_window(options, start, env, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument(
+        "--gecko-compositor",
+        action="store_true",
+        help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
     mode.add_argument("--linked", action="store_true")
@@ -892,6 +901,11 @@ if __name__ == "__main__":
         with headless_display(root, w, h) as start:
             start_x(root, start, args.proton, w, h)
             with prepare(
-                args.proton, args.archive, root, args.scale, args.system_wine
+                args.proton,
+                args.archive,
+                root,
+                args.scale,
+                args.system_wine,
+                args.gecko_compositor,
             ) as env:
                 check_window(args, start, env, root)

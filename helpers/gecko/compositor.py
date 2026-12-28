@@ -194,6 +194,24 @@ def verify_config(obj):
             raise ValueError(f"Gecko configuration lacks {flag}.")
 
 
+def copy_windows_for_test(destination):
+    # Local Wine tests must not mix our build with the stock Gecko DLLs,
+    # registry helpers, launcher or files signed for a different binary.
+    obj = OUT / "windows"
+    if (obj / "mellow-compositor.sha256").read_text().strip() != build.digest(PATCH):
+        raise ValueError("Rebuild Gecko with the current WebRender patch.")
+    verify_config(obj)
+    stage = obj / "dist/firefox"
+    names = (HERE / "windows.files").read_text().splitlines()
+    files = build.runtime_files(stage, names, "gecko")
+    build.verify_stage(stage)
+    (destination / "gecko").mkdir(mode=0o700)
+    for name, path in files.items():
+        target = destination / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(path, target)
+
+
 def environment(platform):
     config = OUT / f"{platform}.mozconfig"
     text = (HERE / "common.mozconfig").read_text() + (

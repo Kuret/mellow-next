@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess as sp
+import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
 from zipfile import ZipFile
@@ -48,22 +49,30 @@ def test_binary():
     return exe
 
 
-def extract(archive, folder):
+def extract(archive, folder, compositor=False):
     # The input must be our own build. Only run the packaged helpers.
     with ZipFile(archive) as source:
+        prefixes = ("cef/",) if compositor else ("cef/", "gecko/")
         for entry in source.namelist():
-            if not entry.startswith(("cef/", "gecko/")):
+            if not entry.startswith(prefixes):
                 continue
             path = PureWindowsPath(entry)
             if path.drive or ".." in path.parts or "\\" in entry or ":" in entry:
                 raise ValueError(f"Unexpected Windows path {entry!r}.")
             source.extract(entry, folder)
+    if compositor:
+        sys.path.insert(0, str(ROOT))
+        try:
+            from helpers.gecko.compositor import copy_windows_for_test
+        finally:
+            sys.path.pop(0)
+        copy_windows_for_test(folder)
     for helper in ("cef/mellowcef.exe", "gecko/firefox.exe"):
         if not (folder / helper).is_file():
             raise ValueError(f"The Windows ZIP is missing {helper}.")
 
 
-def run(archive, executable, directory, pattern):
+def run(archive, executable, directory, pattern, compositor):
     home = directory / "home"
     home.mkdir(mode=0o700)
     prefix = directory / "wine"
@@ -83,6 +92,8 @@ def run(archive, executable, directory, pattern):
         "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
     }
+    if compositor:
+        env["MELLOW_GECKO_COMPOSITOR"] = "1"
     if "MELLOW_GECKO_LOG" in os.environ:
         env["MELLOW_GECKO_LOG"] = "1"
     if "VK_DRIVER_FILES" in os.environ:
@@ -93,7 +104,7 @@ def run(archive, executable, directory, pattern):
         # the tests start in this new prefix.
         sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
-        extract(archive, folder)
+        extract(archive, folder, compositor)
         shutil.copyfile(executable, folder / "test.exe")
         sp.run(
             [
@@ -111,7 +122,7 @@ def run(archive, executable, directory, pattern):
             cwd=folder,
             env=env,
             check=True,
-            timeout=420,
+            timeout=720,
         )
     finally:
         if prefix.is_dir():
@@ -123,9 +134,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--filter", default="", help="match part of a Rust test name")
+    parser.add_argument(
+        "--gecko-compositor",
+        action="store_true",
+        help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
+    )
     args = parser.parse_args()
     binary = test_binary()
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
         with headless_display(root, 1280, 800):
-            run(args.archive, binary, root, args.filter)
+            run(args.archive, binary, root, args.filter, args.gecko_compositor)
