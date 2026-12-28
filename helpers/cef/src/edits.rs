@@ -101,6 +101,14 @@ wrap_render_process_handler! {
 wrap_app! {
     pub struct Observer;
     impl App {
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        fn on_before_command_line_processing(
+            &self,
+            kind: Option<&CefString>,
+            line: Option<&mut CommandLine>,
+        ) {
+            super::ubo::configure(kind, line);
+        }
         fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new())}
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
             Some(Observe::new())

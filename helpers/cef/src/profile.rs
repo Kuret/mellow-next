@@ -94,6 +94,8 @@ pub(super) fn run(saved: bool) -> Result<()> {
     if saved {
         restrict(&profile)?;
     }
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    ubo::check_ready(&mut profile)?;
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
     loop {

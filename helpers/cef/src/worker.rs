@@ -48,6 +48,9 @@ mod output;
 mod popup;
 #[path = "profile.rs"]
 mod profile;
+#[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+#[path = "ubo/mod.rs"]
+mod ubo;
 #[path = "view.rs"]
 mod view;
 
@@ -108,7 +111,8 @@ impl State {
     }
 
     fn filtering(&self) -> bool {
-        self.filtering.load(Ordering::Acquire)
+        !cfg!(all(target_os = "linux", feature = "experimental-ubo"))
+            && self.filtering.load(Ordering::Acquire)
     }
     fn emit(&self, event: WebEvent) {
         if self.tools.is_none() && self.web && !self.output.event(event) {
@@ -750,6 +754,12 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     if code >= 0 {
         return Ok(code);
     }
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    let probe = {
+        ubo::activate()?;
+        None
+    };
+    #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
     let probe = if env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
         None
     } else {
@@ -775,6 +785,9 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     } else {
         None
     };
+    let transient = store.is_none();
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    let store = Some(ubo::profile(&dir, store)?);
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");
@@ -796,17 +809,16 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
-    let result = if store.is_some() {
-        profile::run(true)
-    } else {
-        profile::temporary_settings().and_then(|()| {
-            if profiled {
-                profile::run(false)
-            } else {
-                run(probe)
-            }
-        })
-    };
+    let result = (|| {
+        if transient {
+            profile::temporary_settings()?;
+        }
+        if profiled {
+            profile::run(store.is_some())
+        } else {
+            run(probe)
+        }
+    })();
     shutdown();
     result.map(|_| 0)
 }
