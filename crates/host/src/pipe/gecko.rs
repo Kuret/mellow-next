@@ -49,6 +49,31 @@ fn authenticate(socket: &mut TcpStream, token: &str) -> io::Result<bool> {
     Ok(bool::from(bytes.ct_eq(token.as_bytes())))
 }
 
+#[cfg(windows)]
+type Graphics = std::sync::OnceLock<std::sync::Mutex<mellow_surface::direct3d::Imports>>;
+
+#[cfg(windows)]
+fn negotiate_textures(child: &Process, stream: &mut TcpStream, graphics: &Graphics) -> Result<()> {
+    use std::{io::Write, sync::Mutex};
+
+    // Only the authenticated v3 profile sends this preamble. There is
+    // no PID or handle exchange with a page, Preview or protected Space.
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut pid = [0; 4];
+    stream.read_exact(&mut pid)?;
+    stream.set_read_timeout(None)?;
+    if let Some(broker) = child.texture_source(u32::from_le_bytes(pid)) {
+        let source = mellow_surface::direct3d::Imports::from_process(broker);
+        graphics
+            .set(Mutex::new(source))
+            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        stream.write_all(b"{\"SharedTextures\":true}\n")?;
+    } else {
+        stream.write_all(b"{\"SharedTextures\":false}\n")?;
+    }
+    Ok(())
+}
+
 pub(super) enum Mode<'a> {
     Dedicated {
         native: bool,
@@ -57,6 +82,8 @@ pub(super) enum Mode<'a> {
         capture: bool,
         namespace: Option<&'a str>,
         saved: Option<&'a Path>,
+        #[cfg(windows)]
+        graphics: Option<&'a Graphics>,
     },
 }
 pub(super) fn token() -> String {
@@ -111,6 +138,25 @@ pub(super) fn connect(
             }
             ("v2", namespace.is_some())
         }
+    };
+    #[cfg(windows)]
+    let graphics = match mode {
+        Mode::Profile { graphics, .. }
+            if !native
+                && compositor_requested()
+                && (std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared")
+                    || std::env::var("MELLOW_GECKO_D3D11").as_deref() == Ok("1")) =>
+        {
+            graphics
+        }
+        _ => None,
+    };
+    #[cfg(windows)]
+    let version = if graphics.is_some() {
+        command.env("MELLOW_HEADLESS_D3D11", "1");
+        "v3"
+    } else {
+        version
     };
     command
         .stdin(Stdio::null())
@@ -172,6 +218,10 @@ pub(super) fn connect(
                 drop(listener);
                 stream.set_nodelay(true)?;
                 stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+                #[cfg(windows)]
+                if let Some(graphics) = graphics {
+                    negotiate_textures(&child, &mut stream, graphics)?;
+                }
                 return Ok(Connection {
                     child,
                     input: Box::new(stream.try_clone()?),

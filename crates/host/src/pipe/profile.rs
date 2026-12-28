@@ -705,6 +705,8 @@ fn supervise(
                 namespace: namespace.as_deref(),
                 capture: hub.can_capture,
                 saved: lease.as_ref().map(|lease| lease.path()),
+                #[cfg(windows)]
+                graphics: (inspector && hub.can_capture).then_some(&hub.graphics),
             },
         )?,
         Backend::Chromium { ublock, .. } => {

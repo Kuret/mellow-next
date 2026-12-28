@@ -107,6 +107,41 @@ impl Process {
         Ok(process)
     }
 
+    /// Firefox can keep the launcher alive while a second process owns
+    /// the chrome window. Pin the process object before testing membership.
+    /// No handle from an unrelated job can become a source of textures.
+    #[cfg(windows)]
+    pub(super) fn texture_source(&self, pid: u32) -> Option<OwnedHandle> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle};
+        use windows_sys::Win32::System::{
+            JobObjects::IsProcessInJob,
+            Threading::{OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_INFORMATION},
+        };
+
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        // SAFETY: use a non-inheritable process handle. Wine also
+        // requires the full query right for the job membership check.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_DUP_HANDLE, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: OpenProcess transferred a fresh handle to the caller.
+        let source = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut member = 0;
+        // SAFETY: both owned handles outlive the query and the output
+        // is the BOOL expected by IsProcessInJob.
+        let ok = unsafe {
+            IsProcessInJob(
+                source.as_raw_handle(),
+                self._job.as_raw_handle(),
+                &mut member,
+            )
+        };
+        (ok != 0 && member != 0).then_some(source)
+    }
+
     #[cfg(unix)]
     fn close_group(&mut self) {
         if let Some(pid) = self.group.take() {
@@ -156,6 +191,30 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[cfg(windows)]
+    #[test]
+    fn texture_source_is_bound_to_one_helper_tree() -> io::Result<()> {
+        const LEAF: &str = "MELLOW_TEXTURE_TEST";
+        if std::env::var_os(LEAF).is_some() {
+            thread::sleep(Duration::from_secs(8));
+            return Ok(());
+        }
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.env(LEAF, "1")
+            .args([
+                "--exact",
+                "pipe::process::tests::texture_source_is_bound_to_one_helper_tree",
+            ])
+            .stdout(Stdio::null());
+        let first = Process::spawn(&mut cmd)?;
+        let second = Process::spawn(&mut cmd)?;
+        assert!(first.texture_source(first.child.id()).is_some());
+        assert!(first.texture_source(second.child.id()).is_none());
+        assert!(first.texture_source(std::process::id()).is_none());
+        assert!(first.texture_source(0).is_none());
+        Ok(())
+    }
 
     #[test]
     #[cfg(any(target_os = "linux", windows))]
@@ -222,7 +281,7 @@ mod tests {
         let limit = Duration::from_secs(8);
         if let Ok(mode) = std::env::var(MODE) {
             if mode == "leaf" {
-                println!("ready");
+                println!("leaf {}", std::process::id());
                 io::stdout().flush().unwrap();
                 thread::sleep(limit * 3);
             } else {
@@ -242,12 +301,15 @@ mod tests {
             let (send, receive) = mpsc::channel();
             let reader = thread::spawn(move || {
                 for line in BufReader::new(pipe).lines() {
-                    if line.unwrap().trim_end().ends_with("ready") {
-                        send.send(()).unwrap();
+                    if let Some((_, id)) = line.unwrap().trim_end().rsplit_once("leaf ") {
+                        send.send(id.parse::<u32>().unwrap()).unwrap();
                     }
                 }
             });
-            receive.recv_timeout(limit).unwrap();
+            let broker = receive.recv_timeout(limit).unwrap();
+            assert_ne!(broker, process.child.id());
+            #[cfg(windows)]
+            assert!(process.texture_source(broker).is_some());
             if mode == "exit" {
                 // A grandchild keeps the pipe open after its parent exits.
                 // Wait for that parent to finish before polling its status.

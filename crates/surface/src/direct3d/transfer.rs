@@ -109,12 +109,18 @@ pub struct Imports {
 
 impl Imports {
     pub fn new(child: &std::process::Child) -> Result<Self> {
-        Ok(Self {
-            child: child.as_handle().try_clone_to_owned()?,
+        Ok(Self::from_process(child.as_handle().try_clone_to_owned()?))
+    }
+
+    /// The caller must identify the broker in its own helper job. A
+    /// launcher process need not be the process that owns the textures.
+    pub fn from_process(child: OwnedHandle) -> Self {
+        Self {
+            child,
             fallback: Default::default(),
             last: 0,
             receipt: None,
-        })
+        }
     }
 
     pub fn receive(&mut self, offer: Offer) -> Result<SharedImage> {

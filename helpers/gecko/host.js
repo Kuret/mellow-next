@@ -6,8 +6,9 @@ const { takeView } = ChromeUtils.importESModule(
   "chrome://browser/content/MellowParent.sys.mjs",
 );
 const attached = takeView(window);
-const manager = env.get("MELLOW_SURFACE").startsWith("v2:");
-const session = /^v[12]:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
+const textureHandshake = env.get("MELLOW_SURFACE").startsWith("v3:");
+const manager = textureHandshake || env.get("MELLOW_SURFACE").startsWith("v2:");
+const session = /^v[123]:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
   env.get("MELLOW_SURFACE"),
 );
 env.set("MELLOW_SURFACE", "");
@@ -120,6 +121,11 @@ socket.onclose = () => quit();
 socket.onopen = async () => {
   try {
     socket.send(session[2]);
+    if (textureHandshake) {
+      const pid = new DataView(new ArrayBuffer(4));
+      pid.setUint32(0, Services.appinfo.processID, true);
+      socket.send(pid.buffer);
+    }
     session[2] = "";
     session[0] = "";
     session.input = "";

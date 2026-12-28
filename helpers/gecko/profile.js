@@ -10,6 +10,8 @@ function profileController(blocker, owners, transfers, media) {
   );
   Services.prefs.setBoolPref("browser.zoom.siteSpecific", false);
   const slots = new Map();
+  let negotiate = textureHandshake;
+  let textures = null;
   let last = 0;
   let queued = 0;
   function notice(id) {
@@ -90,6 +92,7 @@ function profileController(blocker, owners, transfers, media) {
         socket,
         id,
         nativeWayland,
+        textures,
         inspectable,
         blocker,
         owners,
@@ -123,7 +126,14 @@ function profileController(blocker, owners, transfers, media) {
   guardTabs({ creating: false });
   return (data) => {
     if (data === "Shutdown") quit();
-    else if (data.Open) launch(data.Open).catch(quit);
+    else if (negotiate) {
+      if (typeof data.SharedTextures !== "boolean")
+        throw new Error("Missing texture negotiation.");
+      negotiate = false;
+      if (data.SharedTextures) textures = textureOffers(window.windowUtils);
+    } else if (textures && data.Received !== undefined) {
+      textures.received(data.Received);
+    } else if (data.Open) launch(data.Open).catch(quit);
     else if (data.Send) {
       const { id, command } = data.Send;
       const slot = slots.get(id);

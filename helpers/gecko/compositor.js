@@ -1,6 +1,6 @@
 // Only the chrome window in a source build has access to its completed
 // WebRender frames. This consumes one bounded slot, with no pending queue.
-function compositorFrames(menu, canvas, ctx) {
+function compositorFrames(menu, canvas, ctx, textures) {
   const utils = window.windowUtils;
   if (typeof utils.takeMellowFrame !== "function")
     throw new Error("Missing Gecko compositor support.");
@@ -31,16 +31,23 @@ function compositorFrames(menu, canvas, ctx) {
       const columns = Math.round(width * density);
       const rows = Math.round(height * density);
       const paint = menu.visible;
+      const offer = !paint && textures ? textures.next() : 0;
       const frame = utils.takeMellowFrame(
         columns,
         rows,
         repeat || paint !== overlaid || (paint && invalidated),
+        offer,
       );
-      if (!frame) return false;
-      if (frame.byteLength !== columns * rows * 4)
-        throw new Error("Invalid Gecko compositor frame.");
+      if (frame == null) return false;
       repeat = false;
       overlaid = paint;
+      if (typeof frame === "number") {
+        if (!offer) throw new Error("Unexpected shared texture.");
+        transmit(textures.packet(offer, columns, rows, frame));
+        return true;
+      }
+      if (frame.byteLength !== columns * rows * 4)
+        throw new Error("Invalid Gecko compositor frame.");
       if (!paint) {
         sendFrame(columns, rows, frame);
         return true;
@@ -70,4 +77,43 @@ function sendFrame(width, height, pixels) {
   header.setUint32(4, width, true);
   header.setUint32(8, height, true);
   transmit(header.buffer, pixels);
+}
+// The coordinator owns one ordered sequence across all windows, including
+// the ones that close before the shell finishes duplicating their handles.
+function textureOffers(utils) {
+  let sent = 0;
+  let received = 0;
+  const next = () => (sent < 0xffffffff && sent - received < 3 ? sent + 1 : 0);
+  return {
+    next,
+    packet(id, width, height, handle) {
+      if (
+        !id ||
+        id !== next() ||
+        !Number.isInteger(handle) ||
+        handle < 1 ||
+        handle > 0x7fffffff
+      )
+        throw new Error("Invalid texture offer.");
+      const header = new DataView(new ArrayBuffer(28));
+      header.setUint32(0, 0x4d4c5431); // MLT1
+      // The protocol uses two 64-bit fields. Both high words stay zero.
+      header.setUint32(4, id, true);
+      header.setUint32(12, width, true);
+      header.setUint32(16, height, true);
+      header.setUint32(20, handle, true);
+      sent = id;
+      return header.buffer;
+    },
+    received(through) {
+      if (
+        !Number.isInteger(through) ||
+        through <= received ||
+        through > sent ||
+        !utils.acknowledgeMellowFrames(through)
+      )
+        throw new Error("Invalid texture receipt.");
+      received = through;
+    },
+  };
 }

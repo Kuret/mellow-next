@@ -43,7 +43,9 @@ function makeSurface() {
     willReadFrequently: true,
     alpha: false,
   });
-  const frames = direct ? compositorFrames(menu, canvas, ctx) : null;
+  const frames = direct
+    ? compositorFrames(menu, canvas, ctx, attached?.textures)
+    : null;
   let generation = 0;
   let width = 0;
   let height = 0;
