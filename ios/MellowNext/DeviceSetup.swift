@@ -21,17 +21,20 @@ final class DeviceSetup {
     self.page = try? session.deviceLink()
   }
 
-  var acceptsCode: Bool { page?.step == .enter || page?.step == .approve }
+  var canScan: Bool { page?.step == .enter || page?.step == .serverEntry }
+  var acceptsCode: Bool { canScan || page?.step == .approve }
   var canCancel: Bool {
     guard let page else { return false }
     return !page.id.isEmpty && page.step != .install && page.step != .backupCode
   }
 
-  static func recognizes(_ text: String) -> Bool {
-    text.utf8.count <= 768
-      && (text.hasPrefix("mellow-link-v1:") || text.hasPrefix("mellow-setup-v1:")
-        || text.hasPrefix("mellow-recovery-v1:"))
-      && text.utf8.allSatisfy { (33...126).contains($0) }
+  static func recognizes(_ text: String, serverChange: Bool = false) -> Bool {
+    guard text.utf8.count <= 768, text.utf8.allSatisfy({ (33...126).contains($0) }) else {
+      return false
+    }
+    if serverChange { return text.hasPrefix("mellow-server-v1:") }
+    return text.hasPrefix("mellow-link-v1:") || text.hasPrefix("mellow-setup-v1:")
+      || text.hasPrefix("mellow-recovery-v1:")
   }
 
   func invitation() -> String? {
@@ -53,16 +56,22 @@ final class DeviceSetup {
 
   // QR recognition and pasting reach only the review step. Connecting to a
   // new server always takes a separate tap after its address is displayed.
-  func submit(_ value: String = "", cancel: Bool = false, backup: Bool = false) async -> Result {
+  func submit(
+    _ value: String = "", cancel: Bool = false, backup: Bool = false, changeServer: Bool = false
+  ) async -> Result {
     guard !busy, let current = page, current.step != .unavailable, !cancel || canCancel else {
       return .update
     }
     let command: LinkCommand
     if cancel {
       command = .cancel
+    } else if changeServer {
+      guard current.canChangeServer else { return .update }
+      command = .changeServer
     } else {
       switch current.step {
-      case .enter: command = .review
+      case .enter, .serverEntry: command = .review
+      case .serverReview: command = .confirmServer
       case .linked: command = backup ? .backup : .invite
       case .approve: command = .approve
       default: command = .next

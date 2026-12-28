@@ -541,9 +541,15 @@ struct BrowserPanels: View {
             Text("Save your edits and close recovery copies before linking this device.")
           } else {
             let recovery = page.step == .beforeBackup || page.step == .backupCode
-            if !recovery {
+            let changing = page.step == .serverEntry || page.step == .serverReview
+            if !recovery && !changing {
               NavigationLink(browser.side.paired ? "Add a device" : "Link this device") {
                 DeviceSetupView(browser: browser, connected: connected)
+              }
+            }
+            if changing || page.canChangeServer {
+              NavigationLink("Update server key") {
+                DeviceSetupView(browser: browser, changeServer: true, connected: connected)
               }
             }
             if recovery || page.step == .linked {

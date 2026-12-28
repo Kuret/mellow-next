@@ -7,6 +7,8 @@ struct DeviceSetupView: View {
   let browser: Browsing
   let connected: (Session) -> Void
   let backup: Bool
+  let changeServer: Bool
+  @State private var opened = false
   @State private var flow: DeviceSetup
   @State private var value = ""
   @State private var notice: String?
@@ -16,7 +18,11 @@ struct DeviceSetupView: View {
   @Environment(\.scenePhase) private var phase
   @Environment(\.look) private var look
 
-  init(browser: Browsing, backup: Bool = false, connected: @escaping (Session) -> Void) {
+  init(
+    browser: Browsing, backup: Bool = false, changeServer: Bool = false,
+    connected: @escaping (Session) -> Void
+  ) {
+    self.changeServer = changeServer
     self.backup = backup
     self.browser = browser
     self.connected = connected
@@ -24,13 +30,13 @@ struct DeviceSetupView: View {
   }
 
   private func requestCamera() {
-    guard !asking, !submitting, flow.page?.step == .enter else { return }
+    guard !asking, !submitting, flow.canScan else { return }
     notice = nil
     asking = true
     Task {
       defer { asking = false }
       let granted = await LinkScanner.permission()
-      guard browser.sheet == .sync, flow.page?.step == .enter else { return }
+      guard browser.sheet == .sync, flow.canScan else { return }
       if granted && phase != .background {
         scanning = true
       } else {
@@ -42,7 +48,7 @@ struct DeviceSetupView: View {
   private func scanned(_ text: String?) {
     guard scanning else { return }
     scanning = false
-    guard phase == .active, browser.sheet == .sync, flow.page?.step == .enter else { return }
+    guard phase == .active, browser.sheet == .sync, flow.canScan else { return }
     if let text {
       value = text
       advance()
@@ -51,13 +57,14 @@ struct DeviceSetupView: View {
     }
   }
 
-  private func advance(cancel: Bool = false) {
+  private func advance(cancel: Bool = false, server: Bool = false) {
     guard !submitting else { return }
     guard browser.side.paired || !browser.hasLocalEdits else {
       notice = "Save your edits and close recovery copies before linking this device."
       return
     }
     let code = value
+    let changing = flow.page?.step == .serverReview
     value.removeAll()
     notice = nil
     submitting = true
@@ -68,13 +75,17 @@ struct DeviceSetupView: View {
         return
       }
       guard phase == .active, browser.sheet == .sync else { return }
-      switch await flow.submit(code, cancel: cancel) {
+      switch await flow.submit(code, cancel: cancel, changeServer: server) {
       case .update: break
       case .dismissed:
         if browser.sheet == .sync { browser.sheet = nil }
       case .connected(let next):
         browser.sheet = nil
-        if let next { connected(next) } else { browser.message = "Device connected." }
+        if let next {
+          connected(next)
+        } else {
+          browser.message = changing ? "Server key updated." : "Device connected."
+        }
       }
     }
   }
@@ -95,7 +106,10 @@ struct DeviceSetupView: View {
       let approving = page.step == .approve
       Section {
         SecureField(
-          approving ? "Verification digits" : "Setup, link or recovery code", text: $value
+          approving
+            ? "Verification digits"
+            : (page.step == .serverEntry
+              ? "Server key change code" : "Setup, link or recovery code"), text: $value
         )
         .autocorrectionDisabled().textInputAutocapitalization(.never)
         .keyboardType(approving ? .numberPad : .asciiCapable)
@@ -103,7 +117,7 @@ struct DeviceSetupView: View {
         .onChange(of: value) { _, text in
           if text.utf8.count > 768 {
             value = ""
-            notice = "Paste the whole setup code, link code or recovery code."
+            notice = "That code is too long."
           }
         }
         if !approving {
@@ -168,10 +182,15 @@ struct DeviceSetupView: View {
           }.frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent).controlSize(.large)
           .disabled(flow.acceptsCode && value.isEmpty)
+        if page.canChangeServer {
+          Button("Update server key") { advance(server: true) }
+        }
         if flow.canCancel {
           Button(
             page.step == .first || page.step == .review || page.step == .restore
-              ? "Use a different code" : (page.step == .beforeBackup ? "Cancel" : "Cancel link")
+              ? "Use a different code"
+              : (page.step == .beforeBackup || page.step == .serverEntry
+                || page.step == .serverReview ? "Cancel" : "Cancel link")
           ) {
             advance(cancel: true)
           }
@@ -188,7 +207,9 @@ struct DeviceSetupView: View {
     Group {
       if phase != .active {
         look.wash.ignoresSafeArea()
-      } else if backup && flow.page?.step == .linked {
+      } else if (backup && flow.page?.step == .linked)
+        || (changeServer && !opened && flow.page?.canChangeServer == true)
+      {
         if let message = flow.failure { Text(message) } else { ProgressView() }
       } else if let page = flow.page, page.step != .unavailable {
         panel(page)
@@ -197,14 +218,21 @@ struct DeviceSetupView: View {
       }
     }
     .privacySensitive()
-    .task { if backup && flow.page?.step == .linked { _ = await flow.submit(backup: true) } }
+    .task {
+      guard !opened else { return }
+      if backup && flow.page?.step == .linked { _ = await flow.submit(backup: true) }
+      if changeServer && flow.page?.canChangeServer == true {
+        _ = await flow.submit(changeServer: true)
+      }
+      opened = true
+    }
     .onDisappear { value.removeAll() }
     .onChange(of: phase) { _, state in
       if state != .active { scanning = false }
     }
     .fullScreenCover(isPresented: $scanning) {
       NavigationStack {
-        LinkScanner(complete: scanned)
+        LinkScanner(serverChange: flow.page?.step == .serverEntry, complete: scanned)
           .navigationTitle("Scan a Mellow Next code")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {

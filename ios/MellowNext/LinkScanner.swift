@@ -5,6 +5,7 @@ import VisionKit
 
 @MainActor
 struct LinkScanner: UIViewControllerRepresentable {
+  let serverChange: Bool
   let complete: (String?) -> Void
 
   static func permission() async -> Bool {
@@ -19,7 +20,10 @@ struct LinkScanner: UIViewControllerRepresentable {
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     private var completion: ((String?) -> Void)?
 
-    init(_ completion: @escaping (String?) -> Void) {
+    private let serverChange: Bool
+
+    init(_ completion: @escaping (String?) -> Void, serverChange: Bool) {
+      self.serverChange = serverChange
       self.completion = completion
     }
 
@@ -57,7 +61,7 @@ struct LinkScanner: UIViewControllerRepresentable {
     ) {
       for item in addedItems {
         if case .barcode(let code) = item, let payload = code.payloadStringValue,
-          DeviceSetup.recognizes(payload)
+          DeviceSetup.recognizes(payload, serverChange: serverChange)
         {
           finish(scanner, payload)
           break
@@ -66,7 +70,7 @@ struct LinkScanner: UIViewControllerRepresentable {
     }
   }
 
-  func makeCoordinator() -> Coordinator { Coordinator(complete) }
+  func makeCoordinator() -> Coordinator { Coordinator(complete, serverChange: serverChange) }
 
   func makeUIViewController(context: Context) -> DataScannerViewController {
     let scanner = DataScannerViewController(
