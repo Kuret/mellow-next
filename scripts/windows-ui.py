@@ -29,6 +29,19 @@ div{position:fixed;width:95px;height:95px}
 APP = r"C:\Mellow\mellow-desktop.exe"
 DATA = "C:\\" + "browser-profile-" * 8
 
+WHEEL = b"""<!doctype html>
+<title>Cliff trail</title>
+<style>body{margin:0;height:400vh}
+aside{position:fixed;right:0;top:0;width:25vw;height:100vh;overflow:auto;background:#375b80}
+div{height:400vh}</style>
+<aside id=tree><div></div></aside>
+<script>
+const start = navigator.userAgent.includes("Gecko/") ? '#9536cf' : '#3050db';
+document.body.style.background = start;
+onscroll = () => document.body.style.background = scrollY > 1 ? '#3d825c' : start;
+tree.onscroll = () => tree.style.background = tree.scrollTop > 1 ? '#e5306e' : '#375b80';
+</script>"""
+
 DRAFT = b"""<!doctype html>
 <title>Lake journal</title>
 <body style="background:#375b80"><textarea id=note autofocus></textarea>
@@ -323,6 +336,71 @@ def check_window(options, start, env, root):
             and not covered(image)
         )
 
+    if options.wheel:
+        with site(WHEEL) as url:
+            key("ctrl+t")
+            checked("xdotool", "type", "--delay", "18", url)
+            key("Return")
+            for engine, initial in [
+                ("Chromium", (48, 80, 219)),
+                ("Gecko", (149, 54, 207)),
+            ]:
+                if engine == "Gecko":
+                    key("ctrl+e")
+                    key("Down")
+                    key("Down")
+
+                    key("Return")
+
+                def check_color(expected, x=0.6, seconds=10, engine=engine):
+                    def sample():
+                        return pixel(snapshot(), width * x, height * 0.5)
+
+                    try:
+                        wait_for(lambda: matches(sample(), expected), seconds)
+                    except Exception:
+                        print(f"{engine} expected {expected}, saw {sample()}")
+                        print(
+                            checked("xdotool", "getwindowname", window).decode().strip()
+                        )
+                        raise
+
+                def wheel(button, x):
+                    checked(
+                        "xdotool",
+                        "mousemove",
+                        str(left + round(width * x)),
+                        str(top + round(height * 0.5)),
+                        "sleep",
+                        "0.1",
+                        "click",
+                        "--repeat",
+                        "3",
+                        "--delay",
+                        "85",
+                        str(button),
+                    )
+
+                check_color(initial, seconds=25)
+                print(f"{engine} loaded.")
+                wheel(5, 0.6)
+                check_color((61, 130, 92))
+                wheel(4, 0.6)
+                check_color(initial)
+                # Let the previous wheel transaction end before retargeting.
+                time.sleep(1.7)
+                wheel(5, 0.9)
+                check_color((229, 48, 110), x=0.9)
+                check_color(initial)
+                wheel(4, 0.9)
+                check_color((55, 91, 128), x=0.9)
+                print(
+                    f"{engine} scrolled the page and a nested region in both directions."
+                )
+            key("alt+F4")
+            if process.wait(timeout=12) != 0:
+                raise RuntimeError("The window closed with an error.")
+        return
     if options.registration:
         check_registration(root, env, key)
     with site(PAGE if gpu else SOFTWARE) as url:
@@ -448,6 +526,7 @@ def check_window(options, start, env, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--wheel", action="store_true")
     parser.add_argument("--registration", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
