@@ -213,7 +213,7 @@ impl Browser {
         (
             "Site data".into(),
             format!(
-                "{scope} Chromium and Gecko keep separate sign-ins, cookies and storage on this device. {rule}"
+                "{scope} Each engine keeps its own sign-ins, cookies and storage on this device. {rule}"
             ),
         )
     }

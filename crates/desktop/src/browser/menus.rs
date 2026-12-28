@@ -819,8 +819,8 @@ impl Browser {
                             Op::OpenLink(link.clone(), "Inherit", true),
                         ));
                         let installed = Adapters::installed();
-                        if installed.supports("Chromium") && installed.supports("Gecko") {
-                            for engine in ["Chromium", "Gecko"] {
+                        if installed.available().count() > 1 {
+                            for engine in installed.available() {
                                 v.push(Item::new(
                                     "globe",
                                     format!("Open link in {engine}"),
@@ -1228,8 +1228,12 @@ impl Browser {
                 );
             }
             Protection => {
-                let info=self.page().map(|p|format!("{} requests blocked on this page. Changing protection reloads the tab.",p.blocked))
-                    .unwrap_or_else(||"Mellow Next blocks ad and tracker requests by default.".into());
+                let info = match self.page() {
+                    Some(p) if p.engine == "WebKit" =>
+                        "WebKit filters ad and tracker requests. If this page has unsaved changes, reload it when you’re ready to apply the new setting.".into(),
+                    Some(p) => format!("{} requests blocked on this page. Changing protection reloads the tab.", p.blocked),
+                    None => "Mellow Next blocks ad and tracker requests by default.".into(),
+                };
                 return ("Page protections".into(), info);
             }
             About => (

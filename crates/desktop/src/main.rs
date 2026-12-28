@@ -177,6 +177,9 @@ fn run() -> Result<()> {
     }
     #[cfg(target_os = "linux")]
     if !options.lab {
+        // An optional helper can have missing shared libraries. Check once
+        // before starting the event loop, never while handling a menu click.
+        let _ = mellow_host::webkit_helper();
         mellow_desktop::graphics::install();
     }
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));

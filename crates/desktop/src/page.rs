@@ -184,8 +184,8 @@ fn cursor(pointer: Pointer) -> CursorStyle {
 }
 
 fn describe_failure(engine: &str, code: i32) -> String {
-    if engine == "Gecko" {
-        return "Gecko couldn’t load this page. Check the address and your connection.".into();
+    if matches!(engine, "Gecko" | "WebKit") {
+        return format!("{engine} couldn’t load this page. Check the address and your connection.");
     }
     match code {
         -299..=-200 => "The site’s certificate is invalid.",
@@ -205,12 +205,14 @@ fn describe_failure(engine: &str, code: i32) -> String {
 pub struct Adapters {
     chromium: bool,
     gecko: bool,
+    webkit: bool,
 }
 impl Adapters {
     pub fn installed() -> Self {
         Self {
             chromium: mellow_host::cef_helper().is_some_and(|p| p.is_file()),
             gecko: mellow_host::gecko_helper().is_some_and(|p| p.is_file()),
+            webkit: mellow_host::webkit_helper().is_some(),
         }
     }
 
@@ -218,16 +220,22 @@ impl Adapters {
         match name {
             "Chromium" => self.chromium,
             "Gecko" => self.gecko,
+            "WebKit" => self.webkit,
             _ => false,
         }
     }
 
+    pub fn available(self) -> impl Iterator<Item = &'static str> {
+        ["Chromium", "Gecko", "WebKit"]
+            .into_iter()
+            .filter(move |name| self.supports(name))
+    }
+
     pub fn resolve(self, requested: &str) -> &'static str {
-        if self.gecko && (requested == "Gecko" || !self.chromium) {
-            "Gecko"
-        } else {
-            "Chromium"
-        }
+        self.available()
+            .find(|&name| name == requested)
+            .or_else(|| self.available().next())
+            .unwrap_or("Chromium")
     }
 }
 
@@ -288,10 +296,10 @@ impl Page {
         .then(mellow_host::ubo_helper)
         .flatten();
         let ublock = engine == "Gecko" || experiment.is_some();
-        let path = if engine == "Gecko" {
-            mellow_host::gecko_helper()
-        } else {
-            experiment.or_else(mellow_host::cef_helper)
+        let path = match engine {
+            "Gecko" => mellow_host::gecko_helper(),
+            "WebKit" => mellow_host::webkit_helper(),
+            _ => experiment.or_else(mellow_host::cef_helper),
         };
         let result = path
             .filter(|path| path.is_file())
@@ -305,6 +313,10 @@ impl Page {
                 match (engine, storage) {
                     ("Gecko", Some(profile)) => profile.gecko(path, url, size),
                     ("Gecko", None) => mellow_host::browse_gecko(path, url, size),
+                    #[cfg(target_os = "linux")]
+                    ("WebKit", Some(profile)) => profile.webkit(path, url, size, true),
+                    #[cfg(target_os = "linux")]
+                    ("WebKit", None) => mellow_host::browse_webkit(path, url, size),
                     #[cfg(target_os = "linux")]
                     ("Chromium", Some(profile)) if ublock => profile.chromium_ubo(path, url, size),
                     (_, Some(profile)) => profile.chromium(path, url, size, true),
@@ -978,7 +990,25 @@ mod tests {
         let both = Adapters {
             chromium: true,
             gecko: true,
+            webkit: false,
         };
+        let triple = Adapters {
+            webkit: true,
+            ..both
+        };
+        assert_eq!(triple.resolve("WebKit"), "WebKit");
+        assert_eq!(triple.resolve("Inherit"), "Chromium");
+        assert_eq!(
+            triple.available().collect::<Vec<_>>(),
+            ["Chromium", "Gecko", "WebKit"]
+        );
+        let single = Adapters {
+            chromium: false,
+            gecko: false,
+            webkit: true,
+        };
+        assert_eq!(single.resolve("Gecko"), "WebKit");
+        assert_eq!(single.resolve("Inherit"), "WebKit");
         assert_eq!(both.resolve("Gecko"), "Gecko");
         assert_eq!(both.resolve("Chromium"), "Chromium");
         assert_eq!(both.resolve("Inherit"), "Chromium");
