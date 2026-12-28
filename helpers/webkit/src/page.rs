@@ -253,6 +253,13 @@ impl Page {
         }
         let (send, receive) = async_channel::bounded(1);
         self.web.display().sync();
+        // A tick can already be due for the previous frame. Let GDK run
+        // its queued input sources before asking for the next one.
+        webkit6::glib::timeout_future_with_priority(
+            webkit6::glib::Priority::LOW,
+            std::time::Duration::ZERO,
+        )
+        .await;
         let callback = self.web.add_tick_callback(move |_, _| {
             let _ = send.try_send(());
             ControlFlow::Break
@@ -306,17 +313,14 @@ impl Page {
                 self.apply_scale();
             }
             Control::Web(command) => {
-                if matches!(
-                    command,
-                    Action::Text(_)
-                        | Action::Paste(_)
-                        | Action::CommitComposition(_)
-                        | Action::Edit(_)
-                ) && !self.settle_input().await
-                {
+                let edit = command.edits_selection();
+                if edit && !self.settle_input().await {
                     out.send(Event::Refused);
                 } else {
                     self.action(command)
+                }
+                if edit {
+                    out.write(Some(mellow_surface::Packet::EditHandled));
                 }
             }
             _ => {}

@@ -106,6 +106,10 @@ impl Site {
                             <script src="{remote}/badge.js"></script>
                             <script>document.title=window.badge?"Badge loaded":"Badge blocked"</script>"#).into_bytes(),
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
+                        "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
+                            <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
+                            <input id=one><input id=two>
+                            <script>oninput=()=>document.title=one.value+'/'+two.value</script>"#.to_vec(),
                         "/compare" => include_bytes!("web/compare.html").to_vec(),
                         "/movie" => video::PAGE.as_bytes().to_vec(),
                         "/luma.webm" => {

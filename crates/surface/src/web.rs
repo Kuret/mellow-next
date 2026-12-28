@@ -152,6 +152,17 @@ pub enum WebAction {
     Edit(Edit),
 }
 
+impl WebAction {
+    /// GTK handles these on a separate channel from native seat events.
+    #[cfg(target_os = "linux")]
+    pub fn edits_selection(&self) -> bool {
+        matches!(
+            self,
+            Self::Text(_) | Self::Paste(_) | Self::CommitComposition(_) | Self::Edit(_)
+        )
+    }
+}
+
 /// The IME selects complete code points. A boundary inside a surrogate
 /// pair would make the engine address a different selection.
 fn composition_range(text: &str, start: u32, end: u32) -> bool {
@@ -333,6 +344,9 @@ pub enum Packet {
     /// queued on the private command socket. Never sent to a pipe-only host.
     #[cfg(target_os = "linux")]
     Texture,
+    /// A WebKit control edit is queued. A later native click can now change focus.
+    #[cfg(target_os = "linux")]
+    EditHandled,
     #[cfg(target_os = "windows")]
     Direct3D(crate::direct3d::Offer),
     Event(WebEvent),
@@ -344,6 +358,8 @@ impl Packet {
         match &signature {
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
+            #[cfg(target_os = "linux")]
+            b"MLK1" => Ok(Self::EditHandled),
             #[cfg(target_os = "windows")]
             b"MLT1" => Ok(Self::Direct3D(crate::direct3d::Offer::read(reader)?)),
             b"MLW1" => Ok(Self::Pixels(Frame::read(
@@ -375,8 +391,12 @@ impl Packet {
                 Ok(())
             }
             #[cfg(target_os = "linux")]
-            Self::Texture => {
-                out.write_all(b"MLD1")?;
+            Self::Texture | Self::EditHandled => {
+                out.write_all(if matches!(self, Self::Texture) {
+                    b"MLD1"
+                } else {
+                    b"MLK1"
+                })?;
                 out.flush()?;
                 Ok(())
             }

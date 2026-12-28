@@ -410,7 +410,7 @@ impl Hub {
                 }
                 for command in batch {
                     #[cfg(target_os = "linux")]
-                    let command = if let Some(seat) = &self.seat {
+                    let (command, edit) = if let Some(seat) = &self.seat {
                         let mut command = command;
                         if seat.lock().unwrap().route(&mut command)? {
                             self.notify();
@@ -423,11 +423,17 @@ impl Hub {
                                 .recv_timeout(Duration::from_secs(2))
                                 .context("The display stopped accepting input.")?;
                         }
-                        command
+                        let edit = seat.lock().unwrap().wait_for_edit(&command);
+                        (command, edit)
                     } else {
-                        command
+                        (command, None)
                     };
                     command.write(&mut writer)?;
+                    #[cfg(target_os = "linux")]
+                    if let Some(edit) = edit {
+                        edit.recv_timeout(Duration::from_secs(8))
+                            .context("The page stopped accepting input.")?;
+                    }
                 }
             }
         }
@@ -441,6 +447,17 @@ impl Hub {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
+            #[cfg(target_os = "linux")]
+            if matches!(packet, Some(Packet::EditHandled)) {
+                // A tab may have closed while its final edit was queued.
+                self.seat
+                    .as_ref()
+                    .context("Unexpected edit receipt.")?
+                    .lock()
+                    .unwrap()
+                    .handled(id)?;
+                continue;
+            }
             // Drain the matching descriptor before looking up the route.
             // A late frame for a retired tab must not be handed to its sibling.
             #[cfg(target_os = "linux")]

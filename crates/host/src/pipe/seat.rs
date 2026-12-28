@@ -17,6 +17,7 @@ pub(super) struct Seat {
     events: Vec<(ViewId, Input)>,
     unflushed: bool,
     flushed: Option<SyncSender<()>>,
+    edit: Option<(ViewId, SyncSender<()>)>,
 }
 
 fn evdev(code: u16) -> Option<u32> {
@@ -120,6 +121,33 @@ impl Seat {
         self.flushed = Some(send);
         self.unflushed = false;
         Some(receive)
+    }
+
+    // Do not let a later native click change the target of an edit already
+    // sent to GTK. The pipe has only one writer and one outstanding edit.
+    pub(super) fn wait_for_edit(&mut self, message: &ProfileCommand) -> Option<Receiver<()>> {
+        let ProfileCommand::Send {
+            id,
+            command: Control::Web(command),
+        } = message
+        else {
+            return None;
+        };
+        if !command.edits_selection() {
+            return None;
+        }
+        let (send, receive) = mpsc::sync_channel(1);
+        self.edit = Some((*id, send));
+        Some(receive)
+    }
+
+    pub(super) fn handled(&mut self, id: ViewId) -> Result<()> {
+        let Some((expected, ack)) = self.edit.take() else {
+            anyhow::bail!("Unexpected edit receipt.");
+        };
+        ensure!(id == expected, "Unexpected edit target.");
+        let _ = ack.try_send(());
+        Ok(())
     }
 
     fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
@@ -268,6 +296,24 @@ mod tests {
         seat.take().1.unwrap().try_send(())?;
         done.try_recv()?;
         assert!(seat.before_control(&command).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_intended_view_can_finish_an_edit() -> Result<()> {
+        let mut seat = Seat::default();
+        let id = ViewId::MIN;
+        let command = ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Paste("雪".into())),
+        };
+        let done = seat.wait_for_edit(&command).unwrap();
+        assert!(seat.handled(ViewId::new(2).unwrap()).is_err());
+        assert!(done.try_recv().is_err());
+        let done = seat.wait_for_edit(&command).unwrap();
+        seat.handled(id)?;
+        done.try_recv()?;
+        assert!(seat.handled(id).is_err());
         Ok(())
     }
 

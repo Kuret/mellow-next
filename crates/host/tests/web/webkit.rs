@@ -250,3 +250,19 @@ fn webkit_links() -> Result<()> {
 fn webkit_restrictions() -> Result<()> {
     check_restrictions(private)
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_rapid_input() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for _ in 0..5 {
+        tab.click(25.);
+        tab.host.web(A::Text("á".into()));
+        tab.click(75.);
+        tab.host.web(A::Paste("雪".into()));
+    }
+    tab.title("ááááá/雪雪雪雪雪")?;
+    Ok(())
+}
