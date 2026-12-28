@@ -458,6 +458,10 @@ function startView({ extension, action }, owners) {
         if (!hidden) reader.subscribe(action.Accessibility);
         return;
       }
+      if (action.Assist) {
+        if (!hidden) reader.assist(action.Assist);
+        return;
+      }
       if (action.Compare) {
         compareTarget(action.Compare);
         return;

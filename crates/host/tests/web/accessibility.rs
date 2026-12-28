@@ -6,16 +6,16 @@ pub const PAGE: &[u8] = include_bytes!("reader.html");
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_accessibility() -> Result<()> {
-    check(Tab::open, true)
+    check(Tab::open)
 }
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_accessibility() -> Result<()> {
-    check(Tab::gecko, false)
+    check(Tab::gecko)
 }
 
-fn check(open: fn(&str) -> Result<Tab>, actions: bool) -> Result<()> {
+fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let mut tab = open(&format!("{}/reader", site.origin))?;
     tab.title("Field notes")?;
@@ -63,23 +63,12 @@ fn check(open: fn(&str) -> Result<Tab>, actions: bool) -> Result<()> {
             && find(R::TextField, "Name", 0)
             && find(R::Password, "Passphrase", 0)
     })?;
-    if actions {
-        assert_ne!(button.get(), 0);
-        tab.host.web(A::Assist {
-            generation: 33,
-            id: button.get(),
-            activate: true,
-        });
-    } else {
-        for down in [true, false] {
-            tab.host.web(A::Key {
-                code: 13,
-                modifiers: 0,
-                text: "\r".into(),
-                down,
-            });
-        }
-    }
+    assert_ne!(button.get(), 0);
+    tab.host.web(A::Assist {
+        generation: 33,
+        id: button.get(),
+        activate: true,
+    });
     tab.title("Saved")?;
     tab.wait(|e| matches!(e, E::Accessibility(doc)
         if doc.nodes.iter().any(|n| n.label=="Saved locally") && doc.nodes.iter().all(|n| n.label!="Save marker")))?;
@@ -114,27 +103,25 @@ fn check(open: fn(&str) -> Result<Tab>, actions: bool) -> Result<()> {
         }
         false
     })?;
-    if actions {
-        assert_ne!(checkbox.get(), 0);
-        let request = |generation, activate| A::Assist {
-            generation,
-            id: checkbox.get(),
-            activate,
-        };
-        tab.host.web(request(33, false));
-        tab.host.web(request(34, true));
-        thread::sleep(Duration::from_millis(170));
-        assert!(!tab.host.events().iter().any(|e| matches!(e,E::Accessibility(doc)
+    assert_ne!(checkbox.get(), 0);
+    let request = |generation, activate| A::Assist {
+        generation,
+        id: checkbox.get(),
+        activate,
+    };
+    tab.host.web(request(33, false));
+    tab.host.web(request(34, true));
+    thread::sleep(Duration::from_millis(170));
+    assert!(!tab.host.events().iter().any(|e| matches!(e,E::Accessibility(doc)
             if doc.nodes.iter().any(|n| n.id==checkbox.get() && n.flags & (N::CHECKED|N::FOCUSED)!=N::CHECKED))));
-        tab.host.web(request(34, false));
-        tab.wait(|e| matches!(e,E::Accessibility(doc)
+    tab.host.web(request(34, false));
+    tab.wait(|e| matches!(e,E::Accessibility(doc)
             if doc.nodes.iter().any(|n| n.id==checkbox.get() && n.flags & N::CHECKED!=0 && n.can_activate())))?;
-        tab.host.web(request(34, true));
-        tab.wait(|e| {
-            matches!(e,E::Accessibility(doc)
+    tab.host.web(request(34, true));
+    tab.wait(|e| {
+        matches!(e,E::Accessibility(doc)
             if doc.nodes.iter().any(|n| n.id==checkbox.get() && n.flags & N::CHECKED==0))
-        })?;
-    }
+    })?;
 
     Ok(())
 }

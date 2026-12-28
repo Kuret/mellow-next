@@ -71,6 +71,7 @@ function makeReader(isVisible) {
   let generation = 0;
   let counter = 0;
   let seen = new Map();
+  let controls = new Map();
   let last = "";
   let refreshing = 0;
   let timer = 0;
@@ -90,7 +91,7 @@ function makeReader(isVisible) {
     return Array.from(normalized).slice(0, 256).join("");
   }
 
-  function project(doc) {
+  function project(doc, activeControls, source) {
     const nodes = [];
     const ids = new Map();
     const stack = [[doc, false]];
@@ -156,6 +157,7 @@ function makeReader(isVisible) {
         focused = true;
       }
       if (bits & state.STATE_UNAVAILABLE) flags |= 2;
+      if (bits & state.STATE_FOCUSABLE) flags |= 128;
       if (bits & state.STATE_MIXED) flags |= 8;
       else if (bits & state.STATE_CHECKED) flags |= 4;
       if (bits & state.STATE_SELECTED) flags |= 16;
@@ -171,7 +173,10 @@ function makeReader(isVisible) {
       const key = node.uniqueID;
       const id = seen.get(key) || ++counter;
       ids.set(key, id);
-      nodes.push({ id, role: mapped, label: name, flags, level });
+      const item = { id, role: mapped, label: name, flags, level };
+      if (flags & 128 && !(flags & 2))
+        activeControls.set(id, { node, item, source });
+      nodes.push(item);
     }
     seen = ids;
     return { generation, nodes, truncated: truncated || !!stack.length };
@@ -181,24 +186,73 @@ function makeReader(isVisible) {
     if (!timer && generation && !closed) timer = setTimeout(refresh, delay);
   }
 
+  function focusId(source) {
+    return Promise.race([
+      source.getActor("Mellow").sendQuery("AccessibleFocus"),
+      pause(250).then(() => null),
+    ]);
+  }
+
+  async function assist({ generation: token, id, activate }) {
+    const target = controls.get(id);
+    if (!target) return;
+    const { node, item, source } = target;
+    const valid = () =>
+      generation &&
+      token === generation &&
+      !closed &&
+      isVisible() &&
+      controls.get(id) === target &&
+      source &&
+      source === browser.browsingContext?.currentWindowGlobal &&
+      label(node) === item.label;
+    try {
+      if (!valid()) return;
+      const normal = {},
+        extended = {};
+      node.getState(normal, extended);
+      if (
+        normal.value & (state.STATE_INVISIBLE | state.STATE_UNAVAILABLE) ||
+        extended.value & state.EXT_STATE_DEFUNCT ||
+        !(normal.value & state.STATE_FOCUSABLE)
+      )
+        return;
+      if (!activate) {
+        node.takeFocus();
+        return;
+      }
+      if (
+        !(item.flags & 1) ||
+        !["Button", "Link", "Radio", "CheckBox", "Switch"].includes(item.role)
+      )
+        return;
+      if (
+        !(normal.value & state.STATE_FOCUSED) &&
+        (await focusId(source)) !== node.uniqueID
+      )
+        return;
+      if (valid() && node.actionCount > 0) node.doAction(0);
+    } catch {
+      // The control may disappear on its own focus or navigation event.
+    }
+  }
+
   async function refresh() {
     timer = 0;
     if (!generation || closed) return;
     const request = generation;
     const source = browser.browsingContext?.currentWindowGlobal;
     const revision = ++refreshing;
+    const activeControls = new Map();
     let doc;
     let snapshot;
     try {
       if (isVisible() && web(browser.currentURI?.spec))
         doc = service.getAccessibleFor(browser)?.firstChild;
       if (doc && doc.role === role.ROLE_DOCUMENT) {
-        snapshot = project(doc);
+        snapshot = project(doc, activeControls, source);
         if (source && !snapshot.nodes.some((n) => n.flags & 1)) {
-          const key = await Promise.race([
-            source.getActor("Mellow").sendQuery("AccessibleFocus"),
-            pause(250).then(() => null),
-          ]);
+          const key = await focusId(source);
           const active = snapshot.nodes.find((n) => n.id === seen.get(key));
           if (active) active.flags |= 1;
         }
@@ -212,6 +266,7 @@ function makeReader(isVisible) {
       return;
     }
     if (!isVisible()) snapshot = null;
+    controls = snapshot ? activeControls : new Map();
     if (!snapshot) {
       seen.clear();
       snapshot = { generation, nodes: [], truncated: false };
@@ -232,6 +287,7 @@ function makeReader(isVisible) {
     service = null;
     generation = 0;
     seen.clear();
+    controls.clear();
     last = "";
     ++refreshing;
     if (!next || closed) return;
@@ -248,5 +304,13 @@ function makeReader(isVisible) {
   }
 
   window.addEventListener("unload", () => subscribe(0), { once: true });
-  return { subscribe, changed: () => schedule(0) };
+  return {
+    subscribe,
+    assist,
+    changed() {
+      controls.clear();
+      seen.clear();
+      schedule(0);
+    },
+  };
 }
