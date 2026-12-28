@@ -8,10 +8,14 @@ import java.util.UUID
 import kotlinx.coroutines.*
 
 /** Never choose an engine store using a Space name or an ID supplied by another device. */
-internal class MobileSites(val key: String, val webViewPossible: Boolean = true) {
+internal class MobileSites(
+    val key: String,
+    val webViewPossible: Boolean = true,
+    val testing: Boolean = false,
+) {
     private val token = UUID.fromString(key).toString().replace("-", "")
-    val webView = "MellowSites$token"
-    val gecko = "mellow-$token"
+    val webView = if (testing) "MellowCompare$token" else "MellowSites$token"
+    val gecko = if (testing) "compare-$token" else "mellow-$token"
 }
 
 /** Private GeckoView storage is shared only by isolated tabs in this window. */

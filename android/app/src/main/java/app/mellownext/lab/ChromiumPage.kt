@@ -145,6 +145,7 @@ internal class ChromiumPage(
             }
         try {
             configureWorkers(attach(view, profile))
+            page.comparison?.install(view)
         } catch (e: Exception) {
             view.destroy()
             throw e
@@ -170,7 +171,12 @@ internal class ChromiumPage(
         }
         // Android exposes no response body here. Reissuing the URL could
         // replay a signed request or lose this profile’s authentication.
-        view.setDownloadListener { _, _, _, _, _ -> if (!closed) page.downloads?.unavailable(page) }
+        view.setDownloadListener { _, _, _, _, _ ->
+            if (!closed) {
+                page.comparison?.block()
+                page.downloads?.unavailable(page)
+            }
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) {
             locations = ChromiumLocation(navigation, nativeEvents = true)
             WebViewCompat.addNavigationListener(
@@ -435,6 +441,7 @@ internal class ChromiumPage(
             isUserGesture: Boolean,
             resultMsg: Message,
         ): Boolean {
+            if (!closed) page.comparison?.block()
             if (!closed && isUserGesture && view === browser)
                 page.links.fromWebView(view, popup = true)
             return false
@@ -518,6 +525,7 @@ internal class ChromiumPage(
 
     override fun close() {
         page.fullscreenEnded(this)
+        page.comparison?.close()
         closed = true
         page.links.reset()
         page.questions.cancel()

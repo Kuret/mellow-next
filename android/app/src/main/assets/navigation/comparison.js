@@ -17,7 +17,10 @@
       port = link;
       link.onMessage.addListener((probe) => {
         if (link === port && generation === ticket)
-          link.postMessage(mellowTarget(document, probe));
+          // A string preserves unsigned 32-bit checksums across GeckoBundle.
+          link.postMessage(
+            JSON.stringify(mellowTarget(document, JSON.parse(probe.json))),
+          );
       });
       link.onDisconnect.addListener(() => {
         if (link === port) port = null;

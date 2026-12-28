@@ -74,7 +74,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             if (!session.valid() || webAddress(request.uri) == null)
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                if (request.hasUserGesture) page.openLink(request.uri)
+                if (request.hasUserGesture) page.openLink(request.uri) else page.comparison?.block()
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
             page.forms.invalidate()
@@ -170,6 +170,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         }
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+            if (session.valid()) page.comparison?.block()
             val files = page.downloads
             if (session.valid() && files != null) files.offer(page, response)
             else runCatching { response.body?.close() }
@@ -181,6 +182,36 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     }
 
     private inner class Method : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            val channel = page.comparison
+            val sender = port.sender
+            if (
+                channel == null ||
+                    !session.valid() ||
+                    privateContext != null ||
+                    port.name != "mellow_navigation" ||
+                    sender.session !== session ||
+                    !sender.isTopLevel ||
+                    sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT ||
+                    webAddress(sender.url) == null
+            ) {
+                port.disconnect()
+                return
+            }
+            port.setDelegate(
+                object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                        if (message is String && session.valid()) channel.receive(port, message)
+                    }
+
+                    override fun onDisconnect(port: WebExtension.Port) = channel.disconnect(port)
+                }
+            )
+            channel.connect(port) { json ->
+                port.postMessage(org.json.JSONObject().put("json", json))
+            }
+        }
+
         override fun onMessage(
             nativeApp: String,
             message: Any,
@@ -195,6 +226,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             )
                 return null
             val source = webAddress(sender.url)?.url ?: return null
+            if (message == "linked-input")
+                return GeckoResult.fromValue<Any>(page.comparison != null && privateContext == null)
             if (message is String && page.icon == null && navigation.acceptsIcon(source)) {
                 readGeckoIcon(message)?.let { page.receivedIcon(source, it) }
             }
@@ -333,6 +366,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     override fun close() {
         if (closed) return
         page.fullscreenEnded(this)
+        page.comparison?.close()
         closed = true
         page.links.reset()
         page.questions.cancel()

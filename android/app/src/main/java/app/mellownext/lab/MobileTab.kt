@@ -68,7 +68,14 @@ internal class MobileTab(
     val downloads: MobileDownloads? = null,
     formOwner: (MobileTab) -> Boolean = { false },
     private val interaction: () -> Unit = {},
+    val comparison: ComparisonChannel? = null,
 ) {
+    init {
+        require((sites?.testing == true) == (comparison != null))
+        if (comparison != null)
+            require(privateContext == null && partition == null && downloads == null)
+    }
+
     val id = row.id
     val openedRevision = row.navigationId
     val document = LiveDocument(Visit(id, row.navigationId, row.url), row.title)
@@ -78,8 +85,10 @@ internal class MobileTab(
 
     fun presentFullscreen(owner: NativePage, view: View?, exit: () -> Unit) {
         val origin = activeOrigin
+        comparison?.block()
         if (
-            !alive ||
+            comparison != null ||
+                !alive ||
                 !visible ||
                 !focused ||
                 recovered ||
@@ -198,6 +207,7 @@ internal class MobileTab(
 
     fun started() {
         if (!alive) return
+        comparison?.changed()
         exitFullscreen()
         forms.invalidate()
         links.reset()
@@ -214,6 +224,7 @@ internal class MobileTab(
     fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
         if (!alive) return
         val dest = webAddress(value) ?: return
+        if (dest.url != url) comparison?.changed()
         if (!sameDocument) exitFullscreen()
         if (!sameDocument || dest.url != url) links.reset()
         val allowed =
@@ -265,6 +276,7 @@ internal class MobileTab(
     fun finished(success: Boolean) {
         if (!alive) return
         if (!success) {
+            comparison?.block(app.mellownext.core.ComparisonPause.PAGE)
             links.reset()
             questions.cancel()
             uploads.reset()
@@ -277,8 +289,10 @@ internal class MobileTab(
     }
 
     fun openLink(link: String) {
+        comparison?.block()
         if (
-            alive &&
+            comparison == null &&
+                alive &&
                 visible &&
                 focused &&
                 !recovered &&
@@ -348,6 +362,7 @@ internal class MobileTab(
         exitFullscreen()
         forms.invalidate()
         alive = false
+        comparison?.close()
         links.reset()
         questions.cancel()
         downloads?.release(this)

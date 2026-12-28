@@ -292,15 +292,15 @@ test("linked input connects only in a native-approved top document", async () =>
   events.pageshow({ isTrusted: true });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ports.length, 1);
-  ports[0].ask({ id: 1 });
+  ports[0].ask({ json: '{"id":1}' });
   events.pagehide({ isTrusted: true });
   events.pageshow({ isTrusted: true });
   await new Promise((resolve) => setImmediate(resolve));
-  ports[0].ask({ id: 2 });
-  ports[1].ask({ id: 3 });
+  ports[0].ask({ json: '{"id":2}' });
+  ports[1].ask({ json: '{"id":3}' });
   assert.deepEqual(
     ports.map((p) => p.replies),
-    [[1], [3]],
+    [["1"], ["3"]],
   );
 });
 
@@ -318,4 +318,42 @@ test("a late handshake cannot reconnect a departed comparison page", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ports.length, 0);
   assert.equal(JSON.parse(source("manifest.json")).incognito, "not_allowed");
+});
+test("WebView listens only in a live top-level comparison world", () => {
+  function frame(top = true, url = "https://test.invalid/") {
+    const events = {},
+      out = [];
+    const window = {
+      addEventListener(name, fn) {
+        events[name] = fn;
+      },
+    };
+    window.top = top ? window : {};
+    const mellowChecks = { postMessage: (s) => out.push(s) };
+    const document = { URL: url };
+    vm.runInNewContext(source("webview.js"), {
+      window,
+      document,
+      mellowChecks,
+      mellowTarget(doc, q) {
+        assert.equal(doc, document);
+        return q.id;
+      },
+    });
+    return { events, out, mellowChecks };
+  }
+  assert.deepEqual(frame(false).events, {});
+  assert.deepEqual(frame(true, "data:text/plain,foo").events, {});
+  const { events, out, mellowChecks } = frame();
+  const ask = () => mellowChecks.onmessage({ data: '{"id":4294967295}' });
+  events.pageshow({ isTrusted: false });
+  ask();
+  assert.deepEqual(out, []);
+  events.pageshow({ isTrusted: true });
+  ask();
+  events.pagehide({ isTrusted: true });
+  ask();
+  events.pageshow({ isTrusted: true });
+  ask();
+  assert.deepEqual(out, ["ready", "4294967295", "gone", "ready", "4294967295"]);
 });

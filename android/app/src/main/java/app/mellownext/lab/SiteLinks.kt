@@ -42,6 +42,8 @@ internal class SiteLinks(private val page: MobileTab) {
     }
 
     fun offer(raw: String?): Boolean {
+        page.comparison?.block()
+        if (page.comparison != null) return false
         if (!eligible() || current != null) return false
         val link = raw?.let { webAddress(it) } ?: return false
         generation++

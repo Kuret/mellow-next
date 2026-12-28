@@ -49,6 +49,8 @@ internal class SiteQuestions(private val page: MobileTab) {
         checkOrigin: (String) -> Boolean = { true },
         complete: (String?) -> Unit,
     ): SiteQuestion? {
+        page.comparison?.block()
+        if (page.comparison != null) return null
         if (
             !eligible() ||
                 current != null ||
