@@ -297,6 +297,17 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device."
                         else "Only this device has these tabs."
                     )
+                    if (side.paired) {
+                        val core = state.core
+                        val details by
+                            produceState("", core, side.status, side.sequence) {
+                                while (true) {
+                                    value = core.syncDetails()
+                                    kotlinx.coroutines.delay(1000)
+                                }
+                            }
+                        if (details.isNotEmpty()) Note(details)
+                    }
                     val link =
                         remember(state.core, side.paired) {
                             runCatching { state.core.deviceLink().step }.getOrNull()

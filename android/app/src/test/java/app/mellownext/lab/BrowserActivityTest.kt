@@ -179,10 +179,19 @@ class BrowserActivityTest {
                         }
                         assertFalse(expected.contains(note.id))
                         assertTrue(checkNotNull(owner.partitions).root.tabs.isEmpty())
-                        fun switch(local: Boolean) {
+                        fun switch(local: Boolean, checkUpload: Boolean = false) {
                             compose.runOnIdle {
                                 checkNotNull(owner.partitions).root.show(Card.Sync)
                             }
+                            val contact =
+                                compose.onNodeWithText("Server responded", substring = true)
+                            if (checkUpload) {
+                                contact.assertExists()
+                                compose
+                                    .onNodeWithText("Last upload", substring = true)
+                                    .assertExists()
+                                compose.onRoot().saveScreen("sync-health")
+                            } else if (!local) contact.assertDoesNotExist()
                             val label = if (local) "local tabs" else "synced tabs"
                             button("Switch to $label")
                             compose.onRoot().saveScreen("switch-profile")
@@ -196,7 +205,7 @@ class BrowserActivityTest {
                                 owner.partitions?.root?.core,
                             )
                         }
-                        switch(true)
+                        switch(true, checkUpload = true)
                         val home = checkNotNull(owner.partitions).root
                         assertFalse(home.core.hasTrial())
                         assertEquals(note.id, home.side.rows.single().id)
