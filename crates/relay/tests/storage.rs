@@ -173,7 +173,7 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        7
+        8
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM recovery", [], |r| r.get::<_, u32>(0))
@@ -462,7 +462,7 @@ fn existing_backups_remain_readable_across_the_transport_migration() -> anyhow::
     log.first_device("wss://private.test/v1/live", false)?;
     drop(log);
     let old = rusqlite::Connection::open(&db)?;
-    old.execute_batch("ALTER TABLE server DROP COLUMN direct_pin; PRAGMA user_version=6; PRAGMA journal_mode=DELETE;")?;
+    old.execute_batch("DROP TABLE join_checkpoint; ALTER TABLE server DROP COLUMN direct_pin; PRAGMA user_version=6; PRAGMA journal_mode=DELETE;")?;
     drop(old);
     assert_eq!(Log::verify_backup(&db)?.server, server);
     assert_eq!(Log::open(&db)?.server, server);
@@ -471,5 +471,38 @@ fn existing_backups_remain_readable_across_the_transport_migration() -> anyhow::
         updated.query_row("SELECT direct_pin IS NULL FROM server", [], |row| row
             .get::<_, bool>(0))?
     );
+    Ok(())
+}
+#[test]
+fn adding_a_checkpoint_cache_preserves_existing_backups_and_receipts() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("relay.sqlite");
+    let mut relay = Log::create(&path)?;
+    let stream = relay.add_stream()?;
+    let (writer, _) = relay.enroll(stream)?;
+    let original = envelope(writer, stream, 1);
+    relay.append(writer, stream, original.clone())?.unwrap();
+    drop(relay);
+    let old = rusqlite::Connection::open(&path)?;
+    old.execute_batch(
+        "DROP TABLE join_checkpoint; PRAGMA user_version=7; PRAGMA journal_mode=DELETE;",
+    )?;
+    drop(old);
+    assert_eq!(Log::verify_backup(&path)?.entries, 1);
+    let mut upgraded = Log::open(&path)?;
+    assert_eq!(upgraded.follow(writer, stream, 0)?, Ok(1));
+    assert!(matches!(
+        upgraded.append(writer, stream, original)?.unwrap(),
+        Commit::Duplicate(1)
+    ));
+    let db = rusqlite::Connection::open(&path)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM join_checkpoint", [], |row| row
+            .get::<_, usize>(0))?,
+        0
+    );
+    let next = dir.path().join("v8.sqlite");
+    upgraded.backup(&next)?;
+    assert_eq!(Log::verify_backup(&next)?.entries, 1);
     Ok(())
 }
