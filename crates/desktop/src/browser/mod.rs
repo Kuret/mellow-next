@@ -535,6 +535,7 @@ impl Browser {
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
             self.clock_tick = Instant::now();
+            change |= self.sidebar.paired && matches!(self.menu, Some((Panel::Sync, _)));
             for space in self.parked.values_mut() {
                 change |= space.poll(cx);
             }

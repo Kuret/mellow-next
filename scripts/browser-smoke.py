@@ -922,10 +922,12 @@ def exercise_link(root, mixed):
                 "-",
             )
 
-        def read(peer):
+        def read(peer, region=None):
             raw = sp.run(
                 ["tesseract", "stdin", "stdout", "--psm", "6"],
-                input=capture(peer),
+                input=capture(peer)
+                if region is None
+                else checked("grim", "-s", "2", "-g", region, "-"),
                 capture_output=True,
                 timeout=4,
                 check=True,
@@ -1050,6 +1052,16 @@ def exercise_link(root, mixed):
         time.sleep(0.35)
         right.title(EMPTY)
         assert visits == {"/lake": 1}, visits
+        rect = left.get()["rect"]
+        # A keyboard-only seat opens Sync at the top left of the window.
+        key("l", value=">sync")
+
+        def upload():
+            text = read(left, f"{rect['x'] + 16},17 330x71").replace(" ", "")
+            return "serverresponded" in text and "lastupload" in text
+
+        wait("relay response time", upload)
+        checked("wtype", "-k", "Escape")
         right.focus()
         key("1")
         right.title("Lake journal · Mellow Next")

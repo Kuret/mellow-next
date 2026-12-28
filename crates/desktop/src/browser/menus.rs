@@ -1020,14 +1020,20 @@ impl Browser {
             SiteInterval => return self.interval_header(),
             ConfirmSites(change) => return change.header(&self.core),
             Sync if self.importing => ("Connecting…", ""),
-            Sync if self.core.is_isolated() => {
-                return (
-                    s.status.clone(),
-                    format!(
-                        "{} pending · {} conflicts · Revision {}\nManage sync outside this Space.",
-                        s.pending, s.conflicts, s.sequence
-                    ),
+            Sync if self.core.is_isolated() || s.paired => {
+                let mut summary = format!(
+                    "{} pending · {} conflicts · Revision {}",
+                    s.pending, s.conflicts, s.sequence
                 );
+                let details = self.core.sync_details();
+                if !details.is_empty() {
+                    summary.push('\n');
+                    summary.push_str(&details);
+                }
+                if self.core.is_isolated() {
+                    summary.push_str("\nManage sync outside this Space.");
+                }
+                return (s.status.clone(), summary);
             }
             Hide => (
                 "Hide this session?",
@@ -1051,27 +1057,18 @@ impl Browser {
                 "Switch to synced tabs?",
                 "This closes open pages and resumes sync. Your local tabs stay in their own profile.",
             ),
-            Sync if !s.paired && self.core.can_switch_profile() => (
+            Sync if self.core.can_switch_profile() => (
                 "Local tabs",
                 "Sync is paused. These tabs, Spaces and site data stay on this device.",
             ),
-            Sync if !s.paired && self.has_local_edits() => (
+            Sync if self.has_local_edits() => (
                 "Switch profiles?",
                 "Connecting closes open pages, including local recovery copies. Save your edits first. Your local tabs stay on this device.",
             ),
-            Sync if !s.paired => (
+            Sync => (
                 "Local only",
                 "Connecting opens a separate sync profile. Local tabs stay on this device. Use test pages only and avoid signing in.",
             ),
-            Sync => {
-                return (
-                    s.status.clone(),
-                    format!(
-                        "{} pending · {} conflicts · Revision {}",
-                        s.pending, s.conflicts, s.sequence
-                    ),
-                );
-            }
             Spaces => ("Spaces", ""),
             Space(_) => (&*s.space_name, ""),
             ConfirmEngine(request) => {
@@ -1251,6 +1248,7 @@ impl Browser {
         let width = match panel {
             History | About | Updates | Interrupted | Downloads | Sites | SiteInterval
             | ConfirmSites(_) | SwitchProfile => 346.,
+            Sync if self.sidebar.paired => 346.,
             SavedTabs(_) | Devices(_) => 396.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
