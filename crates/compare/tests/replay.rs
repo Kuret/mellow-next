@@ -303,3 +303,22 @@ fn a_delayed_focus_change_after_press_never_retargets_or_duplicates_the_gesture(
         }
     }
 }
+#[test]
+fn replacing_a_document_discards_hover_but_stops_a_queued_click() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let hover = inspect(&r.input(0, 0, action(Action::Motion)), 0);
+    assert!(r.invalidate(1, Reason::Page).is_empty());
+    assert!(r.answer(1, 0, ok(hover, HERE)).is_empty());
+    assert_eq!(r.stopped(), None);
+    let next = inspect(&r.input(2, 0, action(Action::Motion)), 0);
+    assert!(r.input(3, 0, action(Action::Press)).is_empty());
+    assert!(r.invalidate(0, Reason::Layout).is_empty());
+    assert_eq!(
+        r.stopped(),
+        Some(Stopped {
+            pane: 0,
+            reason: Reason::Layout
+        })
+    );
+    assert!(r.answer(4, 0, ok(next, HERE)).is_empty());
+}

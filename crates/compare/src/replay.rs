@@ -145,6 +145,23 @@ impl Replay {
         }
     }
 
+    /// Called on navigation, zoom or resize. A stale hit must never
+    /// authorize a click in the replacement document or viewport.
+    pub fn invalidate(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
+        if self.down
+            || self
+                .pending
+                .is_some_and(|p| p.step.gesture.is_some_and(|g| g.action != Action::Motion))
+            || self.queue.iter().any(|(_, g)| g.action != Action::Motion)
+        {
+            return self.stop(pane, reason);
+        }
+        self.pending = None;
+        self.queue.clear();
+        self.settle = None;
+        Vec::new()
+    }
+
     pub fn resume(&mut self, leader: usize) -> bool {
         if self.stopped.is_none() || leader >= self.count {
             return false;
