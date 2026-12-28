@@ -1,6 +1,8 @@
 mod admission;
 mod direct;
 pub use direct::serve_direct;
+#[cfg(target_os = "linux")]
+pub mod installation;
 mod log;
 use admission::Peer;
 mod presence;
