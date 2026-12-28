@@ -1032,12 +1032,12 @@ def exercise_link(root, mixed, change_server=False):
                 "-",
             )
 
-        def read(peer, region=None, mode="6"):
+        def read(peer, region=None, mode="6", *, adaptive=False):
             # A global threshold can drop colored text when the desktop
             # wallpaper is visible above and below the shorter cards.
-            adaptive = ["-c", "thresholding_method=1"] if mode == "11" else []
+            options = ["-c", "thresholding_method=1"] if adaptive else []
             raw = sp.run(
-                ["tesseract", "stdin", "stdout", "--psm", mode, *adaptive],
+                ["tesseract", "stdin", "stdout", "--psm", mode, *options],
                 input=capture(peer)
                 if region is None
                 else checked("grim", "-s", "2", "-g", region, "-"),
@@ -1052,8 +1052,9 @@ def exercise_link(root, mixed, change_server=False):
             wait(
                 what,
                 lambda: any(
-                    what.replace(" ", "") in read(peer, mode=mode).replace(" ", "")
-                    for mode in ("6", "11")
+                    what.replace(" ", "")
+                    in read(peer, mode=mode, adaptive=enhance).replace(" ", "")
+                    for mode, enhance in (("6", False), ("6", True), ("11", False))
                 ),
             )
 
