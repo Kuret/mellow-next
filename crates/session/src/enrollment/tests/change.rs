@@ -137,7 +137,7 @@ fn the_operator_code_needs_a_separate_confirmation_on_every_device() {
         &[&setup, &invitation, &recovery, &code, &new.endpoint],
     );
 
-    let second = Arc::new(MemoryStore::default());
+    let second = Arc::new(Store::default());
     let phone = || Session::managed(&root.path().join("phone"), second.clone()).unwrap();
     let empty = phone();
     assert!(!step(&empty, LinkStep::Enter).can_change_server);
@@ -156,12 +156,30 @@ fn the_operator_code_needs_a_separate_confirmation_on_every_device() {
     drop(empty);
     let empty = phone();
     assert_eq!(step(&empty, LinkStep::Restore).endpoint, current);
+    second.fail.store(true, Ordering::SeqCst);
+    assert!(matches!(choose(&empty, Next, ""), Err(LabError::Save)));
+    drop(empty);
+    let next = service.block_on(renew(&dir, None)).unwrap();
+    let code = next
+        .log
+        .server_change(&next.endpoint, None)
+        .unwrap()
+        .encode();
+    second.fail.store(false, Ordering::SeqCst);
+    let empty = phone();
+    assert!(!step(&empty, LinkStep::Install).can_change_server);
+    assert!(choose(&empty, ChangeServer, "").is_err());
     let restored = choose(&empty, Next, "").unwrap().unwrap();
+    assert_eq!(step(&restored, LinkStep::Linked).endpoint, current);
+    choose(&restored, ChangeServer, "").unwrap();
+    choose(&restored, Review, &code).unwrap();
+    choose(&restored, ConfirmServer, "").unwrap();
     wait_for("recovery after a server move", || {
         !restored.sidebar().rows.is_empty()
     });
     assert_eq!(restored.sidebar().rows[0].url, "https://birds.test/gannets");
-    assert_eq!(step(&restored, LinkStep::Linked).endpoint, current);
+    drop(restored);
+    assert_eq!(phone().device_profile().unwrap().endpoint, next.endpoint);
 }
 
 #[test]

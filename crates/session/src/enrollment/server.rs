@@ -2,7 +2,8 @@
 //! operator console can supply a replacement code. Review is local and
 //! ephemeral, with a different action ID for the final confirmation.
 use super::{
-    DeviceError, DeviceLink, Id, LabError, LinkCommand, LinkStep, Pending, Result, Role, Session,
+    DeviceError, DeviceLink, Id, JoinStage, LabError, LinkCommand, LinkStep, Pending, Result, Role,
+    Session,
 };
 use mellow_wire::link::{ServerChange, Transport};
 
@@ -13,8 +14,14 @@ pub(super) fn source(
 ) -> Result<Option<String>> {
     let source = match (paired, pending.map(|p| &p.role)) {
         (true, None | Some(Role::Trusted(_))) => endpoint.to_owned(),
-        (false, Some(Role::Recovering(state))) => state.endpoint()?,
-        (false, Some(Role::New(state))) if pending.is_some_and(|p| p.submitted) => {
+        // Once activation is complete, installation only writes local
+        // files. The encrypted journal may already contain the address
+        // that still needs to be saved in the OS-wrapped device profile.
+        // Retry that write first, then move the installed device normally.
+        (false, Some(Role::Recovering(state))) if !state.complete() => state.endpoint()?,
+        (false, Some(Role::New(state)))
+            if state.stage() != JoinStage::Complete && pending.is_some_and(|p| p.submitted) =>
+        {
             state.endpoint()?
         }
         _ => return Ok(None),
