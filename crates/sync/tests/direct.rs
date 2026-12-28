@@ -127,3 +127,53 @@ async fn refuses_a_different_identity_before_listening() {
         assert!(result.unwrap().is_err());
     }
 }
+#[tokio::test]
+async fn a_different_pinned_server_stops_automatic_retries() {
+    use mellow_sync::{Binding, Client, Connection, Key, Profile};
+    use mellow_wire::{Id, Stop, Stream};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let replacement = Identity::from_seed(&[4; 32]).unwrap();
+    log.first_device(
+        &Transport::direct_endpoint(&host, replacement.fingerprint()).unwrap(),
+        false,
+    )
+    .unwrap();
+    let serving = tokio::spawn(serve_direct(listener, log, replacement));
+
+    let expected = Identity::from_seed(&[2; 32]).unwrap();
+    let endpoint = Transport::direct_endpoint(&host, expected.fingerprint()).unwrap();
+    let profile = Profile {
+        token: Transport::parse(&endpoint).unwrap().issue().to_string(),
+        endpoint,
+        key: Key::generate().encode(),
+        binding: Binding {
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+            device: Id::new_v4(),
+        },
+    };
+    let client = Client::start(&dir.path().join("device.sqlite"), profile).unwrap();
+    let mut updates = client.subscribe();
+    let state = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        updates.wait_for(|s| !matches!(s.connection, Connection::Connecting)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .connection;
+    assert_eq!(
+        state,
+        Connection::Paused(Stop::WrongStream),
+        "{:?}",
+        client.health()
+    );
+    serving.abort();
+}

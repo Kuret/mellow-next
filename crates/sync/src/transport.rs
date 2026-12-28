@@ -198,7 +198,18 @@ async fn cycle(
 ) -> Result<Option<Stop>> {
     use crate::devices::DeviceError;
     let known = shared.account.get().map(|a| a.history().revision());
-    let reason = connected(shared, profile, known, cached).await?;
+    let reason = match connected(shared, profile, known, cached).await {
+        Err(error)
+            if crate::health::pin_rejected(&error)
+                && matches!(
+                    mellow_wire::link::Transport::parse(&profile.endpoint),
+                    Some(mellow_wire::link::Transport::Direct(_))
+                ) =>
+        {
+            Stop::WrongStream
+        }
+        result => result?,
+    };
     if reason != Stop::Rekey {
         return Ok(Some(reason));
     }

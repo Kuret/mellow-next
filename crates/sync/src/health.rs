@@ -14,6 +14,28 @@ pub enum Interruption {
     Interrupted,
 }
 
+fn tls_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a rustls::Error> {
+    error.downcast_ref().or_else(|| {
+        error
+            .downcast_ref::<std::io::Error>()?
+            .get_ref()?
+            .downcast_ref()
+    })
+}
+
+/// The raw-public-key verifier reports a mismatched pin through this
+/// specific rustls error. A dropped connection is still retryable.
+pub(crate) fn pin_rejected(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            tls_error(cause),
+            Some(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure
+            ))
+        )
+    })
+}
+
 impl From<&anyhow::Error> for Interruption {
     fn from(error: &anyhow::Error) -> Self {
         // Never stringify an error. It may contain a request, a credential
@@ -26,12 +48,8 @@ impl From<&anyhow::Error> for Interruption {
             {
                 return Self::Timeout;
             }
-            if cause.is::<rustls::Error>()
+            if tls_error(cause).is_some()
                 || matches!(cause.downcast_ref::<Error>(), Some(Error::Tls(_)))
-                || cause
-                    .downcast_ref::<std::io::Error>()
-                    .and_then(|e| e.get_ref())
-                    .is_some_and(|e| e.is::<rustls::Error>())
             {
                 return Self::SecureConnection;
             }
