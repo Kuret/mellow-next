@@ -115,7 +115,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
     python3 -B scripts/cef-extensions.py target/ubo-chromium.zip
 ```
 
-On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). Only the test uses the command-line extension loader. If the result changes after an upgrade, check blocking on cold load, the picker, the logger and tab selection in a split before enabling the extension.
+On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). For the separate Linux build that runs upstream uBlock Origin, see [Full uBlock Origin on Chromium](CHROMIUM-UBO.md).
 
 ### Windows and macOS
 
