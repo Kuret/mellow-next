@@ -100,12 +100,16 @@ function makeSurface() {
     if (active !== browser) return true;
     // The chrome layout can be correct while an inactive child still
     // reports the previous viewport. Flush its dimensions before capture.
-    if (attached) document.synchronouslyUpdateRemoteBrowserDimensions(true);
+    document.synchronouslyUpdateRemoteBrowserDimensions(true);
     const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
+    if (Math.abs(ratio - target) >= 0.01) return false;
+    // The privileged viewport values are fractional. A snapshot of
+    // 720.8 CSS pixels is fine for 721 at 125%, but stale for 720.
+    if (zoom === 1 && !toolbox)
+      return Math.round(w) === width && Math.round(h) === height;
     return (
       Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
-      Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom) &&
-      Math.abs(ratio - target) < 0.01
+      Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom)
     );
   }
   function schedule(ms) {

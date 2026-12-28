@@ -1096,14 +1096,14 @@ fn gecko_scale() -> Result<()> {
     let url = format!("{}/screen", a.origin);
     let mut tab = Tab::gecko(&url)?;
     tab.address(&url, true)?;
-    for (width, height, scale) in [
-        (720, 460, 1.),
-        (810, 500, 1.5),
-        (721, 461, 1.25),
-        (720, 460, 1.25),
-        (720, 460, 2.),
-        (720, 460, 1.),
-    ] {
+    // At 125% a one-DIP change can leave the old child viewport just
+    // 0.8 CSS pixels from the requested size. Race both directions.
+    let neighbors = [(721, 461, 1.25), (720, 460, 1.25)];
+    for (width, height, scale) in [(720, 460, 1.), (810, 500, 1.5)]
+        .into_iter()
+        .chain(neighbors.into_iter().cycle().take(24))
+        .chain([(720, 460, 2.), (720, 460, 1.)])
+    {
         let size = Size::new(width, height).scaled(scale);
         tab.host.send(Input::Resize(size));
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
