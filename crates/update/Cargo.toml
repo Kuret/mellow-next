@@ -8,6 +8,8 @@ publish.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true
 hex = "0.4"
+mellow-downloads = { path = "../downloads" }
+sha2 = "0.11"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
