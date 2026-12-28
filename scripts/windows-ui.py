@@ -963,8 +963,8 @@ if __name__ == "__main__":
         and (args.wheel or args.login or args.device_sites == "Gecko")
     ):
         parser.error(
-            "Use --gecko-textures with --gecko-compositor, Proton’s Wine "
-            "and --wheel, --login or --device-sites Gecko."
+            "Use --gecko-textures with --gecko-compositor and --proton, "
+            "plus --wheel, --login or --device-sites Gecko."
         )
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")

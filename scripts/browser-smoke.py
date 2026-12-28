@@ -1575,7 +1575,7 @@ def exercise_groups(left, right, send, base, visits, mixed):
     key("3")
     right.title("Marble Ridge · Mellow Next")
     print(
-        "Cancel left the split intact. Closing three tabs kept the draft. One undo restored the nested split on both devices. The peer loaded it on selection."
+        "Cancel left the split intact. Closing three tabs kept the draft. One undo restored the nested split in both windows. The peer loaded it on selection."
     )
 
 
