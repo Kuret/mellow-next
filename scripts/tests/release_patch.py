@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tarfile
@@ -82,10 +83,27 @@ def exercise(binary, before, after, engine):
         raise AssertionError(f"Missing test result for {name}.")
 
 
-def compare(work, download, cef, gecko):
-    binary = test_binary()
+def compare(work, download, cef, gecko, ubo=False):
     current = work / "Mellow-Next"
-    extract(download, work, ("Mellow-Next/cef/", "Mellow-Next/gecko/"))
+    prefixes = ["Mellow-Next/cef/", "Mellow-Next/gecko/"]
+    if ubo:
+        prefixes.append("Mellow-Next/cef-ubo/")
+    extract(download, work, tuple(prefixes))
+    if ubo:
+        subprocess.run(
+            [ROOT / "helpers/cef/experimental/check.sh"],
+            cwd=ROOT,
+            env={
+                **os.environ,
+                "MELLOW_CEF_UBO": str(current / "cef-ubo/mellowcef"),
+                "MELLOW_GECKO": str(current / "gecko/firefox"),
+            },
+            check=True,
+            timeout=360,
+        )
+    if not (cef or gecko):
+        return
+    binary = test_binary()
     if cef:
         with cef.open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != SHA256:

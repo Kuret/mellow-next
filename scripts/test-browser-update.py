@@ -161,8 +161,14 @@ def main():
         action="store_true",
         help="Test the upgrade from the earlier Gecko fixture.",
     )
+    parser.add_argument(
+        "--chromium-ubo",
+        action="store_true",
+        help="Test the optional Chromium uBlock Origin helper in the downloaded Linux package.",
+    )
     args = parser.parse_args()
-    if (args.prior_cef or args.prior_gecko) and not args.package:
+    check_engines = args.prior_cef or args.prior_gecko or args.chromium_ubo
+    if check_engines and not args.package:
         parser.error(
             "Provide the browser archive with --package for an engine upgrade."
         )
@@ -202,8 +208,8 @@ def main():
             finally:
                 # Restore the normal build without the throwaway trust anchor.
                 subprocess.run(build, cwd=ROOT, check=True)
-        if args.prior_cef or args.prior_gecko:
-            compare(work, download, args.prior_cef, args.prior_gecko)
+        if check_engines:
+            compare(work, download, args.prior_cef, args.prior_gecko, args.chromium_ubo)
 
 
 if __name__ == "__main__":

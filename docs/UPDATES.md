@@ -69,6 +69,8 @@ python3 -B scripts/test-browser-update.py \
 
 This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. A second profile starts clean and keeps its data when the first is erased. Gecko must also retain an element picker rule created in uBlock Origin. Update the version pairs with each new engine pin.
 
+For a package with the optional [Chromium uBlock Origin helper](CHROMIUM-UBO.md), add `--chromium-ubo` to the last command. The signing tool checks the extension contents. After the desktop saves the verified archive, the offline tests run against the extracted helper. One check opens the helper from a different directory and verifies that the profile still applies a saved filter.
+
 ## Prepare a channel
 
 Use a separate release directory for each channel. Configure desktop and direct Android distributions **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
