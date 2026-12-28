@@ -2,7 +2,6 @@
 
 #include <AK/HashMap.h>
 #include <AK/Queue.h>
-#include <LibWebView/WebContentPage.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CookieJar.h>
 
@@ -22,7 +21,7 @@ bool profile_fixture(URL::URL const& url)
     auto path = url.serialize_path();
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
-        || path == "/screen"sv || path == "/ime"sv;
+        || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv;
 }
 
 struct ProfilePane {

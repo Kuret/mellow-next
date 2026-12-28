@@ -2,6 +2,7 @@
 
 #include <LibCore/BrowserVersion.h>
 #include <LibWebCommon/WebView/Debugger.h>
+#include <LibWebView/WebContentPage.h>
 #include <mellow_target.h>
 
 // Events for the pinned snapshot. The linked-input test uses unprefixed
@@ -59,8 +60,10 @@ inline bool pulse(WebView::HeadlessWebView& view, FILE* output, JsonObject const
         return false;
     if (!command.get_bool("document"sv).value_or(false))
         return emit(output, "Pulse"sv, id, view_id);
-    view.js_console_input("1"_string, [id, output, view_id](ErrorOr<WebView::DebuggerValue> result) {
-        if (!result.is_error() && result.value().type == WebView::DebuggerValueType::Number)
+    // Use Ladybird's renderer health message. A busy DOM task delays
+    // this reply, while the helper can still answer its own heartbeat.
+    view.page().async_check_responsiveness([weak = view.make_weak_ptr(), id, output, view_id](IPC::ReplyOr<void> result) {
+        if (weak && !result.is_error())
             emit(output, "Pulse"sv, id, view_id);
     });
     return true;

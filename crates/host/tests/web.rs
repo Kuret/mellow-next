@@ -1052,7 +1052,7 @@ fn gecko_pulse() -> Result<()> {
     check_pulse(Tab::gecko)
 }
 
-fn check_pulse(open: fn(&str) -> Result<Tab>) -> Result<()> {
+fn check_pulse(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     use std::num::NonZeroU32;
     let a = Site::new(String::new())?;
     let mut tab = open(&format!("{}/busy", a.origin))?;

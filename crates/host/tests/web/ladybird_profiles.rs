@@ -249,3 +249,14 @@ fn ladybird_ime_burst_composition() -> Result<()> {
         })
     })
 }
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_responds_around_a_busy_renderer() -> Result<()> {
+    let mut profile = SiteData::default();
+    check_pulse(|url| {
+        Ok(Tab {
+            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
+            seen: vec![],
+        })
+    })
+}
