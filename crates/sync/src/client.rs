@@ -52,6 +52,10 @@ pub enum Connection {
 pub struct Snapshot {
     pub model: Option<Arc<Model>>,
     pub connection: Connection,
+    /// The model contains replayed entries but the relay hasn't confirmed
+    /// the head yet. Keep the sidebar current without loading intermediate
+    /// addresses, even if an interrupted transfer takes several connections.
+    pub replaying: bool,
     /// Replay stopped inside a previously locked journal. Reconnecting
     /// cannot safely advance the cursor until that edit is understood.
     pub held: Option<Stop>,
@@ -67,6 +71,7 @@ impl Snapshot {
     fn new(db: &Replica, connection: Connection) -> Result<Self> {
         Ok(Self {
             model: db.snapshot(),
+            replaying: false,
             connection: db.held.map_or(connection, Connection::Paused),
             held: db.held,
             pending: db.pending_count()?,
@@ -98,6 +103,9 @@ impl Shared {
             }
             let view = Arc::make_mut(snap);
             view.connection = connection;
+            if connection == Connection::Connected {
+                view.replaying = false;
+            }
             view.changed_at = Instant::now();
             true
         });
@@ -108,6 +116,8 @@ impl Shared {
         self.monitor.queued(next.pending);
         self.view.send_modify(move |snap| {
             next.connection = db.held.map_or(snap.connection, Connection::Paused);
+            next.replaying = snap.replaying
+                || (next.received > snap.received && snap.connection != Connection::Connected);
             *snap = Arc::new(next);
         });
         Ok(())

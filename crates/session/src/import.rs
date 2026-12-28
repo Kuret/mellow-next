@@ -428,6 +428,7 @@ impl Session {
         let snapshot = mellow_sync::Snapshot {
             model: Some(Arc::new(model)),
             connection: mellow_sync::Connection::Offline,
+            replaying: false,
             held: None,
             pending: 0,
             conflicts: 0,

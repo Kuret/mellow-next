@@ -182,6 +182,12 @@ impl Document {
         }
         let replacement = visit.id.parse().ok().and_then(|id| model.tab(id));
         if let Some(tab) = replacement {
+            // A checkpoint and every batch before the first watermark can
+            // still be superseded. Never give these URLs to an active engine.
+            // A lock or close still retires the current document immediately.
+            if snapshot.replaying {
+                return Change::Unchanged;
+            }
             self.follow_replacement = !core.paired
                 || visit
                     .navigation_id
@@ -741,3 +747,5 @@ mod tests {
         assert!(preview.reopen_address(&core, space, visit.url).is_err());
     }
 }
+#[cfg(test)]
+mod replay_tests;
