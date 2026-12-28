@@ -306,12 +306,18 @@ final class Browsing {
     let revision = session.revision()
     guard revision != currentRevision else { return }
     currentRevision = revision
+    let visible = Set(panes)
+    var follow = Set<String>()
     for (id, page) in pages where !page.local {
       let change = page.document?.change(session: session)
       switch change {
       case .retire, .preserve:
+        if visible.contains(id), page.failure == nil, page.document?.shouldFollow() == true {
+          follow.insert(id)
+        }
         if change == .retire {
-          guard panes.contains(id), page.failure == nil, page.document?.wasReplaced() == true else {
+          guard visible.contains(id), page.failure == nil, page.document?.wasReplaced() == true
+          else {
             drop(id)
             continue
           }
@@ -324,9 +330,11 @@ final class Browsing {
         page.local = true
         pages[key] = page
         copies.append(key)
-        if page.previous {
+        if page.previous || follow.contains(id) {
           message =
-            "Another device changed this tab. The previous page is in Recovered on this device."
+            page.previous
+            ? "This tab changed while you were offline. Your previous page is in Recovered."
+            : "Your edits are in Recovered on this device."
           continue
         }
         if let source = page.document?.recoverySpace(session: session), selections[source] == id {
@@ -341,8 +349,11 @@ final class Browsing {
     update()
     if side.locked {
       clear()
-    } else if !protectedSpace && (locked || !pendingMoves.isEmpty) {
-      pendingMoves = session.pendingAddressMoves()
+    } else {
+      for key in panes where follow.contains(key) { stage(key, following: true) }
+      if !protectedSpace && (locked || !pendingMoves.isEmpty) {
+        pendingMoves = session.pendingAddressMoves()
+      }
     }
   }
 
@@ -392,17 +403,21 @@ final class Browsing {
     sheet = nil
     selected = id
     layout = session.layout(tab: id)
-    for key in panes {
-      if pages[key] == nil, let row = side.item(key), !row.folder, webAddress(url: row.url) != nil {
-        pages[key] = BrowserPage(row: row)
-        pages[key]?.mediaSuspended = suspendedTabs.contains(key)
-      }
-      pages[key]?.document?.viewedIn(session: session, space: side.spaceId)
-      counter &+= 1
-      pages[key]?.lastUse = counter
-    }
+    for key in panes { stage(key) }
     trim(8)
     persist()
+  }
+
+  private func stage(_ key: String, following: Bool = false) {
+    if pages[key] == nil, let row = side.item(key), !row.folder, webAddress(url: row.url) != nil {
+      let page = BrowserPage(row: row)
+      page.mediaSuspended = suspendedTabs.contains(key)
+      if following { page.document?.followPeer() }
+      pages[key] = page
+    }
+    pages[key]?.document?.viewedIn(session: session, space: side.spaceId)
+    counter &+= 1
+    pages[key]?.lastUse = counter
   }
 
   func submit(_ input: String, replace: Bool = false) {
@@ -415,6 +430,7 @@ final class Browsing {
     let space = side.spaceId
     let row = replace ? self.row : nil
     if row != nil, let page = active, page.failure == nil, let driver = page.driver {
+      page.document?.localAction()
       driver.load(dest.url)
       return
     }

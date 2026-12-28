@@ -85,9 +85,11 @@ func exerciseBrowser() async throws {
   _ = try session.navigate(
     tab: remote.id, expected: remote.navigationId, url: "https://first.example/other")
   browser.refresh()
-  precondition(browser.active === original && original.local)
-  precondition(browser.recovered.count == 1)
-  let copy = browser.selected
+  precondition(browser.active?.url == "https://first.example/other" && original.local)
+  precondition(browser.selected == remote.id && browser.recovered.count == 1)
+  let copy = browser.recovered[0]
+  browser.select(copy)
+  precondition(browser.active === original)
   browser.reopenAddress(copy)
   await browser.drain()
   precondition(browser.side.rows.count == 1)
@@ -124,7 +126,7 @@ func exerciseBrowser() async throws {
   browser.wide = true
   browser.refresh()
   precondition(browser.panes == [remote.id, other])
-  precondition(browser.pages[remote.id] == nil)
+  precondition(browser.pages[remote.id]?.url == "https://first.example/other")
   browser.select(remote.id)
   await browser.drain()
   precondition(browser.panes.allSatisfy { browser.pages[$0] != nil })
@@ -245,7 +247,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
-  try await exercisePreviousPage()
+  try await exerciseFollowPeer()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exercisePageLinks()
@@ -262,7 +264,7 @@ func exerciseBrowser() async throws {
 }
 
 @MainActor
-private func exercisePreviousPage() async throws {
+private func exerciseFollowPeer() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let session = try Session.open(directory: directory.path, profile: nil)
@@ -279,16 +281,16 @@ private func exercisePreviousPage() async throws {
   let tab = session.currentVisit(tab: page.tab)!
   _ = try session.navigate(tab: tab.id, expected: tab.navigationId, url: next)
   browser.refresh()
-  precondition(browser.row?.url == next && browser.active == nil)
-  let previous = browser.previousPage(tab.id)!
-  browser.select(previous)
-  precondition(browser.active === page && page.previous && !page.closed)
-  browser.commit(page, url: "https://lake.test/old", share: true)
+  precondition(browser.row?.url == next && browser.active?.url == next)
+  precondition(page.closed && browser.previousPage(tab.id) == nil)
+  let followed = browser.active!
+  browser.commit(followed, url: "https://m.other.test/", share: true)
+  browser.finished(followed, title: "Phone", success: true)
   await browser.drain()
   precondition(session.currentVisit(tab: tab.id)?.url == next)
-  browser.select(tab.id)
-  browser.trim(1)
-  precondition(page.closed && browser.previousPage(tab.id) == nil)
+  followed.document?.localAction()
+  browser.commit(followed, url: next, share: true)
+  await browser.drain()
   browser.close(tab.id)
   await browser.drain()
   let key = session.savedTabs(space: browser.side.spaceId).first!.token
@@ -347,11 +349,14 @@ private func exercisePageLinks() async throws {
   precondition(browser.side.rows.map(\.url) == [start, target])
   let child = browser.side.rows.last!
   precondition(browser.pages[child.id] == nil)
+  _ = try session.navigate(tab: child.id, expected: child.navigationId, url: target + "?from=peer")
+  browser.refresh()
+  precondition(browser.pages[child.id] == nil && browser.active === page)
   let next = "https://ridge.test/movie"
   let open = browser.pageLink(from: page, url: next, menu: false)!
   browser.follow(open)
   await browser.drain()
-  precondition(browser.side.rows.map(\.url) == [start, next, target])
+  precondition(browser.side.rows.map(\.url) == [start, next, target + "?from=peer"])
   precondition(browser.active?.url == next && browser.pages[child.id] == nil)
   precondition(offer() == nil)
   browser.select(page.tab)

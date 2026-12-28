@@ -38,8 +38,9 @@ private struct PageView: View {
             .enabled)
           let previous = browser.previousPage(id)
           if previous != nil {
-            Text("Another device changed this tab’s address.").font(.footnote).foregroundStyle(
-              look.sub)
+            Text("This tab has two different addresses after syncing.").font(.footnote)
+              .foregroundStyle(
+                look.sub)
           }
           Button("Open page") { browser.select(id) }.buttonStyle(.borderedProminent)
           if let previous {

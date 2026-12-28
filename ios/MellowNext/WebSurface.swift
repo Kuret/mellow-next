@@ -48,6 +48,14 @@ private final class EditListener: NSObject, WKScriptMessageHandler {
   static let observer = """
     (() => {
       let signalled = false;
+      let acted = false;
+      const interact = event => {
+        if (!event.isTrusted || acted) return;
+        acted = true;
+        window.webkit.messageHandlers.edited.postMessage("interacted");
+      };
+      document.addEventListener("pointerdown", interact, true);
+      document.addEventListener("keydown", interact, true);
       const mark = event => {
         if (!event.isTrusted || signalled) return;
         signalled = true;
@@ -61,7 +69,9 @@ private final class EditListener: NSObject, WKScriptMessageHandler {
   func userContentController(
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
-    if message.name == "edited", message.body as? Bool == true { page?.input() }
+    guard message.name == "edited" else { return }
+    if message.body as? Bool == true { page?.input() }
+    if message.body as? String == "interacted" { page?.document?.localAction() }
   }
 }
 
@@ -274,9 +284,18 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     if ready { view.load(URLRequest(url: url)) } else { queued = url }
   }
 
-  func back() { view.goBack() }
-  func forward() { view.goForward() }
-  func reload() { view.reload() }
+  func back() {
+    page?.document?.localAction()
+    view.goBack()
+  }
+  func forward() {
+    page?.document?.localAction()
+    view.goForward()
+  }
+  func reload() {
+    page?.document?.localAction()
+    view.reload()
+  }
   func stop() {
     queued = nil
     view.stopLoading()
@@ -455,6 +474,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       return
     }
     changingToFile = false
+    if [.linkActivated, .backForward, .reload].contains(action.navigationType) {
+      page.document?.localAction()
+    }
     decisionHandler(
       navigation.request(url: raw, method: method, hasBody: hasBody) ? .allow : .cancel)
   }
