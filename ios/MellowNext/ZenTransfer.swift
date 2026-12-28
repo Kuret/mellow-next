@@ -6,6 +6,7 @@ extension LabError {
   var userMessage: String {
     switch self {
     case .Profile(let message), .Select(let message), .Tab(let message), .Pair(let message),
+      .TileSplit(let message), .ExistingSplit(let message),
       .Folder(let message), .Edge(let message), .Name(let message), .NameTooLong(let message),
       .Locked(let message), .Save(let message), .Address(let message), .Changed(let message),
       .Space(let message), .NotEmpty(let message), .LongSpace(let message),
