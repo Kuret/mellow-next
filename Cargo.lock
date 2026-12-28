@@ -4079,6 +4079,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "mellow-wire",
+ "qrcode",
  "rand 0.8.8",
  "rusqlite",
  "rustix",
