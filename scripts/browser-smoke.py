@@ -2340,16 +2340,39 @@ def exercise_uploads(root, mixed):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
-def exercise_capture(root, _mixed):
-    binary = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
-    wrapper = root / "test-capture"
-    wrapper.write_text(f"""#!/bin/sh
+def exercise_capture(root, mixed):
+    binary = helper_binary(mixed)
+    child_env = {"MELLOW_CEF_OSR": os.environ["MELLOW_CEF_OSR"]}
+    modes = [
+        ("MELLOW_CEF_OSR", "--use-fake-device-for-media-stream"),
+    ]
+    gecko = os.environ.get("MELLOW_GECKO", str(BIN / "gecko/firefox"))
+    if mixed or Path(gecko).is_file():
+        modes.append(("MELLOW_GECKO", ""))
+        child_env["MELLOW_GECKO"] = gecko
+    # Wrap every available helper, including a peer that may still use the
+    # platform default. No host camera, microphone, audio session or portal.
+    for name, flag in modes:
+        launcher = Path(child_env[name]).resolve(strict=True)
+        setup = ""
+        if name == "MELLOW_GECKO":
+            setup = """prefs="$MELLOW_HOST_HOME/profile/user.js"
+test -f "$prefs" && test ! -L "$prefs" || exit 1
+cat >>"$prefs" <<'PREFS'
+
+user_pref("media.navigator.streams.fake", true);
+user_pref("media.navigator.permission.fake", true);
+PREFS
+"""
+        wrapper = root / ("test-capture-" + name)
+        wrapper.write_text(f"""#!/bin/sh
 set -eu
-exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \\
-  --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" --setenv LD_LIBRARY_PATH {shlex.quote(str(binary.parent))} \\
-  {shlex.quote(str(binary))} --use-fake-device-for-media-stream "$@"
+{setup}exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \\
+  --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" --setenv LD_LIBRARY_PATH {shlex.quote(str(launcher.parent))} \\
+  {shlex.quote(str(launcher))} {flag} "$@"
 """)
-    wrapper.chmod(0o700)
+        wrapper.chmod(0o700)
+        child_env[name] = str(wrapper)
     with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
 
         def launch(i):
@@ -2360,7 +2383,7 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
-                env={**os.environ, "MELLOW_CEF_OSR": str(wrapper)},
+                env={**os.environ, **child_env},
             )
 
         first = launch(1)
@@ -2382,8 +2405,11 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
 
         left.focus()
         time.sleep(0.25)
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
         key("t", value=base + "/call")
-        left.pixel(BLUE)
+        left.pixel(color)
         label("River call")
         right.title(EMPTY)
         enter()
@@ -2433,7 +2459,7 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
         label("In call")
 
         # The test wrapper has a PID namespace. Only follow its monitor and
-        # reaper, then pin the actual CEF process before stopping its UI.
+        # reaper, then pin the actual helper before stopping its UI.
         bwrap = Path(shutil.which("bwrap")).resolve(strict=True)
         parent = first
         for _ in range(3):
@@ -2443,9 +2469,14 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
             (child,) = renderer_children(parent, bwrap)
             parent = SimpleNamespace(pid=child)
         (pid,) = renderer_children(parent, binary)
-        assert b"--use-fake-device-for-media-stream" in Path(
-            f"/proc/{pid}/cmdline"
-        ).read_bytes().split(b"\0")
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        if mixed:
+            profile = Path(os.fsdecode(argv[argv.index(b"--profile") + 1]))
+            assert 'user_pref("media.navigator.streams.fake", true)' in (
+                profile / "user.js"
+            ).read_text()
+        else:
+            assert b"--use-fake-device-for-media-stream" in argv
         with suspended(parent, binary, pid) as fd:
             ended = select.poll()
             ended.register(fd, select.POLLIN)
@@ -2455,10 +2486,10 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
                     "The capture process did not stop after consent was revoked"
                 )
         assert visits["/call"] == 2
-        # The failure is contained within the local Chromium session.
+        # The failure is contained within the affected engine profile.
         right.focus()
         key("1")
-        right.pixel(BLUE)
+        right.pixel(color)
         right.title("River call · Mellow Next")
         enter()
         right.title("Blocked NotAllowedError · Mellow Next")
