@@ -50,7 +50,7 @@ Essentials follow you across ordinary Spaces. A split belongs to one Space, so m
 
 ## When two devices change the same tab
 
-A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. Redirects during the automatic load stay on this device.
+A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. A redirect during that automatic load stays on this device and does not change the shared address.
 
 - **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
 - **Sync found two different addresses** · Choose **Open page** to load the shared address or **Return to previous page** to keep reading your local copy. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
@@ -214,7 +214,7 @@ After an interruption, open **Unfinished moves** in the original Space’s menu.
 
 Choose the name of the current Space in the sidebar, then **New protected Space**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
 
-**Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. A protected tab stays unlocked while you read or watch a video, even without input. The five-minute idle timer runs when the Space is open with no page on screen. A suspended process or clock change can lock it sooner.
+**Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. A protected Space stays unlocked while you read or watch a video, even without further input. The five-minute idle timer runs when the Space is open with no page on screen. A suspended process or clock change can lock it sooner.
 
 - Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
 - Desktop helpers always use temporary profiles for protected Spaces. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.

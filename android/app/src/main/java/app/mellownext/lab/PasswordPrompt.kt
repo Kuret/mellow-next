@@ -149,7 +149,7 @@ internal fun PasswordPrompt(
                 )
                 (issue ?: failure)?.let { Text(it, color = p.error, fontSize = 14.sp) }
                 Text(
-                    "Pages stay unlocked while you read. Switching away locks the Space and discards unsaved edits.",
+                    "The Space stays unlocked while a page is on screen. Switching away locks it and discards unsaved edits.",
                     color = p.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
