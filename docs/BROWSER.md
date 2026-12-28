@@ -152,6 +152,10 @@ On Windows and Linux, Chromium and Gecko block camera and microphone requests un
 
 Access can continue when you switch tabs. The indicator stays in the sidebar or floats over the page in compact mode. End camera or microphone use on the site to keep the page open. **Stop access and unload page** discards unsaved changes on that page and cancels its downloads. The shared tab stays in the sidebar. If the helper fails to confirm shutdown within three seconds, Mellow Next stops that engine’s local session. That can interrupt other tabs in the same profile.
 
+**On Android**, use an ordinary Space and an HTTPS page. In **Page protections → Camera and microphone…**, choose which devices to review. Granting Android permission to Mellow Next still leaves the site blocked. Camera permission for scanning a QR code also leaves sites blocked.
+
+Within a minute, tap the site’s camera or microphone button. Check the origin and requested devices before choosing **Block** or **Allow for this tab**. Access includes embedded frames from that origin and can continue when you switch tabs. Other origins stay blocked. To end access, save your changes, tap the device indicator and choose **Stop and unload page**. In Chromium, the indicator shows permission even if the site has stopped recording.
+
 ## Site data on this device
 
 **Ordinary Spaces share site data within each engine.** Each isolated Space has its own cookies and storage, with or without a password. If a site uses a cookie to remember your consent, another tab in that isolated Space can read it in the same engine. Chromium, Gecko and WebKit keep separate sign-ins. Site data stays on this device.
