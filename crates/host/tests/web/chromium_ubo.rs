@@ -65,3 +65,77 @@ fn saved_profile() -> Result<()> {
 fn saved_filter() -> Result<()> {
     partitions::saved_filter(launch)
 }
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn modified_extension_cannot_load_a_tab() -> Result<()> {
+    use std::{
+        fs,
+        path::Path,
+        process::{Command, Stdio},
+    };
+
+    fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let dest = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_tree(&entry.path(), &dest)?;
+            } else {
+                fs::copy(entry.path(), dest)?;
+            }
+        }
+        Ok(())
+    }
+
+    let binary = fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
+    let runtime = binary.parent().unwrap();
+    let scratch = tempfile::tempdir()?;
+    let helper = scratch.path().join("mellowcef");
+    fs::copy(&binary, &helper)?;
+    let package = scratch.path().join("mellow-ublock");
+    copy_tree(&runtime.join("mellow-ublock"), &package)?;
+    // A one-byte change preserves the expected file lengths and inventory.
+    let script = package.join("js/start.js");
+    let mut bytes = fs::read(&script)?;
+    bytes[0] ^= 1;
+    fs::write(script, bytes)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let mut child = Command::new(helper)
+        .env_clear()
+        .env("LD_LIBRARY_PATH", runtime)
+        .env("MELLOW_HOST_HOME", scratch.path())
+        .env(
+            "MELLOW_MODE",
+            format!("{}-ubo", mellow_surface::WEB_PROTOCOL),
+        )
+        .env("MELLOW_PROFILE", "1")
+        .env("HOME", scratch.path())
+        .args([
+            "--ozone-platform=headless",
+            "--disable-gpu",
+            "--no-first-run",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let request = mellow_surface::ProfileCommand::Open {
+        id: std::num::NonZeroU32::new(1).unwrap(),
+        url: format!("http://{}/protection", listener.local_addr()?),
+        size: Size::new(720, 460),
+        shield: false,
+    };
+    let _ = request.write(&mut child.stdin.take().unwrap());
+    let result = child.wait_with_output()?;
+    ensure!(!result.status.success());
+    ensure!(String::from_utf8_lossy(&result.stderr).contains("uBlock Origin"));
+    ensure!(result.stdout.is_empty());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
