@@ -33,15 +33,31 @@ pub struct Pane {
 fn split(bounds: Rect, index: usize, count: usize) -> Rect {
     let (x, y) = (f32::from(bounds.left()), f32::from(bounds.top()));
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let lanes = count as f32;
-    let share = |extent: f32| ((extent - GAP * (lanes - 1.)) / lanes).floor().max(1.);
-    if width < 310. * lanes && height > width {
-        let h = share(height);
-        rect(x, y + index as f32 * (h + GAP), width, h)
+    let columns = if count == 4 && width < 4. * 310. && height >= 246. {
+        // Four phone-width panes otherwise shrink below the renderer's
+        // minimum width on small displays. Keep peers in reading order.
+        2
+    } else if width < 310. * count as f32
+        && (height > width || width < 160. * count as f32 + GAP * (count - 1) as f32)
+        && height >= 120. * count as f32 + GAP * (count - 1) as f32
+    {
+        1
     } else {
-        let w = share(width);
-        rect(x + index as f32 * (w + GAP), y, w, height)
-    }
+        count
+    };
+    let share = |extent: f32, lanes: usize| {
+        ((extent - GAP * (lanes - 1) as f32) / lanes as f32)
+            .floor()
+            .max(1.)
+    };
+    let w = share(width, columns);
+    let h = share(height, count / columns);
+    rect(
+        x + (index % columns) as f32 * (w + GAP),
+        y + (index / columns) as f32 * (h + GAP),
+        w,
+        h,
+    )
 }
 
 impl Pane {
@@ -544,10 +560,29 @@ impl Comparison {
 mod tests {
     use super::*;
     #[test]
+    fn four_panes_use_a_grid_on_a_small_display() {
+        let area = rect(232., 7., 710., 558.);
+        let [a, b, c, d] = std::array::from_fn(|i| split(area, i, 4));
+        assert_eq!(a, rect(232., 7., 352., 276.));
+        assert_eq!(b, rect(590., 7., 352., 276.));
+        assert_eq!(c, rect(232., 289., 352., 276.));
+        assert_eq!(d, rect(590., 289., 352., 276.));
+        let wide = rect(232., 7., 1581., 746.);
+        assert_eq!(split(wide, 3, 4).top(), wide.top());
+    }
+
+    #[test]
+    fn a_short_screen_can_stack_three_panes_instead_of_squashing_the_page() {
+        let area = rect(210., 7., 460., 426.);
+        let third = split(area, 2, 3);
+        assert_eq!(third, rect(210., 295., 460., 138.));
+    }
+
+    #[test]
     fn comparison_never_gives_one_engine_an_extra_pixel() {
         for w in 311..1400 {
             let area = rect(7., 11., w as f32, 811.);
-            for count in [2, 3] {
+            for count in [2, 3, 4] {
                 for n in 1..count {
                     let a = split(area, n - 1, count);
                     let b = split(area, n, count);
