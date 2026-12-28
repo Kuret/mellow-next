@@ -228,6 +228,44 @@ def site(*, leave_page=None, finish_download=None):
                 self.send_response(204)
                 self.end_headers()
                 return
+            if self.path in [
+                "/trail",
+                "/compare.js",
+                "/compare.css",
+                "/stillwater.jpg",
+                "/mark.svg",
+            ]:
+                path, kind = {
+                    "/trail": ("crates/lab/src/trial/compare.html", "text/html"),
+                    "/compare.js": (
+                        "crates/lab/src/trial/compare.js",
+                        "text/javascript",
+                    ),
+                    "/compare.css": ("crates/lab/src/trial/compare.css", "text/css"),
+                    "/stillwater.jpg": ("artwork/stillwater.jpg", "image/jpeg"),
+                    "/mark.svg": ("artwork/dusk.svg", "image/svg+xml"),
+                }[self.path]
+                content = (ROOT / path).read_bytes()
+                if self.path == "/trail":
+                    # Test instrumentation belongs to the disposable loopback fixture only.
+                    content += b"""<script>
+                  window.addEventListener("load",()=>{
+                    const lane=CSS.supports("-moz-appearance","none")?1:0;
+                    const signal=name=>fetch("/observe/"+lane+"/"+name);
+                    const stop=document.getElementById("pass");
+                    const light=document.getElementById("daylight");
+                    stop.addEventListener("pointerenter",()=>signal("trailhover"));
+                    stop.addEventListener("click",()=>signal("trailclick"));
+                    light.addEventListener("input",()=>signal("traillight"));
+                    signal("trailready");
+                  });
+                </script>"""
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if self.path == "/compare":
                 visits[self.path] += 1
                 self.send_response(200)
@@ -1561,6 +1599,40 @@ def exercise_linked(left, right, send, base, visits, mixed):
         time.sleep(0.25)
         assert visits["/compare"] == 4, visits
         assert not any("click" in path and n > 1 for path, n in visits.items())
+        # Exercise the practice page exactly as it is served to a device.
+        # The Pass button is deliberately offset in Gecko.
+        left.focus()
+        key("t", value=base + "/trail")
+        wait(
+            "trail loaded",
+            lambda: sum(visits[f"/observe/{i}/trailready"] for i in [0, 1]) == 1,
+        )
+        time.sleep(0.35)
+        key("e")
+        choose(5)
+        time.sleep(0.2)
+        choose(2 if mixed else 1)
+        left.title("Compare engines · Mellow Next")
+        both("trailready")
+        wait(
+            "both trial panes",
+            lambda: sum(visits[f"/observe/{i}/trailready"] for i in [0, 1]) == 3,
+        )
+        time.sleep(0.45)
+        capture("trail")
+        move(775 if mixed else 383, 195)
+        both("trailhover")
+        send("press")
+        send("release")
+        both("trailclick")
+        time.sleep(0.3)
+        capture("pass")
+        x = 585 if mixed else 232
+        click(x + 144, 358)
+        both("traillight")
+        time.sleep(0.3)
+        capture("light")
+        assert all(visits[f"/observe/{i}/trailclick"] == 1 for i in [0, 1])
     except Exception:
         capture("error")
         print(visits)
@@ -1568,10 +1640,14 @@ def exercise_linked(left, right, send, base, visits, mixed):
     print(
         "Two local engines followed a hover, click, route change, drag and nested scroll."
     )
-    print("Different controls paused both panes. The peer opened only the original tab.")
+    print(
+        "Different controls paused both panes. The peer opened only the original tab."
+    )
 
 
-def exercise_pointer(root, mixed, links=False, fullscreen=False, groups=False, linked=False):
+def exercise_pointer(
+    root, mixed, links=False, fullscreen=False, groups=False, linked=False
+):
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -2655,7 +2731,9 @@ def exercise_storage(root, mixed):
             checked("wtype", "-s", "90", "-k", "Escape")
             left.pixel(GREEN)
             assert visits == Counter({"/entry": 1, "/article": 1})
-            print("Chromium opened the uBlock Origin logger without navigating the tab.")
+            print(
+                "Chromium opened the uBlock Origin logger without navigating the tab."
+            )
         right.focus()
         key("2")
         right.pixel(PLUM)
