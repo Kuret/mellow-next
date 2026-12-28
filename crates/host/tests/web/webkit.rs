@@ -753,3 +753,8 @@ fn webkit_pulse_distinguishes_the_document_from_the_helper() -> Result<()> {
 fn webkit_focus_during_composition() -> Result<()> {
     composition::change_focus(private, "otp")
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_burst_composition() -> Result<()> {
+    composition::burst(private)
+}

@@ -220,6 +220,7 @@ fn ladybird_display_scale() -> Result<()> {
     }
     Ok(())
 }
+
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_ime_change_focus_during_composition() -> Result<()> {
@@ -236,4 +237,15 @@ fn ladybird_ime_change_focus_during_composition() -> Result<()> {
         )?;
     }
     Ok(())
+}
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_ime_burst_composition() -> Result<()> {
+    let mut profile = SiteData::default();
+    composition::burst(|url| {
+        Ok(Tab {
+            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
+            seen: vec![],
+        })
+    })
 }

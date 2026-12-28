@@ -140,9 +140,20 @@ export function keyboard(window, actor) {
           );
       }
       tip.setCaretInPendingComposition(end);
-      if (tip.flushPendingComposition() && composing && tip.hasComposition)
+      // Gecko suppresses a repeated string, clause and caret as a
+      // redundant update. That reports false even when the previous
+      // preedit is still active. A failed initial event has no such owner.
+      const dispatched = tip.flushPendingComposition();
+      if (
+        (dispatched || !update.initial) &&
+        composing === element &&
+        window.document.activeElement === element &&
+        tip.hasComposition
+      ) {
         bounds();
-      else cancel();
+      } else {
+        cancel();
+      }
     } else {
       composing = null;
       if (action === "FinishComposition") tip.commitComposition();

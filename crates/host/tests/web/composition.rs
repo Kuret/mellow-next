@@ -134,3 +134,39 @@ pub(super) fn change_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &s
     tab.host.web(A::Text("ok".into()));
     tab.title("Next ok")
 }
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_burst_composition() -> Result<()> {
+    burst(Tab::open)
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_burst_composition() -> Result<()> {
+    burst(Tab::gecko)
+}
+
+pub(super) fn burst(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = open(&format!("{}/ime", a.origin))?;
+    tab.title("Preedit")?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    tab.title("First field")?;
+    for (begin, update, conversion) in [("に", "にほん", "日本"), ("ご", "ご", "語")] {
+        for (text, initial) in [(begin, true), (update, false)] {
+            let at = text.encode_utf16().count() as u32;
+            tab.host.web(A::Compose {
+                text: text.into(),
+                start: at,
+                end: at,
+                initial,
+            });
+        }
+        tab.host.web(A::CommitComposition(conversion.into()));
+    }
+    tab.host.web(A::Text("!".into()));
+    tab.wait(|e| matches!(e,E::Title {title,..} if title.ends_with(":日本語!/")))?;
+    ensure!(!tab.seen.contains(&E::InputInterrupted));
+    Ok(())
+}
