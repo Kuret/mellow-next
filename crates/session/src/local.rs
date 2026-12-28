@@ -1,8 +1,9 @@
 use crate::{LabError, Session, Visit, navigation::space_id};
 use anyhow::Context;
-use mellow_model::{Command, HOME, Id, Model, Parent, Placement};
+use mellow_model::{Command, HOME, Id, Model, Pane, Parent, Placement};
 use mellow_sync::recovery::{CLOSED, ClosedTab};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const PREFS: u32 = 1;
 const HISTORY: u32 = 2;
@@ -198,6 +199,30 @@ impl Session {
     }
 }
 
+/// A split is safe to restore only when every pane belongs to this undo.
+/// Never take back a tab a user has already restored separately.
+fn rebind_split(tree: &mut Pane, fresh: &BTreeMap<Id, Id>) -> bool {
+    match tree {
+        Pane::Tab { pane, tab } => {
+            let Some(&id) = fresh.get(tab) else {
+                return false;
+            };
+            *tab = id;
+            *pane = Id::new_v4();
+            true
+        }
+        Pane::Split {
+            divider,
+            first,
+            second,
+            ..
+        } => {
+            *divider = Id::new_v4();
+            rebind_split(first, fresh) && rebind_split(second, fresh)
+        }
+    }
+}
+
 /// Resolve a closed neighbor through its siblings. Replacing an individual
 /// tab from a group rewrites its neighbors' anchors for the next undo.
 fn restore_group(
@@ -206,7 +231,6 @@ fn restore_group(
     space: Id,
     token: Option<Id>,
 ) -> Result<Vec<Command>, LabError> {
-    use std::collections::BTreeMap;
     let first = list
         .iter()
         .position(|tab| {
@@ -237,6 +261,7 @@ fn restore_group(
     }
     let mut commands = Vec::new();
     let mut fresh = BTreeMap::new();
+    let mut splits = Vec::new();
     let mut remain = Vec::new();
     for (index, entry) in list.drain(..).enumerate() {
         let member = group.is_some() && group == entry.group;
@@ -265,6 +290,12 @@ fn restore_group(
             fresh.insert(old, id);
             after.insert(old, Some(id));
         }
+        if member
+            && token.is_none()
+            && let Some(tree) = entry.split
+        {
+            splits.push((at.space, tree));
+        }
         commands.push(Command::Reopen {
             id,
             at,
@@ -284,6 +315,16 @@ fn restore_group(
                     *id = next;
                 }
             }
+        }
+    }
+    for (space, mut tree) in splits {
+        if rebind_split(&mut tree, &fresh) {
+            commands.push(Command::Grid {
+                id: Id::new_v4(),
+                space,
+                prior: None,
+                tree: Some(tree),
+            });
         }
     }
     *list = remain;

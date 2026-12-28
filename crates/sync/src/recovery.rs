@@ -2,11 +2,11 @@
 //! Only this device keeps the undo stack and the addresses it lost during replay.
 use crate::records::LocalRecords;
 use anyhow::{Context, Result, ensure};
-use mellow_model::{Command, Engine, Id, Model, Placement};
+use mellow_model::{Command, Engine, Id, Model, Pane, Placement};
 use mellow_wire::Header;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -28,6 +28,10 @@ pub struct ClosedTab {
     pub group: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<Id>,
+    /// Store each fully closed split once, with one of its members. Only
+    /// the device that reviewed the selection knows it was one group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Pane>,
 }
 
 impl ClosedTab {
@@ -48,6 +52,7 @@ impl ClosedTab {
             displaced: false,
             group: None,
             original: None,
+            split: None,
             renamed: tab.renamed,
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
@@ -75,14 +80,28 @@ impl ClosedTab {
     pub(crate) fn push_selection(model: &Model, tabs: &[Id], list: &mut Vec<Self>) -> Result<()> {
         ensure!(tabs.len() > 1, "Expected several tabs.");
         let group = Id::new_v4();
-        let mut seen = BTreeSet::new();
+        let mut positions = BTreeMap::new();
         let mut batch = Vec::with_capacity(tabs.len());
         for &id in tabs {
-            ensure!(seen.insert(id), "Repeated tab.");
+            ensure!(positions.insert(id, batch.len()).is_none(), "Repeated tab.");
             let mut item = Self::from_model(model, id).context("This tab is missing.")?;
             item.group = Some(group);
             item.original = Some(id);
             batch.push(item);
+        }
+        for grid in model.grids.values() {
+            let mut first = None;
+            let mut complete = true;
+            grid.tree.visit(&mut |id| {
+                if let Some(&index) = positions.get(&id) {
+                    first.get_or_insert(index);
+                } else {
+                    complete = false;
+                }
+            });
+            if complete && let Some(index) = first {
+                batch[index].split = Some(grid.tree.clone());
+            }
         }
         list.splice(0..0, batch);
         Self::trim(list);

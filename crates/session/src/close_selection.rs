@@ -151,6 +151,127 @@ mod tests {
     }
 
     #[test]
+    fn undo_after_restart_brings_back_complete_splits_with_new_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Session::desktop(dir.path(), None).unwrap();
+        let s = open();
+        let rows = setup(&s, 8);
+        let id = |n: usize| rows[n].id.clone();
+        s.split_tabs(id(0), id(2), false).unwrap();
+        s.split_tabs(id(0), id(1), true).unwrap();
+        let first = s.layout(id(0)).unwrap();
+        s.set_divider(
+            first.grid_id.clone(),
+            first.revision,
+            first.dividers[0].id.clone(),
+            62,
+            false,
+        )
+        .unwrap();
+        s.split_tabs(id(3), id(4), true).unwrap();
+        s.split_tabs(id(3), id(5), true).unwrap();
+        s.split_tabs(id(7), id(6), false).unwrap();
+        let untouched = s.layout(id(3)).unwrap();
+        let before = order(&s);
+        s.close_selected(review(&s, &rows, &[7, 0, 1, 2, 4, 6]))
+            .unwrap();
+        drop(s);
+
+        let s = open();
+        let visit = s.reopen(String::new()).unwrap();
+        assert_eq!(order(&s), before);
+        let after = s.sidebar().rows;
+        let new = |n: usize| after[n].id.clone();
+        assert_eq!(visit.id, new(7));
+        assert_eq!(visit.navigation_id, after[7].navigation_id);
+        let layout = s.layout(new(0)).unwrap();
+        assert_ne!(layout.grid_id, first.grid_id);
+        assert_eq!(
+            layout.panes.iter().map(|p| &p.tab).collect::<Vec<_>>(),
+            [&new(0), &new(1), &new(2)]
+        );
+        for (old, pane) in first.panes.iter().zip(&layout.panes) {
+            assert_ne!(old.tab, pane.tab);
+            assert_ne!(old.id, pane.id);
+        }
+        assert_eq!(layout.dividers.len(), 2);
+        for (old, divider) in first.dividers.iter().zip(&layout.dividers) {
+            assert_ne!(old.id, divider.id);
+            assert_eq!(old.vertical, divider.vertical);
+        }
+        assert_eq!(layout.dividers[0].first_percent, 62);
+        assert_eq!(layout.panes[2].left, 0.62);
+        let second = s.layout(visit.id.clone()).unwrap();
+        assert_ne!(visit.navigation_id, second.revision);
+        assert_eq!(second.panes[0].tab, visit.id);
+        assert_eq!(second.panes[1].tab, new(6));
+        let surviving = s.layout(id(5)).unwrap();
+        assert_eq!(untouched.grid_id, surviving.grid_id);
+        assert_eq!(surviving.panes.len(), 2);
+        assert!(s.layout(new(4)).is_none());
+    }
+
+    #[test]
+    fn an_individually_reopened_pane_can_start_a_different_split_before_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let rows = setup(&s, 4);
+        let id = |n: usize| rows[n].id.clone();
+        s.split_tabs(id(0), id(1), false).unwrap();
+        s.split_tabs(id(0), id(2), true).unwrap();
+        s.close_selected(review(&s, &rows, &[0, 1, 2])).unwrap();
+        let token = s.saved_tabs(String::new())[1].token.clone();
+        let restored = s.restore_tab(String::new(), token).unwrap();
+        assert!(s.layout(restored.id.clone()).is_none());
+        s.split_tabs(id(3), restored.id.clone(), true).unwrap();
+        let new = s.layout(restored.id.clone()).unwrap();
+        let last = s.reopen(String::new()).unwrap();
+        assert_eq!(new.revision, s.layout(restored.id).unwrap().revision);
+        assert!(s.layout(last.id).is_none());
+        assert!(!s.sidebar().rows[0].split);
+    }
+
+    #[test]
+    fn a_rejected_split_keeps_the_undo_intact_and_legacy_groups_reopen_as_tabs() {
+        use mellow_model::Pane;
+        use mellow_sync::recovery::{CLOSED, ClosedTab};
+
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let rows = setup(&s, 2);
+        let before = order(&s);
+        s.split_tabs(rows[0].id.clone(), rows[1].id.clone(), true)
+            .unwrap();
+        s.close_selected(review(&s, &rows, &[0, 1])).unwrap();
+        let pending = s.client.snapshot().pending;
+        let mut saved = s.client.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+        let mut split = saved.iter_mut().filter_map(|tab| tab.split.as_mut());
+        let Some(Pane::Split { first_percent, .. }) = split.next() else {
+            panic!()
+        };
+        *first_percent = 100;
+        assert!(split.next().is_none());
+        s.client.replace_local(CLOSED, &saved).unwrap();
+        assert!(s.reopen(String::new()).is_err());
+        assert_eq!(s.client.snapshot().pending, pending);
+        assert!(order(&s).is_empty());
+        assert_eq!(
+            s.client.read_local::<Vec<ClosedTab>>(CLOSED).unwrap(),
+            saved
+        );
+
+        for entry in &mut saved {
+            entry.split = None;
+        }
+        let legacy = serde_json::to_string(&saved).unwrap();
+        assert!(!legacy.contains("\"split\""));
+        s.client.replace_local(CLOSED, &saved).unwrap();
+        let focus = s.reopen(String::new()).unwrap();
+        assert_eq!(order(&s), before);
+        assert!(s.layout(focus.id).is_none());
+    }
+
+    #[test]
     fn changed_address_or_position_cancels_the_whole_review() {
         let dir = tempfile::tempdir().unwrap();
         let s = Session::desktop(dir.path(), None).unwrap();
@@ -248,6 +369,8 @@ mod tests {
                 rows[1..3].iter().map(Into::into).collect(),
             )
             .unwrap();
+        a.split_tabs(rows[1].id.clone(), rows[3].id.clone(), true)
+            .unwrap();
         let before = a.sidebar().rows;
         let selection = review(&a, &before, &[0, 2, 3, 4]);
         peers::wait_for("all four tabs", || {
@@ -257,12 +380,22 @@ mod tests {
         peers::wait_for("the folder alone", || b.sidebar().rows.len() == 1);
         assert_eq!(b.saved_tabs(String::new()).len(), 4);
         a.reopen(String::new()).unwrap();
-        peers::wait_for("the restored tabs", || b.sidebar().rows.len() == 5);
+        peers::wait_for("the restored split", || {
+            let rows = b.sidebar().rows;
+            rows.len() == 5 && rows[2].split && rows[4].split
+        });
         let restored = b.sidebar().rows;
         assert_eq!(restored[2].title, "Named");
         assert_eq!(restored[2].tab_engine, "Gecko");
         assert_eq!(restored[2].parent_id, parent);
         assert_ne!(restored[2].id, *old);
+        let remote = b.layout(restored[2].id.clone()).unwrap();
+        assert_eq!(
+            remote.grid_id,
+            a.layout(restored[4].id.clone()).unwrap().grid_id
+        );
+        assert!(remote.dividers[0].vertical);
+        assert_eq!(b.sidebar().conflicts, 0);
         assert_eq!(order(&a), order(&b));
         assert_eq!(a.sidebar().conflicts, 0);
         task.abort();
