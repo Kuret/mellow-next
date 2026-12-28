@@ -2,23 +2,15 @@
 //! running profile. No HTTP listener, command interpreter or disk queue.
 use anyhow::{Context, Result, ensure};
 use mellow_address::{Destination, MAX_ADDRESS, page};
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
-    },
-    thread,
+    sync::mpsc::{self, Receiver, SyncSender},
     time::Duration,
 };
-#[cfg(windows)]
-use uds_windows::{UnixListener, UnixStream};
+mod socket;
+use socket::{self as transport, Server};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const CAPACITY: usize = 8;
@@ -60,63 +52,8 @@ impl Inbox {
     pub fn listen(&mut self, data: &Path, profile: Option<&Path>) -> Result<()> {
         ensure!(self.server.is_none());
         let path = endpoint(data, profile)?;
-        if let Ok(meta) = path.symlink_metadata() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::FileTypeExt;
-                ensure!(meta.file_type().is_socket());
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const REPARSE_POINT: u32 = 0x400;
-                ensure!(!meta.is_symlink() && meta.file_attributes() & REPARSE_POINT != 0);
-            }
-            fs::remove_file(&path)?;
-        }
-        let listener = short_path(&path, |p| UnixListener::bind(p))?;
-        let done = Arc::new(AtomicBool::new(false));
-        let stopping = done.clone();
-        let tx = self.sender();
-        let worker = thread::Builder::new()
-            .name("mellow-links".into())
-            .spawn(move || {
-                while !stopping.load(Ordering::Acquire) {
-                    let (stream, _) = match listener.accept() {
-                        Ok(pair) => pair,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    };
-                    if !stopping.load(Ordering::Acquire) {
-                        let _ = receive(stream, &tx);
-                    }
-                }
-            })?;
-        self.server = Some(Server {
-            path,
-            done,
-            worker: Some(worker),
-        });
+        self.server = Some(transport::listen(path, self.sender())?);
         Ok(())
-    }
-}
-
-struct Server {
-    path: PathBuf,
-    done: Arc<AtomicBool>,
-    worker: Option<thread::JoinHandle<()>>,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        // Wake a blocking accept without polling while the browser is idle.
-        if short_path(&self.path, |p| UnixStream::connect(p)).is_ok()
-            && let Some(worker) = self.worker.take()
-        {
-            let _ = worker.join();
-        }
-        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -146,57 +83,13 @@ fn endpoint(data: &Path, profile: Option<&Path>) -> Result<PathBuf> {
     }))
 }
 
-// A socket pathname is limited to 104 or 108 bytes. Resolve a long profile
-// through a short, private directory symlink only during bind or connect.
-fn short_path<T>(path: &Path, action: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
-    #[cfg(unix)]
-    if path.as_os_str().len() >= 103 {
-        let temp = tempfile::tempdir_in("/tmp")?;
-        let link = temp.path().join("d");
-        std::os::unix::fs::symlink(path.parent().unwrap().canonicalize()?, &link)?;
-        return action(&link.join(path.file_name().unwrap()));
-    }
-    action(path)
-}
-
-fn receive(mut socket: UnixStream, sender: &Sender) -> io::Result<()> {
-    socket.set_read_timeout(Some(TIMEOUT))?;
-    socket.set_write_timeout(Some(TIMEOUT))?;
-    let mut header = [0; 2];
-    socket.read_exact(&mut header)?;
-    let len = u16::from_be_bytes(header) as usize;
-    if !(1..=MAX_ADDRESS).contains(&len) {
-        return socket.write_all(&[0]);
-    }
-    let mut bytes = vec![0; len];
-    socket.read_exact(&mut bytes)?;
-    let ok = std::str::from_utf8(&bytes).is_ok_and(|s| sender.offer(s));
-    socket.write_all(&[u8::from(ok)])
-}
-
 /// Never retry after writing. A lost acknowledgment could otherwise open
 /// the same incoming page twice.
 pub fn forward(data: &Path, profile: Option<&Path>, raw: &str) -> Result<()> {
     let dest = page(raw).context("Preview needs an HTTP or HTTPS address.")?;
     let path = endpoint(data, profile)?;
-    let mut attempts = 0;
-    let mut stream = loop {
-        match short_path(&path, |p| UnixStream::connect(p)) {
-            Ok(s) => break s,
-            Err(_) if attempts < 10 => {
-                attempts += 1;
-                thread::sleep(Duration::from_millis(40));
-            }
-            Err(_) => anyhow::bail!("Couldn’t pass this link to the open browser window."),
-        }
-    };
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.write_all(&(dest.url.len() as u16).to_be_bytes())?;
-    stream.write_all(dest.url.as_bytes())?;
-    let mut ack = [0];
-    stream.read_exact(&mut ack)?;
-    ensure!(ack == [1], "Close Preview before opening more links.");
+    let ack = transport::send(&path, dest.url.as_bytes())?;
+    ensure!(ack == 1, "Close Preview before opening more links.");
     Ok(())
 }
 
@@ -241,14 +134,7 @@ mod tests {
         }
         let path = endpoint(root, None).unwrap();
         for data in [b"chrome://settings".as_slice(), b"\xff", &[]] {
-            let mut socket = UnixStream::connect(&path).unwrap();
-            socket
-                .write_all(&(data.len() as u16).to_be_bytes())
-                .unwrap();
-            socket.write_all(data).unwrap();
-            let mut reply = [1];
-            socket.read_exact(&mut reply).unwrap();
-            assert_eq!(reply, [0]);
+            assert_eq!(transport::send(&path, data).unwrap(), 0);
         }
         assert!(inbox.receive().is_none());
     }
