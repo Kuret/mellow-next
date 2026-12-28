@@ -693,9 +693,9 @@ impl Browser {
             }
             Op::Linked(control) => self.comparison_control(control, at, w, cx),
             Op::Compare(id, navigation_id, engine) => {
-                if self
-                    .comparison(&id)
-                    .is_some_and(|(r, e)| r.navigation_id == navigation_id && e == engine)
+                if self.comparison_source(&id).is_some_and(|(r, current)| {
+                    r.navigation_id == navigation_id && current != engine
+                }) && Adapters::installed().supports(&engine)
                 {
                     match self.core.compare_tab(id, navigation_id, engine, false) {
                         Ok(tab) => {

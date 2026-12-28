@@ -47,7 +47,7 @@ impl Browser {
         w: &Window,
         cx: &mut Cx,
     ) {
-        let Some((row, _)) = self.comparison(&id).filter(|(row, _)| {
+        let Some((row, _)) = self.comparison_source(&id).filter(|(row, _)| {
             pane < 2
                 && row.navigation_id == revision
                 && self

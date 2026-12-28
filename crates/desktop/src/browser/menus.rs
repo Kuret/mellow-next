@@ -40,7 +40,7 @@ impl Browser {
         entries
     }
 
-    pub(super) fn comparison(&self, id: &str) -> Option<(&Row, &'static str)> {
+    pub(super) fn comparison_source(&self, id: &str) -> Option<(&Row, &'static str)> {
         let row = self.sidebar.rows.iter().find(|r| r.id == id)?;
         let p = self.pages.get(id)?;
         if p.document.private_result
@@ -51,14 +51,9 @@ impl Browser {
         {
             return None;
         }
-        let other = if p.engine == "Gecko" {
-            "Chromium"
-        } else {
-            "Gecko"
-        };
-        Adapters::installed()
-            .supports(other)
-            .then_some((row, other))
+        let installed = Adapters::installed();
+        (installed.supports(p.engine) && installed.available().count() > 1)
+            .then_some((row, p.engine))
     }
 
     pub(super) fn partition_entries(&self) -> Vec<Entry> {
@@ -589,16 +584,16 @@ impl Browser {
                     v.push(e);
                 }
                 if matches!(action, Edit::TabEngine)
-                    && let Some((row, engine)) = self.comparison(id)
+                    && let Some((row, source)) = self.comparison_source(id)
                 {
-                    v.push(
-                        Item::new(
+                    for (n, engine) in adapters.available().filter(|&e| e != source).enumerate() {
+                        let entry = Item::new(
                             "columns-2",
                             format!("Compare with {engine}"),
                             Op::Compare(id.clone(), row.navigation_id.clone(), engine.into()),
-                        )
-                        .gap(),
-                    );
+                        );
+                        v.push(if n == 0 { entry.gap() } else { entry });
+                    }
                     v.push(Item::new(
                         "link-2",
                         "Compare with linked input…",
