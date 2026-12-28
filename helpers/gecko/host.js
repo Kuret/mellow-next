@@ -208,9 +208,11 @@ function startView({ extension, action }, owners) {
   let previousTitle = "";
   let muted = false;
   let hidden = false;
+  const reader = makeReader(
+    () => !hidden && !tools.focused && view.active === browser,
+  );
   function exitFullscreen() {
-    if (document.fullscreenElement)
-      document.exitFullscreen().catch(logFailure);
+    if (document.fullscreenElement) document.exitFullscreen().catch(logFailure);
   }
   // Observe the privileged embedder, never a message or event emitted by
   // web content. F11 in the shell is independent of DOM fullscreen.
@@ -270,6 +272,7 @@ function startView({ extension, action }, owners) {
     previousTitle = "";
     if (!sameDocument) {
       input.reset();
+      reader.changed();
       if (muted || hidden) applySound();
     }
     emit({ Address: { url, share, same_document: sameDocument } });
@@ -433,7 +436,10 @@ function startView({ extension, action }, owners) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
-      if (data.Freeze) input.cancelComposition();
+      if (data.Freeze) {
+        input.cancelComposition();
+        reader.subscribe(0);
+      }
       dialogs?.freeze(data.Freeze);
       files?.freeze(data.Freeze);
       uploads?.freeze(data.Freeze);
@@ -448,6 +454,10 @@ function startView({ extension, action }, owners) {
       applySound();
     } else if (data.Web) {
       let action = data.Web;
+      if (Number.isInteger(action.Accessibility)) {
+        if (!hidden) reader.subscribe(action.Accessibility);
+        return;
+      }
       if (action.Compare) {
         compareTarget(action.Compare);
         return;

@@ -54,6 +54,7 @@ SCRIPTS = (
     "dropdown.js",
     "surface.js",
     "input.js",
+    "accessibility.js",
     "protection.js",
     "policy.js",
     "document.js",

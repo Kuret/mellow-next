@@ -314,6 +314,21 @@ export class MellowChild extends JSWindowActorChild {
 
   receiveMessage({ name, data }) {
     if (name === "Keyboard") return deliverKey(this, data);
+    if (name === "AccessibleFocus") {
+      // If accessibility started after autofocus, the parent can miss the
+      // initial event. Return just Gecko's internal accessible identifier
+      // over the actor channel, never a selector, page text or field value.
+      if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
+        return null;
+      let target = this.document.activeElement;
+      while (target?.shadowRoot?.activeElement)
+        target = target.shadowRoot.activeElement;
+      if (!target || target === this.document.body) return null;
+      const service = Cc["@mozilla.org/accessibilityService;1"].getService(
+        Ci.nsIAccessibilityService,
+      );
+      return service.getAccessibleFor(target)?.uniqueID ?? null;
+    }
     if (name === "ComparisonTarget") {
       if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
         return null;
