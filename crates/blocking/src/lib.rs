@@ -11,6 +11,19 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     engine
 });
 
+#[cfg(feature = "webkit")]
+pub const WEBKIT_FILTER_ID: &str = env!("MELLOW_FILTER_ID");
+
+/// Only request filters. Cosmetic rules use the shared, constrained CSS path.
+#[cfg(feature = "webkit")]
+pub fn webkit_rules() -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let data = include_bytes!(concat!(env!("OUT_DIR"), "/webkit.json.gz"));
+    let mut rules = Vec::new();
+    flate2::read::GzDecoder::new(data.as_slice()).read_to_end(&mut rules)?;
+    Ok(rules)
+}
+
 /// Never apply subresource rules to the address the user chose to visit.
 pub fn blocked(url: &str, source: &str, kind: &str, method: &str) -> bool {
     if matches!(kind, "document" | "main_frame") {
@@ -98,6 +111,29 @@ pub fn cosmetic_script(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "webkit")]
+    #[test]
+    fn native_filters_only_control_requests() {
+        let bytes = webkit_rules().unwrap();
+        let rules: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let top = rules.last().unwrap();
+        assert_eq!(top["action"]["type"], "ignore-previous-rules");
+        assert_eq!(top["trigger"]["resource-type"][0], "document");
+        assert_eq!(top["trigger"]["load-context"][0], "top-frame");
+        assert!(rules.len() > 100_000);
+        assert!(
+            rules.iter().any(|r| r["trigger"]["url-filter"]
+                == r"^https?://([^/:?#@]+\.)?doubleclick\.net\.?[:/]")
+        );
+        assert!(rules.iter().all(|r| {
+            let action = &r["action"];
+            matches!(
+                action["type"].as_str(),
+                Some("block" | "ignore-previous-rules")
+            ) && action.as_object().unwrap().len() == 1
+        }));
+    }
+
     #[test]
     fn accepts_css_selectors_but_no_external_content_or_code() {
         for bad in [

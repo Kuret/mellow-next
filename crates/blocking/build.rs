@@ -6,9 +6,14 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{env, fs, io::Read, path::PathBuf};
 
+#[cfg(feature = "webkit")]
+mod webkit;
+
 fn main() {
     // Never download or compile third-party data on a user's first navigation.
     let mut set = FilterSet::new(false);
+    #[cfg(feature = "webkit")]
+    let mut requests = FilterSet::new(true);
     for (name, expected) in [
         (
             "easylist",
@@ -27,9 +32,19 @@ fn main() {
             .read_to_string(&mut list)
             .unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(list.as_bytes())), expected);
+        #[cfg(feature = "webkit")]
+        requests.add_filter_list(
+            list.clone(),
+            ParseOptions {
+                rule_types: adblock::lists::RuleTypes::NetworkOnly,
+                ..Default::default()
+            },
+        );
         set.add_filter_list(list, ParseOptions::default());
     }
     let engine = Engine::new_with_filter_set(set);
-    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("rules.dat");
-    fs::write(output, engine.serialize()).unwrap();
+    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(output.join("rules.dat"), engine.serialize()).unwrap();
+    #[cfg(feature = "webkit")]
+    webkit::compile(requests, &output);
 }
