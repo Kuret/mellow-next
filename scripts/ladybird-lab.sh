@@ -16,10 +16,12 @@ for tool in bwrap cmake clang clang++ git ninja jq tar curl python3 zip nasm pat
 done
 case "$#:$*" in
     0:)
+        linked=OFF
         revision=20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649
         digest=bba7488378bbe55eee407add5de47d7d3901cc4ed72ceee2f67b32456515d31c
         ;;
     1:--snapshot)
+        linked=ON
         revision=2be9ce865c9f1355aa58823c8edc3bc177519b55
         digest=effa260e569ceae35d195eda898acb065c06dee7c9e77438dd69dd95b6bc67d7
         ;;
@@ -77,12 +79,10 @@ build="$root/src/Build/release"
         -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_TARGET_TRIPLET=x64-linux-dynamic -DVCPKG_HOST_TRIPLET=x64-linux-dynamic \
         -DBUILD_TESTING=OFF -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF -DLADYBIRD_ENABLE_CCACHE=OFF \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+        -DMELLOW_LADYBIRD_LINKED="$linked" \
         -DCMAKE_PROJECT_ladybird_INCLUDE="$repo/helpers/ladybird/project.cmake"
     cmake --build "$build" --target mellow-ladybird -j "$jobs"
 )
-cargo test --locked -p mellow-host --features ladybird-tests --test engines --no-run --message-format=json >"$stage/build.json"
-testbin=$(jq -r 'select(.target.name=="engines" and .executable)|.executable' "$stage/build.json")
-test -x "$testbin"
 test -x "$build/bin/mellow-ladybird"
 runtime=()
 for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
@@ -90,16 +90,26 @@ for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
 done
 # Use a minimal font configuration for the copy of Fontconfig supplied by vcpkg.
 printf '%s\n' '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' >"$stage/fonts.conf"
-timeout -k 2s 120s bwrap --die-with-parent --new-session --unshare-all --clearenv \
-    --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv XDG_RUNTIME_DIR /tmp --setenv TMPDIR /tmp \
-    --setenv MELLOW_LADYBIRD "$build/bin/mellow-ladybird" \
-    --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
-    --ro-bind "$stage/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
-    --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
-    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
-    --ro-bind "$testbin" /test --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
-    "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 ladybird_ 2>&1 | tee "$stage/runtime.log"
-if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
-    echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
-    [[ $# -eq 0 ]] || exit 1
+run_checks() {
+    local feature=$1 suite=$2 testbin
+    cargo test --locked -p mellow-host --features "$feature" --test "$suite" --no-run --message-format=json >"$stage/build.json"
+    testbin=$(jq -r --arg suite "$suite" 'select(.target.name==$suite and .executable)|.executable' "$stage/build.json")
+    test -x "$testbin"
+    timeout -k 2s 120s bwrap --die-with-parent --new-session --unshare-all --clearenv \
+        --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv XDG_RUNTIME_DIR /tmp --setenv TMPDIR /tmp \
+        --setenv MELLOW_LADYBIRD "$build/bin/mellow-ladybird" \
+        --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+        --ro-bind "$stage/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+        --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
+        --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
+        --ro-bind "$testbin" /test --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
+        "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 ladybird_ 2>&1 | tee "$stage/runtime.log"
+    if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
+        echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
+        [[ $linked == OFF ]] || exit 1
+    fi
+}
+run_checks ladybird-tests engines
+if [[ $linked == ON ]]; then
+    run_checks ladybird-comparison web
 fi

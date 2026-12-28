@@ -138,7 +138,10 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
             binary,
             url,
             size,
-            Backend::LadybirdProbe(filter),
+            Backend::LadybirdProbe {
+                filter,
+                linked: false,
+            },
         )?)),
         Mode::Offscreen { filtering } => Ok(Box::new(PipeHost::launch(
             binary,
@@ -148,6 +151,37 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
         )?)),
     }
 }
+/// The snapshot can only join a disposable comparison against the lab's
+/// fixed local page. The helper independently verifies the URL and refuses
+/// to run when any non-loopback interface is present.
+#[cfg(all(target_os = "linux", feature = "ladybird-comparison"))]
+pub fn ladybird_fixture(url: &str) -> Option<PathBuf> {
+    let port = url
+        .strip_prefix("http://127.0.0.1:")?
+        .strip_suffix("/case/compare")?;
+    let number = port.parse::<std::num::NonZeroU16>().ok()?;
+    if number.to_string() != port || mellow_surface::validate(url).is_err() {
+        return None;
+    }
+    let binary = PathBuf::from(std::env::var_os("MELLOW_LADYBIRD")?);
+    (binary.is_absolute() && binary.is_file()).then_some(binary)
+}
+
+#[cfg(all(target_os = "linux", feature = "ladybird-comparison"))]
+pub fn compare_ladybird(url: String, size: Size) -> Result<Box<dyn Host>> {
+    let binary = ladybird_fixture(&url)
+        .ok_or_else(|| anyhow::anyhow!("Ladybird requires a local test page."))?;
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::LadybirdProbe {
+            filter: LadybirdFilter::Ublock,
+            linked: true,
+        },
+    )?))
+}
+
 pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
     Ok(Box::new(PipeHost::launch(
         binary,

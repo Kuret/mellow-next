@@ -153,7 +153,10 @@ impl Pending {
 #[derive(Clone, Copy)]
 pub enum Backend {
     #[cfg(target_os = "linux")]
-    LadybirdProbe(crate::LadybirdFilter),
+    LadybirdProbe {
+        filter: crate::LadybirdFilter,
+        linked: bool,
+    },
     Probe {
         filtering: bool,
     },
@@ -173,11 +176,19 @@ pub enum Backend {
 }
 
 impl Backend {
+    fn web_channel(self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::LadybirdProbe { linked, .. } => linked,
+            _ => !self.probe(),
+        }
+    }
+
     fn probe(self) -> bool {
         match self {
             Self::Probe { .. } => true,
             #[cfg(target_os = "linux")]
-            Self::LadybirdProbe(_) => true,
+            Self::LadybirdProbe { .. } => true,
             _ => false,
         }
     }
@@ -205,7 +216,7 @@ impl Backend {
     fn label(self) -> &'static str {
         match self {
             #[cfg(target_os = "linux")]
-            Self::LadybirdProbe(_) => "Ladybird",
+            Self::LadybirdProbe { .. } => "Ladybird",
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
             #[cfg(target_os = "linux")]
@@ -225,14 +236,21 @@ impl Backend {
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(target_os = "linux")]
-            Self::LadybirdProbe(filter) => {
+            Self::LadybirdProbe { filter, linked } => {
                 let address = probe.context("Ladybird requires a local test page.")?;
                 validate(address)?;
                 let mut child = isolated(binary, home);
                 child
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
-                    .env("MELLOW_MODE", "ladybird-probe-1")
+                    .env(
+                        "MELLOW_MODE",
+                        if linked {
+                            "ladybird-compare-1"
+                        } else {
+                            "ladybird-probe-1"
+                        },
+                    )
                     .env("MELLOW_PROBE", address)
                     .env(
                         "MELLOW_FILTER",
@@ -360,7 +378,7 @@ impl PipeHost {
             view: None,
             size,
             monitor: matches!(backend, Backend::Gecko { .. }).then(gecko::Monitor::default),
-            web,
+            web: backend.web_channel(),
             inspectable: backend.inspectable(),
             capture: false,
         })
@@ -777,7 +795,7 @@ fn serve(
     let frame_target = target.clone();
     #[cfg(target_os = "linux")]
     let supervisor = thread::current();
-    let web = probe.is_none();
+    let web = backend.web_channel();
     let frames = thread::Builder::new()
         .name(format!("{label}-frames"))
         .spawn(move || {

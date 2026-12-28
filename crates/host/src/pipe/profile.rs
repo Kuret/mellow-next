@@ -180,7 +180,7 @@ impl SiteData {
             #[cfg(target_os = "linux")]
             Backend::WebKit { filtering, .. } => (&mut self.webkit, Engine::WebKit, filtering),
             #[cfg(target_os = "linux")]
-            Backend::LadybirdProbe(_) => bail!("Probe pages require separate storage."),
+            Backend::LadybirdProbe { .. } => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -867,7 +867,7 @@ fn supervise(
             Connection::piped(&mut process)?
         }
         #[cfg(target_os = "linux")]
-        Backend::LadybirdProbe(_) => unreachable!(),
+        Backend::LadybirdProbe { .. } => unreachable!(),
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();

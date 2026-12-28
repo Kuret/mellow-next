@@ -11,6 +11,8 @@ extension-tests = []
 patch-tests = []
 # These suites need their own optional Linux helpers.
 ladybird-tests = []
+# Only for the offline UI experiment using the pinned source snapshot.
+ladybird-comparison = []
 webkit-tests = []
 
 [dependencies]
