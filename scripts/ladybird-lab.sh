@@ -80,7 +80,7 @@ build="$root/src/Build/release"
         -DCMAKE_PROJECT_ladybird_INCLUDE="$repo/helpers/ladybird/project.cmake"
     cmake --build "$build" --target mellow-ladybird -j "$jobs"
 )
-cargo test --locked -p mellow-host --test engines --no-run --message-format=json >"$stage/build.json"
+cargo test --locked -p mellow-host --features ladybird-tests --test engines --no-run --message-format=json >"$stage/build.json"
 testbin=$(jq -r 'select(.target.name=="engines" and .executable)|.executable' "$stage/build.json")
 test -x "$testbin"
 test -x "$build/bin/mellow-ladybird"

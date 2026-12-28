@@ -48,7 +48,7 @@ mod permissions;
 mod uploads;
 #[path = "web/video.rs"]
 mod video;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "webkit-tests"))]
 #[path = "web/webkit.rs"]
 mod webkit;
 

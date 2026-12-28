@@ -9,6 +9,9 @@ publish.workspace = true
 extension-tests = []
 # A second, older engine may only run inside the offline rehearsal.
 patch-tests = []
+# These suites need their own optional Linux helpers.
+ladybird-tests = []
+webkit-tests = []
 
 [dependencies]
 anyhow.workspace = true
