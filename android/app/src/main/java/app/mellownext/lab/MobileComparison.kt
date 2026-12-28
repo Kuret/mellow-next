@@ -13,7 +13,7 @@ internal interface ComparisonOutput {
 
 /** Test pages have no Session, no destination in the sidebar and no writer. */
 internal class MobileComparison(
-    row: Row,
+    val row: Row,
     lead: Engine,
     private val sites: MobileSites,
     private val retire: (MobileSites) -> Unit,
@@ -34,6 +34,10 @@ internal class MobileComparison(
     var problem by mutableStateOf<Int?>(null)
         private set
 
+    var restarting by mutableStateOf(false)
+        private set
+
+    var resetError by mutableStateOf(false)
     var confirming by mutableStateOf(false)
         private set
 
@@ -226,9 +230,18 @@ internal class MobileComparison(
         }
     }
 
+    fun requestRestart() {
+        if (closed || confirming) return
+        interrupt(leader)
+        confirming = true
+        restarting = true
+        resetError = false
+    }
+
     fun requestClose(): Boolean {
         if (confirming) {
             confirming = false
+            restarting = false
             return false
         }
         if (pages.none { it.edited || it.localResult }) return true

@@ -44,6 +44,7 @@ internal fun ComparisonScreen(
     val ready = pair.ready
     val waiting = pair.pages.any { it.loading && it.failure == null }
     val notice = pair.notice()
+    val stores = remember(pair) { actions.comparisonStores() }
     BackHandler { state.leaveComparison() }
     LaunchedEffect(pair, working, pair.ticking) {
         if (working && pair.ticking) pair.runClock()
@@ -79,6 +80,8 @@ internal fun ComparisonScreen(
                 TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
                     Text("Link", fontSize = 13.sp)
                 }
+            if (stores != null)
+                Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
             Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
         }
         if (notice != null)
@@ -117,15 +120,31 @@ internal fun ComparisonScreen(
     if (pair.confirming)
         AlertDialog(
             onDismissRequest = { state.leaveComparison() },
-            title = { Text("Discard comparison changes?") },
+            title = {
+                Text(
+                    if (pair.restarting) "Restart the comparison?"
+                    else "Discard comparison changes?"
+                )
+            },
             text = {
                 Text(
-                    "Closing both test pages discards unsaved edits. This won’t close your original tab."
+                    when {
+                        pair.resetError -> "Couldn’t open fresh comparison profiles."
+                        pair.restarting ->
+                            "Both engines will reopen the starting address in fresh profiles. This discards unsaved edits in both test pages."
+                        else ->
+                            "Closing both test pages discards unsaved edits. This won’t close your original tab."
+                    }
                 )
             },
             confirmButton = {
-                TextButton(onClick = { state.leaveComparison(discard = true) }) {
-                    Text("Discard", color = p.error)
+                TextButton(
+                    onClick = {
+                        if (pair.restarting && stores != null) state.restartComparison(pair, stores)
+                        else state.leaveComparison(discard = true)
+                    }
+                ) {
+                    Text(if (pair.restarting) "Restart" else "Discard", color = p.error)
                 }
             },
             dismissButton = {
@@ -146,6 +165,15 @@ private fun ComparisonPane(
     val page = pair.pages[i]
     val lead = pair.leader == i
     val driving = lead && pair.reason == null
+    val version =
+        remember(page) {
+            when (page.engine) {
+                Engine.Gecko -> org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION
+                Engine.Chromium ->
+                    runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }
+                        .getOrNull()
+            }
+        }
     val accent =
         when {
             pair.problem == i && !pair.separate -> p.error
@@ -180,7 +208,25 @@ private fun ComparisonPane(
                 size = 17.dp,
                 color = accent,
             )
-            Text(page.engine.name, fontSize = 14.sp, color = p.ink, fontWeight = FontWeight.Medium)
+            Column {
+                Text(
+                    page.engine.name,
+                    fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    color = p.ink,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (!version.isNullOrEmpty())
+                    Text(
+                        version,
+                        Modifier.widthIn(max = 111.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = p.quiet,
+                    )
+            }
             if (driving) Text("Lead", fontSize = 12.sp, color = accent)
             Text(
                 page.host,

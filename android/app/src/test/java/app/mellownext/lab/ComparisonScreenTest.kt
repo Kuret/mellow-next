@@ -85,12 +85,22 @@ class ComparisonScreenTest {
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Cancel").performClick()
                 compose.runOnIdle { assertSame(pair, state.comparing) }
+                compose.onNodeWithContentDescription("Restart both").performClick()
+                compose.onNodeWithText("Restart").performClick()
+                compose.runOnIdle { runBlocking { state.drain() } }
+                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                val fresh = state.comparing!!
+                assertNotSame(pair, fresh)
+                assertEquals(0, fresh.leader)
+                assertEquals(1, erased.size)
+                assertTrue(fresh.pages.all { it.sites !== erased.first() && it.url == start.url })
+                compose.runOnIdle { fresh.pages[0].userInput() }
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Discard").performClick()
                 compose.runOnIdle {
                     assertNull(state.comparing)
                     assertTrue(pair.pages.all { !it.alive && mounts.getValue(it).closed })
-                    assertEquals(1, erased.size)
+                    assertEquals(2, erased.size)
                     assertSame(original, state.current)
                     assertFalse(mounts.getValue(original).closed)
                     assertTrue(original.visible)

@@ -1068,6 +1068,45 @@ internal class BrowserState(
         }
     }
 
+    fun restartComparison(pair: MobileComparison, stores: ComparisonStores) {
+        fun permitted() =
+            active &&
+                foreground &&
+                comparing === pair &&
+                pair.restarting &&
+                !side.locked &&
+                !separate &&
+                !pair.closed &&
+                canUseChromium
+        queue {
+            if (!permitted()) return@queue
+            val fresh =
+                try {
+                    stores.open()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    pair.resetError = true
+                    return@queue
+                }
+            var retained = false
+            try {
+                if (!permitted()) return@queue
+                comparing =
+                    MobileComparison(
+                        pair.row,
+                        pair.engines[pair.leader],
+                        fresh,
+                        { stores.retire(it) },
+                    )
+                retained = true
+                pair.close()
+            } finally {
+                if (!retained) stores.retire(fresh)
+            }
+        }
+    }
+
     fun leaveComparison(discard: Boolean = false) {
         val pair = comparing ?: return
         if (!discard && !pair.requestClose()) return
