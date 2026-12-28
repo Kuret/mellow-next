@@ -16,6 +16,7 @@ pub struct Pane {
     pub engine: &'static str,
     pub version: String,
     pub bounds: Rect,
+    pub caption: Option<Rect>,
     pub cursor: CursorStyle,
     pub image: Option<Arc<RenderImage>>,
     pub url: String,
@@ -60,8 +61,27 @@ fn split(bounds: Rect, index: usize, count: usize) -> Rect {
     )
 }
 
+// The labels are shell controls. Keep every caption pixel outside the
+// surface used for hit testing, input replay and IME positioning.
+fn label(cell: Rect) -> (Rect, Option<Rect>) {
+    let extra = f32::from(cell.size.height) - 120.;
+    if extra < 18. {
+        return (cell, None);
+    }
+    let h = extra.min(26.);
+    let (x, y) = (cell.left().into(), cell.top().into());
+    let width = cell.size.width.into();
+    let page = rect(x, y, width, f32::from(cell.size.height) - h);
+    (page, Some(rect(x, page.bottom().into(), width, h)))
+}
+
 impl Pane {
+    pub fn viewport_size(&self) -> Size {
+        self.size
+    }
+
     fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32) -> Self {
+        let (bounds, caption) = label(bounds);
         let size = viewport(bounds).scaled(scale);
         let host = match engine {
             "Gecko" => mellow_host::gecko_helper()
@@ -82,6 +102,7 @@ impl Pane {
             engine,
             version: String::new(),
             bounds,
+            caption,
             cursor: CursorStyle::Arrow,
             image: None,
             url: String::new(),
@@ -109,6 +130,9 @@ impl Pane {
         }
     }
     fn point(&self, pos: Pos) -> Option<Point> {
+        if !self.bounds.contains(&pos) {
+            return None;
+        }
         let local = pos - self.bounds.origin;
         Point::from_ratio(
             f32::from(local.x) as f64 / f32::from(self.bounds.size.width) as f64,
@@ -311,7 +335,8 @@ impl Comparison {
     pub fn resize(&mut self, bounds: Rect, scale: f32) {
         let count = self.panes.len();
         for n in 0..count {
-            let b = split(bounds, n, count);
+            let (b, caption) = label(split(bounds, n, count));
+            self.panes[n].caption = caption;
             let size = viewport(b).scaled(scale);
             if self.panes[n].size != size || self.panes[n].bounds != b {
                 self.invalidate(n, Reason::Layout);
@@ -559,6 +584,26 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn label_is_never_an_input_target_for_the_page() {
+        for h in 119..=780 {
+            let cell = rect(233., 17., 355., h as f32);
+            let (page, legend) = label(cell);
+            assert_eq!(page.size.width, cell.size.width);
+            assert_eq!(page.top(), cell.top());
+            if let Some(legend) = legend {
+                assert!(f32::from(page.size.height) >= 120.);
+                assert_eq!(legend.top(), page.bottom());
+                assert_eq!(legend.bottom(), cell.bottom());
+                assert!(!page.contains(&legend.origin));
+                assert!(!page.contains(&legend.center()));
+            } else {
+                assert!(h < 138);
+                assert_eq!(page, cell);
+            }
+        }
+    }
+
     #[test]
     fn four_panes_use_a_grid_on_a_small_display() {
         let area = rect(232., 7., 710., 558.);

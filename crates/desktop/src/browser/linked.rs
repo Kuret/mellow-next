@@ -14,6 +14,18 @@ pub(super) enum Control {
     Scale(i16),
 }
 
+fn engine_version(pane: &Pane) -> &str {
+    if pane.failed {
+        "Stopped"
+    } else if pane.stalled() {
+        "No response"
+    } else if pane.version.is_empty() {
+        "Starting…"
+    } else {
+        &pane.version
+    }
+}
+
 fn status(scene: &Comparison) -> String {
     if let Some(stop) = scene.stopped() {
         let engine = scene.panes[stop.pane].engine;
@@ -166,15 +178,7 @@ impl Browser {
         } else {
             ""
         };
-        let version = if pane.failed {
-            "Stopped".into()
-        } else if pane.stalled() {
-            "No response".into()
-        } else if pane.version.is_empty() {
-            "Starting…".into()
-        } else {
-            pane.version.clone()
-        };
+        let version = engine_version(pane);
         let title = format!("Lead with {}", pane.engine);
         let mut row = vbox()
             .id(("comparison-engine", i))
@@ -197,7 +201,7 @@ impl Browser {
                     .child(ellipsis(pane.engine).font_weight(FontWeight::MEDIUM))
                     .child(caption(action, p.accent)),
             )
-            .child(caption(version, p.sub).truncate());
+            .child(caption(version.to_owned(), p.sub).truncate());
         if !pane.url.is_empty() {
             row = row.child(caption(pane.url.clone(), p.sub).w_full().truncate());
         }
@@ -368,6 +372,81 @@ impl Browser {
         )
     }
 
+    fn comparison_caption(
+        &self,
+        scene: &Comparison,
+        pane: &Pane,
+        i: usize,
+        bounds: Rect,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        let lead = scene.linked() && scene.leader() == i;
+        let paused = scene.waiting() && scene.stopped().is_some_and(|stop| stop.pane == i);
+        let switch = scene.linked() && !lead && scene.can_link();
+        let size = pane.viewport_size();
+        let title = format!("{}  {}", pane.engine, engine_version(pane));
+        let color = if paused {
+            p.danger
+        } else if lead || switch {
+            p.accent
+        } else {
+            p.sub
+        };
+        let action = if paused {
+            "Paused"
+        } else if switch {
+            "Lead"
+        } else if lead {
+            "Leading"
+        } else {
+            ""
+        };
+        let mut label = place(bounds)
+            .id(("test-view-label", i))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .rounded(px(7.))
+            .overflow_hidden()
+            .text_size(px(11.))
+            .line_height(px(15.))
+            .when(paused || lead, |el| {
+                el.child(div().flex_none().size(px(6.)).rounded_full().bg(color))
+            })
+            .child(
+                ellipsis(title.clone())
+                    .text_color(p.ink)
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .when(bounds.size.width >= px(280.), |el| {
+                el.child(caption(
+                    format!("{} × {}", size.width(), size.height()),
+                    p.sub,
+                ))
+            })
+            .child(caption(action, color));
+        if switch {
+            label = label
+                .role(Role::Button)
+                .aria_label(format!("Lead with {title}"))
+                .cursor_pointer()
+                .hover(move |el| el.bg(p.hover))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    // A mismatch may arrive between pointer down and up.
+                    if this.linked.as_deref().is_some_and(Comparison::linked) {
+                        this.run(Op::Linked(Control::Lead(i)), w, cx);
+                    }
+                }));
+        } else {
+            label = label
+                .role(Role::Label)
+                .aria_label(format!("{title} {action}"));
+        }
+        label
+    }
+
     pub(super) fn draw_comparison(
         &mut self,
         mut root: Stateful<Div>,
@@ -492,6 +571,9 @@ impl Browser {
                 );
             }
             root = root.child(card);
+            if let Some(bounds) = pane.caption {
+                root = root.child(self.comparison_caption(scene, pane, i, bounds, cx));
+            }
         }
         root = root.child(self.comparison_sidebar(scene, w, cx));
         if let Some(dialog) = self.close_view(cx) {

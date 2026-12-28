@@ -319,7 +319,7 @@ def check_registration(root, env, key):
 def check_linked(key, left, top, width, height, scale, wait_page, read_title):
     checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
     w = (width / scale - 232 - 7 - 6) // 2
-    h = height / scale - 14
+    h = height / scale - 14 - 26  # outer insets and the engine caption
 
     def move(x, y):
         checked(
@@ -383,7 +383,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             both("hover")
             click()
             both("click")
-            move(72, 185)
+            move(232 + 6 + 1.5 * w, 7 + h + 13)
             click()
             point(1, 0.17, 0.36)
             checked("xdotool", "mousedown", "1")

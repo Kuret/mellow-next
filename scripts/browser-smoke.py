@@ -1745,8 +1745,11 @@ def exercise_linked(left, right, send, base, visits, mixed):
         send("release")
         both("click")
         time.sleep(0.2)
-        # Lead from the other engine for the drag and wheel phases.
-        click(72, 110 if mixed else 185)
+        # A pane caption can switch the leader without sending a page click.
+        if mixed:
+            click(72, 110)
+        else:
+            click(805, height - 20)
         x = 232 if mixed else 590
         mixed = not mixed
         time.sleep(0.18)
@@ -1770,7 +1773,10 @@ def exercise_linked(left, right, send, base, visits, mixed):
         capture("mismatch")
         assert not any("wrong" in path for path in visits), visits
         # A hover mismatch must hold even a slightly delayed click until
-        # the user explicitly chooses to work separately.
+        # the user explicitly chooses to work separately. The caption of
+        # the other pane cannot implicitly authorize a retry either.
+        click(305 if mixed else 805, height - 20)
+        time.sleep(0.1)
         click(x + 181, 674)
         time.sleep(0.1)
         assert not any("wrong" in path for path in visits), visits
@@ -1913,8 +1919,11 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         send("release")
         observed("click", lanes)
         time.sleep(0.3)
-        # Switch leaders during the comparison, then test drag and wheel input.
-        click(78, 105)
+        # Exercise caption and sidebar switching while the pages are live.
+        if four:
+            click(406, height - 20)
+        else:
+            click(78, 105)
         time.sleep(0.15)
         move(315, 276)
         send("press")
