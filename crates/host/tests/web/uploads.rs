@@ -74,7 +74,7 @@ fn closed(tab: &mut Tab, ticket: UploadId, accepted: bool) -> Result<()> {
     Ok(())
 }
 
-fn exercise(
+pub(super) fn exercise(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
     single: fn(&str) -> Result<Tab>,
 ) -> Result<()> {
@@ -209,4 +209,46 @@ fn gecko_uploads() -> Result<()> {
         |profile, url, size| profile.gecko(path.clone().into(), url, size),
         Tab::gecko,
     )
+}
+pub(super) fn restricted(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let data = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(data.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::restricted(Some(store));
+    let url = format!("{}/uploads", site.origin);
+    let mut tab = Tab {
+        host: launch(&mut profile, url.clone(), Size::new(720, 460))?,
+        seen: vec![],
+    };
+    tab.title("Pick")?;
+    tab.address(&url, true)?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for y in [22., 72.] {
+        tab.seen.retain(|e| *e != E::Refused);
+        tab.click(y);
+        tab.wait(|e| {
+            assert!(!matches!(e, E::Upload(_)), "{e:?}");
+            *e == E::Refused
+        })?;
+    }
+    tab.click(225.);
+    tab.title("Responsive")?;
+    assert!(!tab.seen.iter().any(|e| matches!(e, E::Upload(_))));
+    assert!(tab.host.upload_target(UploadId::MIN).is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium with the local file chooser"]
+fn browser_protected_uploads() -> Result<()> {
+    let path = env::var("MELLOW_CEF_OSR")?;
+    restricted(|profile, url, size| profile.chromium(path.clone().into(), url, size, true))
+}
+#[test]
+#[ignore = "Requires Gecko with the local file chooser"]
+fn gecko_protected_uploads() -> Result<()> {
+    let path = env::var("MELLOW_GECKO")?;
+    restricted(|profile, url, size| profile.gecko(path.clone().into(), url, size))
 }

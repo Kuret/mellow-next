@@ -224,7 +224,7 @@ struct Route {
 pub(super) struct Hub {
     pub(super) capture: capture::Watch,
     can_capture: bool,
-    can_download: bool,
+    can_transfer_files: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
@@ -239,6 +239,19 @@ pub(super) struct Hub {
     retired: AtomicBool,
     last_heartbeat: Mutex<Option<Instant>>,
     routes: Mutex<BTreeMap<ViewId, Route>>,
+}
+
+fn refuse_files(event: &WebEvent) -> Option<Control> {
+    use mellow_surface::{DownloadCommand, DownloadEvent, UploadEvent, UploadReply};
+    match event {
+        WebEvent::Download(DownloadEvent::Offer(offer)) => {
+            Some(Control::Download(DownloadCommand::Cancel(offer.id)))
+        }
+        WebEvent::Upload(UploadEvent::Show(request)) => {
+            Some(Control::Upload(UploadReply::cancel(request.id)))
+        }
+        _ => None,
+    }
 }
 
 impl Hub {
@@ -501,17 +514,13 @@ impl Hub {
                 let Some(route) = routes.get(&id) else {
                     continue;
                 };
-                // A protected profile may still receive an offer from an
-                // engine. Never mint an acceptance ticket for that offer.
-                if !self.can_download
-                    && let Some(Packet::Event(WebEvent::Download(crate::DownloadEvent::Offer(
-                        offer,
-                    )))) = &packet
+                // Do not register a request or issue a ticket for any
+                // transfer that the Space's policy forbids.
+                if !self.can_transfer_files
+                    && let Some(Packet::Event(event)) = &packet
+                    && let Some(cancel) = refuse_files(event)
                 {
-                    if route
-                        .control
-                        .push(Control::Download(crate::DownloadCommand::Cancel(offer.id)))
-                    {
+                    if route.control.push(cancel) {
                         let _ = wake.try_send(());
                         #[cfg(target_os = "linux")]
                         self.notify();
@@ -644,7 +653,7 @@ impl Pool {
             native: backend.native(),
             #[cfg(target_os = "linux")]
             seat: (engine == Engine::WebKit).then(Mutex::default),
-            can_download: !restricted,
+            can_transfer_files: !restricted,
             can_capture: !restricted
                 && engine != Engine::WebKit
                 && cfg!(any(target_os = "linux", target_os = "windows")),
@@ -861,7 +870,7 @@ fn supervise(
         Backend::WebKit { dedicated, .. } => {
             let suffix = if dedicated {
                 "-private"
-            } else if hub.can_download {
+            } else if hub.can_transfer_files {
                 "-files"
             } else {
                 ""
