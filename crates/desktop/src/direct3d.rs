@@ -1,4 +1,4 @@
-//! Register the Chromium frame as a normal GPUI image. The original NT
+//! Register an engine frame as a normal GPUI image. The original NT
 //! resource stays open while a view can still repaint after device loss.
 use gpui::ImageId;
 use gpui_renderer_d3d11::external::{Device, Image, ImageSource, Registration};
@@ -26,7 +26,7 @@ impl ImageSource for Frame {
                 Ok(Image::Texture(texture))
             }
             Err(error) => {
-                // A hybrid GPU can put GPUI and Chromium on different
+                // A hybrid GPU can put GPUI and the helper on different
                 // adapters. Import via the source adapter in that case.
                 let frame = self.0.readback()?;
                 trace::record(extent, Some(error));

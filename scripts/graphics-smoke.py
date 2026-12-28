@@ -134,7 +134,9 @@ def animate(root, options):
             raise RuntimeError("Too many open descriptors after rescaling.", counts)
         print(f"Open descriptors after each scale pass {counts}")
         data = inspect(log)
-        if not options.expect_readback and "Chromium readback" in data:
+        if not options.expect_readback and (
+            "Chromium readback" in data or "Readback texture" in data
+        ):
             raise RuntimeError("Unexpected fallback.", data[-500:])
         if process.poll() is not None:
             raise RuntimeError("The browser exited during the scale test.")

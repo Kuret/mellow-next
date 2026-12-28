@@ -50,7 +50,7 @@ impl Trace {
             self.intervals.clear();
             eprintln!("{mode} texture {} {w}x{h}", self.count);
             if let Some(error) = fallback {
-                eprintln!("Chromium readback. {error}");
+                eprintln!("Texture readback. {error}");
             }
             return;
         }
