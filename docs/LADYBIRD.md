@@ -77,6 +77,8 @@ The alpha logged an exception involving `self.wrappedJSObject` despite passing t
 
 With the snapshot, Ladybird led a hover and a click. The same button appeared on opposite sides in different panes. All four engines followed the click to the same address. Chromium then led a drag and a nested scroll in both directions. The lists had different lengths. In one run all four scroll positions were within 0.1 percentage points of each other.
 
+In the four-pane test, choosing **Lead** under the Chromium pane switched control from Ladybird without clicking the page. A narrow window placed the four panes in two rows. All four panes had the same viewport size.
+
 When two buttons said **Remove** and two said **Keep**, Mellow paused without clicking any of them. A second comparison opened just WebKit and Ladybird. It repeated the click and stopped on the same disagreement. The second client received only the original WebKit tab.
 
 The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercised zoom and rejected a password field, a form submission and navigation away from the test page. The lab uses the [same hit test](../crates/compare/src/target.js) as the other engines. The helper runs it through a fixed script in the test document. The helper has no remote debugging port. Use this setup only with controlled test content.
