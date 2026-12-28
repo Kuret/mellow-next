@@ -55,15 +55,15 @@ impl ServerPrompt {
                 LinkStep::ServerReview,
                 "Change server key?",
                 format!("Current\n{current}\nNew\n{new}"),
-                "Compare the new address and server ID with your relay’s terminal. Cancel if either differs. Existing devices stay linked. Pending invitations expire.",
-                "Confirm server change",
+                "Compare the new address and server ID with those shown on your relay. Cancel if either differs. Existing devices stay linked. Pending link codes expire.",
+                "Confirm server key change",
             )
         } else {
             (
                 LinkStep::ServerEntry,
                 "Update server key",
                 current,
-                "Use the code from your relay’s terminal after changing its key. If you skipped a change, pass the server ID above to server-code or server-qr.",
+                "Use the code from your relay after changing its key. If this device missed an earlier key change, run server-code or server-qr with the server ID shown above.",
                 "Review server key",
             )
         };

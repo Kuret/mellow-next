@@ -79,7 +79,7 @@ impl Location {
         if let Some(saved) = db.read_local::<Option<Self>>(PERSONAL)? {
             ensure!(
                 saved.matches(&profile.endpoint),
-                "The personal relay changed."
+                "The saved relay address does not match this profile."
             );
             Ok(saved)
         } else {

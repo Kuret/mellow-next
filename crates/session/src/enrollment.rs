@@ -88,7 +88,7 @@ impl Session {
         }
         anyhow::ensure!(
             matches!(self.files.storage, Storage::Device(_)),
-            "The personal relay changed."
+            "The saved relay address does not match this profile."
         );
         self.client.enable_personal(profile, grant)
     }

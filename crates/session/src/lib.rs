@@ -145,7 +145,7 @@ pub enum LabError {
     #[error("Use the server key change code for the server ID shown on this device.")]
     ServerCode,
     #[error(
-        "The relay couldn’t verify this device and its saved changes. The server address and key are unchanged."
+        "The relay couldn’t verify this device’s sync history. The server address and key are unchanged."
     )]
     ServerHistory,
     #[error("This device no longer has access to personal sync.")]
