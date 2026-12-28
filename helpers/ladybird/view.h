@@ -53,7 +53,16 @@ class ProbeApp final : public WebView::Application {
     bool m_place_tabs { false };
     bool ui_places_tabs_in_windows() const override { return m_place_tabs; }
 
+    Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab active, WebView::ViewImplementation const* source, MayBePrivate) const override
+    {
+        if (!m_place_tabs || !open_tool || active != Web::HTML::ActivateTab::Yes
+            || !source || source->is_private() != WebView::IsPrivate::No)
+            return {};
+        return open_tool(*source);
+    }
+
 public:
+    Function<Optional<WebView::ViewImplementation&>(WebView::ViewImplementation const&)> open_tool;
     void begin_extension_window() { m_place_tabs = true; }
 #endif
 };

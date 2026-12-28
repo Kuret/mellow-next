@@ -22,7 +22,9 @@ public:
     {
     }
 
-    ~ToolbarProbe() { close(); }
+    ~ToolbarProbe() { close(false); }
+
+    ExtensionPage* tool() { return m_tool.has_value() ? &*m_tool : nullptr; }
 
     Optional<u64> panel_id()
     {
@@ -43,11 +45,12 @@ public:
         }, WebView::ExtensionPopup::minimum_size);
     }
 
-    bool dismiss()
+    bool dismiss(bool restore_focus = true)
     {
+        m_activation.clear();
         if (!m_open && !m_tool.has_value())
             return true;
-        close();
+        close(restore_focus);
         return present() && protection("Closed"sv, m_enabled);
     }
 
@@ -101,6 +104,8 @@ public:
                 return dismiss();
             if (!*down && m_pointer.buttons == Web::UIEvents::MouseButton::None)
                 return true;
+            if (!*down)
+                m_activation = MonotonicTime::now() + AK::Duration::from_seconds(1);
             return m_pointer.press(view, *down);
         }
         if (input.has_value() && (input->has_array("Motion"sv) || input->has_array("Scroll"sv)))
@@ -126,17 +131,20 @@ private:
                 weak->watch_popup();
                 return;
             }
-            if (!weak->dismiss())
+            // A self-close may precede the extension's tabs.create or
+            // windows.create. Only an explicit dismissal cancels it.
+            weak->close();
+            if (!weak->present() || !weak->protection("Closed"sv, weak->m_enabled))
                 weak->m_loop.quit(4);
         });
     }
 
-    void close()
+    void close(bool restore_focus = true)
     {
         m_open = false;
         if (m_tool.has_value()) {
             m_tool.clear();
-            m_page.set_has_system_focus(true);
+            m_page.set_has_system_focus(restore_focus);
         }
         m_pointer = {};
         m_pointer.position = { -1, -1 };
@@ -145,9 +153,35 @@ private:
         Application::the().close_extension_popup(m_page.view_id());
     }
 
+    bool create_tool(WebView::Extension const& addon, Gfx::IntSize bounds)
+    {
+        m_tool.emplace(m_page, m_id, m_stream);
+        if (m_tool->create(addon, bounds, m_loop, [this](StringView tool) { return protection(tool, m_enabled); }))
+            return true;
+        m_tool.clear();
+        return false;
+    }
+
 public:
+    // The popup closes itself while its background script asks the
+    // browser for a tab. Accept one such request after a popup click.
+    Optional<WebView::ViewImplementation&> from_popup(Gfx::IntSize bounds)
+    {
+        if (!m_activation.has_value() || MonotonicTime::now() > m_activation.release_value()
+            || m_tool.has_value() || !Application::has_extension_registry())
+            return {};
+        auto addon = Application::extension_registry().find_by_id(ublock);
+        if (!addon)
+            return {};
+        close();
+        if (!create_tool(*addon, bounds))
+            return {};
+        return m_tool->view();
+    }
+
     bool command(StringView panel, auto const& panes, Gfx::IntSize bounds)
     {
+        m_activation.clear();
         if (panel == "Closed"sv) {
             close();
             return present() && protection("Closed"sv, m_enabled);
@@ -161,9 +195,7 @@ public:
 
         close();
         if (panel == "Dashboard"sv || panel == "Logger"sv) {
-            m_tool.emplace(m_page, m_id, m_stream);
-            if (!m_tool->create(*addon, bounds, m_loop, [this](StringView tool) { return protection(tool, m_enabled); })
-                || !m_tool->open(panel)) {
+            if (!create_tool(*addon, bounds) || !m_tool->open(panel)) {
                 close();
                 return refused();
             }
@@ -297,6 +329,7 @@ private:
     bool m_checked { false };
     bool m_open { false };
     bool m_captured { false };
+    Optional<MonotonicTime> m_activation;
     Optional<ExtensionPage> m_tool;
     Pointer m_pointer;
     URL::URL m_url;

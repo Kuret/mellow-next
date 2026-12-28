@@ -77,6 +77,7 @@ struct ProfileTest {
         if (!panes.contains(selected))
             selected = ids.is_empty() ? 0 : ids.first();
 
+        ExtensionPage* popup = nullptr;
         WebView::WindowReport window;
         window.window_key = 1;
         window.is_focused = focused && selected;
@@ -86,17 +87,62 @@ struct ProfileTest {
                 window.current_index = window.view_ids.size();
                 window.bounds.set_size(pane.bounds);
             }
-            if (pane.toolbar.has_value() && (key != selected || !focused) && !pane.toolbar->dismiss())
+            if (pane.toolbar.has_value() && (key != selected || !focused) && !pane.toolbar->dismiss(false))
                 return false;
             window.view_ids.append(pane.view->view_id());
             if (pane.toolbar.has_value()) {
-                if (auto tool = pane.toolbar->panel_id(); tool.has_value()) {
-                    window.current_index = window.view_ids.size();
-                    window.view_ids.append(*tool);
+                if (auto* tool = pane.toolbar->tool()) {
+                    if (tool->popup()) {
+                        popup = tool;
+                        window.is_focused = false;
+                    } else {
+                        window.current_index = window.view_ids.size();
+                        window.view_ids.append(tool->view().view_id());
+                    }
                 }
             }
         }
-        return WebView::ExtensionTabs::window_did_report(window);
+        return WebView::ExtensionTabs::window_did_report(window) && (!popup || popup->report());
+    }
+
+    Optional<WebView::ViewImplementation&> open_tool(WebView::ViewImplementation const& source)
+    {
+        if (!focused || !selected)
+            return {};
+        auto found = panes.find(selected);
+        if (found == panes.end() || !found->value->toolbar.has_value())
+            return {};
+        auto& pane = *found->value;
+        if (&source != pane.view.ptr())
+            return {};
+        auto tab = pane.toolbar->from_popup(pane.bounds);
+        if (tab.has_value()) {
+            // Finish tabs.create before reporting the placement to the
+            // extension. Its continuation can immediately issue a query.
+            loop.deferred_invoke([this] {
+                if (!report_tabs())
+                    loop.quit(4);
+            });
+        }
+        return tab;
+    }
+
+    Optional<u64> open_popup(WebView::WindowRequest const& request)
+    {
+        if (request.kind != WebView::WindowRequest::Kind::OpenWindow || !request.is_popup
+            || request.urls.size() != 1 || request.is_private || request.view_id.has_value()
+            || !focused || !selected || !panes.contains(selected))
+            return {};
+        auto& pane = *panes.get(selected).value();
+        if (!pane.toolbar.has_value() || !pane.toolbar->from_popup(pane.bounds).has_value())
+            return {};
+        auto key = pane.toolbar->tool()->open_popup(request.urls.first(), pane.bounds);
+        if (!key.has_value() || !report_tabs()) {
+            if (!pane.toolbar->dismiss())
+                loop.quit(4);
+            return {};
+        }
+        return key;
     }
 
     bool close(u32 id)
@@ -263,8 +309,12 @@ struct ProfileTest {
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
             if (*hidden) {
                 pane.composition.cancel();
-                if (pane.toolbar.has_value() && !pane.toolbar->dismiss())
-                    return false;
+                if (pane.toolbar.has_value()) {
+                    if (selected == id)
+                        focused = false;
+                    if (!pane.toolbar->dismiss(false) || !report_tabs())
+                        return false;
+                }
             }
             using Visibility = Web::HTML::VisibilityState;
             page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
@@ -350,7 +400,7 @@ struct ProfileTest {
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
                 if (!*focus)
                     pane.composition.cancel();
-                page.set_has_system_focus(*focus);
+                page.set_has_system_focus(*focus && (!pane.toolbar.has_value() || !pane.toolbar->tool()));
                 if (*focus)
                     selected = id;
                 if (selected != id)
@@ -469,6 +519,14 @@ ErrorOr<int> run_profile_probe()
         app->begin_extension_window();
     }
     ProfileTest test { loop, stream, {} };
+    app->open_tool = [&test](auto const& source) { return test.open_tool(source); };
+    WebView::ExtensionTabs::set_ui_window_request_handler([&test](auto const& request, auto respond) {
+        if (auto key = test.open_popup(request); key.has_value())
+            respond({}, key);
+        else
+            respond("Unsupported window request"_string, {});
+    });
+    WebView::ExtensionTabs::ui_did_start();
     auto beat = [&] {
         u32 bytes[] { 0, 0 };
         if (fwrite(bytes, sizeof(u32), 2, stream) != 2 || fflush(stream) != 0)
@@ -479,6 +537,8 @@ ErrorOr<int> run_profile_probe()
     heartbeat->start();
     auto status = run_commands(loop, input, [&](StringView command) { return test.handle(command); });
     heartbeat->stop();
+    WebView::ExtensionTabs::set_ui_window_request_handler(nullptr);
+    app->open_tool = nullptr;
     test.panes.clear();
     if (saved.has_value()) {
         // The last session reference can belong to a pending callback

@@ -420,6 +420,16 @@ fn ladybird_picker() -> Result<()> {
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_dashboard_logger() -> Result<()> {
+    exercise_tools(false)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_popup_opens_extension_tools() -> Result<()> {
+    exercise_tools(true)
+}
+
+fn exercise_tools(popup: bool) -> Result<()> {
     use mellow_host::BlockerPanel::*;
     let dir = tempfile::tempdir()?;
     let site = Site::new(String::new())?;
@@ -432,9 +442,19 @@ fn ladybird_dashboard_logger() -> Result<()> {
     let title = "blocked hidden marked";
     tab.title(title)?;
     tab.seen.clear();
-    for panel in [Dashboard, Logger] {
-        tab.host.web(A::Blocker(panel));
+    for (x, panel) in [(696., Dashboard), (645., Logger)] {
+        if popup {
+            tab.host.web(A::Blocker(Controls));
+            expect_panel(&mut tab, Controls, true)?;
+            let y = tab.wait_for_ubo_popup()?;
+            tab.click_at(x, y, Button::Left);
+        } else {
+            tab.host.web(A::Blocker(panel));
+        }
         expect_panel(&mut tab, panel, true)?;
+        // The popup can close before its background task opens the tab.
+        tab.seen
+            .retain(|e| !matches!(e, E::Protection { panel: Closed, .. }));
         if panel == Logger {
             inspect_logger(&mut tab, title)?;
         }

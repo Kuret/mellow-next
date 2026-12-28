@@ -1,6 +1,7 @@
 #pragma once
 
 #include <LibWebView/Extension.h>
+#include <LibWebView/ExtensionTabs.h>
 #include "keyboard.h"
 
 namespace {
@@ -70,6 +71,46 @@ public:
     }
 
     View& view() { return *m_view; }
+
+    bool popup() const { return m_popup.has_value(); }
+
+    // The pinned extension's default is a detached request logger. Give
+    // it a popup window of its own in the extension's window model. The
+    // host presents it in the same local overlay as an ordinary tool.
+    Optional<u64> open_popup(URL::URL const& url, Gfx::IntSize bounds)
+    {
+        auto fragment = String::formatted("?popup=1#_+{}", m_owner.view_id());
+        if (fragment.is_error())
+            return {};
+        auto expected = URL::Parser::basic_parse(fragment.value(), m_logger);
+        if (!expected.has_value() || *expected != url)
+            return {};
+        WebView::WindowReport report;
+        report.is_focused = true;
+        report.is_popup = true;
+        report.current_index = 0;
+        report.window_key = 1 + m_view->view_id();
+        report.bounds.set_size(bounds);
+        report.view_ids.append(m_view->view_id());
+        m_logger = expected.release_value();
+        m_popup = move(report);
+        m_view->load_from_browser_ui(url);
+        return m_popup->window_key;
+    }
+
+    bool report()
+    {
+        return !m_popup.has_value() || WebView::ExtensionTabs::window_did_report(*m_popup);
+    }
+
+    ~ExtensionPage()
+    {
+        if (m_popup.has_value()) {
+            m_popup->is_closing = true;
+            m_popup->is_focused = false;
+            report();
+        }
+    }
 
     bool open(StringView panel)
     {
@@ -144,6 +185,7 @@ private:
     URL::URL m_dashboard;
     URL::URL m_logger;
     StringView m_visible;
+    Optional<WebView::WindowReport> m_popup;
     Pointer m_pointer;
     OwnPtr<View> m_view;
 };
