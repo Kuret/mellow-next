@@ -51,6 +51,11 @@ private struct TabCommands: View {
   let item: Row
   let essential: Bool
   var body: some View {
+    if item.folder {
+      Button("New subfolder", systemImage: "folder.badge.plus") {
+        browser.sheet = .subfolder(item.id)
+      }
+    }
     Button("Rename", systemImage: "pencil") { browser.sheet = .rename(item.id) }
     if !item.folder {
       Button(

@@ -1232,6 +1232,10 @@ private func exerciseTabPositions() async throws {
   browser.place(renewed, .after, second.id)
   await browser.drain()
   precondition(browser.side.rows.map(\.id) == [folder, second.id, link.id])
+  browser.folded.insert(folder)
+  browser.createFolder("Hotels", under: folder)
+  await browser.drain()
+  precondition(browser.side.rows[1].parentId == folder && browser.folded.isEmpty)
   precondition(browser.active == nil)
 }
 // Arguments and logs never carry codes. The JVM parent owns the other end

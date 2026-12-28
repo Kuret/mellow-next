@@ -75,6 +75,21 @@ struct TabDragSession {
 }
 
 extension Browsing {
+  func createFolder(_ name: String, under parent: String, picks: [TabPick] = []) {
+    let space = side.spaceId
+    write({ core in
+      try core.folderWithTabs(space: space, parent: parent, title: name, picks: picks)
+    }) { [weak self] _ in
+      guard let self, side.spaceId == space else { return }
+      var remaining = Set<String>()
+      var next: String? = parent
+      while let id = next, !id.isEmpty, remaining.insert(id).inserted {
+        next = side.item(id)?.parentId
+      }
+      folded.subtract(remaining)
+    }
+  }
+
   func place(_ pickup: TabPickup, _ placement: DropTarget, _ anchor: String) {
     guard pickup.current(in: side), !pickup.excludes(in: side).contains(anchor),
       side.item(anchor) != nil

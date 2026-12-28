@@ -7,6 +7,7 @@ extension Panel {
     case .newTab: "New tab"
     case .location: "Address"
     case .newFolder: "New folder"
+    case .subfolder: "New subfolder"
     case .createSpace: "New Space"
     case .createIsolated: "New isolated Space"
     case .renameSpace: "Rename Space"
@@ -167,6 +168,7 @@ private struct EditName: View {
     case .renameSpace: browser.write { try $0.renameSpace(space: space, title: title) }
     case .rename(let id): browser.edit(.rename, id, title)
     case .newFolder: browser.edit(.newFolder, space, title)
+    case .subfolder(let parent): browser.createFolder(title, under: parent)
     default: return
     }
     browser.sheet = nil
@@ -642,7 +644,7 @@ struct BrowserPanels: View {
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
-    case .newFolder, .createSpace, .createIsolated, .renameSpace, .rename:
+    case .newFolder, .subfolder, .createSpace, .createIsolated, .renameSpace, .rename:
       EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync

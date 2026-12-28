@@ -7,6 +7,7 @@ import Observation
 
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, createIsolated, renameSpace
+  case subfolder(String)
   case rename(String)
   case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
   case split(String)
