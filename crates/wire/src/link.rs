@@ -1,5 +1,7 @@
 //! Conventions shared by registration and live synchronization.
 use sha2::{Digest, Sha256};
+mod transport;
+pub use transport::{Authentication, Transport, valid_bearer};
 use url::Url;
 
 pub type Credential = [u8; 32];
