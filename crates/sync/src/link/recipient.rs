@@ -1,10 +1,13 @@
 use super::{
     Check, Error, Grant, Platform, Profile, Result, binding, context, remote, transfer_key,
 };
-use crate::{Key, devices::KeyHistory};
+use crate::{
+    Key,
+    devices::{KeyHistory, Redirect},
+};
 use mellow_wire::{
     Id,
-    link::{Action, Candidate, LinkCode, Reply},
+    link::{Action, Candidate, LinkCode, Reply, ServerChange},
 };
 use rand::{Rng, rngs::OsRng};
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,9 @@ pub enum JoinStage {
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
 pub struct Joining {
     raw: String,
+    #[serde(default)]
+    #[zeroize(skip)]
+    redirect: Redirect,
     #[zeroize(skip)]
     device: Id,
     token: String,
@@ -41,6 +47,7 @@ impl Joining {
         let code = LinkCode::parse(raw).ok_or(Error::Invalid)?;
         let mut joining = Self {
             raw: raw.trim().to_owned(),
+            redirect: Redirect::default(),
             device: Id::new_v4(),
             token: code.transport().issue().as_str().to_owned(),
             vault: String::new(),
@@ -88,7 +95,19 @@ impl Joining {
     }
 
     pub fn endpoint(&self) -> Result<String> {
-        Ok(self.code()?.endpoint)
+        Ok(self
+            .redirect
+            .address(&self.code()?)
+            .ok_or(Error::Invalid)?
+            .to_owned())
+    }
+    pub fn server_destination(&self, change: &ServerChange) -> Option<String> {
+        self.redirect.destination(&self.code().ok()?, change)
+    }
+    pub fn confirm_server(&mut self, change: &ServerChange) -> Result<()> {
+        self.redirect
+            .accept(&self.code()?, change)
+            .ok_or(Error::Invalid)
     }
     pub fn stage(&self) -> JoinStage {
         self.stage
@@ -124,11 +143,16 @@ impl Joining {
     /// requesting membership, including after an interrupted first setup.
     pub async fn advance(&mut self) -> Result<()> {
         let code = self.code()?;
+        let endpoint = self.redirect.address(&code).ok_or(Error::Invalid)?;
         match self.stage {
             JoinStage::Apply => {
-                let response =
-                    remote::send(&code, code.permit(), Action::Apply(self.candidate(&code)?))
-                        .await?;
+                let response = remote::send_at(
+                    endpoint,
+                    &code,
+                    code.permit(),
+                    Action::Apply(self.candidate(&code)?),
+                )
+                .await?;
                 self.stage = match (code.transfer_key(), response) {
                     (None, Reply::Approved) => JoinStage::Activate,
                     (Some(_), Reply::Pending | Reply::Approved) => JoinStage::Waiting,
@@ -136,7 +160,9 @@ impl Joining {
                 };
             }
             JoinStage::Waiting => {
-                match remote::send(&code, &self.token, Action::Collect(self.device)).await? {
+                match remote::send_at(endpoint, &code, &self.token, Action::Collect(self.device))
+                    .await?
+                {
                     Reply::Grant(sealed) => self.receive(&code, &sealed)?,
                     Reply::Pending => (),
                     _ => return Err(Error::Invalid),
@@ -144,7 +170,8 @@ impl Joining {
             }
             JoinStage::Activate => {
                 Key::decode(&self.vault).map_err(|_| Error::Invalid)?;
-                if remote::send(&code, &self.token, Action::Activate(self.device)).await?
+                if remote::send_at(endpoint, &code, &self.token, Action::Activate(self.device))
+                    .await?
                     != Reply::Active(self.device)
                 {
                     return Err(Error::Invalid);
@@ -162,7 +189,8 @@ impl Joining {
             return Err(Error::Changed);
         }
         let code = self.code()?;
-        match remote::send(&code, &self.token, Action::Withdraw(self.device)).await {
+        let endpoint = self.redirect.address(&code).ok_or(Error::Invalid)?;
+        match remote::send_at(endpoint, &code, &self.token, Action::Withdraw(self.device)).await {
             Ok(Reply::Cancelled) | Err(Error::Closed) => self.stage = JoinStage::Cancelled,
             Ok(Reply::Active(id)) if id == self.device && !self.vault.is_empty() => {
                 self.stage = JoinStage::Complete
@@ -189,7 +217,7 @@ impl Joining {
         Key::decode(&self.vault).map_err(|_| Error::Invalid)?;
         Ok(Profile {
             binding: binding(&code, self.device),
-            endpoint: code.endpoint,
+            endpoint: self.endpoint()?,
             token: self.token.clone(),
             key: self.vault.clone(),
         })

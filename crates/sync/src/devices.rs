@@ -8,6 +8,7 @@ mod location;
 mod management;
 mod recovery;
 pub(crate) use account::Account;
+pub(crate) use location::Redirect;
 pub use management::{DeviceError, DeviceList, LinkedDevice};
 #[cfg(all(feature = "restore", target_os = "linux"))]
 pub(crate) use recovery::offline;

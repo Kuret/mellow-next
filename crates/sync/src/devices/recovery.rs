@@ -2,14 +2,14 @@
 //! permit and a separate encryption key. The relay never sees the latter.
 //! Only the sealed record holds the activation proof and the private recipient
 //! that can follow future key changes. It never contains a Space password.
-use super::{DeviceError as Error, KeyHistory, handoff::Installation};
+use super::{DeviceError as Error, KeyHistory, Redirect, handoff::Installation};
 use crate::{
     Binding, Client, Key, Profile,
     link::{self, Platform},
 };
 use mellow_wire::{
     Id, MAX_FRAME, devices,
-    link::{LinkCode, Transport},
+    link::{LinkCode, ServerChange, Transport},
     recovery::*,
 };
 use serde::{Deserialize, Serialize};
@@ -203,13 +203,13 @@ impl Backup {
     }
 }
 
-async fn send(code: &LinkCode, token: &str, action: Action) -> Result<Reply> {
+async fn send(endpoint: &str, code: &LinkCode, token: &str, action: Action) -> Result<Reply> {
     let request = Request {
         version: VERSION,
         ticket: code.ticket(),
         action,
     };
-    match link::remote::exchange(&code.endpoint, "/v1/recovery", token, &request, MAX_FRAME).await {
+    match link::remote::exchange(endpoint, "/v1/recovery", token, &request, MAX_FRAME).await {
         Ok(Reply::Denied) | Err(link::Error::Closed) => Err(Error::RecoveryClosed),
         Ok(reply) => Ok(reply),
         Err(link::Error::Offline) => Err(Error::Offline),
@@ -222,6 +222,9 @@ async fn send(code: &LinkCode, token: &str, action: Action) -> Result<Reply> {
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
 pub struct Recovering {
     raw: String,
+    #[serde(default)]
+    #[zeroize(skip)]
+    redirect: Redirect,
     token: String,
     #[zeroize(skip)]
     device: Id,
@@ -235,6 +238,7 @@ impl Recovering {
         let code = LinkCode::parse_recovery(raw)?;
         Some(Self {
             raw: raw.trim().to_owned(),
+            redirect: Redirect::default(),
             token: code.transport().issue().as_str().to_owned(),
             device: Id::new_v4(),
             data: None,
@@ -247,7 +251,20 @@ impl Recovering {
     }
 
     pub fn endpoint(&self) -> Result<String> {
-        Ok(self.code()?.endpoint)
+        Ok(self
+            .redirect
+            .address(&self.code()?)
+            .ok_or(Error::Invalid)?
+            .to_owned())
+    }
+
+    pub fn server_destination(&self, change: &ServerChange) -> Option<String> {
+        self.redirect.destination(&self.code().ok()?, change)
+    }
+    pub fn confirm_server(&mut self, change: &ServerChange) -> Result<()> {
+        self.redirect
+            .accept(&self.code()?, change)
+            .ok_or(Error::Invalid)
     }
     pub fn can_cancel(&self) -> bool {
         self.data.is_none()
@@ -261,8 +278,10 @@ impl Recovering {
             return Ok(());
         }
         let code = self.code()?;
+        let endpoint = self.redirect.address(&code).ok_or(Error::Invalid)?;
         let Some(record) = self.data.as_mut() else {
-            let Reply::Sealed(body) = send(&code, code.permit(), Action::Read).await? else {
+            let Reply::Sealed(body) = send(endpoint, &code, code.permit(), Action::Read).await?
+            else {
                 return Err(Error::Invalid);
             };
             self.data = Some(Record::open(&code, &body)?);
@@ -277,7 +296,7 @@ impl Recovering {
                 .ok_or(Error::Invalid)?,
             known,
         };
-        match send(&code, &record.proof, action).await {
+        match send(endpoint, &code, &record.proof, action).await {
             Ok(Reply::Active(id)) if id == self.device => self.active = true,
             Ok(Reply::NewKeys(package)) if package.revision.number > known.number => {
                 record.extend(&code, &package)?;
@@ -301,7 +320,7 @@ impl Recovering {
         let data = self.data.as_ref().ok_or(Error::Invalid)?;
         Ok((
             Profile {
-                endpoint: code.endpoint,
+                endpoint: self.endpoint()?,
                 token: self.token.clone(),
                 binding: Binding {
                     device: self.device,

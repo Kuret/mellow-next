@@ -61,6 +61,10 @@ impl Inviting {
         Ok(code)
     }
 
+    pub fn endpoint(&self) -> Result<String> {
+        Ok(LinkCode::parse(&self.raw).ok_or(Error::Invalid)?.endpoint)
+    }
+
     pub fn stage(&self) -> InviteStage {
         self.stage
     }

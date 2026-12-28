@@ -6,12 +6,21 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
 pub(super) async fn send(code: &LinkCode, token: &str, action: Action) -> Result<Reply> {
+    send_at(&code.endpoint, code, token, action).await
+}
+
+pub(super) async fn send_at(
+    endpoint: &str,
+    code: &LinkCode,
+    token: &str,
+    action: Action,
+) -> Result<Reply> {
     let request = Request {
         version: VERSION,
         ticket: code.ticket(),
         action,
     };
-    match exchange(&code.endpoint, "/v1/link", token, &request, MAX_FRAME).await? {
+    match exchange(endpoint, "/v1/link", token, &request, MAX_FRAME).await? {
         Reply::Denied => Err(Error::Closed),
         Reply::Busy => Err(Error::Busy),
         reply => Ok(reply),

@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use mellow_wire::{
     Stream,
     devices::{Action, Reply},
-    link::{Credential, ServerChange, Transport},
+    link::{Credential, LinkCode, ServerChange, Transport},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -87,6 +87,39 @@ impl Location {
             db.write_local(PERSONAL, &first)?;
             Ok(first)
         }
+    }
+}
+
+/// An interrupted enrollment must keep its original ticket and associated
+/// data intact. Only the owner-confirmed network address may change.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Redirect(Option<Location>);
+
+impl Redirect {
+    pub fn address<'a>(&'a self, code: &'a LinkCode) -> Option<&'a str> {
+        match &self.0 {
+            None => Some(&code.endpoint),
+            Some(route) if route.matches(&code.endpoint) => Some(route.endpoint()),
+            Some(_) => None,
+        }
+    }
+
+    fn next(&self, code: &LinkCode, change: &ServerChange) -> Option<Location> {
+        self.address(code)?;
+        let route = self
+            .0
+            .clone()
+            .unwrap_or_else(|| Location::Original(code.endpoint.clone()));
+        Some(route.next(code.stream, change)?.1)
+    }
+
+    pub fn destination(&self, code: &LinkCode, change: &ServerChange) -> Option<String> {
+        Some(self.next(code, change)?.endpoint().to_owned())
+    }
+
+    pub fn accept(&mut self, code: &LinkCode, change: &ServerChange) -> Option<()> {
+        self.0 = Some(self.next(code, change)?);
+        Some(())
     }
 }
 

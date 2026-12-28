@@ -262,3 +262,74 @@ async fn cancellation_or_a_failed_local_commit_keeps_the_old_identity() {
     );
     server.abort();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_recovery_code_can_finish_across_two_relay_replacements() {
+    use mellow_sync::devices::{Backup, Recovering};
+    let (dir, owner, server) = first().await;
+    owner.client.edit(page()).unwrap();
+    current(&owner.client, 1).await;
+    let mut backup = Backup::new(&owner.client).unwrap();
+    backup.reserve(&owner.client, &owner.profile).await.unwrap();
+    let code = backup.code().unwrap();
+    let one = renew(dir.path(), None).await.unwrap();
+    let initial = change(&one);
+    let mut incoming = Recovering::review(code).unwrap();
+    assert_eq!(
+        incoming.server_destination(&initial),
+        Some(one.endpoint.clone())
+    );
+    assert_eq!(incoming.endpoint().unwrap(), owner.profile.endpoint);
+    incoming.confirm_server(&initial).unwrap();
+    incoming.advance().await.unwrap();
+    assert!(!incoming.can_cancel());
+    let mut resumed = restored(&incoming);
+    let two = renew(dir.path(), None).await.unwrap();
+    assert!(resumed.confirm_server(&initial).is_err());
+    resumed.confirm_server(&change(&two)).unwrap();
+    let mut activation = restored(&resumed);
+    activation.advance().await.unwrap();
+    assert!(activation.complete());
+    let (profile, keys) = activation.finish().unwrap();
+    assert_eq!(profile.endpoint, two.endpoint);
+    assert!(profile.key == owner.profile.key);
+    let joined = Client::start_borrowed(&dir.path().join("joined"), &profile, false).unwrap();
+    joined.enable_personal(&profile, Some(keys)).unwrap();
+    joined.set_online(true);
+    current(&joined, 1).await;
+    // The operator can supply the replacement for a code which missed
+    // both changes, but spending a one-use code still retires it.
+    let mut replay = Recovering::review(code).unwrap();
+    let old_id = initial.previous_id();
+    let skip = two.log.server_change(&two.endpoint, Some(&old_id)).unwrap();
+    replay.confirm_server(&skip).unwrap();
+    assert_eq!(replay.advance().await, Err(DeviceError::RecoveryClosed));
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replaying_the_last_activation_receipt_does_not_restore_cancelled_invites() {
+    let (dir, owner, server) = first().await;
+    let (_, mut ready) = owner.invite().await;
+    let mut retry = restored(&ready);
+    ready.advance().await.unwrap();
+    let (_, mut unclaimed) = owner.invite().await;
+    let new = renew(dir.path(), None).await.unwrap();
+    let code = change(&new);
+    retry.confirm_server(&code).unwrap();
+    let mut retry = restored(&retry);
+    retry.advance().await.unwrap();
+    let profile = retry.finish().unwrap();
+    assert_eq!(profile.endpoint, new.endpoint);
+    assert_eq!(profile.binding, ready.finish().unwrap().binding);
+    assert!(profile.token == ready.finish().unwrap().token);
+    let joined = Peer::start(&dir, &retry).await;
+    assert_eq!(joined.client.devices().await.unwrap().devices.len(), 2);
+    unclaimed.confirm_server(&code).unwrap();
+    assert_eq!(
+        unclaimed.advance().await,
+        Err(mellow_sync::link::Error::Closed)
+    );
+    unclaimed.cancel().await.unwrap();
+    assert!(unclaimed.finish().is_err());
+    server.abort();
+}
