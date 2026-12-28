@@ -231,15 +231,13 @@ impl Browser {
                         .gap()
                         .hint(if pref.remember_history { "On" } else { "Off" }),
                 );
-                if !self.core.is_protected() {
-                    v.push(Item::new("hard-drive", "Site data", Menu(Sites)).hint(
-                        if self.storage.generation().is_some() {
-                            "Saved"
-                        } else {
-                            "Temporary"
-                        },
-                    ));
-                }
+                v.push(Item::new("hard-drive", "Site data", Menu(Sites)).hint(
+                    if self.storage.generation().is_some() {
+                        "Saved"
+                    } else {
+                        "Temporary"
+                    },
+                ));
                 #[cfg(windows)]
                 if self.can_register_links() {
                     v.push(Item::new(
@@ -943,7 +941,7 @@ impl Browser {
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
             Sites => return self.site_header(),
-            ConfirmSites(change) => return change.header(self.core.is_isolated()),
+            ConfirmSites(change) => return change.header(&self.core),
             Sync if self.importing => ("Connecting…", ""),
             Sync if self.core.is_isolated() => {
                 return (

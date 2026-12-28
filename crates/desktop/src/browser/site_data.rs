@@ -40,8 +40,8 @@ impl Change {
         ]
     }
 
-    pub(super) fn header(&self, separate: bool) -> (String, String) {
-        let scope = if separate {
+    pub(super) fn header(&self, core: &Session) -> (String, String) {
+        let scope = if core.is_isolated() {
             "this isolated Space"
         } else {
             "all ordinary Spaces"
@@ -49,7 +49,11 @@ impl Change {
         let (title, details) = if self.enabling() {
             (
                 "Keep site data after quitting?",
-                "You’ll start with a fresh session. Saved engine files rely on your operating system for protection.",
+                if core.is_protected() {
+                    "You’ll start with a fresh session. Your Space password won’t protect cookies or other site files on disk. They rely on your operating system for protection."
+                } else {
+                    "You’ll start with a fresh session. Saved engine files rely on your operating system for protection."
+                },
             )
         } else if self.disabling() {
             (
@@ -73,9 +77,6 @@ impl Change {
 
 impl Browser {
     pub(super) fn site_options(&self) -> Vec<Entry> {
-        if self.core.is_protected() {
-            return vec![];
-        }
         let previous = self.storage.generation();
         let change = |keep| {
             Op::Menu(Panel::ConfirmSites(Change {
@@ -105,6 +106,8 @@ impl Browser {
         };
         let rule = if self.storage.generation().is_some() {
             "Saved files rely on your operating system for protection."
+        } else if self.core.is_isolated() {
+            "Locking this Space or quitting clears this data."
         } else {
             "Quitting clears this data."
         };
@@ -120,15 +123,13 @@ impl Browser {
         if self.storage.in_use() {
             return true;
         }
-        if self.core.is_protected() {
-            self.storage = mellow_host::SiteData::restricted(None);
-            return true;
-        }
         let Ok(state) = self.core.site_storage() else {
             self.tell("Couldn’t open site data on this device.");
             return false;
         };
-        if let Some(store) = state.saved {
+        if self.core.is_protected() {
+            self.storage = mellow_host::SiteData::restricted(state.saved);
+        } else if let Some(store) = state.saved {
             self.storage = mellow_host::SiteData::saved(store);
         }
         if state.needs_cleanup
@@ -180,7 +181,6 @@ impl Browser {
 
     pub(super) fn change_sites(&mut self, change: Change, cx: &mut Cx) {
         if self.preview.is_some()
-            || self.core.is_protected()
             || self.importing
             || self.sidebar.locked
             || !change.owner.ptr_eq(&Arc::downgrade(&self.core))

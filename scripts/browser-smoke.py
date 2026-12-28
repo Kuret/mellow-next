@@ -2467,6 +2467,24 @@ def exercise_persistent(root, mixed):
         left.title("Loose stone · Mellow Next")
         left.pixel(GREEN)
 
+        def saved_count():
+            return len(list((root / "db-1").rglob("*.owner")))
+
+        start_password_setup()
+        type_password()
+        type_password()
+        protected_space(left)
+        configure(cancel=True)
+        assert saved_count() == 2
+        configure()
+        wait("protected generation", lambda: saved_count() == 3)
+        key("t", value=base + "/stay")
+        left.pixel(GECKO if mixed else BLUE, x=420)
+        key("t", value=base + "/article")
+        left.pixel(GREEN, x=420)
+        key("l", shift=True)
+        wait("only ordinary windows", no_protected_view)
+        left.pixel(GREEN)
         key("q")
         first.wait(timeout=12)
         before = visits.copy()
@@ -2484,6 +2502,21 @@ def exercise_persistent(root, mixed):
             "No restored page fetched until selection. The correct account survived a full quit."
         )
 
+        key("t", value="> protected space 1")
+        type_password()
+        protected_space(left)
+        key("2")
+        left.pixel(GREEN, x=420)
+        configure(clear=True)
+        wait("new protected profile", lambda: saved_count() == 3)
+        key("2")
+        left.pixel(PLUM, x=420)
+        configure()
+        wait("protected storage disabled", lambda: saved_count() == 2)
+        key("l", shift=True)
+        wait("ordinary windows restored", no_protected_view)
+        left.pixel(GREEN)
+        print("A saved protected sign-in survived a restart. Clearing it left the ordinary sign-in intact.")
         configure(clear=True, cancel=True)
         assert markers() == {initial}
         left.pixel(GREEN)
