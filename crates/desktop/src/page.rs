@@ -107,6 +107,34 @@ impl std::fmt::Debug for PageLink {
     }
 }
 
+/// An external password manager can return focus long after a tab changed.
+/// Keep only the origin shown for review and a weak identity for this
+/// document. Two visits to the same URL are distinct input destinations.
+#[derive(Clone)]
+pub struct LoginTarget {
+    document: std::sync::Weak<()>,
+    pub origin: String,
+}
+
+impl LoginTarget {
+    fn new(context: &Arc<()>, origin: String) -> Self {
+        Self {
+            document: Arc::downgrade(context),
+            origin,
+        }
+    }
+
+    fn matches(&self, context: &Arc<()>, origin: &str) -> bool {
+        self.document.ptr_eq(&Arc::downgrade(context)) && self.origin == origin
+    }
+}
+
+impl std::fmt::Debug for LoginTarget {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("LoginTarget")
+    }
+}
+
 pub enum Signal {
     Open(Arc<PageLink>, bool),
     Icon(String, Arc<RenderImage>),
@@ -354,6 +382,22 @@ impl Page {
             return None;
         }
         mellow_host::capture_origin(&self.document.url)
+    }
+
+    fn login_origin(&self) -> Option<String> {
+        if self.document.private_result || self.fullscreen.is_some() || self.capture.is_some() {
+            return None;
+        }
+        self.review_origin()
+    }
+
+    pub fn login_target(&self) -> Option<LoginTarget> {
+        Some(LoginTarget::new(&self.context, self.login_origin()?))
+    }
+
+    pub fn accepts_login(&self, target: &LoginTarget) -> bool {
+        self.login_origin()
+            .is_some_and(|origin| target.matches(&self.context, &origin))
     }
 
     /// An unloaded sidebar row, an error screen or a provisional navigation
@@ -823,6 +867,19 @@ fn viewport(b: Bounds<Pixels>) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_login_target_can_never_move_to_another_document() {
+        let page = std::sync::Arc::new(());
+        let target = super::LoginTarget::new(&page, "https://login.example".into());
+        assert!(target.matches(&page, "https://login.example"));
+        assert!(!target.matches(&page, "https://login.example:444"));
+        assert!(!target.matches(&std::sync::Arc::new(()), "https://login.example"));
+        assert_eq!(format!("{target:?}"), "LoginTarget");
+        drop(page);
+        assert!(target.document.upgrade().is_none());
+        assert!(!target.matches(&std::sync::Arc::new(()), "https://login.example"));
+    }
+
     #[test]
     fn scrolling_or_typing_a_shortcut_never_latches_an_edit() {
         let start = Instant::now();
