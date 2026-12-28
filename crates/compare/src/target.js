@@ -43,14 +43,40 @@ function mellowTarget(doc, query) {
     const fraction = (v) => Math.round(Math.max(0, Math.min(1, v)) * 65535);
     const xs = (v) => left + Math.min(width - 0.5, (v / 65535) * width);
     const ys = (v) => top + Math.min(height - 0.5, (v / 65535) * height);
-    const bounds = (el) =>
-      el === root && scrolling
-        ? { left, top, width, height }
-        : el.getBoundingClientRect();
     const blocked =
       "iframe,frame,embed,object,portal,textarea,select,option,dialog,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=dialog],[role=alertdialog],[aria-disabled=true],[inert]";
     const control =
       "a,area,input,button,summary,[role],[tabindex],[draggable=true]";
+    function bounds(el) {
+      if (el === root && scrolling) return { left, top, width, height };
+      const box = el.getBoundingClientRect();
+      // Different list lengths put the same fraction of a tall background
+      // outside a peer's scroller. Hover over the visible part instead.
+      // Keep the full target for buttons, presses, drags and releases.
+      if (purpose !== "Hover" || el.matches(control)) return box;
+      let x0 = Math.max(left, box.left),
+        x1 = Math.min(left + width, box.left + box.width),
+        y0 = Math.max(top, box.top),
+        y1 = Math.min(top + height, box.top + box.height);
+      let depth = 0;
+      for (let e = el.parentElement; e && e !== root; e = e.parentElement) {
+        if (++depth > 32) return box;
+        const wide = e.scrollWidth > e.clientWidth;
+        const tall = e.scrollHeight > e.clientHeight;
+        if (!wide && !tall) continue;
+        const style = view.getComputedStyle(e);
+        const outer = e.getBoundingClientRect();
+        if (wide && style.overflowX !== "visible") {
+          x0 = Math.max(x0, outer.left);
+          x1 = Math.min(x1, outer.left + outer.width);
+        }
+        if (tall && style.overflowY !== "visible") {
+          y0 = Math.max(y0, outer.top);
+          y1 = Math.min(y1, outer.top + outer.height);
+        }
+      }
+      return { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
+    }
     function unsafe(el) {
       if (!el || el.closest(blocked) || el.isContentEditable) return true;
       for (let e = el; e; e = e.parentElement) {

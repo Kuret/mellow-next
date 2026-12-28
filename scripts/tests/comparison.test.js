@@ -224,3 +224,47 @@ test("a wrapped slider is safe only when directly hit and correctly labeled", ()
   slider.type = "file";
   assert.equal(app.sample("Press").Err, "Sensitive");
 });
+test("a hover stays in the visible part of a long nested list", () => {
+  function list(height) {
+    const app = page();
+    const box = app.make("div", "feed");
+    box.clientHeight = 200;
+    box.scrollHeight = height;
+    const items = app.make("div", "items");
+    items.parentElement = box;
+    items.getBoundingClientRect = () => ({
+      left: 0,
+      top: 200 - box.scrollTop,
+      width: 200,
+      height,
+    });
+    const hit = app.doc.elementFromPoint;
+    app.doc.elementFromPoint = (x, y) => {
+      const result = hit(x, y);
+      if (result === items && (y < 200 || y >= 400)) return app.doc.body;
+      return result;
+    };
+    return { ...app, box };
+  }
+  const short = list(1200);
+  const tall = list(2200);
+  for (const fraction of [0, 0.6, 1]) {
+    short.box.scrollTop = fraction * 1000;
+    tall.box.scrollTop = fraction * 2000;
+    const first = short.sample("Hover", null, 0.1, 0.35).Ok;
+    const second = tall.sample("Hover", first.target, 0.1, 0.35).Ok;
+    assert.ok(second);
+    assert.ok(Math.abs(second.at.y - first.at.y) <= 1);
+    const reverse = short.sample("Hover", second.target, 0.1, 0.35).Ok;
+    assert.ok(Math.abs(reverse.at.y - first.at.y) <= 1);
+  }
+  short.box.scrollTop = tall.box.scrollTop = 0;
+  // A press on an item whose mapped location is offscreen still stops.
+  for (const purpose of ["Press", "Drag", "Release"]) {
+    const expected = short.sample(purpose, null, 0.1, 0.35).Ok.target;
+    assert.equal(tall.sample(purpose, expected, 0.1, 0.35).Err, "Layout");
+  }
+  const expected = short.sample("Hover", null, 0.1, 0.35).Ok.target;
+  tall.make("div", "overlay");
+  assert.equal(tall.sample("Hover", expected, 0.1, 0.35).Err, "Layout");
+});
