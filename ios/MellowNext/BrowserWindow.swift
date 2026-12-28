@@ -286,11 +286,15 @@ struct BrowserWindow: View {
             if browser.docked { browser.reveal = false }
           }
       }
-      .allowsHitTesting(browser.question == nil && browser.upload == nil)
+      .allowsHitTesting(
+        browser.question == nil && browser.upload == nil && browser.capture.prompt == nil
+      )
       .accessibilityHidden(
         browser.question != nil || browser.upload != nil || browser.preview != nil
+          || browser.capture.prompt != nil
           || (browser.download != nil && browser.download?.phase != .receiving)
       )
+      if browser.capture.busy { CaptureView(browser: browser) }
       if let upload = browser.upload {
         UploadView(browser: browser, request: upload).id(upload.id)
       }

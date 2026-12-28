@@ -39,6 +39,7 @@
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
 		A5EA0FA5B7D841A69C91121C /* adaway.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0F1C3A41CFAA0718D8087882 /* adaway.txt */; };
+		A78EEC92C9ABD9BE2274EBEB /* CaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 361C140EF0BCD3D59BFD7326 /* CaptureView.swift */; };
 		ACCBD73624087FDC13D91987 /* WebDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B341F59C6A8444F3157B6AF /* WebDownloads.swift */; };
 		B1D76EE41C6F386C436CE7EA /* Browsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABC77EAC8E05BCA9464BFDB /* Browsing.swift */; };
 		BAF7F5F1D644904349D77C04 /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */; };
@@ -61,6 +62,7 @@
 		11C7266CD73A6915591E3C89 /* stillwater.jpg */ = {isa = PBXFileReference; includeInIndex = 1; name = stillwater.jpg; path = ../../artwork/stillwater.jpg; sourceTree = "<group>"; };
 		15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MellowNextApp.swift; sourceTree = "<group>"; };
 		243A6A51C5DB17A37ED18646 /* LoadedPane.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoadedPane.swift; sourceTree = "<group>"; };
+		361C140EF0BCD3D59BFD7326 /* CaptureView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureView.swift; sourceTree = "<group>"; };
 		3A4648D1A53FF6470F53769E /* TabPositionView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabPositionView.swift; sourceTree = "<group>"; };
 		3D63F300464E77DFD9A0AAE9 /* UploadCopies.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UploadCopies.swift; sourceTree = "<group>"; };
 		4687C9B214AACFD9D3E7CFE5 /* TabDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabDrag.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 				6AFFF85EFD8ABF0706B2F234 /* LocalCopyPanel.swift */,
 				542013C742C8B51CCA896141 /* SiteCapture.swift */,
 				8D8156754388FE2E77420CBC /* WebCapture.swift */,
+				361C140EF0BCD3D59BFD7326 /* CaptureView.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -333,6 +336,7 @@
 				D48EF50580585F4729EC4386 /* LocalCopyPanel.swift in Sources */,
 				7E30D1740A4D3856CB4233B4 /* SiteCapture.swift in Sources */,
 				3794D6E226FE0A759DF31248 /* WebCapture.swift in Sources */,
+				A78EEC92C9ABD9BE2274EBEB /* CaptureView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

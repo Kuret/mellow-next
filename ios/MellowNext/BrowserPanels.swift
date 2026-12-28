@@ -211,6 +211,7 @@ private struct EditName: View {
 
 private struct ProtectionsView: View {
   let browser: Browsing
+  @Environment(\.scenePhase) private var phase
 
   var body: some View {
     Form {
@@ -246,10 +247,15 @@ private struct ProtectionsView: View {
             value: browser.dataStore == nil || page.preview
               ? "Temporary" : browser.separate ? "Isolated" : "Shared in ordinary Spaces")
         }
+        if !browser.capture.busy, let site = CapturePage(page, in: browser) {
+          CaptureSetup(browser: browser, site: site).id(site.document)
+        }
       } else {
         Text("Open a page to see its protections.")
       }
     }
+    .opacity(phase == .active ? 1 : 0)
+    .accessibilityHidden(phase != .active)
   }
 }
 

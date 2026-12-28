@@ -12,7 +12,7 @@
 		</dict>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a code to link this device or use the camera on a website you approve.</string>
+	<string>Scan a Mellow Next code to link this device, or use the camera on a website you approve.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use the microphone on a website you approve.</string>
 	<key>CFBundleDisplayName</key>

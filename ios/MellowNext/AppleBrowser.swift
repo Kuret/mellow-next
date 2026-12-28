@@ -185,9 +185,13 @@ struct AppleBrowser: View {
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
     ) { _ in
+      profile.browser?.capture.leave()
       profile.browser?.access?.close()
     }
-    .onDisappear { profile.browser?.access?.close() }
+    .onDisappear {
+      profile.browser?.capture.leave()
+      profile.browser?.access?.close()
+    }
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
     ) { _ in
@@ -200,9 +204,10 @@ struct AppleBrowser: View {
       if state != .active {
         browser.cancelRequests()
         root.access?.close()
-        // The system camera permission prompt temporarily deactivates the
-        // scene. DeviceSetupView hides codes until the app becomes active.
-        if state == .background || browser.sheet != .sync { browser.sheet = nil }
+        // Keep the initiating controls during an iOS permission alert.
+        // Both views hide their contents while the scene is inactive.
+        let keep = browser.sheet == .sync || (browser.sheet == .protections && !browser.separate)
+        if state == .background || !keep { browser.sheet = nil }
         browser.reveal = false
         browser.offered = nil
         if state == .background { browser.dismissPreview() }
