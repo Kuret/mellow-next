@@ -82,6 +82,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private weak var page: BrowserPage?
   private var navigation = WebNavigation()
   private let downloads = WebDownloads()
+  private let capture: WebCapture?
   private var changingToFile = false
 
   func webView(
@@ -89,7 +90,11 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
     decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
   ) {
-    decisionHandler(.deny)
+    guard let capture, showing, documentToken != nil else {
+      decisionHandler(.deny)
+      return
+    }
+    capture.request(in: webView, for: origin, frame: frame, type: type, decide: decisionHandler)
   }
 
   func webView(
@@ -244,7 +249,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     config.preferences.isElementFullscreenEnabled = true
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     config.preferences.isFraudulentWebsiteWarningEnabled = true
-    view = WKWebView(frame: .zero, configuration: config)
+    let web = WKWebView(frame: .zero, configuration: config)
+    view = web
+    capture = browser.separate || page.preview ? nil : WebCapture(web, page: page, in: browser)
     super.init()
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -310,6 +317,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func active(_ visible: Bool) {
     if visible != showing {
       showing = visible
+      capture?.show(visible)
       if !visible {
         cancelRequests()
         view.closeAllMediaPresentations(completionHandler: nil)
@@ -335,7 +343,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     page = nil
     browser = nil
     view.navigationDelegate = nil
-    view.uiDelegate = nil
+    view.uiDelegate = BlockCapture.shared
+    capture?.detach()
     view.isHidden = true
     mounted = nil
     view.closeAllMediaPresentations(completionHandler: nil)
@@ -349,6 +358,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func failed(_ message: String) {
+    capture?.leave()
     documentToken = nil
     cancelRequests()
     page?.failure = message
@@ -514,6 +524,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
+    capture?.leave()
     cancelRequests()
     documentToken = nil
     page?.dialogsLeft = 3

@@ -114,6 +114,7 @@ private struct TestPage: UIViewRepresentable {
     let web = WKWebView(frame: .zero, configuration: config)
     let coordinator = context.coordinator
     web.navigationDelegate = coordinator
+    web.uiDelegate = BlockCapture.shared
     WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: "MellowProbe", encodedContentRuleList: Self.rules
     ) { [weak web, weak coordinator] rules, _ in
