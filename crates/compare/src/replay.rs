@@ -68,6 +68,7 @@ struct Waiting {
     step: Step,
     id: NonZeroU32,
     hits: [Option<Sample>; LIMIT],
+    settling: Option<(Target, u8)>,
 }
 
 impl Waiting {
@@ -243,6 +244,10 @@ impl Replay {
         } else {
             return Vec::new();
         };
+        self.inspect(step, None)
+    }
+
+    fn inspect(&mut self, step: Step, settling: Option<(Target, u8)>) -> Vec<Instruction> {
         // Avoid ever reusing the nonce of an earlier request in this session.
         let Some(next) = self.next.checked_add(1).and_then(NonZeroU32::new) else {
             return self.stop(self.leader, Reason::Interrupted);
@@ -252,6 +257,7 @@ impl Replay {
             step,
             id: next,
             hits: [None; LIMIT],
+            settling,
         };
         self.pending = Some(wait);
         vec![wait.request(self.leader, None)]
@@ -272,6 +278,21 @@ impl Replay {
             return self.stop(pane, Reason::Timeout);
         }
         let sample = match reply.result {
+            // The browser may have received the press while one compositor
+            // still has its focus change queued. Recheck both documents and
+            // the exact hit before moving or releasing. Never repeat a press.
+            Err(Reason::Focus)
+                if self.down
+                    && pane != self.leader
+                    && matches!(wait.step.purpose, Purpose::Drag | Purpose::Release)
+                    && now.saturating_sub(wait.step.entered) < 100
+                    && wait.settling.is_none_or(|(_, n)| n < 4) =>
+            {
+                let step = wait.step;
+                let first = wait.hits[self.leader].unwrap().target;
+                let n = wait.settling.map_or(1, |(_, n)| n + 1);
+                return self.inspect(step, Some((first, n)));
+            }
             Err(why) => return self.stop(pane, why),
             Ok(sample) => sample,
         };
@@ -279,6 +300,11 @@ impl Replay {
         if pane == self.leader {
             if wait.step.purpose != Purpose::Keyboard && sample.at != wait.step.at {
                 return self.stop(pane, Reason::Layout);
+            }
+            if let Some((old, _)) = wait.settling
+                && (old.page != sample.target.page || old.node != sample.target.node)
+            {
+                return self.stop(pane, Reason::Control);
             }
             if let Some(old) = wait.step.previous
                 && old.matches(sample.target).is_err()

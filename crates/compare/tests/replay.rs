@@ -277,3 +277,29 @@ fn reject_typed_text_or_unrecognized_shortcuts() {
         assert!(serde_json::from_str::<Action>(bad).is_err());
     }
 }
+#[test]
+fn a_delayed_focus_change_after_press_never_retargets_or_duplicates_the_gesture() {
+    for changed in [false, true] {
+        let mut r = Replay::new(2, 0).unwrap();
+        assert_eq!(
+            cycle(&mut r, 0, Action::Press, Purpose::Press),
+            sent(Action::Press)
+        );
+        let p = inspect(&r.input(10, 0, action(Action::Release)), 0);
+        let t = inspect(&r.answer(12, 0, ok(p, HERE)), 1);
+        let again = inspect(&r.answer(14, 1, Reply::stopped(t.id, Reason::Focus)), 0);
+        assert_ne!(again.id, p.id);
+        let mut source = ok(again, HERE);
+        if changed {
+            source.result.as_mut().unwrap().target.node = [0; 2];
+        }
+        let commands = r.answer(20, 0, source);
+        if changed {
+            assert!(commands.iter().all(|i| i.command == Command::Cancel));
+            assert_eq!(r.stopped().unwrap().reason, Reason::Control);
+        } else {
+            let target = inspect(&commands, 1);
+            assert_eq!(r.answer(22, 1, ok(target, THERE)), sent(Action::Release));
+        }
+    }
+}
