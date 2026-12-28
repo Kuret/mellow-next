@@ -126,6 +126,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.SearchEngine -> "Search engine"
         Card.Space -> "Spaces"
         Card.Tab -> side.item(sheet.id)?.title ?: tabs[sheet.id]?.title ?: "Tab"
+        Card.Selected -> "${sheet.batch?.tabs?.size ?: 0} selected"
         Card.Move -> "Move to"
         Card.ConfirmMove ->
             if (sheet.move?.receipt != null) "Finish this move?" else "Move only the address?"
@@ -341,6 +342,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         "Tab addresses, names and layout sync. Page history and sign-ins stay on this device."
                     )
                 }
+                Card.Selected -> sheet.batch?.let { SelectedActions(state, it) }
                 Card.Tab -> TabActions(state, id)
                 Card.Space -> {
                     val visible = state.visibleSpaces()
@@ -676,6 +678,7 @@ private fun TabActions(state: BrowserState, id: String) {
         val tile = side.essentials.any { it.id == id }
         if (!item.folder) {
             Note(tab?.url ?: item.url)
+            Option(R.drawable.ic_check, "Select tabs") { state.toggleMark(id) }
             TabSound(state, id)
             Option(R.drawable.ic_link, "Copy address") {
                 context.copySensitive(tab?.url ?: item.url)

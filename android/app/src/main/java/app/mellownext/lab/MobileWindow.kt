@@ -63,7 +63,10 @@ private fun SlidingSidebar(state: BrowserState, modifier: Modifier) {
             )
         val travel = with(LocalDensity.current) { (width + 12.dp).toPx() }
         if (fraction > 0f) {
-            Backdrop(.32f * fraction) { state.revealing = false }
+            Backdrop(.32f * fraction) {
+                state.selection.clear()
+                state.revealing = false
+            }
             val shape = RoundedCornerShape(22.dp)
             MobileSidebar(
                 state,
@@ -143,7 +146,13 @@ internal fun MobileWindow(
     val right = state.prefs.rightSide
     val sheet = state.sheet
     val message = state.message
-    BackHandler(enabled = state.revealing || sheet != null || state.selected.isNotBlank()) {
+    BackHandler(
+        enabled =
+            state.selection.enabled ||
+                state.revealing ||
+                sheet != null ||
+                state.selected.isNotBlank()
+    ) {
         state.back()
     }
     LaunchedEffect(message) {

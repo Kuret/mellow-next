@@ -33,6 +33,7 @@ internal class TabDrag(val space: String, val list: LazyListState) {
     var frame: LayoutCoordinates? = null
     val slots = mutableMapOf<String, Pair<LayoutCoordinates, Boolean>>()
     var picked by mutableStateOf<Item?>(null)
+    var batch by mutableStateOf<TabBatch?>(null)
     var moving by mutableStateOf(false)
     var pointer by mutableStateOf(Offset.Zero)
     var target by mutableStateOf<TabPosition?>(null)
@@ -44,6 +45,7 @@ internal class TabDrag(val space: String, val list: LazyListState) {
 
     fun end() {
         picked = null
+        batch = null
         target = null
         moving = false
         model = null
@@ -69,10 +71,14 @@ internal class TabDrag(val space: String, val list: LazyListState) {
         if (side !== model) {
             model = side
             items = (side.rows.asSequence() + side.essentials.asSequence()).associateBy { it.id }
-            children = side.descendants(source)
+            children = side.descendants(source) + batch?.ids.orEmpty()
         }
         target =
-            if (side.spaceId == space && items[source.id]?.positionId == source.positionId) {
+            if (
+                side.spaceId == space &&
+                    items[source.id]?.positionId == source.positionId &&
+                    batch?.tabs?.all { items[it.id]?.positionId == it.positionId } != false
+            ) {
                 resolve(source, side, at, density, rtl)
             } else null
     }
@@ -138,7 +144,7 @@ internal fun Modifier.dragSlot(
     val id = item.id
     DisposableEffect(drag, id) { onDispose { drag.slots.remove(id) } }
     return this.onGloballyPositioned { drag.slots[id] = it to tile }
-        .alpha(if (drag.picked?.id == id) .46f else 1f)
+        .alpha(if (drag.picked?.id == id || drag.batch?.ids?.contains(id) == true) .46f else 1f)
         .semantics {
             customActions =
                 listOf(
@@ -170,6 +176,8 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                 val row = state.side.item(id) ?: return@awaitEachGesture
                 feedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 drag.picked = row
+                drag.batch =
+                    if (id in state.selection.ids) state.selection.snapshot(state.side) else null
                 drag.pointer = held.position
                 try {
                     while (true) {
@@ -194,7 +202,9 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                         if (!point.pressed) {
                             if (drag.moving) {
                                 drag.target?.let {
-                                    state.place(row, drag.space, it.placement, it.anchor)
+                                    val group = drag.batch
+                                    if (group != null) state.place(group, it.placement, it.anchor)
+                                    else state.place(row, drag.space, it.placement, it.anchor)
                                 }
                             } else if (state.side.item(id) != null) state.show(Card.Tab, id)
                             break
@@ -298,7 +308,7 @@ internal fun BoxScope.DragGuide(drag: TabDrag, state: BrowserState) {
         if (held.folder) Glyph(R.drawable.ic_folder, size = 19.dp, color = p.sub)
         else SiteSymbol(held.host)
         Text(
-            held.title,
+            drag.batch?.let { "${it.tabs.size} selected" } ?: held.title,
             color = p.ink,
             fontSize = 14.sp,
             maxLines = 1,

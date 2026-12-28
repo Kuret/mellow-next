@@ -100,7 +100,7 @@ internal fun BrowserState.suggestions(
             Suggestion(label, query, R.drawable.ic_check) {
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
-                    Card.NewFolder -> createFolder(sheet.id, query)
+                    Card.NewFolder -> createFolder(sheet.id, query, sheet.batch?.tabs.orEmpty())
                     Card.RenameSpace -> mutate { renameSpace(sheet.id, query) }
                     Card.Rename -> action(Action.RENAME, sheet.id, query)
                     else -> Unit
@@ -304,7 +304,10 @@ internal fun MobileFinder(
     var group by remember(sheet, space) { mutableStateOf(HistoryGroup.Visits) }
     val arrange =
         remember(sheet, state) {
-            if (kind == Card.Position) state.side.item(sheet.id)?.let { ArrangeTab(it, space) }
+            if (kind == Card.Position)
+                state.side.item(sheet.id)?.let {
+                    ArrangeTab(it, space, sheet.batch, sheet.placement)
+                }
             else null
         }
     var pointer by remember(query, group, arrange?.placement) { mutableIntStateOf(0) }

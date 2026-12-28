@@ -17,6 +17,7 @@ internal enum class Card {
     RenameSpace,
     App,
     Tab,
+    Selected,
     Space,
     Settings,
     ImportZen,
@@ -50,6 +51,8 @@ internal data class Sheet(
     val hint: String = "",
     val switch: EngineRequest? = null,
     val move: AddressMove? = null,
+    val batch: TabBatch? = null,
+    val placement: DropTarget? = null,
 )
 
 internal data class EngineRequest(
@@ -125,6 +128,7 @@ internal class BrowserState(
     var layout by mutableStateOf(core.layout(selected))
         private set
 
+    val selection = TabSelection()
     var sheet by mutableStateOf<Sheet?>(null)
     var revealing by mutableStateOf(false)
     var foreground by mutableStateOf(true)
@@ -333,6 +337,7 @@ internal class BrowserState(
 
     private fun update() {
         side = core.workspace(side.spaceId)
+        selection.prune(side, folded)
         if (selected !in recovered && row == null) selected = ""
         layout = core.layout(selected)
     }
@@ -429,6 +434,7 @@ internal class BrowserState(
     }
 
     private fun clearPages() {
+        selection.clear()
         cancelSwitch()
         tabs.values.toList().forEach { it.destroy() }
         tabs.clear()
@@ -473,7 +479,8 @@ internal class BrowserState(
         if (separate && kind in listOf(Card.NewSpace, Card.NewIsolated)) return
         if (!reviewing) {
             current?.links?.reset()
-            sheet = Sheet(kind, id, hint)
+            if (kind == Card.Tab && id in selection.ids) showSelection()
+            else sheet = Sheet(kind, id, hint)
         }
     }
 
@@ -487,6 +494,7 @@ internal class BrowserState(
     }
 
     private fun unobstruct() {
+        selection.clear()
         current?.exitFullscreen()
         cancelSwitch()
         dismiss()
@@ -722,6 +730,7 @@ internal class BrowserState(
         current?.exitFullscreen()
         cancelSwitch()
         dismiss()
+        selection.clear()
         choices[side.spaceId] = selected
         side = core.workspace(id)
         selected =
@@ -898,7 +907,10 @@ internal class BrowserState(
             if (space != side.spaceId || side.locked) return@queue
             val result = withContext(io) { core.operation() }
             update()
-            if (space == side.spaceId && !side.locked) finish(result)
+            if (space == side.spaceId && !side.locked) {
+                selection.clear()
+                finish(result)
+            }
         }
     }
 
@@ -915,6 +927,12 @@ internal class BrowserState(
             val reveal = mutableSetOf<String>()
             while (!parent.isNullOrEmpty() && reveal.add(parent)) parent = rows[parent]?.parentId
             folded -= reveal
+        }
+    }
+
+    fun place(batch: TabBatch, placement: DropTarget, anchor: String) {
+        editTabs(batch.space, { placeTabs(batch.space, batch.tabs, placement, anchor) }) {
+            revealRow(batch.tabs.first().id)
         }
     }
 
@@ -989,6 +1007,7 @@ internal class BrowserState(
 
     fun collapse(id: String) {
         folded = if (id in folded) folded - id else folded + id
+        selection.prune(side, folded)
     }
 
     fun back(): Boolean {
@@ -996,6 +1015,7 @@ internal class BrowserState(
             current?.fullscreen != null -> current?.exitFullscreen()
             current?.links?.current != null -> current?.links?.reset()
             sheet != null -> dismiss()
+            selection.enabled -> selection.clear()
             revealing -> revealing = false
             replacement != null -> cancelSwitch()
             current?.back == true -> current?.travel(false)

@@ -573,6 +573,103 @@ class MobileWindowTest {
         }
     }
 
+    private fun selectRows() {
+        compose.onNodeWithText("Firefox Source Docs").performTouchInput { longClick() }
+        compose.onNodeWithText("Select tabs").performScrollTo().performClick()
+        compose.onNodeWithText("The Paris Review").performClick()
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+    }
+
+    @Test
+    fun touchSelectionDragsInTreeOrderAndRevealsACollapsedParent() =
+        window("Dusk") {
+            val first = side.rows.first()
+            val initial = side.rows.takeLast(2)
+            compose.runOnIdle {
+                revealing = true
+                collapse(first.id)
+            }
+            selectRows()
+            compose.onRoot().saveScreen("multi-select")
+            drag(row("Firefox Source Docs"), row(first.title))
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals(
+                    initial.map { it.id },
+                    side.rows.filter { it.parentId == first.id }.takeLast(2).map { it.id },
+                )
+                assertFalse(selection.enabled)
+                assertFalse(first.id in folded)
+                assertTrue(selected.isBlank())
+            }
+        }
+
+    @Test
+    fun multiTabMenuCanUseTheFolderPickerOrCreateASiblingGroup() = window {
+        compose.runOnIdle { revealing = true }
+        selectRows()
+        compose.onNodeWithContentDescription("Selection options").performClick()
+        compose.onRoot().saveScreen("multi-menu")
+        compose.onNodeWithText("Add to folder…").performClick()
+        compose.onNodeWithText("Inside folder").assertIsSelected()
+        compose.onNodeWithText("Inspiration").performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            val folder = side.rows.first { it.title == "Inspiration" }
+            assertEquals(listOf(folder.id, folder.id), side.rows.takeLast(2).map { it.parentId })
+        }
+        selectRows()
+        compose.onNodeWithText("The Paris Review").performTouchInput { longClick() }
+        compose.onNodeWithText("New folder with selection…").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("References")
+        compose.onNodeWithText("Create").performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            val folder = side.rows.single { it.title == "References" }
+            assertEquals(1u, folder.depth)
+            assertEquals(
+                listOf("The Paris Review", "Firefox Source Docs"),
+                side.rows.filter { it.parentId == folder.id }.map { it.title },
+            )
+            assertTrue(selected.isBlank())
+        }
+    }
+
+    @Test
+    fun selectionMakesAStackWithoutFetchingHiddenPanes() =
+        window(factory = { Surface(it) }) {
+            compose.runOnIdle { revealing = true }
+            selectRows()
+            compose.onNodeWithContentDescription("Selection options").performClick()
+            compose.onNodeWithText("Split top and bottom").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals("The Paris Review", row?.title)
+                val split = checkNotNull(layout)
+                assertEquals(2, split.panes.size)
+                assertTrue(split.dividers.first().vertical)
+                assertFalse(tabs.containsKey(split.panes.last().tab))
+                assertFalse(selection.enabled)
+                assertFalse(revealing)
+            }
+        }
+
+    @Test
+    fun folderMenuAddsASubfolderInPlace() = window {
+        compose.runOnIdle { revealing = true }
+        compose.onNodeWithText("Reading list").performTouchInput { longClick() }
+        compose.onNodeWithText("New subfolder").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Tutorials")
+        compose.onNodeWithText("Create").performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(
+                side.rows.first().id,
+                side.rows.single { it.title == "Tutorials" }.parentId,
+            )
+        }
+    }
+
     @Test
     fun holdingALinkAndDraggingItIntoAFolderCommitsOnRelease() = window {
         compose.runOnIdle { revealing = true }

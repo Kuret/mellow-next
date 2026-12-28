@@ -13,13 +13,20 @@ import app.mellownext.core.DropTarget
 import app.mellownext.core.Row as Item
 import app.mellownext.core.Sidebar
 
-internal class ArrangeTab(val source: Item, val space: String) {
-    var placement by mutableStateOf(DropTarget.BEFORE)
+internal class ArrangeTab(
+    val source: Item,
+    val space: String,
+    val batch: TabBatch? = null,
+    initial: DropTarget? = null,
+) {
+    var placement by
+        mutableStateOf(initial ?: if (batch != null) DropTarget.INSIDE else DropTarget.BEFORE)
 
     fun current(side: Sidebar) =
         !side.locked &&
             side.spaceId == space &&
-            side.item(source.id)?.positionId == source.positionId
+            side.item(source.id)?.positionId == source.positionId &&
+            batch?.current(side) != false
 
     fun emptyMessage(side: Sidebar, query: String) =
         when {
@@ -40,6 +47,7 @@ internal class ArrangeTab(val source: Item, val space: String) {
             fun addRow(row: Item, location: String) {
                 if (
                     row.id == source.id ||
+                        batch?.ids?.contains(row.id) == true ||
                         row.id in excluded ||
                         (mode == DropTarget.INSIDE && !row.folder)
                 )
@@ -59,7 +67,8 @@ internal class ArrangeTab(val source: Item, val space: String) {
                         if (row.folder) R.drawable.ic_folder else R.drawable.ic_globe,
                         host = row.host,
                     ) {
-                        state.place(source, space, mode, row.id)
+                        if (batch == null) state.place(source, space, mode, row.id)
+                        else state.place(batch, mode, row.id)
                     }
                 )
             }
@@ -73,7 +82,8 @@ internal class ArrangeTab(val source: Item, val space: String) {
 @Composable
 internal fun PlacementBar(arrange: ArrangeTab) {
     Text(
-        "Move " + arrange.source.title,
+        if (arrange.batch != null) "${arrange.batch.tabs.size} selected"
+        else "Move " + arrange.source.title,
         Modifier.padding(horizontal = 12.dp),
         fontSize = 13.sp,
         color = LocalShades.current.sub,

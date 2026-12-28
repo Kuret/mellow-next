@@ -109,7 +109,8 @@ internal fun SiteSymbol(
 @Composable
 private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabDrag) {
     val p = LocalShades.current
-    val active = item.id == state.selected
+    val marked = item.id in state.selection.ids
+    val active = marked || (!state.selection.enabled && item.id == state.selected)
     val shape = RoundedCornerShape(13.dp)
     Box(
         modifier
@@ -122,10 +123,11 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabD
                 selected = active
             }
             .dragSlot(drag, state, item, true)
-            .clickable(role = Role.Button) { state.select(item.id) },
+            .clickable(role = Role.Button) { state.tapTab(item.id) },
         contentAlignment = Alignment.Center,
     ) {
-        SiteSymbol(item.host, state.tabs[item.id], true, state.savedIcon(item))
+        if (marked) Glyph(R.drawable.ic_check, size = 20.dp, color = p.accent)
+        else SiteSymbol(item.host, state.tabs[item.id], true, state.savedIcon(item))
     }
 }
 
@@ -133,7 +135,8 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabD
 private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
     val p = LocalShades.current
     val page = state.tabs[id]
-    val active = state.selected == id
+    val marked = id in state.selection.ids
+    val active = marked || (!state.selection.enabled && state.selected == id)
     val title = row?.title ?: page?.title ?: return
     val folder = row?.folder == true
     val folded = id in state.folded
@@ -144,11 +147,12 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(if (active) p.active else Color.Transparent)
+            .then(if (marked) Modifier.border(1.dp, p.accent, shape) else Modifier)
             .semantics { selected = active }
             .then(
                 if (row != null)
                     Modifier.dragSlot(drag, state, row).clickable(role = Role.Button) {
-                        if (folder) state.collapse(id) else state.select(id)
+                        if (folder) state.collapse(id) else state.tapTab(id)
                     }
                 else
                     Modifier.combinedClickable(
@@ -210,6 +214,10 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                     if (folded) "Expand" else "Collapse",
                     17.dp,
                 )
+            }
+        } else if (state.selection.enabled) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                if (marked) Glyph(R.drawable.ic_check, size = 19.dp, color = p.accent)
             }
         } else if (active) {
             Tool(R.drawable.ic_x, "Close tab", size = 18.dp) { state.closeTab(id) }
@@ -466,43 +474,60 @@ private fun SpacePager(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button) { state.show(Card.Space, side.spaceId) }
-                        .padding(start = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Glyph(
-                        when {
-                            state.protectedSpace -> R.drawable.ic_lock
-                            state.partition != null -> R.drawable.ic_box
-                            else -> marker(index)
-                        },
-                        size = 19.dp,
-                        color = spaceTint(index),
-                    )
+                if (state.selection.enabled) {
+                    Tool(R.drawable.ic_x, "Clear selection") { state.selection.clear() }
                     Text(
-                        side.spaceName,
+                        "${state.selection.ids.size} selected",
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button) { state.showSelection() }
+                            .padding(horizontal = 6.dp, vertical = 12.dp),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = p.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Glyph(R.drawable.ic_chevron_down, size = 15.dp)
-                }
-                Tool(R.drawable.ic_folder_plus, "New folder", size = 19.dp) {
-                    state.show(Card.NewFolder, side.spaceId)
-                }
-                if (short) Tool(R.drawable.ic_plus, "New tab") { state.show(Card.New) }
-                else
-                    Tool(R.drawable.ic_history, "History", size = 19.dp) {
-                        state.show(Card.History)
+                    Tool(R.drawable.ic_ellipsis, "Selection options") { state.showSelection() }
+                } else {
+                    Row(
+                        Modifier.weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button) { state.show(Card.Space, side.spaceId) }
+                            .padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Glyph(
+                            when {
+                                state.protectedSpace -> R.drawable.ic_lock
+                                state.partition != null -> R.drawable.ic_box
+                                else -> marker(index)
+                            },
+                            size = 19.dp,
+                            color = spaceTint(index),
+                        )
+                        Text(
+                            side.spaceName,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Glyph(R.drawable.ic_chevron_down, size = 15.dp)
                     }
+                    Tool(R.drawable.ic_folder_plus, "New folder", size = 19.dp) {
+                        state.show(Card.NewFolder, side.spaceId)
+                    }
+                    if (short) Tool(R.drawable.ic_plus, "New tab") { state.show(Card.New) }
+                    else
+                        Tool(R.drawable.ic_history, "History", size = 19.dp) {
+                            state.show(Card.History)
+                        }
+                }
             }
             HorizontalPager(
                 pager,
