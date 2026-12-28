@@ -15,7 +15,7 @@ pub(super) struct Partition {
     recents: mellow_desktop::switcher::Recents,
     pub(super) pages: HashMap<String, Page>,
     pub(super) storage: mellow_host::SiteData,
-    files: downloads::Files,
+    pub(super) files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
 }
 

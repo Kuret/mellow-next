@@ -296,6 +296,9 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
+        if self.closing.is_some() {
+            return;
+        }
         if self.editing.is_some() || self.question_input() {
             self.field.line.insert(r, s, None);
             self.changed(w, cx);
@@ -321,7 +324,7 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.editing.is_none() && !self.question_input() {
+        if self.closing.is_some() || self.editing.is_none() && !self.question_input() {
             return;
         }
         let n = s.encode_utf16().count();

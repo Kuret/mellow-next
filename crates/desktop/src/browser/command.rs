@@ -283,6 +283,9 @@ impl Browser {
     }
 
     pub(super) fn run(&mut self, op: Op, w: &mut Window, cx: &mut Cx) {
+        if self.closing.is_some() {
+            return;
+        }
         if let Op::Keep(offer, _) = &op
             && !matches!(&self.menu, Some((Panel::Destination(current), _)) if Arc::ptr_eq(offer, current))
         {
@@ -303,7 +306,7 @@ impl Browser {
         }
         if self.core.is_isolated() {
             match op {
-                Op::Lock | Op::Exit if self.core.is_protected() => {
+                Op::Lock if self.core.is_protected() => {
                     self.close_protected(w, cx);
                     return;
                 }
@@ -617,7 +620,7 @@ impl Browser {
             }
             Op::Minimize => w.minimize_window(),
             Op::ZoomWindow => super::frame::toggle_maximized(w),
-            Op::Exit => w.remove_window(),
+            Op::Exit => self.request_close(w, cx),
             Op::Compare(id, navigation_id, engine) => {
                 if self
                     .comparison(&id)

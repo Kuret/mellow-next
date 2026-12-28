@@ -40,7 +40,11 @@ impl Browser {
         self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
-        if self.gate.is_some() || self.transfer.is_some() || self.switcher.is_some() {
+        if self.closing.is_some()
+            || self.gate.is_some()
+            || self.transfer.is_some()
+            || self.switcher.is_some()
+        {
             return;
         }
         let distance = if self.prefs.right_side {
@@ -166,6 +170,9 @@ impl Browser {
     fn title(&self) -> String {
         if self.core.is_protected() {
             return vault::TITLE.to_owned();
+        }
+        if self.closing.is_some() {
+            return "Close this window? · Mellow Next".into();
         }
         if self.sidebar.locked {
             return "Mellow Next".into();
@@ -311,6 +318,9 @@ impl Render for Browser {
             && let Some(indicator) = self.media_indicator(cx)
         {
             root = root.child(indicator);
+        }
+        if let Some(dialog) = self.close_view(cx) {
+            return root.child(dialog);
         }
         self.sync_question();
         self.sync_picker();

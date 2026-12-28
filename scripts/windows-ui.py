@@ -408,7 +408,39 @@ def check_window(options, start, env, root):
             print(
                 "Preview opened without the site's cookie. Escape restored the draft."
             )
-        key("alt+F4")
+
+            def confirming():
+                return checked("xdotool", "getwindowname", window).startswith(
+                    b"Close this window?"
+                )
+
+            key("alt+F4")
+            wait_for(confirming)
+            key("alt+F4")
+            assert confirming()
+            key("Return")
+            wait_for(lambda: not confirming())
+            wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
+            key("ctrl+q")
+            wait_for(confirming)
+            key("Escape")
+            wait_for(lambda: not confirming())
+            wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
+            # The close button in the sidebar uses native WM_CLOSE.
+            checked(
+                "xdotool",
+                "mousemove",
+                str(left + round(212 * scale)),
+                str(top + round(24 * scale)),
+                "click",
+                "1",
+            )
+            wait_for(confirming)
+            key("Right")
+            key("Return")
+            print(
+                "Checked Alt+F4, Ctrl+Q and the sidebar close button with a live draft."
+            )
         if process.wait(timeout=12) != 0:
             raise RuntimeError("The window closed with an error.")
 

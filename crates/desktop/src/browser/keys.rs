@@ -211,6 +211,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if self.closing.is_some() {
+            self.close_key(e, w, cx);
+            return;
+        }
         if cfg!(target_os = "windows")
             && let Some(page) = self.page_mut()
         {
@@ -225,7 +229,10 @@ impl Browser {
         let shift = k.modifiers.shift;
         let keyname = k.key.as_str();
         if cmd && keyname == "q" {
-            w.remove_window();
+            cx.stop_propagation();
+            if !e.is_held {
+                self.request_close(w, cx);
+            }
             return;
         }
         if self.gate.is_some() {
@@ -543,7 +550,8 @@ impl Browser {
         cx.notify();
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
-        if self.switcher.is_none()
+        if self.closing.is_none()
+            && self.switcher.is_none()
             && !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()
             && self.question.is_none()

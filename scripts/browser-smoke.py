@@ -170,7 +170,7 @@ def site_icon():
 
 
 @contextmanager
-def site(*, leave_page=None):
+def site(*, leave_page=None, finish_download=None):
     visits = Counter()
     requests = Counter()
 
@@ -206,7 +206,13 @@ def site(*, leave_page=None):
                 self.send_header("Content-Length", str(len(TRAIL)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(TRAIL)
+                if finish_download is not None and requests["/report"] == 2:
+                    self.wfile.write(TRAIL[:-1])
+                    self.wfile.flush()
+                    if finish_download.wait(timeout=15):
+                        self.wfile.write(TRAIL[-1:])
+                else:
+                    self.wfile.write(TRAIL)
                 return
             if self.path == "/mark.png":
                 self.send_response(200)
@@ -390,6 +396,80 @@ def default_engine(gecko):
     key("t", value="> default engine")
     steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
+
+
+QUIT_TITLE = "Close this window? · Mellow Next"
+
+
+def confirm_quit(window):
+    window.title(QUIT_TITLE)
+    checked("wtype", "-s", "100", "-k", "Right", "-s", "70", "-k", "Return")
+
+
+def exercise_quit(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first window", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer window", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/lake")
+        journal = "Lake journal · Mellow Next"
+        left.title(journal)
+        left.pixel(GECKO if mixed else BLUE)
+        checked("wtype", "-s", "180", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        key("q")
+        left.title(QUIT_TITLE)
+        # Input while the confirmation is visible cannot reach the page.
+        checked("wtype", "-s", "120", "-d", "18", "extra", "-k", "Return")
+        left.title(journal)
+        left.pixel(GREEN)
+        assert visits["/lake"] == 1, visits
+        key("t", value="> new isolated")
+        checked(
+            "wtype", "-s", "160", "-d", "10", "Workshop", "-s", "80", "-k", "Return"
+        )
+        space = "Workshop · Isolated Space · Mellow Next"
+        left.title(space)
+        assert sway(f"[pid={left.pid}] kill")[0]["success"]
+        left.title(QUIT_TITLE)
+        checked("wtype", "-s", "120", "-k", "Escape")
+        left.title(space)
+        key("l", shift=True)
+        left.title(journal)
+        left.pixel(GREEN)
+        print(
+            "A parked draft survives a window-manager close and a cancelled keyboard quit."
+        )
+        right.focus()
+        key("q")
+        assert second.wait(timeout=8) == 0
+        left.focus()
+        key("q")
+        confirm_quit(left)
+        assert first.wait(timeout=12) == 0
+        print(
+            "Clean windows close immediately. A separate confirmation discards the edited page."
+        )
 
 
 def exercise(root, mixed):
@@ -664,6 +744,8 @@ def exercise(root, mixed):
         for window in (right, left):
             window.focus()
             key("q")
+            if window is left or mixed:
+                confirm_quit(window)
             wait("clean window close", lambda client=window: not client.get())
 
 
@@ -2080,8 +2162,9 @@ def exercise_dialogs(root, mixed):
 
 
 def exercise_downloads(root, mixed):
+    finish = Event()
     with (
-        site() as (base, visits, requests),
+        site(finish_download=finish) as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
 
@@ -2156,6 +2239,13 @@ def exercise_downloads(root, mixed):
         offer(2)
         checked("wtype", "-s", "180", "-k", "Return")
         saved = files / "Trail notes (2).txt"
+        time.sleep(0.25)
+        key("q")
+        left.title(QUIT_TITLE)
+        assert not saved.exists()
+        checked("wtype", "-s", "90", "-k", "Escape")
+        left.title("Trail map · Mellow Next")
+        finish.set()
         wait("second download saved", saved.is_file)
         assert saved.read_bytes() == TRAIL
         assert existing.read_bytes() == b"keep"
@@ -2964,6 +3054,8 @@ def exercise_incoming(root, mixed):
         for window in (right, left):
             window.focus()
             key("q")
+            if window is left:
+                confirm_quit(window)
             wait("clean window close", lambda client=window: not client.get())
 
 
@@ -3590,6 +3682,7 @@ if __name__ == "__main__":
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--quit", action="store_true", help="check unsaved edits on window close")
     mode.add_argument(
         "--link", action="store_true", help="link personal devices on a private relay"
     )
@@ -3665,7 +3758,9 @@ if __name__ == "__main__":
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
     with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
         run = (
-            exercise_link
+            exercise_quit
+            if args.quit
+            else exercise_link
             if args.link
             else partial(exercise_pointer, links=args.links)
             if args.organize or args.links

@@ -2,6 +2,7 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod address_move;
 mod capture;
+mod close;
 mod command;
 mod devices;
 mod dialog;
@@ -52,6 +53,7 @@ type Cx<'a> = Context<'a, Browser>;
 
 pub struct Browser {
     focus: FocusHandle,
+    closing: Option<close::Review>,
     inbox: Inbox,
     activated: bool,
     releasing_media: bool,
@@ -151,6 +153,7 @@ impl Browser {
         let mut this = Self {
             core,
             inbox,
+            closing: None,
             activated: window.is_window_active(),
             releasing_media: false,
             gate: None,
@@ -201,6 +204,7 @@ impl Browser {
             last_title: String::new(),
         };
         this.guard_window(window, cx);
+        this.guard_close(window, cx);
         if this.row(&this.active).is_none() {
             this.active.clear();
         }
@@ -419,6 +423,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.closing = None;
         self.dismiss_transfer();
         self.leave_partitions(cx);
         self.release_gate(cx);
