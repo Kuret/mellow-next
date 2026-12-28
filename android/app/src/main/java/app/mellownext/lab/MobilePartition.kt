@@ -8,7 +8,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 
 /** Never choose an engine store using a Space name or an ID supplied by another device. */
-internal class MobileSites(key: String) {
+internal class MobileSites(val key: String) {
     private val token = UUID.fromString(key).toString().replace("-", "")
     val webView = "MellowSites$token"
     val gecko = "mellow-$token"

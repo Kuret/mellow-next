@@ -101,6 +101,9 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) { owner.connect() }
+            LaunchedEffect(state, state?.sites, state?.side?.locked) {
+                state?.removeRetiredSites { old, separate -> app.eraseSites(old, separate) }
+            }
             LaunchedEffect(awake, sensitive, hiding) {
                 if (!awake) return@LaunchedEffect
                 // A stale private frame must not be capturable during a switch.

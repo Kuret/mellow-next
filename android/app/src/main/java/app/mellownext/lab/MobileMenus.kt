@@ -140,6 +140,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Shield -> "Page protections"
         Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
+        Card.ClearSites -> "Clear site data?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
         Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
         else -> "Mellow Next"
@@ -547,6 +548,20 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                 }
+                Card.ClearSites -> {
+                    Note(
+                        if (state.separate)
+                            "Only this isolated Space will be signed out of sites on this device."
+                        else "All ordinary Spaces will be signed out of sites on this device."
+                    )
+                    Note(
+                        "Open pages will stop. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
+                    )
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                    Option(R.drawable.ic_trash_2, "Clear site data", danger = true) {
+                        state.clearSites()
+                    }
+                }
                 Card.Clear -> {
                     Note(
                         "This clears recent visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay intact."
@@ -621,6 +636,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
         state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
     }
+    Option(R.drawable.ic_trash_2, "Clear site data") { state.show(Card.ClearSites) }
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
     Divider()

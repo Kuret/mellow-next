@@ -41,6 +41,7 @@ internal enum class Card {
     RemoveSpace,
     Hide,
     Clear,
+    ClearSites,
 }
 
 internal data class Sheet(
@@ -95,9 +96,15 @@ internal class BrowserState(
 ) {
     var window: BrowserPartitions? = null
     val protectedSpace = core.isProtected()
-    val sites = if (protectedSpace) null else MobileSites(core.mobileSiteId())
-    val sitePartition = core.partitionId()?.let { MobilePartition(it, sites?.webView) }
-    val partition = sitePartition.takeUnless { protectedSpace }
+    var sites by mutableStateOf(if (protectedSpace) null else MobileSites(core.mobileSiteId()))
+        private set
+
+    var sitePartition = core.partitionId()?.let { MobilePartition(it, sites?.webView) }
+        private set
+
+    val partition
+        get() = sitePartition.takeUnless { protectedSpace }
+
     val separate = sitePartition != null
     val canUseChromium = !protectedSpace && profiles
 
@@ -226,6 +233,53 @@ internal class BrowserState(
         queue {
             withContext(io) { core.clearHistory() }
             savedIcons = emptyMap()
+        }
+    }
+
+    // Change the key before releasing the pages. A crash, a service worker
+    // or a late cookie write can then only reach the retired store.
+    fun clearSites() {
+        val prior = sites
+        val scope = sitePartition
+        dismiss()
+        queue {
+            if (!active || side.locked || prior !== sites || scope !== sitePartition) return@queue
+            val next = prior?.let { withContext(io) { MobileSites(core.resetMobileSites(it.key)) } }
+            clearPages()
+            scope?.close()
+            choices.clear()
+            sitePartition = scope?.let { MobilePartition(it.id, next?.webView) }
+            sites = next
+            save()
+            message =
+                if (protectedSpace) "Site data cleared." else "Signed out. Clearing site data…"
+        }
+    }
+
+    suspend fun removeRetiredSites(erase: suspend (MobileSites, Boolean) -> Boolean) {
+        val current = sites ?: return
+        if (!active || side.locked) return
+        try {
+            val retired = withContext(io) { core.retiredMobileSites() }
+            if (retired.isEmpty()) return
+            var pending = false
+            for (key in retired) {
+                if (!active || sites !== current || key == current.key) return
+                if (erase(MobileSites(key), separate)) {
+                    if (!active) return
+                    withContext(io) { core.finishMobileReset(key) }
+                } else pending = true
+            }
+            if (active && sites === current)
+                message =
+                    if (pending)
+                        "Site data is no longer in use. Reopen the app to finish removing it."
+                    else "Site data cleared."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (active && sites === current)
+                message = "Couldn’t remove all site data. Reopen the app to retry."
         }
     }
 
