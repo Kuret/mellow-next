@@ -451,7 +451,15 @@ impl Browser {
         self.prefs = Preferences::default();
     }
     fn tick(&mut self, cx: &mut Cx) -> u64 {
-        if self.core.is_protected() && !self.core.protected_active() {
+        if self.core.is_protected()
+            && !self.core.protected_display(
+                self.activated
+                    && self
+                        .pages
+                        .values()
+                        .any(|page| page.visible && !page.crashed()),
+            )
+        {
             if !self.sidebar.locked {
                 self.drop_all(cx);
                 self.sidebar = self.core.sidebar();
