@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "mellow-webkit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+mellow-address = { path = "../../crates/address" }
+mellow-blocking = { path = "../../crates/blocking" }
+mellow-surface = { path = "../../crates/surface" }
+serde_json = "1"
+url = "2"
+webkit6 = { version = "=0.6.1", features = ["v2_52", "gtk_v4_18"] }
+
+[profile.dev]
+debug = 0

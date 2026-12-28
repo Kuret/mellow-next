@@ -1,0 +1,130 @@
+//! A single network session per Mellow site-data lease. Only the helper
+//! creates toplevels. HTML titles never become a Wayland routing key.
+mod page;
+mod policy;
+mod session;
+
+use anyhow::{Context, Result, ensure};
+use mellow_surface::{Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
+use page::Page;
+use std::{collections::BTreeMap, env, io, path::PathBuf, thread, time::Duration};
+use webkit6::{functions, glib, gtk};
+
+fn version() -> (u32, u32, u32) {
+    (
+        functions::major_version(),
+        functions::minor_version(),
+        functions::micro_version(),
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Output(ViewId);
+
+impl Output {
+    fn send(self, event: WebEvent) {
+        if event.valid() {
+            self.write(Some(Packet::Event(event)));
+        }
+    }
+
+    fn write(self, packet: Option<Packet>) {
+        if (ProfileReply { id: self.0, packet })
+            .write(&mut io::stdout().lock())
+            .is_err()
+        {
+            // The profile supervisor and its display are gone.
+            std::process::exit(1);
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let (a, b, c) = version();
+    ensure!(
+        (a, b, c) >= (2, 54, 6),
+        "WebKitGTK 2.54.6 or later is required."
+    );
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("WebKitGTK {a}.{b}.{c}");
+        return Ok(());
+    }
+    let namespace = env::var("MELLOW_WINDOWS")?;
+    let mode = env::var("MELLOW_MODE")?;
+    let dedicated = mode == format!("{}-webkit-private", mellow_surface::WEB_PROTOCOL);
+    ensure!(
+        namespace.len() == 48
+            && namespace.bytes().all(|c| c.is_ascii_alphanumeric())
+            && (dedicated || mode == format!("{}-webkit", mellow_surface::WEB_PROTOCOL))
+            && env::var("WAYLAND_DISPLAY")? == "wayland-0"
+            && env::var("GDK_BACKEND")? == "wayland"
+            && env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none(),
+        "Missing private WebKit display."
+    );
+    let saved = env::var_os("MELLOW_SITES").map(PathBuf::from);
+    gtk::init()?;
+    let (send, receive) = async_channel::bounded(256);
+    thread::Builder::new()
+        .name("webkit-reader".into())
+        .spawn(move || {
+            let mut input = io::stdin().lock();
+            while let Ok(command) = ProfileCommand::read(&mut input) {
+                let done = command == ProfileCommand::Shutdown;
+                if send.send_blocking(command).is_err() || done {
+                    break;
+                }
+            }
+        })?;
+    glib::MainContext::default().block_on(async {
+        let heartbeat = glib::timeout_add_local(Duration::from_secs(1), || {
+            if ProfileReply::heartbeat(&mut io::stdout().lock()).is_err() {
+                std::process::exit(1);
+            }
+            glib::ControlFlow::Continue
+        });
+        let network = session::open(saved.as_deref(), dedicated)?;
+        let filter = session::shield().await?;
+        ProfileReply::heartbeat(&mut io::stdout().lock())?;
+        let mut pages = BTreeMap::new();
+        let mut last_id = None;
+        while let Ok(command) = receive.recv().await {
+            match command {
+                ProfileCommand::Open {
+                    id,
+                    size,
+                    url,
+                    shield,
+                } => {
+                    ensure!(
+                        Some(id) > last_id && pages.len() < 32 && (!dedicated || last_id.is_none()),
+                        "Invalid WebKit window."
+                    );
+                    last_id = Some(id);
+                    let out = Output(id);
+                    let view = Page::new(&namespace, out, &network, &filter, size, shield)?;
+                    out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
+                    view.load(&url);
+                    pages.insert(id, view);
+                }
+                ProfileCommand::Send {
+                    id,
+                    command: Control::Close,
+                } => {
+                    pages.remove(&id).context("Unknown WebKit window.")?;
+                    Output(id).write(None);
+                }
+                ProfileCommand::Send { id, command } => {
+                    let pane = pages.get_mut(&id).context("Unknown WebKit window.")?;
+                    pane.handle(command);
+                }
+                ProfileCommand::Shutdown => break,
+            }
+            // Yield between batches even if the command pipe is always ready.
+            if receive.len() > 64 {
+                glib::timeout_future(Duration::ZERO).await;
+            }
+        }
+        heartbeat.remove();
+        Ok(())
+    })
+}

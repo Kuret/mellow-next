@@ -1,0 +1,291 @@
+use crate::{Output, policy};
+use anyhow::{Result, ensure};
+use mellow_surface::{
+    Button, Control, Edit, Input, Pointer, Size, WebAction as Action, WebEvent as Event, compare,
+    web_url,
+};
+use std::{cell::Cell, rc::Rc};
+use webkit6::{
+    NetworkSession, Settings, UserContentFilter, UserContentInjectedFrames, UserContentManager,
+    UserScript, UserScriptInjectionTime, WebView, gio, gtk, prelude::*,
+};
+
+pub const WORLD: &str = "MellowPage";
+const EDITED: &str = r#"
+(() => {
+    let pending = false;
+    function edited(e) {
+        if (e.isTrusted && !pending) {
+            pending = true;
+            window.webkit.messageHandlers.edited.postMessage(true);
+            setTimeout(() => { pending = false; }, 100);
+        }
+    }
+    addEventListener("input", edited, true);
+    addEventListener("change", edited, true);
+})();"#;
+
+pub fn script(web: &WebView, source: &str) {
+    web.evaluate_javascript(source, Some(WORLD), None, gio::Cancellable::NONE, |_| {});
+}
+
+fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
+    web.connect_enter_fullscreen(move |_| {
+        out.send(Event::Fullscreen(true));
+        false
+    });
+    web.connect_leave_fullscreen(move |_| {
+        out.send(Event::Fullscreen(false));
+        false
+    });
+    web.connect_mouse_target_changed(move |_, target, _| {
+        let link = target.link_uri().filter(|u| web_url(u)).unwrap_or_default();
+        out.send(Event::Hover(link.to_string()));
+        out.send(Event::Cursor(if target.context_is_link() {
+            Pointer::Hand
+        } else if target.context_is_editable() {
+            Pointer::Text
+        } else {
+            Pointer::Default
+        }));
+    });
+    web.connect_context_menu(move |_, menu, target| {
+        if let Some((x, y)) = menu.position() {
+            let css = |v: i32| (f64::from(v) / scale.get()).round() as i32;
+            out.send(Event::Context {
+                x: css(x),
+                y: css(y),
+                link: target
+                    .link_uri()
+                    .filter(|u| web_url(u))
+                    .unwrap_or_default()
+                    .to_string(),
+                editable: target.context_is_editable(),
+                selection: target.context_is_selection(),
+            });
+        }
+        true
+    });
+}
+
+pub struct Page {
+    out: Output,
+    window: gtk::Window,
+    web: WebView,
+    manager: UserContentManager,
+    filter: UserContentFilter,
+    shield: Rc<Cell<bool>>,
+    scale: Rc<Cell<f64>>,
+    zoom: u16,
+    muted: bool,
+    frozen: bool,
+}
+
+impl Page {
+    pub fn new(
+        namespace: &str,
+        out: Output,
+        session: &NetworkSession,
+        filter: &UserContentFilter,
+        size: Size,
+        active: bool,
+    ) -> Result<Self> {
+        let settings = Settings::builder()
+            .allow_file_access_from_file_urls(false)
+            .allow_universal_access_from_file_urls(false)
+            .allow_top_navigation_to_data_urls(false)
+            .javascript_can_access_clipboard(false)
+            .javascript_can_open_windows_automatically(false)
+            .enable_write_console_messages_to_stdout(false)
+            .enable_developer_extras(false)
+            .enable_fullscreen(true)
+            .enable_media_stream(false)
+            .enable_webrtc(false)
+            .media_playback_requires_user_gesture(true)
+            .build();
+        let manager = UserContentManager::new();
+        if active {
+            manager.add_filter(filter);
+        }
+        manager
+            .connect_script_message_received(Some("edited"), move |_, _| out.send(Event::Edited));
+        ensure!(
+            manager.register_script_message_handler("edited", Some(WORLD)),
+            "WebKit could not track form edits."
+        );
+        manager.add_script(&UserScript::for_world(
+            EDITED,
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            WORLD,
+            &[],
+            &[],
+        ));
+        let scale = Rc::new(Cell::new(f64::from(size.factor())));
+        let web = WebView::builder()
+            .network_session(session)
+            .user_content_manager(&manager)
+            .settings(&settings)
+            .zoom_level(scale.get())
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        ensure!(
+            web.network_session().as_ref() == Some(session),
+            "WebKit did not attach the assigned session."
+        );
+        let shield = Rc::new(Cell::new(active));
+        policy::install(&web, out, shield.clone());
+        controls(&web, out, scale.clone());
+        let (width, height) = size.pixels().pair();
+        let window = gtk::Window::builder()
+            .title(format!("{namespace}-{}", out.0))
+            .decorated(false)
+            .resizable(true)
+            .default_width(width)
+            .default_height(height)
+            .child(&web)
+            .build();
+        window.present();
+        web.grab_focus();
+        Ok(Self {
+            out,
+            window,
+            web,
+            manager,
+            filter: filter.clone(),
+            shield,
+            scale,
+            zoom: 100,
+            muted: false,
+            frozen: false,
+        })
+    }
+
+    pub fn load(&self, uri: &str) {
+        self.web.load_uri(uri);
+    }
+
+    pub fn handle(&mut self, control: Control) {
+        let out = self.out;
+        let web = &self.web;
+        match control {
+            Control::Pulse { id, document: true } => web.evaluate_javascript(
+                "1",
+                Some(WORLD),
+                None,
+                gio::Cancellable::NONE,
+                move |response| {
+                    if response.is_ok() {
+                        out.send(Event::Pulse(id))
+                    }
+                },
+            ),
+            Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
+            Control::Freeze(hidden) => {
+                self.frozen = hidden;
+                web.set_is_muted(self.muted || hidden);
+                if hidden {
+                    self.exit_fullscreen();
+                }
+            }
+            Control::Input(Input::Resize(size)) => {
+                self.scale.set(f64::from(size.factor()));
+                self.apply_scale();
+            }
+            Control::Web(command) => self.action(command),
+            _ => {}
+        }
+    }
+
+    fn apply_scale(&self) {
+        self.web
+            .set_zoom_level(self.scale.get() * f64::from(self.zoom) / 100.);
+    }
+
+    fn exit_fullscreen(&self) {
+        script(
+            &self.web,
+            "if(document.fullscreenElement){void document.exitFullscreen()}",
+        );
+    }
+
+    fn action(&mut self, command: Action) {
+        let web = &self.web;
+        let out = self.out;
+        match command {
+            Action::Load(url) => self.load(&url),
+            Action::Stop => web.stop_loading(),
+            Action::Back => web.go_back(),
+            Action::Forward => web.go_forward(),
+            Action::Reload { fresh: true } => web.reload_bypass_cache(),
+            Action::Reload { fresh: false } => web.reload(),
+            Action::Zoom(level) => {
+                self.zoom = level;
+                self.apply_scale();
+            }
+            Action::ExitFullscreen => self.exit_fullscreen(),
+            Action::Focus(true) => {
+                web.grab_focus();
+            }
+            Action::Focus(false) => GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE),
+            Action::Shield(active) => {
+                if self.shield.replace(active) != active {
+                    self.manager.remove_all_filters();
+                    if active {
+                        self.manager.add_filter(&self.filter);
+                    }
+                }
+            }
+            Action::Mute(muted) => {
+                self.muted = muted;
+                web.set_is_muted(muted || self.frozen);
+            }
+            Action::Text(text) | Action::Paste(text) | Action::CommitComposition(text)
+                if !text.contains('\0') =>
+            {
+                web.execute_editing_command_with_argument("InsertText", &text);
+            }
+            Action::Edit(edit) => web.execute_editing_command(match edit {
+                Edit::SelectAll => "SelectAll",
+                Edit::Copy => "Copy",
+                Edit::Cut => "Cut",
+                Edit::Undo => "Undo",
+                Edit::Redo => "Redo",
+            }),
+            Action::Compare(probe) => {
+                let id = probe.id;
+                web.evaluate_javascript(
+                    &probe.expression(),
+                    Some(WORLD),
+                    None,
+                    gio::Cancellable::NONE,
+                    move |result| {
+                        let reply = result
+                            .ok()
+                            .filter(|v| v.is_string())
+                            .and_then(|v| compare::Reply::parse(&v.to_str()))
+                            .filter(|reply| reply.id == id)
+                            .unwrap_or_else(|| compare::Reply::stopped(id, compare::Reason::Page));
+                        out.send(Event::Compared(reply));
+                    },
+                );
+            }
+            Action::Click {
+                button: Button::Left,
+                down: true,
+                ..
+            } => {
+                web.grab_focus();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.web.stop_loading();
+        self.window.destroy();
+    }
+}

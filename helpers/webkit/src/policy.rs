@@ -1,0 +1,334 @@
+//! Only a confirmed main-frame GET may replace a shared address. WebKit
+//! also changes its active URI before load-started and during redirects.
+use crate::{
+    Output,
+    page::{WORLD, script},
+};
+use mellow_surface::{WebEvent as Event, web_url};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use webkit6::{
+    LoadEvent, NavigationAction, NavigationPolicyDecision, NetworkError, PolicyDecision,
+    PolicyDecisionType, ResponsePolicyDecision, WebView, gio, prelude::*,
+};
+
+#[derive(Default)]
+struct Navigation {
+    pending: bool,
+    response: Option<String>,
+    address: String,
+    generation: u64,
+    share: bool,
+}
+
+impl Navigation {
+    fn start(&mut self) {
+        self.response = None;
+        self.pending = true;
+    }
+
+    fn responded(&mut self, uri: &str, method: Option<&str>) {
+        self.response = (method == Some("GET") && web_url(uri)).then(|| uri.to_owned());
+    }
+
+    fn commit(&mut self, uri: &str) -> Option<Event> {
+        self.generation += 1;
+        self.pending = false;
+        self.share = self
+            .response
+            .take()
+            .is_some_and(|expected| expected.split('#').next() == uri.split('#').next());
+        if !web_url(uri) {
+            self.address.clear();
+            return None;
+        }
+        self.address = uri.to_owned();
+        Some(Event::Address {
+            url: uri.to_owned(),
+            share: self.share,
+            same_document: false,
+        })
+    }
+
+    fn same(&mut self, generation: u64, uri: &str) -> Option<Event> {
+        if self.pending || self.generation != generation || self.address == uri {
+            return None;
+        }
+        let current = mellow_address::parse_web(&self.address)?;
+        let next = mellow_address::parse_web(uri)?;
+        if current.origin() != next.origin() {
+            return None;
+        }
+        self.address = uri.to_owned();
+        Some(Event::Address {
+            url: uri.to_owned(),
+            share: self.share,
+            same_document: true,
+        })
+    }
+}
+
+fn popup(action: &NavigationAction, out: Output) {
+    if action.is_user_gesture()
+        && let Some(request) = action.request()
+        && request.http_method().as_deref() == Some("GET")
+        && let Some(uri) = request.uri().filter(|u| web_url(u))
+    {
+        out.send(Event::Open {
+            url: uri.to_string(),
+            background: action.mouse_button() == 2,
+        });
+    } else {
+        out.send(Event::Refused);
+    }
+}
+
+fn decide(
+    out: Output,
+    decision: &PolicyDecision,
+    kind: PolicyDecisionType,
+    nav: &RefCell<Navigation>,
+) -> bool {
+    use PolicyDecisionType::*;
+    match kind {
+        NavigationAction | NewWindowAction => {
+            if let Some(action) = decision
+                .downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|d| d.navigation_action())
+            {
+                if kind == NewWindowAction {
+                    popup(&action, out);
+                    decision.ignore();
+                    return true;
+                }
+                if action
+                    .request()
+                    .and_then(|r| r.uri())
+                    .is_some_and(|u| web_url(&u))
+                {
+                    decision.use_();
+                    return true;
+                }
+            }
+        }
+        Response => {
+            if let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>()
+                && let Some(uri) = response.response().and_then(|r| r.uri())
+                && web_url(&uri)
+                && response.is_mime_type_supported()
+            {
+                if response.is_main_frame_main_resource() {
+                    let method = response.request().and_then(|r| r.http_method());
+                    nav.borrow_mut().responded(&uri, method.as_deref());
+                }
+                decision.use_();
+                return true;
+            }
+        }
+        _ => {}
+    }
+    out.send(Event::Refused);
+    decision.ignore();
+    true
+}
+
+fn status(web: &WebView, out: Output) {
+    out.send(Event::Loading {
+        running: web.is_loading(),
+        back: web.can_go_back(),
+        forward: web.can_go_forward(),
+    });
+}
+
+fn title(web: &WebView, nav: &Navigation, out: Output) {
+    if nav.pending || Some(nav.address.as_str()) != web.uri().as_deref() {
+        return;
+    }
+    if let Some(title) = web.title() {
+        let title: String = title
+            .chars()
+            .filter(|c| !mellow_address::unsafe_text(*c))
+            .take(256)
+            .collect();
+        if !title.trim().is_empty() {
+            out.send(Event::Title {
+                url: nav.address.clone(),
+                title,
+            });
+        }
+    }
+}
+
+fn history(web: &WebView, nav: &Rc<RefCell<Navigation>>, out: Output) {
+    let Some(uri) = web.uri().filter(|u| web_url(u)) else {
+        return;
+    };
+    let generation = {
+        let n = nav.borrow();
+        if n.pending || n.address.is_empty() || n.address == uri.as_str() {
+            return;
+        }
+        n.generation
+    };
+    // A provisional URI is not enough. Require the same isolated JS
+    // global in the live main document and a matching current location.
+    let expression = format!(
+        "globalThis.mellowDocument === {generation} && location.href.length<=8192 && location.href"
+    );
+    let nav = nav.clone();
+    let target = web.downgrade();
+    web.evaluate_javascript(
+        &expression,
+        Some(WORLD),
+        None,
+        gio::Cancellable::NONE,
+        move |result| {
+            if let Ok(value) = result
+                && value.is_string()
+                && value.to_str() == uri
+                && let Some(web) = target.upgrade()
+                && web.uri().as_ref() == Some(&uri)
+            {
+                let change = nav.borrow_mut().same(generation, &uri);
+                if let Some(event) = change {
+                    out.send(event);
+                    title(&web, &nav.borrow(), out);
+                    status(&web, out);
+                }
+            }
+        },
+    );
+}
+
+pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) {
+    let state = Rc::new(RefCell::new(Navigation::default()));
+    let nav = state.clone();
+    web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav));
+    web.connect_create(move |_, action| {
+        popup(action, out);
+        None
+    });
+    let nav = state.clone();
+    web.connect_title_notify(move |web| title(web, &nav.borrow(), out));
+    let nav = state.clone();
+    web.connect_uri_notify(move |web| history(web, &nav, out));
+    web.connect_is_loading_notify(move |web| status(web, out));
+    web.connect_load_changed(move |web, stage| {
+        match stage {
+            LoadEvent::Started => state.borrow_mut().start(),
+            LoadEvent::Committed => {
+                let uri = web.uri().unwrap_or_default();
+                let event = state.borrow_mut().commit(&uri);
+                let Some(event) = event else {
+                    web.stop_loading();
+                    out.send(Event::Refused);
+                    return;
+                };
+                out.send(event);
+                script(
+                    web,
+                    &format!("globalThis.mellowDocument={}", state.borrow().generation),
+                );
+                if shield.get()
+                    && let Some(css) = mellow_blocking::cosmetic_script(&uri)
+                {
+                    script(web, &css);
+                }
+            }
+            LoadEvent::Finished => {
+                state.borrow_mut().pending = false;
+                history(web, &state, out);
+                title(web, &state.borrow(), out);
+            }
+            _ => {}
+        }
+        status(web, out);
+    });
+    web.connect_load_failed(move |_, _, uri, error| {
+        if !error.matches(NetworkError::Cancelled) && web_url(uri) {
+            out.send(Event::Failure {
+                url: uri.to_owned(),
+                code: -2,
+            });
+        }
+        true
+    });
+    web.connect_web_process_terminated(move |web, _| {
+        if let Some(uri) = web.uri().filter(|u| web_url(u)) {
+            out.send(Event::Failure {
+                url: uri.to_string(),
+                code: -1,
+            });
+        }
+    });
+    web.connect_authenticate(move |_, request| {
+        request.cancel();
+        out.send(Event::Refused);
+        true
+    });
+    web.connect_permission_request(move |_, request| {
+        request.deny();
+        out.send(Event::Refused);
+        true
+    });
+    web.connect_run_file_chooser(move |_, request| {
+        request.cancel();
+        out.send(Event::Refused);
+        true
+    });
+    web.connect_script_dialog(move |_, _| {
+        out.send(Event::Refused);
+        true
+    });
+    web.connect_print(move |_, _| {
+        out.send(Event::Refused);
+        true
+    });
+    web.connect_show_notification(|_, _| true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const A: &str = "https://example.test/a";
+    const B: &str = "https://example.test/b";
+    #[test]
+    fn only_a_matching_get_can_follow_the_tab() {
+        for (request, method, result) in [
+            (A, Some("GET"), true),
+            (B, Some("GET"), false),
+            (A, Some("POST"), false),
+            (A, None, false),
+        ] {
+            let mut n = Navigation::default();
+            n.start();
+            n.responded(request, method);
+            assert!(
+                matches!(n.commit(&format!("{A}#here")),Some(Event::Address{share,same_document:false,..}) if share==result)
+            );
+            assert!(
+                matches!(n.same(n.generation,B),Some(Event::Address{share,same_document:true,..}) if share==result)
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_history_callback_cannot_rename_a_new_document() {
+        let mut n = Navigation::default();
+        n.start();
+        n.responded(A, Some("GET"));
+        n.commit(A);
+        let old = n.generation;
+        assert!(n.same(old, "https://other.test/b").is_none());
+        n.start();
+        assert!(n.same(old, B).is_none());
+        assert!(matches!(
+            n.commit(A),
+            Some(Event::Address { share: false, .. })
+        ));
+        assert!(n.same(old, B).is_none());
+        assert!(n.commit("file:///tmp/x").is_none());
+    }
+}
