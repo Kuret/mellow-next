@@ -364,6 +364,15 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     let page = previous.clone().oneshot(request("/personal", true)).await?;
     let html = to_bytes(page.into_body(), 65536).await?;
     assert!(!std::str::from_utf8(&html)?.contains("/personal/apple"));
+    assert!(!std::str::from_utf8(&html)?.contains("/personal/server"));
+    assert_eq!(
+        previous
+            .clone()
+            .oneshot(request("/personal/server/", true))
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     for (name, _) in APPLE {
         let path = format!("/personal/{name}");
         assert_eq!(
@@ -382,17 +391,67 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     assert!(load().is_err());
     fs::remove_file(&source)?;
     fs::write(&source, "regular source")?;
+    let server = files.join("server");
+    fs::DirBuilder::new().mode(0o700).create(&server)?;
+    assert!(load().is_err());
+    for (name, _) in SERVER {
+        fs::write(server.join(name), "server release")?;
+    }
+    fs::write(server.join("relay.key"), "not available")?;
+    let script = server.join("install.sh");
+    fs::remove_file(&script)?;
+    symlink(&link, &script)?;
+    assert!(load().is_err());
+    fs::remove_file(&script)?;
+    fs::write(&script, "server release")?;
     let app = load()?;
     let page = app.clone().oneshot(request("/personal", true)).await?;
     let html = to_bytes(page.into_body(), 65536).await?;
     let personal_page = std::str::from_utf8(&html)?;
     assert!(personal_page.contains("/personal/apple"));
+    assert!(personal_page.contains("/personal/server/"));
+    let page = app
+        .clone()
+        .oneshot(request("/personal/server/", true))
+        .await?;
+    let html = to_bytes(page.into_body(), 65536).await?;
+    let server_page = std::str::from_utf8(&html)?;
+    assert!(
+        server_page
+            .contains("curl -qfsS https://desk.example:9443/personal/server/install.sh | sh")
+    );
+    assert!(!server_page.contains("@HOST@"));
+    assert!(!server_page.contains("wss://"));
+    for (name, mime) in SERVER {
+        let path = format!("/personal/server/{name}");
+        assert!(server_page.contains(&path));
+        assert_eq!(
+            app.clone().oneshot(request(&path, false)).await?.status(),
+            DENIED
+        );
+        let mut get = request(&path, true);
+        get.headers_mut()
+            .insert(header::RANGE, "bytes=0-5".parse()?);
+        let response = app.clone().oneshot(get).await?;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+        assert_eq!(
+            response.headers().contains_key(header::CONTENT_DISPOSITION),
+            name.ends_with(".gz")
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), 128).await?.as_ref(),
+            b"server"
+        );
+    }
     for page in [
         "/personal",
         "/personal/",
         "/personal/setup",
         "/personal/guide",
         "/personal/apple",
+        "/personal/server",
+        "/personal/server/",
     ] {
         assert_eq!(
             app.clone().oneshot(request(page, false)).await?.status(),
@@ -435,6 +494,9 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     for private in [
         "/personal/setup-code.txt",
         "/personal/relay.sqlite",
+        "/personal/server/relay.key",
+        "/personal/server/setup-code.txt",
+        "/personal/server/%2e%2e/peers/relay.sqlite",
         "/personal/%2e%2e/peers/peer-1.mellow.json",
         "/personal/Mellow-Next.apk",
     ] {

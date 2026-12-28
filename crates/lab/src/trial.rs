@@ -160,6 +160,7 @@ async fn access(
     let path = req.uri().path();
     let download = path.starts_with("/Mellow-Next")
         || path.starts_with("/personal/Mellow-Next")
+        || path.starts_with("/personal/server/Mellow-Next")
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
     let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
         || path.starts_with("/personal/");
@@ -297,6 +298,15 @@ const APPLE: [(&str, &str); 2] = [
     ("Mellow-Next-Apple-source.zip", "application/zip"),
 ];
 
+const SERVER: [(&str, &str); 6] = [
+    ("Mellow-Next-Relay-Linux-x64.tar.gz", "application/gzip"),
+    ("Mellow-Next-Relay-Linux-arm64.tar.gz", "application/gzip"),
+    ("Mellow-Next-Relay-Docker-amd64.tar.gz", "application/gzip"),
+    ("Mellow-Next-Relay-Docker-arm64.tar.gz", "application/gzip"),
+    ("install.sh", "text/plain"),
+    ("SHA256SUMS", "text/plain"),
+];
+
 fn download(app: Router, prefix: &str, folder: &Path, name: &str, mime: &str) -> Result<Router> {
     let file = folder.join(name);
     let meta = fs::symlink_metadata(&file)?;
@@ -415,9 +425,33 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         } else {
             ("", "")
         };
+        let server = files.join("server");
+        let setup = if personal_ready(&server)? {
+            for (name, mime) in SERVER {
+                app = download(app, "/personal/server", &server, name, mime)?;
+            }
+            // This name appears in a shell command. Use only our configured
+            // Tailscale host, never a request header or a device profile.
+            let host = trial.owner.host.clone();
+            ensure!(
+                host.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c)),
+                "Check the download hostname."
+            );
+            let page = move || async move {
+                Html(include_str!("trial/server.html").replace("@HOST@", &host))
+            };
+            app = app
+                .route("/personal/server", get(page.clone()))
+                .route("/personal/server/", get(page));
+            r#"<a class="personal-link" href="/personal/server/">Install a relay on Linux or Docker <span aria-hidden="true">→</span></a>"#
+        } else {
+            ""
+        };
         let start = move || async move {
             Html(
                 include_str!("trial/personal.html")
+                    .replace("<!-- server -->", setup)
                     .replace("<!-- apple -->", cards)
                     .replace("<!-- apple instructions -->", instructions),
             )

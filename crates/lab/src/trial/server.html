@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Mellow Next · Run your own relay</title>
+  <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="personal server">
+  <div class="sky">
+    <header>
+      <div class="brand"><img src="/mark.svg" alt="" width="34" height="34">Mellow <span>Next</span></div>
+      <a class="return" href="/personal">← Personal builds</a>
+    </header>
+    <div class="hero">
+      <h1>Run your own relay</h1>
+      <p>Sync your personal builds through an always-on Linux host. Choose Tailscale or connect directly on a private network.</p>
+    </div>
+  </div>
+  <main>
+    <article>
+      <h2>Install on Linux</h2>
+      <p>Run the installer as your normal user on x64 or ARM64. The installer checks the archive and adds three commands to <code>~/.local/bin</code>. It won’t start or restart a relay.</p>
+      <pre class="sheet" tabindex="0">curl -qfsS https://@HOST@/personal/server/install.sh | sh</pre>
+      <nav class="links" aria-label="Linux downloads">
+        <a href="/personal/server/install.sh">Read the installer</a>
+        <a href="/personal/server/Mellow-Next-Relay-Linux-x64.tar.gz" download>Linux x64</a>
+        <a href="/personal/server/Mellow-Next-Relay-Linux-arm64.tar.gz" download>Linux ARM64</a>
+        <a href="/personal/server/SHA256SUMS">SHA-256 checksums</a>
+      </nav>
+    </article>
+    <aside>Use disposable data. Downloads require access to this preview. You can transfer the archives to another host. Keep the relay off the public internet.</aside>
+    <section class="steps">
+      <h2>Choose one setup</h2>
+      <details open>
+        <summary>Tailscale on Linux</summary>
+        <p>Connect your devices to the same tailnet. Enable MagicDNS and HTTPS. You’ll need Bash, jq, flock and GNU coreutils. The example uses port 9445. Change it if that port is taken.</p>
+        <pre class="sheet" tabindex="0">cd ~/.local/bin
+./mellow-sync init 9445
+./mellow-sync serve</pre>
+        <p>Keep this terminal open. To restart, run only <code>./mellow-sync serve</code> from the same directory.</p>
+      </details>
+      <details>
+        <summary>Direct TLS on Linux</summary>
+        <p>Use a fresh directory. Replace the sample IP with a stable private address that your devices can reach. The relay checks each device’s key.</p>
+        <pre class="sheet" tabindex="0">cd ~/.local/bin
+RELAY_IP=192.168.1.8
+./mellow-relay init-direct "$HOME/mellow-data" "$RELAY_IP:8443"
+./mellow-relay serve-direct "$HOME/mellow-data" "$RELAY_IP:8443"</pre>
+        <p>Keep this terminal open. To restart, set the same IP and run only the last command.</p>
+      </details>
+      <details>
+        <summary>Direct TLS with Docker</summary>
+        <p>Download the image that matches your host. Run these commands from the download folder. Change <code>amd64</code> to <code>arm64</code> on ARM64. Replace the sample IP with the host’s private address.</p>
+        <nav class="links" aria-label="Docker downloads">
+          <a href="/personal/server/Mellow-Next-Relay-Docker-amd64.tar.gz" download>Docker x64</a>
+          <a href="/personal/server/Mellow-Next-Relay-Docker-arm64.tar.gz" download>Docker ARM64</a>
+        </nav>
+        <pre class="sheet" tabindex="0">ARCH=amd64
+RELAY_IP=192.168.1.8
+IMAGE="mellow-next-relay:preview-$ARCH"
+docker load -i "Mellow-Next-Relay-Docker-$ARCH.tar.gz"
+docker volume create mellow-data
+docker run --rm --network none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges -v mellow-data:/data \
+  "$IMAGE" init-direct /data/relay "$RELAY_IP:8443"
+docker run -d --name mellow-relay --restart unless-stopped \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  -v mellow-data:/data -p "$RELAY_IP:8443:8443" "$IMAGE"</pre>
+        <p>The <code>mellow-data</code> volume holds the relay identity and database. Keep it when updating the image. Use <code>docker stop mellow-relay</code> to stop the relay and <code>docker start mellow-relay</code> to start it again.</p>
+      </details>
+    </section>
+    <section class="steps">
+      <h2>Link your first browser</h2>
+      <ol>
+        <li>In a second private terminal, run the command for your setup to show the QR code.
+          <pre class="sheet" tabindex="0"># Tailscale
+~/.local/bin/mellow-sync qr
+# Direct TLS on Linux
+~/.local/bin/mellow-relay qr "$HOME/mellow-data"
+# Docker
+docker exec -it mellow-relay /mellow-relay qr /data/relay</pre>
+        </li>
+        <li>Open <strong>Sync → Link this device</strong> in a personal build. Scan the QR code with your phone or paste the code from <code>setup-code.txt</code>. Check the address and, for direct TLS, the server ID. Choose <strong>Start sync</strong>.</li>
+        <li>Delete the setup file. With Docker, run <code>docker exec mellow-relay /mellow-relay finish-direct /data/relay</code>. Use <strong>Add a device</strong> on the linked browser to approve another device.</li>
+      </ol>
+      <nav class="links" aria-label="Guides">
+        <a href="/personal/setup">Setup, backup and recovery guide</a>
+        <a href="/personal">Get a personal build</a>
+      </nav>
+    </section>
+  </main>
+  <footer><span>Mellow Next · Private preview</span><a href="/">Two-device test</a></footer>
+</body>
+</html>

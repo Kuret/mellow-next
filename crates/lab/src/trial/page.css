@@ -142,3 +142,12 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
 .route li:last-child { border-bottom: 0 }
 .route li::marker { font-variant-numeric: tabular-nums; color: var(--quiet) }
 .route li:hover { background: var(--wash) }
+.server article h2 { margin-top: 0 }
+.server article p { margin-bottom: 0 }
+.server .sheet { white-space: pre-wrap; overflow-wrap: anywhere }
+.server details { margin: 14px 0; border-radius: 16px; background: var(--card); border: 1px solid var(--rule) }
+.server summary { cursor: pointer; font-weight: 625; padding: 18px 22px }
+.server details[open] { padding-bottom: 18px }
+.server details > :not(summary) { margin-inline: 22px }
+.server details p { color: var(--quiet) }
+.server .sheet + p { margin-top: 14px }
