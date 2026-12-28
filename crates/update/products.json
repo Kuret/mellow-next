@@ -1,0 +1,11 @@
+{
+  "linux-x64": "Mellow-Next-Linux-x64.tar.gz",
+  "windows-x64": "Mellow-Next-Personal-Windows.zip",
+  "macos-arm64": "Mellow-Next-macOS-arm64.zip",
+  "macos-x64": "Mellow-Next-macOS-x64.zip",
+  "android": "Mellow-Next-Personal.apk",
+  "relay-linux-x64": "Mellow-Next-Relay-Linux-x64.tar.gz",
+  "relay-linux-arm64": "Mellow-Next-Relay-Linux-arm64.tar.gz",
+  "relay-docker-amd64": "Mellow-Next-Relay-Docker-amd64.tar.gz",
+  "relay-docker-arm64": "Mellow-Next-Relay-Docker-arm64.tar.gz"
+}
