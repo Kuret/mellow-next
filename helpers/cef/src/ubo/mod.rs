@@ -71,7 +71,7 @@ pub(super) fn activate() -> Result<()> {
         env::var("MELLOW_MODE")? == format!("{}-ubo", mellow_surface::WEB_PROTOCOL)
             && env::var("MELLOW_PROFILE").as_deref() == Ok("1")
             && env::var_os("MELLOW_PROBE").is_none(),
-        "Only regular browser profiles can use this experimental Chromium build."
+        "This experimental Chromium build only runs in ordinary Spaces."
     );
     let root = env::current_exe()?.with_file_name("mellow-ublock");
     let path = root.to_str().context("Expected a UTF-8 extension path.")?;

@@ -1121,7 +1121,7 @@ impl Browser {
                 let status = if page.crashed() {
                     return (
                         "uBlock Origin".into(),
-                        "Reload the page to restart the extension.".into(),
+                        "Reload the page to start uBlock Origin again.".into(),
                     );
                 } else if !page.blocker_ready {
                     return ("uBlock Origin".into(), "Starting uBlock Origin…".into());

@@ -30,7 +30,7 @@ impl Package {
         let metadata = path.symlink_metadata()?;
         ensure!(
             metadata.mode() & 0o022 == 0,
-            "Other users can change uBlock Origin."
+            "Other users can modify the uBlock Origin files."
         );
         let name = path.strip_prefix(root)?.as_os_str().as_encoded_bytes();
         ensure!(
@@ -90,7 +90,7 @@ pub(super) fn check(root: &Path) -> Result<()> {
             && package.directories == DIRECTORIES
             && package.bytes == BYTES
             && package.digest() == FINGERPRINT,
-        "Expected the original uBlock Origin 1.78.2 Chromium package."
+        "Expected the official uBlock Origin 1.78.2 Chromium package."
     );
     Ok(())
 }
