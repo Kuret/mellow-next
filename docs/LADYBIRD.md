@@ -46,7 +46,7 @@ JOBS=8 scripts/ladybird-lab.sh
 JOBS=8 scripts/ladybird-lab.sh --snapshot
 ```
 
-The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins [a later source snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55). The script checks the SHA-256 of both the source archive and the unmodified [uBlock Origin 1.78.2 package from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/). It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
+The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins [a later source snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55). The script checks each source archive and the unmodified [uBlock Origin packages from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) against the [pinned SHA-256 values](../helpers/ladybird/pins.json). It uses 1.78.2 for both builds and 1.78.0 to start the upgrade test on the snapshot. It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
 
 To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the [Linux WebKit setup](BUILD.md#webkitgtk-on-linux) and the [private display tools](BUILD.md#time-the-original-sync-lab). Set `MELLOW_BIN` to the extracted Linux `Mellow-Next` directory with all three packaged engines.
 
@@ -71,7 +71,17 @@ The control run delivered the test requests to the server. With Ladybird's nativ
 
 In a separate run, Ladybird's native blocker was off. The signed Firefox extension registered its request listener. The test wrote rules through the uBlock Origin dashboard and read them back. The same requests were blocked and the ad disappeared. Only the extension run set the marker from the test scriptlet. A control request succeeded in every case.
 
-The alpha logged an exception involving `self.wrappedJSObject` despite passing the page tests. The snapshot includes [support for that property](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWeb/Bindings/Rust/src/web_extensions/page_access.rs#L92-L108). All ten repeated snapshot runs passed without that exception. One optional list from `pgl.yoyo.org` was unavailable offline. These results cover the test rules only. They leave list updates, extension upgrades, the popup, the picker and per-site exceptions open.
+The alpha logged an exception involving `self.wrappedJSObject` despite passing the page tests. The snapshot includes [support for that property](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWeb/Bindings/Rust/src/web_extensions/page_access.rs#L92-L108). All ten repeated snapshot runs passed without that exception. One optional list from `pgl.yoyo.org` was unavailable offline. These checks cover the test rules. Updating the public lists still needs a network test.
+
+## uBlock Origin controls and upgrades
+
+The snapshot runs the extension’s own [toolbar popup](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/ExtensionPopup.cpp#L307-L336). Ladybird initially treated each tab as the active tab of a separate window. Mellow [reports one window per profile](../helpers/ladybird/profiles.h) with one active tab. The [popup test](../helpers/ladybird/ublock.h) checked the tabs visible to the extension and the site its popup controlled. It repeated the check after switching tabs, closing a tab and closing the ordinary profile. The isolated profile saw only its own tab.
+
+- **Site exceptions.** Clicking the power button disabled filtering on the test site. After restarting, the script loaded, the ad appeared and the scriptlet marker was absent. The same site stayed filtered in an isolated Space. At 150% display scale, a second click on the power button restored filtering. Clicking outside the popup dismissed it without sending that click to the page.
+- **Element picker.** In 12 consecutive runs, the [same test used for Gecko and Chromium](../crates/host/tests/web.rs) opened the picker, highlighted the target element and clicked **Create**. The rule hid that element after reloading the page and after restarting Ladybird.
+- **Extension upgrade.** Changing the path of the XPI made Ladybird reject the new package. [Ladybird binds an extension ID to its first installation path](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Rust/src/web_extensions/extension_uuids.rs#L11-L19). The [upgrade test](../scripts/ladybird-lab.sh) now mounts each verified version at the same read-only path in a fresh test environment. Only the saved profile and its owner and store IDs carry over. All 10 upgrades from 1.78.0 to 1.78.2 kept the sign-in, site storage, picker rule, network rule, cosmetic rule and scriptlet. A new isolated profile started empty.
+
+These tests use local pages. They do not establish which permissions a third-party extension should receive. The release builds do not offer Ladybird.
 
 ## Four engines in one window
 
@@ -105,17 +115,21 @@ The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separat
 - **Busy page.** The helper answered while a page was busy. The [renderer check](../helpers/ladybird/comparison.h) waited for the page itself to respond without running JavaScript in the tab.
 - **Stalled helper.** With the profile process suspended, the host discarded its frames and events immediately. A second profile still accepted typing. Reopening the first waited for the old writer to stop and restored the last saved sign-in. The old helper, its observed children and its temporary directory were gone. Three consecutive runs passed.
 
+## Navigation
+
+The [history tests](../crates/host/tests/web/history.rs) use the same local pages for all four engines. To avoid sharing an address before a navigation commits, Mellow reads the [active history entry](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/CanonicalTraversable.cpp#L1776-L1791). Back and Forward worked across two sites. After typing in a form, the helper reported the edit and identified the new address as part of the same document. A form submission stayed local through further URL changes. Back also worked during a response that never finished. The four Ladybird tests passed 20 times in a row.
+
 ## Space locks in the browser
 
 The [browser smoke test](../scripts/browser-smoke.py) opened two ordinary Spaces in the same window and checked that they shared one Ladybird process and one sign-in. A passwordless isolated Space and a protected Space each had a separate sign-in. Locking each Space stopped its helper. Unlocking restored its sign-in. Turning off saved site data for the isolated Space left the ordinary profile signed in across a browser restart.
 
-The server checked the actual cookie. The page also checked local storage, IndexedDB, Cache Storage and a service worker registration. Ladybird [allows Secure cookies on loopback](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibHTTP/Cookie/Cookie.cpp#L99-L104). This test used local HTTP and did not exercise certificate validation.
+The server checked the actual cookie. The page also checked local storage, IndexedDB, Cache Storage and a service worker registration. The site used HTTPS with a [temporary certificate authority](../scripts/tests/site-certificate.sh). Ladybird also connected to two [test servers](../scripts/site_tls.py) with invalid certificates. Neither received an HTTP request. One presented a certificate for a different host. The other used an untrusted issuer. Three consecutive runs passed.
 
 The first run failed because the saved site-data path exceeded the [Unix socket limit](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Process.cpp#L562-L569). The helper now uses a [named profile](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Profile.cpp#L146-L158) with a short, temporary runtime directory. It takes an exclusive lock on the saved directory and checks where Ladybird put the profile. A separate [profile test](../crates/host/tests/web/ladybird_profiles.rs) opened a store under 18 nested directories and kept its sign-in after restart.
 
 ## Before offering it in the engine menu
 
 1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
-2. Check local browsing history and extension permissions. Verify that extensions cannot see another Space’s tabs.
-3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
-4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.
+2. Check browsing history, extension permissions and list updates on real sites. Test the uBlock Origin logger and dashboard with keyboard input.
+3. Exercise certificate errors on public sites, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
+4. Rebuild across an upstream security update. Test signed updates to the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.
