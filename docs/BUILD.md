@@ -177,6 +177,7 @@ export MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit"
 python3 scripts/browser-smoke.py --three-engines
 python3 scripts/browser-smoke.py --webkit --preedit
 python3 scripts/browser-smoke.py --webkit --fullscreen
+python3 scripts/browser-smoke.py --webkit --downloads
 scripts/webkit-sites.sh
 ```
 

@@ -57,7 +57,8 @@ field.addEventListener("compositionstart", () => ++spans);
 field.addEventListener("compositionend", () => {++ends; setTimeout(show, 0)});
 field.oninput=show;
 </script>"""
-TRAIL = b"North ridge. 887 metres. Clear sky.\n"
+# Leave enough bytes for MIME detection before pausing the last chunk.
+TRAIL = b"North ridge. 887 metres. Clear sky.\n" * 2048
 CALL = """<!doctype html><meta charset="utf-8"><title>River call</title>
 <style>body{margin:0;background:#4979bc;color:white;font:18px system-ui}
 main{width:24em;max-width:84%;margin:30vh auto}h1{font-size:30px}
@@ -3147,10 +3148,10 @@ def exercise_dialogs(root, mixed):
         print("The peer closed the tab during a prompt. Fresh navigation still works.")
 
 
-def exercise_downloads(root, mixed):
+def exercise_downloads(root, mixed, *, webkit=False):
     finish = Event()
     with (
-        site(finish_download=finish) as (base, visits, requests),
+        site(finish_download=finish, webkit=webkit) as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
 
@@ -3181,8 +3182,8 @@ def exercise_downloads(root, mixed):
         left, right = Window(first), Window(second)
         time.sleep(0.35)
         left.focus()
-        if mixed:
-            default_engine(True)
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
         existing = files / "Trail notes.txt"
         existing.write_bytes(b"keep")
         key("t", value=base + "/files")
@@ -5085,8 +5086,10 @@ if __name__ == "__main__":
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
-    if args.webkit and (args.mixed or not (args.preedit or args.fullscreen or args.device_sites)):
-        cli.error("Use --webkit with --preedit, --fullscreen or --device-sites.")
+    if args.webkit and (
+        args.mixed or not (args.preedit or args.fullscreen or args.device_sites or args.downloads)
+    ):
+        cli.error("Use --webkit with --preedit, --fullscreen, --downloads or --device-sites.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
     if args.four_engines and not os.getenv("MELLOW_LADYBIRD"):
@@ -5145,7 +5148,7 @@ if __name__ == "__main__":
             if args.capture
             else exercise_dialogs
             if args.dialogs
-            else exercise_downloads
+            else partial(exercise_downloads, webkit=args.webkit)
             if args.downloads
             else partial(exercise_device_sites, webkit=args.webkit)
             if args.device_sites
