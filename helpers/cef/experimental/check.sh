@@ -22,7 +22,7 @@ if [[ -n ${MELLOW_GECKO:-} ]]; then
     test -x "$gecko"
     runtime=$(dirname "$gecko")
     fixtures+=(--ro-bind "$runtime" "$runtime" --setenv MELLOW_GECKO "$gecko")
-    suites+=(comparison:: dynamic::)
+    suites+=(comparison:: dynamic:: filter_list::)
 fi
 ulimit -c 0
 sandbox=(

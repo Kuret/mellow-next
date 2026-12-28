@@ -41,6 +41,12 @@ mod downloads;
 ))]
 #[path = "web/dynamic.rs"]
 mod dynamic;
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "extension-tests", feature = "ladybird-profiles")
+))]
+#[path = "web/filter_list.rs"]
+mod filter_list;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "web/graphics.rs"]
 mod graphics;

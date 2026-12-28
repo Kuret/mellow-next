@@ -731,6 +731,12 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
 }
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_filter_list() -> Result<()> {
+    filter_list::check(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_dynamic_rule() -> Result<()> {
     let source = Site::new(String::new())?;
     let site = Site::new(source.origin.replace("127.0.0.1", "localhost"))?;

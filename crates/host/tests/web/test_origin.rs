@@ -63,6 +63,13 @@ impl Origin {
 }
 
 impl Request {
+    pub fn redirect(mut self, port: u16) -> std::io::Result<()> {
+        write!(
+            self.stream,
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/rules.txt\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+    }
+
     pub fn serve(mut self, mime: &str, body: &str) -> std::io::Result<()> {
         write!(
             self.stream,
