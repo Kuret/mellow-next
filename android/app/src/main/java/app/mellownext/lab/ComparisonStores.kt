@@ -16,6 +16,7 @@ internal class ComparisonStores(
     private val erase: suspend (MobileSites) -> Boolean,
 ) {
     private val lock = Mutex()
+    private val removals = Mutex()
     private val active = mutableSetOf<String>()
 
     suspend fun open(): MobileSites = lock.withLock {
@@ -31,19 +32,20 @@ internal class ComparisonStores(
     fun retire(sites: MobileSites): Job {
         require(sites.testing)
         return scope.launch {
-            lock.withLock {
-                if (active.remove(sites.key)) clear(sites)
+            removals.withLock {
+                if (lock.withLock { active.remove(sites.key) }) clear(sites)
             }
         }
     }
 
     // WebView can refuse deletion of any profile opened in this process.
     // Retry those on the next launch, along with pairs left after a crash.
-    suspend fun reap() = lock.withLock {
-        val keys = withContext(Dispatchers.IO) { directory.list().orEmpty() }
+    suspend fun reap() = removals.withLock {
+        val keys = lock.withLock {
+            withContext(Dispatchers.IO) { directory.list().orEmpty() }.filterNot { it in active }
+        }
         for (key in keys) {
-            if (key in active || runCatching { UUID.fromString(key).toString() }.getOrNull() != key)
-                continue
+            if (runCatching { UUID.fromString(key).toString() }.getOrNull() != key) continue
             clear(MobileSites(key, testing = true))
         }
     }

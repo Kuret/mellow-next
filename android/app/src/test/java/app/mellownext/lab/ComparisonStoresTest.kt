@@ -11,6 +11,28 @@ class ComparisonStoresTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun aSlowProviderClearCannotBlockANewComparison() = runBlocking {
+        val clearing = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val stores =
+            ComparisonStores(folder.newFolder(), this) {
+                clearing.complete(Unit)
+                resume.await()
+                true
+            }
+        val old = stores.open()
+        val job = stores.retire(old)
+        clearing.await()
+        try {
+            val fresh = withTimeout(2000) { stores.open() }
+            assertNotEquals(old.key, fresh.key)
+        } finally {
+            resume.complete(Unit)
+            job.join()
+        }
+    }
+
+    @Test
     fun cleanupSkipsLivePairsAndCanRecoverFromAProviderFailureOrCrash() = runBlocking {
         val journal = folder.newFolder()
         val cleared = mutableListOf<String>()
