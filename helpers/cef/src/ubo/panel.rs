@@ -168,16 +168,13 @@ impl Guard {
                 return false;
             }
             Control::Input(input) => panel.seat.apply(*input, &panel.host),
-            Control::Web(
-                WebAction::Load(_)
-                | WebAction::Reload { .. }
-                | WebAction::Back
-                | WebAction::Forward,
-            ) => {
+            Control::Web(WebAction::Load(_) | WebAction::Back | WebAction::Forward) => {
                 self.show(owner, page, BlockerPanel::Closed, hidden);
                 return false;
             }
-            Control::Web(WebAction::Mute(_) | WebAction::ExitFullscreen) => return false,
+            Control::Web(
+                WebAction::Mute(_) | WebAction::ExitFullscreen | WebAction::Reload { .. },
+            ) => return false,
             Control::Web(action) => panel.seat.web(action.clone(), &panel.browser, &panel.host),
             Control::Inspector(..) => {}
             Control::Freeze(frozen) => {
