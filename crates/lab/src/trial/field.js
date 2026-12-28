@@ -2,15 +2,16 @@
 
 const markerName = "__Secure-mellow-field";
 const key = "mellow.field.marker";
-const cookie = (seconds) => {
-  document.cookie = markerName + "=1; Secure; SameSite=Strict; Path=/field-check; Max-Age=" + seconds;
+const cookie = (value, seconds) => {
+  document.cookie = markerName + "=" + value + "; Secure; SameSite=Strict; Path=/field-check; Max-Age=" + seconds;
 };
 
 function report(id, title, probe) {
   const element = document.getElementById(id);
   try {
-    const found = probe();
-    element.textContent = title + (found ? " saved" : " missing");
+    const value = probe();
+    const found = typeof value === "string" && /^[A-F0-9]{6}$/.test(value);
+    element.textContent = title + (found ? " · " + value : " missing");
     element.dataset.state = found ? "live" : "waiting";
   } catch {
     element.textContent = title + " unavailable";
@@ -19,14 +20,17 @@ function report(id, title, probe) {
 }
 
 function inspect() {
-  report("cookie", "Cookie", () => document.cookie.split(/;\s*/).includes(markerName + "=1"));
-  report("storage", "Local storage", () => localStorage.getItem(key) === "1");
+  report("cookie", "Cookie", () => document.cookie.split(/;\s*/)
+    .find(pair => pair.startsWith(markerName + "="))?.slice(markerName.length + 1));
+  report("storage", "Local storage", () => localStorage.getItem(key));
 }
 
 function update(save) {
-  try { cookie(save ? 43200 : 0); } catch { /* inspect reports denied access */ }
+  const value = save ? Array.from(crypto.getRandomValues(new Uint8Array(3)),
+    byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase() : "";
+  try { cookie(value, save ? 43200 : 0); } catch { /* inspect reports denied access */ }
   try {
-    if (save) localStorage.setItem(key, "1");
+    if (save) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
   } catch { /* storage can be disabled */ }
   inspect();
