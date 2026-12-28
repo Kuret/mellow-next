@@ -9,6 +9,7 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import struct
 import subprocess as sp
 import tempfile
@@ -987,20 +988,31 @@ def helper_binary(mixed):
     return binary
 
 
-def exercise_link(root, mixed):
+def exercise_link(root, mixed, change_server=False):
     """Use only the visible actions, including QR and digit confirmation."""
     with (
         site() as (base, visits, _),
         headless_display(root, 2 * WIDTH, keyring=True) as start,
     ):
-        db = root / "personal.sqlite3"
         relay = BIN / "mellow-relay"
-        checked(relay, "init", db, "ws://127.0.0.1:1/v1/live", root / "unused")
-        (root / "unused").unlink()
-        start("personal", relay, "serve", db, "127.0.0.1:0")
-        endpoint = wait_for(lambda: (root / "personal").read_text().strip()).split()[-1]
-        setup = root / "setup"
-        checked(relay, "reissue", db, f"ws://{endpoint}/v1/live", setup)
+        directory = root / "test-relay"
+        if change_server:
+            with socket.socket() as reserve:
+                reserve.bind(("127.0.0.1", 0))
+                host = f"127.0.0.1:{reserve.getsockname()[1]}"
+            checked(relay, "init-direct", directory, host)
+            db = directory / "relay.sqlite"
+            setup = directory / "setup-code.txt"
+            start("personal", relay, "serve-direct", directory, host)
+            wait_for(lambda: "listening" in (root / "personal").read_text())
+        else:
+            db = root / "personal.sqlite3"
+            checked(relay, "init", db, "ws://127.0.0.1:1/v1/live", root / "unused")
+            (root / "unused").unlink()
+            start("personal", relay, "serve", db, "127.0.0.1:0")
+            endpoint = wait_for(lambda: (root / "personal").read_text().strip()).split()[-1]
+            setup = root / "setup"
+            checked(relay, "reissue", db, f"ws://{endpoint}/v1/live", setup)
         start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.25)
 
@@ -1020,9 +1032,12 @@ def exercise_link(root, mixed):
                 "-",
             )
 
-        def read(peer, region=None):
+        def read(peer, region=None, mode="6"):
+            # A global threshold can drop colored text when the desktop
+            # wallpaper is visible above and below the shorter cards.
+            adaptive = ["-c", "thresholding_method=1"] if mode == "11" else []
             raw = sp.run(
-                ["tesseract", "stdin", "stdout", "--psm", "6"],
+                ["tesseract", "stdin", "stdout", "--psm", mode, *adaptive],
                 input=capture(peer)
                 if region is None
                 else checked("grim", "-s", "2", "-g", region, "-"),
@@ -1034,7 +1049,13 @@ def exercise_link(root, mixed):
 
         def expect(peer, what):
             # OCR can join short words at fractional display scales.
-            wait(what, lambda: what.replace(" ", "") in read(peer).replace(" ", ""))
+            wait(
+                what,
+                lambda: any(
+                    what.replace(" ", "") in read(peer, mode=mode).replace(" ", "")
+                    for mode in ("6", "11")
+                ),
+            )
 
         def enter():
             checked("wtype", "-s", "75", "-k", "Return", "-s", "140")
@@ -1118,9 +1139,17 @@ def exercise_link(root, mixed):
         assert not (root / "db-2" / "paired.mellow.json").exists()
         enter()
         expect(right, "verify this device")
-        digits = wait_for(
-            lambda: re.search(r"\b([0-9]{4})\s*([0-9]{4})\b", read(right))
-        )
+        def verification_digits():
+            # Single-block OCR sometimes omits the large digits between
+            # paragraphs on the longer direct-server confirmation card.
+            for mode in ("11", "6"):
+                found = re.search(
+                    r"\b([0-9]{4})\s*([0-9]{4})\b", read(right, mode=mode)
+                )
+                if found:
+                    return found
+
+        digits = wait_for(verification_digits)
         verification = "".join(digits.groups()).encode()
         left.focus()
         key("l", value=">add a device")
@@ -1160,6 +1189,23 @@ def exercise_link(root, mixed):
 
         wait("relay response time", upload)
         checked("wtype", "-k", "Escape")
+        if change_server:
+            # Both installations trust the original raw key. Moving the
+            # server alone must not replace it on either device.
+            before = [(root / f"db-{i}" / "paired.mellow.json").read_bytes() for i in [1, 2]]
+            checked(relay, "renew-direct", directory)
+            update = checked(relay, "server-code", directory).strip()
+            assert update.startswith(b"mellow-server-v1:")
+            for peer in [left, right]:
+                peer.focus()
+                key("l", value=">update server key")
+                expect(peer, "review server key")
+                paste(update)
+                expect(peer, "confirm server key change")
+                enter()
+                time.sleep(0.55)
+            assert before == [(root / f"db-{i}" / "paired.mellow.json").read_bytes() for i in [1, 2]]
+            assert visits == {"/lake": 1}
         right.focus()
         key("1")
         right.title("Lake journal · Mellow Next")
@@ -1321,6 +1367,9 @@ def exercise_link(root, mixed):
             peer.focus()
             key("q")
             assert client.wait(timeout=8) == 0
+        if change_server:
+            checked(relay, "renew-direct", directory)
+            update = checked(relay, "server-code", directory).strip()
         # Both paired browsers are gone. Use the one-time code on an
         # empty installation. The restored profile must not fetch a page.
         start("keymap-recover", "wtype", "-k", "Escape", "-s", "3600000")
@@ -1332,6 +1381,14 @@ def exercise_link(root, mixed):
         expect(new, "link this device")
         paste(saved)
         expect(new, "recover personal sync")
+        if change_server:
+            checked("wtype", "-k", "Escape")
+            key("l", value=">update server key")
+            expect(new, "review server key")
+            paste(update)
+            expect(new, "confirm server key change")
+            enter()
+            expect(new, "recover personal sync")
         assert not (root / "db-3" / "paired.mellow.json").exists()
         enter()
         wait(
@@ -5122,6 +5179,9 @@ if __name__ == "__main__":
         "--link", action="store_true", help="link personal devices on a private relay"
     )
     mode.add_argument(
+        "--change-server", action="store_true", help="review two direct server key changes"
+    )
+    mode.add_argument(
         "--links", action="store_true", help="open page links in two live windows"
     )
     mode.add_argument(
@@ -5256,8 +5316,8 @@ if __name__ == "__main__":
         run = (
             exercise_quit
             if args.quit
-            else exercise_link
-            if args.link
+            else partial(exercise_link, change_server=args.change_server)
+            if args.link or args.change_server
             else partial(
                 exercise_pointer,
                 links=args.links,
