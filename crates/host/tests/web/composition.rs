@@ -102,6 +102,12 @@ pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_focus_during_composition() -> Result<()> {
+    change_focus(Tab::gecko, "otp")
+}
+
 pub(super) fn change_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &str) -> Result<()> {
     let a = Site::new(String::new())?;
     let mut tab = open(&format!("{}/ime", a.origin))?;

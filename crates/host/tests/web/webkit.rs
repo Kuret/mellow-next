@@ -748,3 +748,8 @@ fn held_click(path: &str, restore: bool, test: impl FnOnce(&mut Tab) -> Result<(
 fn webkit_pulse_distinguishes_the_document_from_the_helper() -> Result<()> {
     check_pulse(private)
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_focus_during_composition() -> Result<()> {
+    composition::change_focus(private, "otp")
+}
