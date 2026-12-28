@@ -368,6 +368,34 @@ function startView({ extension, action }, owners) {
     }
   }
 
+  async function compareTarget(probe) {
+    const source = browser.browsingContext?.currentWindowGlobal;
+    const valid = () =>
+      !hidden &&
+      !attached &&
+      !manager &&
+      view.active === browser &&
+      source &&
+      source === browser.browsingContext?.currentWindowGlobal &&
+      web(source.documentURI?.spec);
+    let response;
+    try {
+      if (valid())
+        response = await source
+          .getActor("Mellow")
+          .sendQuery("ComparisonTarget", probe);
+    } catch {
+      // Navigation or a closed frame invalidates this exact question.
+    }
+    if (!closed)
+      emit({
+        Compared:
+          response?.id === probe.id && valid()
+            ? response
+            : { id: probe.id, result: { Err: "Page" } },
+      });
+  }
+
   function control(data) {
     if (data === "Close") {
       uploads?.cancel();
@@ -397,6 +425,10 @@ function startView({ extension, action }, owners) {
       applySound();
     } else if (data.Web) {
       let action = data.Web;
+      if (action.Compare) {
+        compareTarget(action.Compare);
+        return;
+      }
       if (action === "ExitFullscreen") {
         exitFullscreen();
         return;

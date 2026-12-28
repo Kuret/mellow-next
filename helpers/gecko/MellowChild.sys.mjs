@@ -222,6 +222,11 @@ export class MellowChild extends JSWindowActorChild {
 
   receiveMessage({ name, data }) {
     if (name === "Keyboard") return deliverKey(this, data);
+    if (name === "ComparisonTarget") {
+      if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
+        return null;
+      return mellowTarget(this.document, data);
+    }
     if (name === "InspectTarget") {
       const element = this.document.elementFromPoint(...data);
       if (!element) return null;
