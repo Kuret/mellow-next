@@ -237,6 +237,12 @@ internal class MobileComparison(
         return false
     }
 
+    fun hide() {
+        if (closed) return
+        interrupt(leader)
+        pages.forEach { it.lifecycle(false, false) }
+    }
+
     fun close() {
         if (closed) return
         closed = true

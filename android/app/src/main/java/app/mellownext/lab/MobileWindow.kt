@@ -145,6 +145,10 @@ internal fun MobileWindow(
 ) {
     val p = LocalShades.current
     val right = state.prefs.rightSide
+    state.comparing?.let { pair ->
+        key(pair) { ComparisonScreen(state, actions, pair, modifier) }
+        return
+    }
     val sheet = state.sheet
     val message = state.message
     BackHandler(

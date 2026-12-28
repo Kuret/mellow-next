@@ -71,6 +71,7 @@ class BrowserActivity : ComponentActivity() {
                 awake &&
                     showingUi &&
                     state != null &&
+                    state.comparing == null &&
                     !state.separate &&
                     !access.asking &&
                     state.sheet == null &&
@@ -168,6 +169,20 @@ class BrowserActivity : ComponentActivity() {
                             val actions =
                                 remember(state) {
                                     MobileActions(
+                                        comparisonStores = {
+                                            if (
+                                                runCatching {
+                                                        androidx.webkit.WebViewFeature
+                                                            .isFeatureSupported(
+                                                                androidx.webkit.WebViewFeature
+                                                                    .JS_INJECTION_IN_FRAME_AND_WORLD
+                                                            )
+                                                    }
+                                                    .getOrDefault(false)
+                                            )
+                                                app.comparisons
+                                            else null
+                                        },
                                         extension = {
                                             runCatching { app.blocker }
                                                 .getOrNull()
@@ -297,6 +312,7 @@ class BrowserActivity : ComponentActivity() {
                                     owner.link == null &&
                                     owner.devices == null &&
                                     !state.reviewing &&
+                                    state.comparing == null &&
                                     state.current?.links?.current == null &&
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null
@@ -374,6 +390,7 @@ class BrowserActivity : ComponentActivity() {
         awake = false
         hideProtected()
         model?.foreground = false
+        model?.comparing?.hide()
         model?.cancelSwitch()
         model?.tabs?.values?.toList()?.forEach { it.lifecycle(false, false) }
         super.onPause()

@@ -29,6 +29,7 @@ internal enum class Card {
     SpaceEngine,
     TabEngine,
     ConfirmEngine,
+    LinkedComparison,
     Sync,
     SwitchProfile,
     Split,
@@ -136,6 +137,9 @@ internal class BrowserState(
 
     val selection = TabSelection()
     val paneDrag = PaneDrag()
+    var comparing by mutableStateOf<MobileComparison?>(null)
+        private set
+
     var sheet by mutableStateOf<Sheet?>(null)
     var revealing by mutableStateOf(false)
     var foreground by mutableStateOf(true)
@@ -351,7 +355,8 @@ internal class BrowserState(
 
     val hasLocalEdits: Boolean
         get() =
-            downloads.active != null ||
+            comparing?.pages?.any { it.edited || it.localResult } == true ||
+                downloads.active != null ||
                 tabs.values.any {
                     it.edited || it.localResult || it.recovered || it.uploads.current != null
                 }
@@ -460,6 +465,7 @@ internal class BrowserState(
     }
 
     private fun clearPages() {
+        leaveComparison(discard = true)
         paneDrag.end()
         selection.clear()
         cancelSwitch()
@@ -478,6 +484,7 @@ internal class BrowserState(
     }
 
     fun park() {
+        comparing?.hide()
         downloads.cancel()
         foreground = false
         unobstruct()
@@ -1011,6 +1018,63 @@ internal class BrowserState(
         return if (tab.engine == Engine.Gecko) Engine.Chromium else Engine.Gecko
     }
 
+    fun canLink(id: String) =
+        !separate &&
+            !side.locked &&
+            comparison(id) != null &&
+            tabs[id]?.canReplace == true &&
+            tabs[id]?.activeOrigin != null
+
+    fun startComparison(prompt: Sheet, lead: Engine, stores: ComparisonStores) {
+        fun source(): Row? =
+            side.item(prompt.id)?.takeIf {
+                active &&
+                    prompt.card == Card.LinkedComparison &&
+                    sheet === prompt &&
+                    foreground &&
+                    comparing == null &&
+                    canLink(prompt.id) &&
+                    it.navigationId == prompt.hint
+            }
+        queue {
+            val row = source()
+            if (row == null) {
+                if (sheet === prompt) {
+                    dismiss()
+                    message = "The tab changed. Open the comparison again."
+                }
+                return@queue
+            }
+            val fresh =
+                try {
+                    stores.open()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    dismiss()
+                    message = "Couldn’t open fresh comparison profiles."
+                    return@queue
+                }
+            var retained = false
+            try {
+                if (source()?.url != row.url) return@queue
+                unobstruct()
+                tabs.values.toList().forEach { it.lifecycle(false, false) }
+                comparing = MobileComparison(row, lead, fresh, { stores.retire(it) })
+                retained = true
+            } finally {
+                if (!retained) stores.retire(fresh)
+            }
+        }
+    }
+
+    fun leaveComparison(discard: Boolean = false) {
+        val pair = comparing ?: return
+        if (!discard && !pair.requestClose()) return
+        comparing = null
+        pair.close()
+    }
+
     fun compare(id: String) {
         val engine = comparison(id) ?: return
         val source = side.item(id) ?: return
@@ -1043,6 +1107,7 @@ internal class BrowserState(
 
     fun back(): Boolean {
         when {
+            comparing != null -> leaveComparison()
             current?.fullscreen != null -> current?.exitFullscreen()
             current?.links?.current != null -> current?.links?.reset()
             sheet != null -> dismiss()

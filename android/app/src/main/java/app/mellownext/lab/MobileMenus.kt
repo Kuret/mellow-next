@@ -46,6 +46,7 @@ internal class MobileActions(
     val leave: () -> Unit = {},
     val otherEdits: () -> Boolean = { false },
     val lab: () -> Unit = {},
+    val comparisonStores: () -> ComparisonStores? = { null },
 )
 
 @Composable
@@ -137,6 +138,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.SpaceEngine -> "Engine for " + side.spaceName
         Card.TabEngine -> "Tab engine"
         Card.ConfirmEngine -> "Switch engines?"
+        Card.LinkedComparison -> "Compare with linked input"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
         Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
@@ -503,7 +505,25 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.TabEngine,
                 Card.SpaceEngine,
-                Card.GlobalEngine -> EngineOptions(state, sheet)
+                Card.GlobalEngine -> EngineOptions(state, sheet, actions)
+                Card.LinkedComparison -> {
+                    val stores = actions.comparisonStores()
+                    val address =
+                        item?.takeIf { it.navigationId == sheet.hint && state.canLink(id) }?.url
+                    if (address == null || stores == null)
+                        Note("Reopen a loaded tab in a ordinary Space to compare engines.")
+                    else {
+                        Note(
+                            "Open $address in two fresh profiles on this device. Taps, swipes and pointer actions in the leading pane can change the site twice. Use a test site. Text stays in the pane where you type it."
+                        )
+                        for (engine in listOf(Engine.Gecko, Engine.Chromium)) {
+                            Option(R.drawable.ic_link_2, "Lead with $engine") {
+                                state.startComparison(sheet, engine, stores)
+                            }
+                        }
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                }
                 Card.ConfirmEngine ->
                     sheet.switch?.let { request ->
                         Note(
@@ -557,8 +577,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Note(
                         if (enable)
                             "Chromium will keep cookies and storage in this Space after locking. Android protects these files. The Space password does not encrypt them."
-                        else
-                            "This signs you out and turns off Chromium in this Space."
+                        else "This signs you out and turns off Chromium in this Space."
                     )
                     Note(
                         "GeckoView data stays temporary. Open pages will close. Unsaved edits and recovery copies will be lost."
@@ -766,7 +785,7 @@ private fun TabActions(state: BrowserState, id: String) {
 }
 
 @Composable
-private fun EngineOptions(state: BrowserState, sheet: Sheet) {
+private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActions) {
     val action =
         when (sheet.card) {
             Card.GlobalEngine -> Action.GLOBAL_ENGINE
@@ -822,6 +841,16 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
         state.comparison(sheet.id)?.let { other ->
             Divider()
             Option(R.drawable.ic_columns_2, "Compare with $other") { state.compare(sheet.id) }
+            when {
+                state.separate -> Note("Linked input is only available in ordinary Spaces.")
+                !state.canLink(sheet.id) -> Note("Wait for the page to load before linking input.")
+                actions.comparisonStores() == null ->
+                    Note("Linked input requires a WebView with isolated scripts.")
+                else ->
+                    Option(R.drawable.ic_link_2, "Compare with linked input…") {
+                        state.show(Card.LinkedComparison, sheet.id, row.navigationId)
+                    }
+            }
         }
         val active = state.tabs[sheet.id]?.engine ?: state.localEngine(row.requested)
         Note(

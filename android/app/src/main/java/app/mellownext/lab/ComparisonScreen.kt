@@ -1,0 +1,249 @@
+package app.mellownext.lab
+
+import android.view.View
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.mellownext.core.ComparisonPause
+import kotlinx.coroutines.delay
+
+private fun MobileComparison.notice() =
+    when (reason) {
+        ComparisonPause.PAGE -> "The engines opened different pages or one page didn’t load."
+        ComparisonPause.FOCUS -> "The engines focused different controls."
+        ComparisonPause.LAYOUT -> "The layout changed during an action."
+        ComparisonPause.CONTROL -> "The controls at that point don’t match."
+        ComparisonPause.SENSITIVE -> "Use each pane separately for typing and sensitive controls."
+        ComparisonPause.PROMPT -> "A site requested a dialog, file or new window."
+        ComparisonPause.TIMEOUT -> "An engine didn’t respond to the page check."
+        ComparisonPause.INTERRUPTED -> "Input stopped. Link again when both pages are ready."
+        else -> null
+    }
+
+@Composable
+internal fun ComparisonScreen(
+    state: BrowserState,
+    actions: MobileActions,
+    pair: MobileComparison,
+    modifier: Modifier,
+) {
+    val p = LocalShades.current
+    val working = state.foreground && !state.side.locked && !pair.closed
+    val ready = pair.ready
+    val waiting = pair.pages.any { it.loading && it.failure == null }
+    val notice = pair.notice()
+    BackHandler { state.leaveComparison() }
+    LaunchedEffect(pair, working, pair.ticking) {
+        if (working && pair.ticking) pair.runClock()
+    }
+    LaunchedEffect(pair, working, waiting, ready, pair.pages.map { it.url }) {
+        if (working && !waiting && !ready) {
+            delay(if (pair.pages.any { it.comparison?.ready != true }) 3000 else 540)
+            pair.checkAddresses()
+        }
+    }
+    Column(modifier.background(p.wash).padding(horizontal = 6.dp).padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                when {
+                    pair.separate -> "Independent"
+                    notice != null -> "Input paused"
+                    ready -> "Linked input"
+                    else -> "Checking pages…"
+                },
+                Modifier.weight(1f),
+                fontSize = 15.sp,
+                color = p.ink,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!pair.separate)
+                TextButton(onClick = pair::useSeparately) {
+                    Text("Use separately", fontSize = 13.sp)
+                }
+            if (pair.reason != null)
+                TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
+                    Text("Link", fontSize = 13.sp)
+                }
+            Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
+        }
+        if (notice != null)
+            Text(
+                notice,
+                Modifier.padding(horizontal = 9.dp).padding(bottom = 8.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = p.ink,
+            )
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            if (maxWidth > maxHeight || maxWidth >= 680.dp)
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (i in pair.pages.indices) ComparisonPane(
+                        pair,
+                        i,
+                        actions,
+                        working,
+                        Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            else
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (i in pair.pages.indices) ComparisonPane(
+                        pair,
+                        i,
+                        actions,
+                        working,
+                        Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
+        }
+    }
+    if (pair.confirming)
+        AlertDialog(
+            onDismissRequest = { state.leaveComparison() },
+            title = { Text("Discard comparison changes?") },
+            text = {
+                Text(
+                    "Closing both test pages discards unsaved edits. This won’t close your original tab."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { state.leaveComparison(discard = true) }) {
+                    Text("Discard", color = p.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.leaveComparison() }) { Text("Cancel") }
+            },
+        )
+}
+
+@Composable
+private fun ComparisonPane(
+    pair: MobileComparison,
+    i: Int,
+    actions: MobileActions,
+    working: Boolean,
+    modifier: Modifier,
+) {
+    val p = LocalShades.current
+    val page = pair.pages[i]
+    val lead = pair.leader == i
+    val driving = lead && pair.reason == null
+    val accent =
+        when {
+            pair.problem == i && !pair.separate -> p.error
+            driving -> p.accent
+            else -> p.sub
+        }
+    val shape = RoundedCornerShape(14.dp)
+    val choose = pair.ready && (!lead || pair.reason != null)
+    Column(
+        modifier
+            .clip(shape)
+            .background(p.panel)
+            .border(1.dp, if (driving) p.accent.copy(alpha = .65f) else p.edge, shape)
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { selected = driving }
+                .clickable(
+                    enabled = choose,
+                    role = Role.Button,
+                    onClickLabel = "Lead with ${page.engine}",
+                ) {
+                    pair.link(i)
+                }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Glyph(
+                if (driving) R.drawable.ic_link_2 else R.drawable.ic_code_xml,
+                size = 17.dp,
+                color = accent,
+            )
+            Text(page.engine.name, fontSize = 14.sp, color = p.ink, fontWeight = FontWeight.Medium)
+            if (driving) Text("Lead", fontSize = 12.sp, color = accent)
+            Text(
+                page.host,
+                Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 12.sp,
+                color = p.quiet,
+            )
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            val driver = page.driver
+            val failure = page.failure
+            when {
+                failure != null ->
+                    Text(failure, Modifier.padding(16.dp), fontSize = 14.sp, color = p.error)
+                driver == null ->
+                    LaunchedEffect(page, working) {
+                        if (!working || !page.alive) return@LaunchedEffect
+                        try {
+                            page.driver = actions.factory(page)
+                        } catch (_: Exception) {
+                            page.failure = "The rendering engine couldn’t start."
+                        } catch (_: LinkageError) {
+                            page.failure = "This rendering engine is unavailable."
+                        }
+                    }
+                else ->
+                    key(driver) {
+                        AndroidView<View>(
+                            modifier =
+                                Modifier.fillMaxSize()
+                                    .then(
+                                        if (pair.reason != null && !pair.separate)
+                                            Modifier.clearAndSetSemantics {}
+                                        else Modifier
+                                    ),
+                            factory = { context ->
+                                try {
+                                    ComparisonView(context, pair, i, driver)
+                                } catch (_: Exception) {
+                                    page.failure = "This test page couldn’t open."
+                                    View(context)
+                                } catch (_: LinkageError) {
+                                    page.failure = "This rendering engine is unavailable."
+                                    View(context)
+                                }
+                            },
+                            update = {
+                                page.lifecycle(
+                                    working,
+                                    working && !pair.confirming && (lead || pair.separate),
+                                )
+                            },
+                            onRelease = { (it as? ComparisonView)?.release() },
+                        )
+                    }
+            }
+            if (page.loading && failure == null)
+                LinearProgressIndicator(
+                    progress = { page.progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter),
+                )
+        }
+    }
+}
