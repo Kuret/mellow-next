@@ -43,21 +43,33 @@ internal class WorkerNetwork(private val protectedSpace: Boolean) {
     }
 }
 
-/** Private GeckoView storage is shared only by isolated tabs in this window. */
+/** One private GeckoView context per unlocked isolated Space. */
 internal class MobilePartition(
     val id: String,
     val profile: String?,
     val protectedSpace: Boolean = false,
 ) {
     val context = "isolated-" + UUID.randomUUID()
-    var erase: (() -> Unit)? = null
     val workers = WorkerNetwork(protectedSpace)
+    private var keeper: AutoCloseable? = null
+    private var closed = false
+
+    // A renderer can be removed at any time, including on memory pressure.
+    // The Space owns this lifetime even when its last page goes away.
+    fun keepGecko(open: (String) -> AutoCloseable) {
+        check(!closed)
+        if (keeper != null) return
+        val owner = open(context)
+        if (closed) owner.close() else keeper = owner
+    }
 
     fun close() {
+        if (closed) return
+        closed = true
         workers.lock()
-        val clear = erase
-        erase = null
-        clear?.invoke()
+        val owner = keeper
+        keeper = null
+        owner?.close()
     }
 }
 

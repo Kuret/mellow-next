@@ -172,7 +172,7 @@ class MobileSiteDataTest {
                     val old = requireNotNull(isolated.sites)
                     val context = requireNotNull(isolated.sitePartition)
                     var erased = 0
-                    context.erase = { erased++ }
+                    context.keepGecko { AutoCloseable { erased++ } }
                     isolated.open("https://office.test")
                     isolated.drain()
                     val page = requireNotNull(isolated.current)
@@ -359,7 +359,7 @@ class MobileSiteDataTest {
                 val state = BrowserState(child)
                 val scope = requireNotNull(state.sitePartition)
                 var erasures = 0
-                scope.erase = { erasures++ }
+                scope.keepGecko { AutoCloseable { erasures++ } }
                 state.open("https://lake.test")
                 state.drain()
                 val old = requireNotNull(state.current)

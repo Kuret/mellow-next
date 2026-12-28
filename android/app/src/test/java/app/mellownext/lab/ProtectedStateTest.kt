@@ -38,7 +38,7 @@ class ProtectedStateTest {
                     previousContext = page.privateContext
                     assertSame(page.partition, model.current?.partition)
                     var erasures = 0
-                    requireNotNull(page.partition).erase = { erasures++ }
+                    requireNotNull(page.partition).keepGecko { AutoCloseable { erasures++ } }
                     page.committed("https://closed-window.test/", true)
                     page.finished(true)
                     model.show(Card.NewSpace)

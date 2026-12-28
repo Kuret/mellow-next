@@ -128,7 +128,7 @@ class MobilePartitionTest {
                 edited.userInput()
                 office.drain()
                 var erasures = 0
-                partition.erase = { erasures++ }
+                partition.keepGecko { AutoCloseable { erasures++ } }
                 spaces.main()
                 assertFalse(office.foreground)
                 assertSame(draft, root.current)
@@ -156,6 +156,59 @@ class MobilePartitionTest {
                 assertNotEquals(partition.context, reopened.context)
                 assertEquals(partition.profile, reopened.profile)
                 assertTrue(spaces.current.recovered.isEmpty())
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
+    fun isolatedGeckoContextOutlivesTheLastTabButNotTheSpace() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val spaces = BrowserPartitions(BrowserState(core))
+            try {
+                spaces.open(null, "Travel", chromium = false)
+                val travel = spaces.current
+                val partition = requireNotNull(travel.sitePartition)
+                val live = mutableSetOf<String>()
+                var started = 0
+                var released = 0
+                fun keep(id: String): AutoCloseable {
+                    assertTrue(live.add(id))
+                    started++
+                    return AutoCloseable {
+                        assertTrue(live.remove(id))
+                        released++
+                    }
+                }
+                repeat(2) {
+                    travel.open("https://lake.test/$it")
+                    travel.drain()
+                    val tab = requireNotNull(travel.current)
+                    assertSame(partition, tab.partition)
+                    assertEquals(partition.context, tab.privateContext)
+                    partition.keepGecko(::keep)
+                    travel.closeTab(tab.id)
+                    travel.drain()
+                    assertTrue(travel.tabs.isEmpty())
+                    assertEquals(setOf(partition.context), live)
+                }
+                assertEquals(1, started)
+                spaces.main()
+                spaces.trim(0)
+                spaces.open(null, "Work", chromium = false)
+                val work = requireNotNull(spaces.current.sitePartition)
+                work.keepGecko(::keep)
+                assertEquals(2, live.size)
+                spaces.lock(travel)
+                partition.close()
+                assertEquals(setOf(work.context), live)
+                assertEquals(1, released)
+                assertThrows(IllegalStateException::class.java) { partition.keepGecko(::keep) }
+                spaces.close()
+                assertTrue(live.isEmpty())
+                assertEquals(2, released)
             } finally {
                 spaces.close()
             }

@@ -40,11 +40,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private var name: String? = null
 
     init {
-        page.partition?.let { scope ->
-            check(privateContext == scope.context)
-            val storage = blocker.runtime.storageController
-            scope.erase = { storage.clearDataForSessionContext(scope.context) }
-        }
+        page.partition?.let { check(privateContext == it.context) }
         session.mediaSessionDelegate =
             object : MediaSession.Delegate {
                 override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
@@ -251,6 +247,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (closed || !page.alive || session.isOpen) return
         if (privateContext == null && addon != null)
             session.webExtensionController.setMessageDelegate(addon, Method(), "mellow_navigation")
+        // For isolated Spaces this path runs only after the private
+        // extension check. Preview and engine comparisons have no owner.
+        page.partition?.keepGecko { keepPrivateContext(blocker.runtime, it) }
         session.open(blocker.runtime)
         if (privateContext == null) blocker.attach(session)
         screen?.setSession(session)
@@ -385,5 +384,35 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.media?.closed(page)
         if (privateContext != null && page.partition == null)
             blocker.runtime.storageController.clearDataForSessionContext(privateContext)
+    }
+}
+
+// Gecko clears private cookies on last-pb-context-exited. Keep one empty,
+// inactive window alive through tab closure and engine switches. It never
+// receives a page URL, a display, a delegate or a reference to an Activity.
+private fun keepPrivateContext(runtime: GeckoRuntime, id: String): AutoCloseable {
+    val blank =
+        GeckoSession(
+            GeckoSessionSettings.Builder()
+                .contextId(id)
+                .usePrivateMode(true)
+                .suspendMediaWhenInactive(true)
+                .useTrackingProtection(true)
+                .build()
+        )
+    val owner = AutoCloseable {
+        try {
+            if (blank.isOpen) blank.close()
+        } finally {
+            runtime.storageController.clearDataForSessionContext(id)
+        }
+    }
+    try {
+        blank.open(runtime)
+        blank.setActive(false)
+        return owner
+    } catch (failure: Exception) {
+        owner.close()
+        throw failure
     }
 }
