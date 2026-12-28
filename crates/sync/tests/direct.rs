@@ -50,7 +50,13 @@ async fn the_tls_proof_is_required_but_does_not_grant_access() {
 
     let setup = || mode.authenticate(code.permit()).unwrap();
     let unknown = mode.issue();
-    for path in ["/v1/link", "/v1/live", "/v1/devices", "/v1/recovery"] {
+    for path in [
+        "/v1/link",
+        "/v1/live",
+        "/v1/devices",
+        "/v1/recovery",
+        mellow_wire::checkpoint::PATH,
+    ] {
         assert_eq!(
             upgrade(&host, path, mode.authenticate(&unknown).unwrap(), None).await,
             401

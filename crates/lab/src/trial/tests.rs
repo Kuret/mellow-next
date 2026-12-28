@@ -546,7 +546,12 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
             StatusCode::NOT_FOUND
         );
     }
-    for route in ["/v1/link", "/v1/recovery", "/v1/devices"] {
+    for route in [
+        "/v1/link",
+        "/v1/recovery",
+        "/v1/devices",
+        mellow_wire::checkpoint::PATH,
+    ] {
         assert_eq!(
             app.clone().oneshot(request(route, true)).await?.status(),
             DENIED
