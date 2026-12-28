@@ -751,7 +751,14 @@ fn webkit_pulse_distinguishes_the_document_from_the_helper() -> Result<()> {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_focus_during_composition() -> Result<()> {
-    composition::change_focus(private, "otp")
+    composition::change_focus(private, "otp")?;
+    // WebKitGTK 2.54.6 can move the *original* marked text along with
+    // focus during compositionupdate. The host must still drop "late".
+    // Never delete a selection from the new field to mask this.
+    let mut tab = composition::move_focus(private, "now")?;
+    tab.wait(
+        |e| matches!(e,E::Title {title,..} if matches!(title.as_str(), "Next ok" | "Next nowok")),
+    )
 }
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]

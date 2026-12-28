@@ -105,16 +105,23 @@ pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_focus_during_composition() -> Result<()> {
-    change_focus(Tab::open, "otp")
+    change_focus(Tab::open, "otp")?;
+    change_focus(Tab::open, "now")
 }
 
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_focus_during_composition() -> Result<()> {
-    change_focus(Tab::gecko, "otp")
+    change_focus(Tab::gecko, "otp")?;
+    change_focus(Tab::gecko, "now")
 }
 
 pub(super) fn change_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &str) -> Result<()> {
+    let mut tab = move_focus(open, candidate)?;
+    tab.title("Next ok")
+}
+
+pub(super) fn move_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &str) -> Result<Tab> {
     let a = Site::new(String::new())?;
     let mut tab = open(&format!("{}/ime", a.origin))?;
     tab.title("Preedit")?;
@@ -130,10 +137,13 @@ pub(super) fn change_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &s
         initial: true,
     });
     tab.host.web(A::CommitComposition("late".into()));
-    tab.title("Focus moved")?;
+    tab.wait(
+        |e| matches!(e,E::Title {title,..} if title=="Focus moved" || title.starts_with("Next ")),
+    )?;
     tab.host.web(A::Text("ok".into()));
-    tab.title("Next ok")
+    Ok(tab)
 }
+
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_burst_composition() -> Result<()> {
