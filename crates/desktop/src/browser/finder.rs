@@ -34,7 +34,7 @@ impl Browser {
                 Entry::new("box", "Create without password", Op::Submit)
                     .note("Anyone with the ordinary profile can open it."),
                 Entry::new("key-round", "Set password…", Op::Protected(None))
-                    .note("Hides the name and requires a password to unlock."),
+                    .note("Hides the Space name and requires a password to unlock."),
             ];
         }
         if let Sheet::Split(first, stacked) = kind {

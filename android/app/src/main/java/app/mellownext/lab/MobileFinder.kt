@@ -79,7 +79,7 @@ internal fun BrowserState.suggestions(
         add(
             Suggestion(
                 "Set password…",
-                "Hides the name and requires a password to unlock.",
+                "Hides the Space name and requires a password to unlock.",
                 R.drawable.ic_key_round,
             ) {
                 val title = runCatching { core.protectedTitle(query) }

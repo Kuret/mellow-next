@@ -50,7 +50,7 @@ impl Change {
             (
                 "Keep site data after quitting?",
                 if core.is_protected() {
-                    "You’ll start with a fresh session. The Space password does not cover cookies or other site data on disk. Saved engine files rely on your operating system for protection."
+                    "You’ll start with a fresh session. The Space password does not protect cookies or other site data on disk. Saved engine files rely on your operating system for protection."
                 } else {
                     "You’ll start with a fresh session. Saved engine files rely on your operating system for protection."
                 },
