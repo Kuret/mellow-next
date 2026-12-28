@@ -149,6 +149,7 @@ async function run(){
   cosmetic()
   setTimeout(cosmetic,1500)
   await checkWorker(counts)
+  if (window.mellowFilterMarker === true) await signal('scriptlet')
   await signal('worker-result')
 }
 run()

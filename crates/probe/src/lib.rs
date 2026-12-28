@@ -29,6 +29,7 @@ pub struct Counters {
     pub keystrokes: u32,
     pub stored: u32,
     pub cosmetic: u32,
+    pub scriptlet: u32,
     pub engine_major: u32,
     pub worker_control: u32,
     pub worker_direct: u32,
@@ -264,6 +265,7 @@ async fn audit(
         "type" => |c| c.keystrokes += 1,
         "stored" => |c| c.stored += 1,
         "cosmetic" => |c| c.cosmetic += 1,
+        "scriptlet" => |c| c.scriptlet += 1,
         "worker-done" => |c| c.worker_done += 1,
         "worker-result" => |c| c.worker_result += 1,
         "worker-error" => |c| c.worker_error += 1,
@@ -304,6 +306,7 @@ mod tests {
             format!("/case/{id}/ordinary"),
             format!("/assets/{id}/control.js"),
             format!("/audit/{id}/ready"),
+            format!("/audit/{id}/scriptlet"),
         ] {
             assert_eq!(query(path).await.unwrap().status(), StatusCode::OK);
         }
@@ -318,6 +321,7 @@ mod tests {
                 page: 1,
                 control: 1,
                 ready: 1,
+                scriptlet: 1,
                 redirect: 1,
                 ..Counters::default()
             })

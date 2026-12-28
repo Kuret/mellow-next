@@ -293,6 +293,9 @@ async fn ladybird_filter_trial(filter: mellow_host::LadybirdFilter) -> Result<()
     );
     ensure!((current.direct == 0) == filtered && (current.redirected == 0) == filtered);
     check_worker(current, 1, filtered)?;
+    // The test marker can be set only by the signed extension. A native
+    // filter match alone must never pass the extension check.
+    ensure!(current.scriptlet == u32::from(filter == LadybirdFilter::Ublock));
     if filtered {
         wait_for(&*host, || counts().cosmetic > 0).await?;
     } else {

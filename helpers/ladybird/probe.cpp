@@ -83,7 +83,7 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     options->run_javascript(R"js((async () => {
         try {
             const send = (what, options) => vAPI.messaging.send('dashboard', {what, ...options});
-            const rules = '/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n';
+            const rules = '/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n127.0.0.1##+js(set-constant, mellowFilterMarker, true)\n';
             const installed = await send('writeUserFilters', {content:rules, enabled:true, trusted:false});
             if (!installed || installed.error) throw Error();
             await send('reloadAllFilters');
