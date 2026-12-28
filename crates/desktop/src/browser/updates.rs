@@ -1,20 +1,10 @@
 //! Manual checks for the channel baked into this build. The worker has no
 //! session, page, Space, cookies or relay connection. It can only download.
 use super::*;
-use mellow_update::{Channel, Client, Product, Release};
+use mellow_update::{DISTRIBUTION as CHANNEL, Distribution, Product, Release};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 use tokio::sync::watch;
-
-#[derive(Clone, Copy)]
-struct Distribution {
-    channel: Channel,
-    build: u64,
-    base: &'static str,
-    root: &'static str,
-}
-
-const CHANNEL: Option<Distribution> = include!(concat!(env!("OUT_DIR"), "/release.rs"));
 
 #[derive(Clone, Debug)]
 pub(super) enum Action {
@@ -203,7 +193,7 @@ impl Browser {
                         tokio::select! {
                             biased;
                             _=cancellation.changed()=>Phase::Idle,
-                            result=distribution.run(product,state,wanted,percent,quit)=>result,
+                            result=run(distribution, product,state,wanted,percent,quit)=>result,
                         }
                     })
                 })
@@ -221,64 +211,56 @@ impl Browser {
     }
 }
 
-impl Distribution {
-    async fn run(
-        self,
-        product: Product,
-        state: PathBuf,
-        wanted: Option<Release>,
-        percent: Arc<AtomicU8>,
-        quit: watch::Receiver<bool>,
-    ) -> Phase {
-        const CHECK: &str = "Couldn’t verify the latest release. Check your connection and the system clock, then try again.";
-        let Ok(client) = Client::https(
-            self.root.as_bytes().to_vec(),
-            self.channel,
-            product,
-            self.build,
-            self.base,
-        ) else {
-            return Phase::Failed(CHECK);
-        };
-        let Some(release) = wanted else {
-            return match client.check(&state).await {
-                Ok(Some(release)) => {
-                    let Some(folder) = mellow_downloads::default_folder() else {
-                        return Phase::Failed("Couldn’t find the Downloads folder.");
-                    };
-                    match release.existing(&folder) {
-                        Ok(Some(file)) => Phase::Ready(release, file),
-                        Ok(None) => Phase::Available(release),
-                        Err(_) => Phase::Failed(
-                            "A file in Downloads has the same name but couldn’t be verified. Move that file and check again.",
-                        ),
-                    }
+async fn run(
+    distribution: Distribution,
+    product: Product,
+    state: PathBuf,
+    wanted: Option<Release>,
+    percent: Arc<AtomicU8>,
+    quit: watch::Receiver<bool>,
+) -> Phase {
+    const CHECK: &str = "Couldn’t verify the latest release. Check your connection and the system clock, then try again.";
+    let Ok(client) = distribution.client(product) else {
+        return Phase::Failed(CHECK);
+    };
+    let Some(release) = wanted else {
+        return match client.check(&state).await {
+            Ok(Some(release)) => {
+                let Some(folder) = mellow_downloads::default_folder() else {
+                    return Phase::Failed("Couldn’t find the Downloads folder.");
+                };
+                match release.existing(&folder) {
+                    Ok(Some(file)) => Phase::Ready(release, file),
+                    Ok(None) => Phase::Available(release),
+                    Err(_) => Phase::Failed(
+                        "A file in Downloads has the same name but couldn’t be verified. Move that file and check again.",
+                    ),
                 }
-                Ok(None) => Phase::Current,
-                Err(_) => Phase::Failed(CHECK),
-            };
-        };
-        let Some(folder) = mellow_downloads::default_folder() else {
-            return Phase::Failed("Couldn’t find the Downloads folder.");
-        };
-        if !folder.is_dir() && std::fs::create_dir(&folder).is_err() && !folder.is_dir() {
-            return Phase::Failed("Couldn’t open the Downloads folder.");
-        }
-        match client
-            .download(&state, &release, &folder, |done| {
-                percent.store((done * 100 / release.bytes) as u8, Ordering::Relaxed);
-                !*quit.borrow() && !quit.has_changed().unwrap_or(true)
-            })
-            .await
-        {
-            Ok(path) => Phase::Ready(release, path),
-            Err(_) if *quit.borrow() => Phase::Idle,
-            Err(e) if e.downcast_ref::<mellow_downloads::SaveError>().is_some() => {
-                Phase::Failed("The system couldn’t verify the download.")
             }
-            Err(_) => Phase::Failed(
-                "Couldn’t verify or save this update. Check your connection, free space and existing files in Downloads.",
-            ),
+            Ok(None) => Phase::Current,
+            Err(_) => Phase::Failed(CHECK),
+        };
+    };
+    let Some(folder) = mellow_downloads::default_folder() else {
+        return Phase::Failed("Couldn’t find the Downloads folder.");
+    };
+    if !folder.is_dir() && std::fs::create_dir(&folder).is_err() && !folder.is_dir() {
+        return Phase::Failed("Couldn’t open the Downloads folder.");
+    }
+    match client
+        .download(&state, &release, &folder, |done| {
+            percent.store((done * 100 / release.bytes) as u8, Ordering::Relaxed);
+            !*quit.borrow() && !quit.has_changed().unwrap_or(true)
+        })
+        .await
+    {
+        Ok(path) => Phase::Ready(release, path),
+        Err(_) if *quit.borrow() => Phase::Idle,
+        Err(e) if e.downcast_ref::<mellow_downloads::SaveError>().is_some() => {
+            Phase::Failed("The system couldn’t verify the download.")
         }
+        Err(_) => Phase::Failed(
+            "Couldn’t verify or save this update. Check your connection, free space and existing files in Downloads.",
+        ),
     }
 }

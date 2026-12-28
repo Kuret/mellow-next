@@ -28,3 +28,6 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 tough = "0.24.1"
 url.workspace = true
+[build-dependencies]
+serde_json.workspace = true
+url.workspace = true

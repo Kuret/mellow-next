@@ -40,7 +40,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 [build-dependencies]
 embed-resource = "3"
-serde_json.workspace = true
-url.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 naga = { version = "=31.0.1", features = ["wgsl-in", "spv-out"] }

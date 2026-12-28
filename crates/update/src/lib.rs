@@ -18,6 +18,29 @@ use tokio::time::timeout;
 use tough::{FilesystemTransport, Limits, Repository, RepositoryLoader, TargetName, Transport};
 use url::Url;
 
+/// The release service and starting trust root come only from the build.
+#[derive(Clone, Copy)]
+pub struct Distribution {
+    pub channel: Channel,
+    pub build: u64,
+    base: &'static str,
+    root: &'static str,
+}
+
+pub const DISTRIBUTION: Option<Distribution> = include!(concat!(env!("OUT_DIR"), "/release.rs"));
+
+impl Distribution {
+    pub fn client(self, product: Product) -> Result<Client> {
+        Client::https(
+            self.root.as_bytes().to_vec(),
+            self.channel,
+            product,
+            self.build,
+            self.base,
+        )
+    }
+}
+
 /// The caller supplies an out-of-band root and never obtains trust from
 /// the update server, a web page or a sync message.
 pub struct Client {
