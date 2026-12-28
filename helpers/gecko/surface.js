@@ -299,6 +299,23 @@ function makeSurface() {
       observed = null;
       wake();
     },
+    compositionBounds(rect) {
+      if (!rect || !width || !height || active !== browser || frozen)
+        return null;
+      // QueryContentEvent returns physical pixels relative to the widget.
+      const place = (value, min, max) =>
+        Math.min(max, Math.max(min, Math.round(value / density)));
+      if (
+        ![rect.x, rect.y, rect.height].every(Number.isFinite) ||
+        rect.height <= 0
+      )
+        return null;
+      return {
+        x: place(rect.x, 0, width - 1),
+        y: place(rect.y, 0, height - 1),
+        height: place(rect.height, 1, height),
+      };
+    },
     point(x, y) {
       // The widget owns a whole number of physical pixels. Gecko's nearest
       // app-unit density can differ from the compositor's fractional scale.

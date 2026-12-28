@@ -7,6 +7,8 @@ pub const EDITOR: &[u8] = br#"<!doctype html><meta charset=utf-8><title>Preedit<
 <input autofocus id=note><input id=second>
 <script>
 let starts=0, ends=0;
+note.onclick = () => document.title = "First field";
+second.onclick = () => document.title = "Second field";
 function report() {
     document.title = starts + '/' + ends + ':' + note.value + '/' + second.value;
 }
@@ -21,6 +23,12 @@ fn browser_composition() -> Result<()> {
     check(Tab::open)
 }
 
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_composition() -> Result<()> {
+    check(Tab::gecko)
+}
+
 fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/ime", site.origin);
@@ -28,6 +36,7 @@ fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     tab.title("Preedit")?;
     tab.painted([208, 112, 20, 255])?;
     tab.click(25.);
+    tab.title("First field")?;
     let preedit = |text: &str, start, end, initial| A::Compose {
         text: text.into(),
         start,
@@ -59,6 +68,7 @@ fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     tab.title("4/4:日本語/")?;
     tab.host.web(A::Focus(true));
     tab.click(74.);
+    tab.title("Second field")?;
     tab.host.web(preedit("late", 4, 4, false));
     tab.host.web(A::CommitComposition("late".into()));
     tab.host.web(A::Text("!".into()));

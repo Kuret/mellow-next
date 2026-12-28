@@ -331,6 +331,7 @@ function startView({ extension, action }, owners) {
         return;
       if (flags & wp.STATE_START) {
         media?.cancel();
+        input.cancelComposition();
         dialogs?.navigate();
         uploads?.cancel();
         loading = true;
@@ -425,12 +426,14 @@ function startView({ extension, action }, owners) {
     } else if (data.Download) {
       files?.answer(data.Download);
     } else if (data.Inspector) {
+      input.cancelComposition();
       media?.cancel();
       tools.command(data.Inspector);
     } else if (data.Input) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
+      if (data.Freeze) input.cancelComposition();
       dialogs?.freeze(data.Freeze);
       files?.freeze(data.Freeze);
       uploads?.freeze(data.Freeze);
@@ -466,6 +469,7 @@ function startView({ extension, action }, owners) {
         action = { Text: action.Paste };
       }
       if (action.Blocker) {
+        input.cancelComposition();
         media?.cancel();
         uploads?.cancel();
         tools.close();
@@ -504,6 +508,7 @@ function startView({ extension, action }, owners) {
         action === "Forward"
       ) {
         media?.cancel();
+        input.cancelComposition();
         dialogs?.navigate();
         uploads?.cancel();
       }

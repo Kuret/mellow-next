@@ -1,11 +1,18 @@
-export function keyboard(window) {
+export function keyboard(window, actor) {
+  let composing = null;
   const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
     Ci.nsITextInputProcessor,
   );
   const notify = {
     onNotify(processor, event) {
-      if (event.type === "request-to-commit") processor.commitComposition();
-      if (event.type === "request-to-cancel") processor.cancelComposition();
+      if (
+        event.type === "request-to-commit" ||
+        event.type === "request-to-cancel"
+      ) {
+        composing = null;
+        if (event.type === "request-to-commit") processor.commitComposition();
+        else processor.cancelComposition();
+      }
       return true;
     },
   };
@@ -72,10 +79,90 @@ export function keyboard(window) {
     else tip.keyup(event, flags);
   }
 
+  // A candidate window needs one local rectangle, never the field contents.
+  function bounds() {
+    try {
+      const utils = window.windowUtils;
+      const rect = utils.sendQueryContentEvent(
+        utils.QUERY_CARET_RECT,
+        0,
+        0,
+        0,
+        0,
+        utils.QUERY_CONTENT_FLAG_OFFSET_RELATIVE_TO_INSERTION_POINT,
+      );
+      if (rect.succeeded && rect.height > 0) {
+        actor.sendAsyncMessage("CompositionBounds", {
+          x: rect.left,
+          y: rect.top,
+          height: rect.height,
+        });
+      }
+    } catch {
+      // A detached editor may have lost its selection during composition.
+    }
+  }
+
+  function cancel() {
+    composing = null;
+    if (tip.hasComposition) tip.cancelComposition();
+  }
+
+  function composition(action) {
+    if (action === "CancelComposition") return cancel();
+    const update = action.Compose;
+    const element = window.document.activeElement;
+    if (update?.initial) {
+      cancel();
+      if (!element || !tip.beginInputTransactionForTests(window, notify))
+        return;
+      composing = element;
+    } else if (!composing || composing !== element || !tip.hasComposition) {
+      cancel();
+      return;
+    }
+    if (update) {
+      const { text, start, end } = update;
+      tip.setPendingCompositionString(text);
+      if (start === end) {
+        tip.appendClauseToPendingComposition(text.length, tip.ATTR_RAW_CLAUSE);
+      } else {
+        if (start)
+          tip.appendClauseToPendingComposition(start, tip.ATTR_RAW_CLAUSE);
+        tip.appendClauseToPendingComposition(
+          end - start,
+          tip.ATTR_SELECTED_CLAUSE,
+        );
+        if (end < text.length)
+          tip.appendClauseToPendingComposition(
+            text.length - end,
+            tip.ATTR_RAW_CLAUSE,
+          );
+      }
+      tip.setCaretInPendingComposition(end);
+      if (tip.flushPendingComposition() && composing && tip.hasComposition)
+        bounds();
+      else cancel();
+    } else {
+      composing = null;
+      if (action === "FinishComposition") tip.commitComposition();
+      else if (action.CommitComposition)
+        tip.commitCompositionWith(action.CommitComposition);
+    }
+  }
+
   return (action) => {
     if (action.Key) key(action.Key);
     else if (action.Text && tip.beginInputTransactionForTests(window, notify)) {
       tip.commitCompositionWith(action.Text);
+    } else if (
+      actor &&
+      (action.Compose ||
+        action.CommitComposition ||
+        action === "FinishComposition" ||
+        action === "CancelComposition")
+    ) {
+      composition(action);
     }
   };
 }
@@ -87,8 +174,13 @@ export function keyboard(window) {
 function deliverKey(actor, data) {
   const doc = actor.document;
   if (!doc || !actor.manager.isCurrentGlobal) return;
+  if (data === "CancelComposition" && !doc.hasFocus()) {
+    actor.pending = null;
+    actor.keys?.(data);
+    return;
+  }
   if (!actor.pending && doc.hasFocus()) {
-    actor.keys ??= keyboard(actor.contentWindow);
+    actor.keys ??= keyboard(actor.contentWindow, actor);
     actor.keys(data);
     return;
   }
@@ -116,7 +208,7 @@ function deliverKey(actor, data) {
     }
     const queue = actor.pending;
     actor.pending = null;
-    actor.keys ??= keyboard(actor.contentWindow);
+    actor.keys ??= keyboard(actor.contentWindow, actor);
     for (const action of queue) {
       if (
         !doc.hasFocus() ||

@@ -8,6 +8,40 @@ function makeInput(view, protection, tools) {
   let hover = "";
   let selection = "";
   let cursor = "Default";
+  let composing = null;
+  function cancelComposition() {
+    const target = composing;
+    composing = null;
+    if (target?.isCurrentGlobal)
+      target
+        .getActor("Mellow")
+        .sendAsyncMessage("Keyboard", "CancelComposition");
+  }
+  function composition(action) {
+    const root = browser.browsingContext;
+    const focused = Services.focus.focusedContentBrowsingContext;
+    const target = (focused?.top === root ? focused : root)
+      ?.currentWindowGlobal;
+    if (action.Compose?.initial) {
+      cancelComposition();
+      if (
+        !tools.focused &&
+        view.active === browser &&
+        web(target?.documentURI?.spec)
+      )
+        composing = target;
+    }
+    if (
+      !composing ||
+      target !== composing ||
+      !target.isCurrentGlobal ||
+      tools.focused ||
+      view.active !== browser
+    )
+      return cancelComposition();
+    target.getActor("Mellow").sendAsyncMessage("Keyboard", action);
+    if (!action.Compose) composing = null;
+  }
   const { listenToPage } = ChromeUtils.importESModule(
     "chrome://browser/content/MellowParent.sys.mjs",
   );
@@ -31,6 +65,9 @@ function makeInput(view, protection, tools) {
           selection: data?.selection === true,
         },
       });
+    } else if (name === "CompositionBounds" && composing?.isCurrentGlobal) {
+      const rect = view.compositionBounds(data);
+      if (rect) emit({ CompositionBounds: rect });
     } else if (name === "Edited") {
       emit("Edited");
     } else if (name === "Refused") {
@@ -88,7 +125,9 @@ function makeInput(view, protection, tools) {
     );
   }
   return {
+    cancelComposition,
     reset() {
+      cancelComposition();
       view.menu.hide();
       selection = hover = "";
       cursor = "Default";
@@ -121,6 +160,20 @@ function makeInput(view, protection, tools) {
       view.wake();
     },
     web(action) {
+      if (
+        action.Compose ||
+        action.CommitComposition ||
+        action === "FinishComposition" ||
+        action === "CancelComposition"
+      )
+        return composition(action);
+      if (
+        action.Focus === false ||
+        action.Click?.down ||
+        action.Edit ||
+        action.Text
+      )
+        cancelComposition();
       if (view.menu.control(action, x, y)) {
         buttons = 0;
         return;
