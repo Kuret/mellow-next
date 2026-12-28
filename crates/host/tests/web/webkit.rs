@@ -266,3 +266,54 @@ fn webkit_rapid_input() -> Result<()> {
     tab.title("ááááá/雪雪雪雪雪")?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_protection() -> Result<()> {
+    let a = Site::new(String::new())?;
+    // The pinned list exempts literal loopback from generic cosmetic filters.
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let mut tab = private(&format!("{origin}/protection"))?;
+    tab.title("blocked hidden")?;
+    tab.seen.clear();
+    tab.host.web(A::Shield(false));
+    tab.title("allowed visible")?;
+    tab.seen.clear();
+    tab.host.web(A::Shield(true));
+    tab.title("blocked hidden")?;
+    let main = format!("{origin}/ads/cbr.js");
+    tab.host.web(A::Load(main.clone()));
+    tab.address(&main, true)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_protection_keeps_drafts() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/editor", site.origin))?;
+    tab.title("Editor")?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    tab.host.web(A::Text("x".into()));
+    tab.wait(|e| matches!(e, E::Edited))?;
+    tab.title("Draft x")?;
+    tab.host.web(A::Shield(false));
+    tab.click(75.);
+    tab.title("Review x")?;
+    tab.click(125.);
+    tab.address(&format!("{}/private-form", site.origin), false)?;
+    tab.title("Posted")?;
+    tab.painted([129, 202, 179, 255])?;
+    tab.seen.clear();
+    tab.host.web(A::Shield(true));
+    tab.click(25.);
+    tab.title("Hidden")?;
+    ensure!(!tab.seen.iter().any(|e| matches!(
+        e,
+        E::Address {
+            same_document: false,
+            ..
+        }
+    )));
+    Ok(())
+}

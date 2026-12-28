@@ -123,6 +123,7 @@ pub struct Page {
     manager: UserContentManager,
     filter: UserContentFilter,
     shield: Rc<Cell<bool>>,
+    navigation: Rc<std::cell::RefCell<policy::Navigation>>,
     scale: Rc<Cell<f64>>,
     zoom: u16,
     muted: bool,
@@ -155,12 +156,6 @@ impl Page {
         if active {
             manager.add_filter(filter);
         }
-        manager
-            .connect_script_message_received(Some("edited"), move |_, _| out.send(Event::Edited));
-        ensure!(
-            manager.register_script_message_handler("edited", Some(WORLD)),
-            "WebKit could not track form edits."
-        );
         manager.connect_script_message_received(Some("selection"), move |_, value| {
             if !value.is_string() {
                 return;
@@ -208,7 +203,16 @@ impl Page {
             "WebKit did not attach the assigned session."
         );
         let shield = Rc::new(Cell::new(active));
-        policy::install(&web, out, shield.clone());
+        let navigation = policy::install(&web, out, shield.clone());
+        let edits = navigation.clone();
+        manager.connect_script_message_received(Some("edited"), move |_, _| {
+            edits.borrow_mut().edited();
+            out.send(Event::Edited);
+        });
+        ensure!(
+            manager.register_script_message_handler("edited", Some(WORLD)),
+            "WebKit could not track form edits."
+        );
         controls(&web, out, scale.clone());
         let (width, height) = size.pixels().pair();
         let window = gtk::Window::builder()
@@ -229,6 +233,7 @@ impl Page {
             manager,
             filter: filter.clone(),
             shield,
+            navigation,
             scale,
             zoom: 100,
             muted: false,
@@ -381,6 +386,13 @@ impl Page {
                     self.manager.remove_all_filters();
                     if active {
                         self.manager.add_filter(&self.filter);
+                    }
+                    if !web.is_loading()
+                        && web
+                            .uri()
+                            .is_some_and(|uri| self.navigation.borrow().can_reload(&uri))
+                    {
+                        web.reload_bypass_cache();
                     }
                 }
             }

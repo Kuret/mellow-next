@@ -16,7 +16,7 @@ use webkit6::{
 };
 
 #[derive(Default)]
-struct Navigation {
+pub struct Navigation {
     pending: bool,
     response: Option<(String, bool)>,
     traversal: Option<String>,
@@ -24,12 +24,22 @@ struct Navigation {
     address: String,
     generation: u64,
     share: bool,
+    can_refresh: bool,
 }
 
 impl Navigation {
+    pub fn edited(&mut self) {
+        self.can_refresh = false;
+    }
+
+    pub fn can_reload(&self, uri: &str) -> bool {
+        !self.pending && self.can_refresh && self.share && self.address == uri
+    }
+
     fn start(&mut self) {
         self.response = None;
         self.pending = true;
+        self.can_refresh = false;
     }
 
     fn responded(&mut self, uri: &str, method: Option<&str>) {
@@ -53,6 +63,9 @@ impl Navigation {
         self.generation += 1;
         self.pending = false;
         let traversal = self.traversal.take();
+        // A restored document can still contain unsaved form input.
+        // Only a fresh GET may be reloaded after a change in protection.
+        self.can_refresh = self.response.is_some() && traversal.is_none();
         self.share = match self.response.take() {
             Some((expected, get)) => get && expected.split('#').next() == uri.split('#').next(),
             None => {
@@ -85,6 +98,7 @@ impl Navigation {
         if current.origin() != next.origin() {
             return None;
         }
+        self.can_refresh = false;
         self.address = uri.to_owned();
         Some(Event::Address {
             url: uri.to_owned(),
@@ -144,6 +158,11 @@ fn decide(
                 .downcast_ref::<NavigationPolicyDecision>()
                 .and_then(|d| d.navigation_action())
             {
+                if action.navigation_type() == NavigationType::FormResubmitted {
+                    out.send(Event::Refused);
+                    decision.ignore();
+                    return true;
+                }
                 if kind == NewWindowAction
                     || (action.navigation_type() == NavigationType::LinkClicked
                         && !action.is_redirect()
@@ -258,7 +277,7 @@ fn history(web: &WebView, nav: &Rc<RefCell<Navigation>>, out: Output) {
     );
 }
 
-pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) {
+pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) -> Rc<RefCell<Navigation>> {
     let state = Rc::new(RefCell::new(Navigation::default()));
     let nav = state.clone();
     web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav));
@@ -271,6 +290,7 @@ pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) {
     let nav = state.clone();
     web.connect_uri_notify(move |web| history(web, &nav, out));
     web.connect_is_loading_notify(move |web| status(web, out));
+    let navigation = state.clone();
     web.connect_load_changed(move |web, stage| {
         match stage {
             LoadEvent::Started => state.borrow_mut().start(),
@@ -344,6 +364,7 @@ pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) {
         true
     });
     web.connect_show_notification(|_, _| true);
+    navigation
 }
 
 #[cfg(test)]
@@ -369,6 +390,34 @@ mod tests {
                 matches!(n.same(n.generation,B),Some(Event::Address{share,same_document:true,..}) if share==result)
             );
         }
+    }
+
+    #[test]
+    fn shield_refresh_requires_an_unedited_fresh_get() {
+        let mut n = Navigation::default();
+        for method in [Some("POST"), None, Some("GET")] {
+            n.start();
+            n.responded(A, method);
+            assert!(!n.can_reload(A));
+            n.commit(A, None);
+            assert_eq!(n.can_reload(A), method == Some("GET"));
+            assert!(!n.can_reload(B));
+            n.edited();
+            assert!(!n.can_reload(A));
+            n.same(n.generation, B);
+            assert!(!n.can_reload(B));
+        }
+        n.start();
+        n.responded(B, Some("GET"));
+        n.commit(B, None);
+        assert!(n.can_reload(B));
+        n.same(n.generation, A);
+        assert!(!n.can_reload(A));
+        n.start();
+        n.traversal = Some(B.into());
+        n.responded(B, Some("GET"));
+        n.commit(B, None);
+        assert!(!n.can_reload(B));
     }
 
     #[test]
