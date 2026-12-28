@@ -1,0 +1,197 @@
+use super::*;
+use mellow_host::{ComparisonPort, compare::*};
+use std::collections::VecDeque;
+
+struct Pair {
+    tabs: [Tab; 2],
+    ports: [ComparisonPort; 2],
+    replay: Replay,
+    start: Instant,
+}
+
+impl Pair {
+    fn new(url: &str) -> Result<Self> {
+        let mut tabs = [Tab::open(url)?, Tab::gecko(url)?];
+        for tab in &mut tabs {
+            tab.address(url, true)?;
+            tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;
+            tab.host.web(A::Focus(true));
+        }
+        Ok(Self {
+            tabs,
+            ports: Default::default(),
+            replay: Replay::new(2, 0).unwrap(),
+            start: Instant::now(),
+        })
+    }
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn wait_reply(&mut self, lane: usize, probe: Probe) -> Result<Reply> {
+        let tab = &mut self.tabs[lane];
+        let start = Instant::now();
+        loop {
+            tab.seen.extend(tab.host.events());
+            if let Some(i) = tab
+                .seen
+                .iter()
+                .position(|v| matches!(v,E::Compared(r) if r.id==probe.id))
+                && let E::Compared(r) = tab.seen.remove(i)
+            {
+                return Ok(r);
+            }
+            if let Some(reason) = tab.host.error() {
+                bail!("pane {lane} stopped: {reason}")
+            };
+            ensure!(
+                start.elapsed() < Duration::from_secs(3),
+                "No reply in pane {lane} for {probe:?}, events {:?}",
+                tab.seen
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn perform(&mut self, commands: Vec<Instruction>) -> Result<()> {
+        let mut queue = VecDeque::from(commands);
+        while let Some(Instruction { pane, command }) = queue.pop_front() {
+            self.ports[pane].send(&mut *self.tabs[pane].host, Size::new(720, 460), command);
+            if let Command::Inspect(p) = command {
+                let reply = self.wait_reply(pane, p)?;
+                queue.extend(self.replay.answer(self.now(), pane, reply));
+            }
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, at: Point, action: Action) -> Result<()> {
+        let commands = self
+            .replay
+            .input(self.now(), self.replay.leader(), Gesture { at, action });
+        self.perform(commands)
+    }
+
+    fn apply(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
+        self.send(Point::from_ratio(x, y).unwrap(), action)?;
+        ensure!(
+            self.replay.stopped().is_none(),
+            "Stopped {:?} on {action:?} at {x},{y}",
+            self.replay.stopped()
+        );
+        Ok(())
+    }
+
+    fn title(&mut self, value: &str) -> Result<()> {
+        for tab in &mut self.tabs {
+            tab.title(value)?;
+        }
+        Ok(())
+    }
+
+    fn offsets(&mut self) -> Result<[i16; 2]> {
+        let mut offsets = [0; 2];
+        for (i, offset) in offsets.iter_mut().enumerate() {
+            let probe = Probe {
+                id: std::num::NonZeroU32::MAX,
+                purpose: Purpose::ScrollY,
+                at: Point::from_ratio(0.5, 0.65).unwrap(),
+                expected: None,
+            };
+            self.tabs[i].host.web(A::Compare(probe));
+            *offset = self
+                .wait_reply(i, probe)?
+                .result
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?
+                .target
+                .offset;
+        }
+        Ok(offsets)
+    }
+
+    fn scroll(&mut self, dy: i16) -> Result<[i16; 2]> {
+        self.apply(0.5, 0.65, Action::Motion)?;
+        thread::sleep(Duration::from_millis(80));
+        self.apply(0.5, 0.65, Action::Wheel { dx: 0, dy })?;
+        thread::sleep(Duration::from_millis(420));
+        let actions = self.replay.tick(self.now());
+        ensure!(!actions.is_empty());
+        self.perform(actions)?;
+        ensure!(
+            self.replay.stopped().is_none(),
+            "{:?}",
+            self.replay.stopped()
+        );
+        self.offsets()
+    }
+
+    fn change_leader(&mut self, pane: usize) {
+        assert!(self.replay.stop(0, Reason::Paused).is_empty());
+        assert!(self.replay.resume(pane));
+    }
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn mirrored_actions() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/compare", site.origin);
+    let mut pair = Pair::new(&url)?;
+    for (i, x) in [0.19, 0.63].into_iter().enumerate() {
+        if i > 0 {
+            pair.change_leader(i);
+            for tab in &mut pair.tabs {
+                tab.host.web(A::Zoom(125));
+            }
+            pair.title("Resized")?;
+            thread::sleep(Duration::from_millis(150));
+        }
+        pair.apply(x, 0.15, Action::Motion)?;
+        pair.title("Hovered")?;
+        pair.apply(x, 0.15, Action::Press)?;
+        pair.apply(x, 0.15, Action::Release)?;
+        pair.title(&format!("Clicked {}", i + 1))?;
+        for tab in &mut pair.tabs {
+            tab.address(&format!("{url}#ship{}", i + 1), true)?;
+        }
+        pair.apply(0.2, 0.36, Action::Press)?;
+        pair.apply(0.75, 0.36, Action::Motion)?;
+        pair.apply(0.75, 0.36, Action::Release)?;
+        pair.title(&format!("Dragged {}", i + 1))?;
+        let [a, b] = pair.scroll(240)?;
+        ensure!(a > 0 && b > 0 && a.abs_diff(b) < 120, "Down {a} {b}");
+        pair.title("Nested")?;
+        let [c, d] = pair.scroll(-500)?;
+        ensure!(c < a && d < b && c.abs_diff(d) < 120, "Up {c} {d}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn unsafe_or_mismatched_target_stops_both_panes() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/compare", site.origin))?;
+    for p in 0..2 {
+        for (x, why) in [
+            (0.23, Reason::Sensitive),
+            (0.52, Reason::Control),
+            (0.84, Reason::Sensitive),
+        ] {
+            pair.change_leader(p);
+            pair.send(Point::from_ratio(x, 0.9).unwrap(), Action::Press)?;
+            let expected = Stopped {
+                pane: if why == Reason::Control { 1 - p } else { p },
+                reason: why,
+            };
+            assert_eq!(pair.replay.stopped(), Some(expected), "{x} {p}");
+            pair.send(Point::from_ratio(x, 0.9).unwrap(), Action::Release)?;
+        }
+    }
+    thread::sleep(Duration::from_millis(150));
+    for tab in &mut pair.tabs {
+        tab.seen.extend(tab.host.events());
+        assert!(!tab.seen.iter().any(|e|matches!(e,E::Title{title,..} if matches!(title.as_str(),"Wrong control"|"Submitted"))));
+    }
+    Ok(())
+}

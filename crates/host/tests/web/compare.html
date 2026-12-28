@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor</title>
+<style>
+  body { margin: 0; background: #1470d0; overflow: hidden }
+  body > * { position: absolute; box-sizing: border-box }
+  #next { top: 8vh; left: 8vw; width: 23vw; height: 14vh; }
+  #rail { left: 10vw; top: 30vh; height: 12vh; width: 80vw; background: #aaa; touch-action: none }
+  #list { left: 8vw; width: 84vw; top: 50vh; height: 30vh; overflow-y: scroll; background: #eee }
+  #items { height: 180vh; background: linear-gradient(#eee, #111) }
+  #secret, #other, form { left: 10vw; top: 85vh; width: 25vw; height: 10vh }
+  #other { left: 40vw }
+  form { left: 70vw }
+  form button { width: 100%; height: 100% }
+  @supports (-moz-appearance:none) {
+    #next { left: 52vw }
+    #items { height: 330vh }
+  }
+</style>
+<button id="next" type="button">View ship</button>
+<div id="rail"></div>
+<div id="list"><div id="items"></div></div>
+<input id="secret" type="password">
+<button id="other" type="button">Remove</button>
+<form><button>Submit</button></form>
+<script>
+  const next = document.getElementById("next");
+  const rail = document.getElementById("rail");
+  let clicks=0, drags=0, dragging=false;
+  if (CSS.supports("-moz-appearance","none")) document.getElementById("other").textContent="Keep";
+  next.onmouseenter=()=>document.title="Hovered";
+  next.onclick=e=>{
+    if(!e.isTrusted)return;
+    history.pushState({},"","#ship"+(++clicks));
+    document.title="Clicked "+clicks;
+  };
+  rail.onpointerdown=e=>{
+    dragging=false;
+    rail.setPointerCapture(e.pointerId);
+  };
+  rail.onpointermove=e=>{ if(e.buttons===1 && rail.hasPointerCapture(e.pointerId)) dragging=true; };
+  rail.onpointerup=()=>{if(dragging)document.title="Dragged "+(++drags);};
+  document.getElementById("list").onscroll=e=>{
+    document.title=e.target.scrollTop>0?"Nested":"Top";
+  };
+  document.getElementById("other").onclick=()=>document.title="Wrong control";
+  document.forms[0].onsubmit=e=>{e.preventDefault();document.title="Submitted";};
+  window.onresize=()=>document.title="Resized";
+</script>

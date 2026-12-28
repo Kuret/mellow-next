@@ -16,6 +16,8 @@ use std::{
 #[cfg(all(target_os = "linux", feature = "extension-tests"))]
 #[path = "web/chromium_ubo.rs"]
 mod chromium_ubo;
+#[path = "web/comparison.rs"]
+mod comparison;
 #[path = "web/dialogs.rs"]
 mod dialogs;
 #[path = "web/downloads.rs"]
@@ -81,6 +83,7 @@ impl Site {
                     let mut status = "200 OK".to_string();
                     let mut mime = "text/html; charset=utf-8";
                     let body=match request.split(' ').nth(1).unwrap_or_default(){
+                        "/compare" => include_bytes!("web/compare.html").to_vec(),
                         "/cinema" => br#"<!doctype html><title>Player</title>
                             <style>body{margin:0;background:#1470d0}video{display:block;width:60vw;height:60vh;background:#1470d0}
                             video:fullscreen{background:#de4123}</style>
