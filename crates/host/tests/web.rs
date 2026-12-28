@@ -1253,9 +1253,13 @@ fn gecko_links() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_find_burst() -> Result<()> {
+    check_find_burst(Tab::gecko)
+}
+
+fn check_find_burst(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let root = format!("{}/", a.origin);
-    let mut tab = Tab::gecko(&root)?;
+    let mut tab = open(&root)?;
     tab.title("Seabirds")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     // Paste a search and hit Return before the first result comes back.
@@ -1283,9 +1287,13 @@ fn gecko_find_burst() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_find() -> Result<()> {
+    check_find(Tab::gecko)
+}
+
+fn check_find(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let root = format!("{}/", a.origin);
-    let mut tab = Tab::gecko(&root)?;
+    let mut tab = open(&root)?;
     tab.title("Seabirds")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     let mut again = false;

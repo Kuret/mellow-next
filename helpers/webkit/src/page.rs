@@ -88,6 +88,7 @@ fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
 
 pub struct Page {
     out: Output,
+    find: Option<crate::find::Find>,
     window: gtk::Window,
     web: WebView,
     manager: UserContentManager,
@@ -168,6 +169,7 @@ impl Page {
         web.grab_focus();
         Ok(Self {
             out,
+            find: crate::find::Find::install(&web, out),
             window,
             web,
             manager,
@@ -247,6 +249,15 @@ impl Page {
             Action::Forward => web.go_forward(),
             Action::Reload { fresh: true } => web.reload_bypass_cache(),
             Action::Reload { fresh: false } => web.reload(),
+            Action::Find {
+                text,
+                forward,
+                next,
+            } => {
+                if let Some(find) = &self.find {
+                    find.search(text, forward, next);
+                }
+            }
             Action::Zoom(level) => {
                 self.zoom = level;
                 self.apply_scale();
