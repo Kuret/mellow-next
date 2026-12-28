@@ -184,6 +184,8 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/lake",
         "/ridge",
         "/autofill",
+        "/field-check",
+        "/field.js",
         "/mark.svg",
         "/mark.png",
         "/zen-sessions.jsonlz4",
@@ -244,6 +246,23 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         } else if path == "/trail-note.txt" {
             let bytes = to_bytes(response.into_body(), 128).await.unwrap();
             assert!(bytes.starts_with(b"Stillwater Lake\n"));
+        } else if path == "/field-check" {
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            assert!(policy.contains("script-src 'self'") && policy.contains("connect-src 'none'"));
+            assert!(
+                policy.contains("media-src blob:") && policy.contains("frame-ancestors 'none'")
+            );
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(html.contains("src=\"/field.js\"") && html.contains("<video muted controls"));
+            assert!(!html.contains("<input") && !html.contains("<form"));
+        } else if path == "/field.js" {
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let js = std::str::from_utf8(&bytes).unwrap();
+            assert!(js.contains("Secure; SameSite=Strict; Path=/field-check"));
+            assert!(js.contains("localStorage.removeItem(") && js.contains("captureStream("));
         } else if path == "/autofill" {
             let policy = response.headers()["content-security-policy"]
                 .to_str()

@@ -126,3 +126,19 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
 .practice input { background: var(--paper); color: var(--ink); padding: 12px; min-width: 0; border: 1px solid var(--rule); border-radius: 10px; font: inherit }
 .practice button { cursor: pointer; margin-top: 20px; border: 0; padding: 12px; border-radius: 10px; background: var(--wash); color: var(--link); font: inherit; font-weight: 580 }
 .practice button:hover { text-decoration: underline }
+.field-check { --width: min(720px, 100% - 36px) }
+.field-check article { margin-bottom: 20px; padding: clamp(18px, 4vw, 28px) }
+.field-check article h2 { margin-top: 0 }
+.field-check article p { margin-bottom: 16px }
+.field-check .tags, .field-check .actions { display: flex; flex-wrap: wrap; gap: 8px }
+.field-check .actions { margin-top: 20px }
+.field-check button { cursor: pointer; border: 0; font: inherit; font-weight: 580 }
+.field-check .secondary { background: var(--wash); color: var(--ink) }
+.field-check .secondary:hover { background: var(--rule) }
+.field-check video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: #0b1032 }
+.field-check video:fullscreen { border-radius: 0 }
+.route { margin: 0; padding: 0; overflow: auto; height: 184px; list-style: decimal-leading-zero inside; border: 1px solid var(--rule); border-radius: 12px }
+.route li { padding: 10px 14px; border-bottom: 1px solid var(--rule) }
+.route li:last-child { border-bottom: 0 }
+.route li::marker { font-variant-numeric: tabular-nums; color: var(--quiet) }
+.route li:hover { background: var(--wash) }

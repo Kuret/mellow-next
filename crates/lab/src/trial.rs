@@ -163,6 +163,7 @@ async fn access(
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
     let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
         || path.starts_with("/personal/");
+    let field_check = path == "/field-check";
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -170,7 +171,9 @@ async fn access(
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
     // Practice inputs never submit. The picker and native Autofill can be
     // exercised without letting a page script or form send anything back.
-    let policy = if static_page {
+    let policy = if field_check {
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    } else if static_page {
         "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     } else {
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -362,6 +365,14 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         .route(
             "/autofill",
             get(|| async { Html(include_str!("trial/autofill.html")) }),
+        )
+        .route(
+            "/field-check",
+            get(|| async { Html(include_str!("trial/field.html")) }),
+        )
+        .route(
+            "/field.js",
+            get(|| async { asset("text/javascript", include_str!("trial/field.js")) }),
         )
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))

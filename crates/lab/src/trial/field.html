@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Field checks · Mellow Next</title>
+  <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
+  <link rel="stylesheet" href="/page.css">
+  <script src="/field.js" defer></script>
+</head>
+<body class="field-check">
+  <div class="sky">
+    <header>
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="34" height="34">Mellow <span>Next</span></a>
+      <a class="private" href="/lake">Field notes →</a>
+    </header>
+    <div class="hero">
+      <h1>Field checks</h1>
+      <p>Repeat these checks in another tab, Space or engine.</p>
+    </div>
+  </div>
+  <main>
+    <article>
+      <h2>Site data</h2>
+      <p>Save the test markers, then open this page in another tab. Ordinary Spaces share both markers in the same engine on this device. Each isolated Space has its own markers.</p>
+      <div class="tags" role="status">
+        <span class="status" id="cookie">Checking cookie</span>
+        <span class="status" id="storage">Checking local storage</span>
+      </div>
+      <div class="actions">
+        <button id="save" class="button">Save test markers</button>
+        <button id="clear" class="button secondary">Remove markers</button>
+      </div>
+      <small>The cookie lasts 12 hours. The local storage marker stays until you remove it or clear site data. A temporary session can end sooner.</small>
+    </article>
+    <article>
+      <h2>Full-screen video</h2>
+      <p>Play the clip in a split, then use the player’s full-screen button. The sidebar and other panes should disappear until you leave full screen.</p>
+      <video muted controls playsinline aria-label="Night sky over a mountain lake"></video>
+      <p hidden id="unavailable">This engine can’t play the sample from a canvas.</p>
+    </article>
+    <article>
+      <h2>Scroll inside a page</h2>
+      <p>Scroll the list to the last item. Then scroll the page back up from outside the list.</p>
+      <ol tabindex="0" aria-label="Route" class="route">
+        <li>Stillwater Lake</li><li>Birch Pass</li><li>North Fork</li><li>Lookout Point</li>
+        <li>Cloud Bridge</li><li>West Meadow</li><li>Granite Falls</li><li>Mirror Pool</li>
+        <li>Spruce Bend</li><li>East Quarry</li><li>High Saddle</li><li>Marble Ridge</li>
+      </ol>
+    </article>
+  </main>
+</body>
+</html>
