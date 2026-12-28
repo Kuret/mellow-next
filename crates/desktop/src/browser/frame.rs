@@ -230,6 +230,10 @@ impl Render for Browser {
         self.sync_windows_capture(w, cx);
         self.update_presentation(w);
         self.review_typing();
+        self.review_composition(w);
+        if self.page_preedit().is_some() {
+            w.invalidate_character_coordinates();
+        }
         let size = w.viewport_size();
         let title = self.title();
         if self.last_title != title {

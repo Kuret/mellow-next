@@ -2,6 +2,7 @@ use super::*;
 use std::ops::Range;
 
 pub(super) struct Field {
+    pub session: Arc<()>,
     pub line: Line,
     pub dragging: bool,
     image: Option<(Rect, ShapedLine)>,
@@ -12,6 +13,7 @@ pub(super) struct Field {
 impl Default for Field {
     fn default() -> Self {
         Self {
+            session: Arc::new(()),
             line: Line::default(),
             dragging: false,
             image: None,
@@ -264,6 +266,13 @@ impl EntityInputHandler for Browser {
         _: &mut Window,
         _: &mut Cx,
     ) -> Option<UTF16Selection> {
+        if self.editing.is_none() && !self.question_input() {
+            self.text_focus()?;
+            return Some(UTF16Selection {
+                range: self.page_preedit().map_or(0..0, |(selection, _)| selection),
+                reversed: false,
+            });
+        }
         let line = &self.field.line;
         Some(UTF16Selection {
             range: line.utf16(line.selected()),
@@ -278,16 +287,31 @@ impl EntityInputHandler for Browser {
         }
     }
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Cx) -> Option<usize> {
+        if self.editing.is_none() && !self.question_input() {
+            self.text_focus()?;
+            return Some(self.page_preedit().map_or(0, |(_, len)| len));
+        }
         Some(self.field.line.text().encode_utf16().count())
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Cx) -> Option<Range<usize>> {
+        if self.editing.is_none() && !self.question_input() {
+            return self.page_preedit().map(|(_, len)| 0..len);
+        }
         let line = &self.field.line;
         Some(line.utf16(line.mark()?))
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.field.line.unmark();
-        w.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.review_composition(w);
+        if self.composition.finish(self.input_target()) != preedit::ResultKind::Commit {
+            return;
+        }
+        if self.editing.is_some() || self.question_input() {
+            self.field.line.unmark();
+            w.notify_text_input_changed(&self.focus);
+            cx.notify();
+        } else if self.text_focus().is_some() && self.accepts_typing(w) {
+            self.compose_page(Web::FinishComposition, w, cx);
+        }
     }
     fn replace_text_in_range(
         &mut self,
@@ -296,29 +320,47 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.closing.is_some() || !self.accepts_typing(w) {
+        self.review_composition(w);
+        let kind = self.composition.finish(self.input_target());
+        if kind == preedit::ResultKind::Stale
+            || !w.is_window_active()
+            || self.closing.is_some()
+            || self.gate.is_some()
+            || !self.accepts_typing(w)
+            || (self.core.is_protected() && !self.core.protected_input())
+        {
+            return;
+        }
+        if self.editing.is_some() || self.question_input() {
+            if !s.is_empty() || r.is_some() || self.field.line.mark().is_some() {
+                self.field.line.insert(r, s, None);
+                self.changed(w, cx);
+            }
+            return;
+        }
+        if !self.page_input_allowed() {
+            return;
+        }
+        if kind == preedit::ResultKind::Commit {
+            let action = if s.is_empty() || s.len() > mellow_host::MAX_TEXT {
+                Web::CancelComposition
+            } else {
+                Web::CommitComposition(s.into())
+            };
+            self.compose_page(action, w, cx);
+            return;
+        }
+        if s.is_empty() || s.len() > mellow_host::MAX_TEXT {
             return;
         }
         if let Some(scene) = &mut self.linked {
-            if self.menu.is_none() && !scene.linked() {
+            if !scene.linked() {
                 let action = keys::commit_char(&mut scene.char_key, s);
                 scene.independent(action);
             }
             return;
         }
-        if self.editing.is_some() || self.question_input() {
-            self.field.line.insert(r, s, None);
-            self.changed(w, cx);
-        } else if self.question.is_none()
-            && self.switcher.is_none()
-            && self.picker.is_none()
-            && self.gate.is_none()
-            && self.menu.is_none()
-            && !self.sidebar.locked
-            && !self.importing
-            && self.transfer.is_none()
-            && let Some(page) = self.page_mut()
-        {
+        if let Some(page) = self.page_mut() {
             let action = keys::commit_char(&mut page.char_key, s);
             page.action(action);
         }
@@ -331,25 +373,60 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.closing.is_some()
+        self.review_composition(w);
+        if s.is_empty() {
+            if self.composition.pending() {
+                self.replace_text_in_range(r, "", w, cx);
+            }
+            return;
+        }
+        if self.gate.is_some()
             || !self.accepts_typing(w)
-            || self.editing.is_none() && !self.question_input()
+            || !w.is_window_active()
+            || (self.core.is_protected() && !self.core.protected_input())
         {
             return;
         }
+        let Some(target) = self.input_target() else {
+            return;
+        };
         let n = s.encode_utf16().count();
-        self.field
-            .line
-            .insert(r, s, Some(selection.unwrap_or(n..n)));
-        self.changed(w, cx);
+        let selection = selection.unwrap_or(n..n);
+        let Some(initial) = self.composition.begin(target, selection.clone(), n) else {
+            return;
+        };
+        if self.editing.is_some() || self.question_input() {
+            self.field.line.insert(r, s, Some(selection));
+            self.changed(w, cx);
+        } else {
+            let update = (s.len() <= mellow_host::MAX_TEXT
+                && selection.start <= selection.end
+                && selection.end <= n)
+                .then(|| Web::Compose {
+                    text: s.into(),
+                    start: selection.start as u32,
+                    end: selection.end as u32,
+                    initial,
+                })
+                .filter(Web::valid);
+            if let Some(action) = update {
+                self.compose_page(action, w, cx);
+            } else {
+                self.composition.abandon(None);
+                self.compose_page(Web::CancelComposition, w, cx);
+            }
+        }
     }
     fn bounds_for_range(
         &mut self,
         r: Range<usize>,
         bounds: Rect,
-        _: &mut Window,
+        w: &mut Window,
         _: &mut Cx,
     ) -> Option<Rect> {
+        if self.editing.is_none() && !self.question_input() {
+            return Some(self.text_focus()?.anchor(bounds, w.mouse_position()));
+        }
         let Some((b, image)) = &self.field.image else {
             return Some(bounds);
         };
@@ -362,6 +439,7 @@ impl EntityInputHandler for Browser {
         ))
     }
     fn character_index_for_point(&mut self, at: Pos, _: &mut Window, _: &mut Cx) -> Option<usize> {
+        (self.editing.is_some() || self.question_input()).then_some(())?;
         let i = self.field.hit(at);
         Some(
             self.field.line.text()[..self.field.line.text().floor_char_boundary(i)]

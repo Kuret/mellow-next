@@ -19,6 +19,7 @@ mod linked;
 mod login;
 mod menus;
 mod panes;
+mod preedit;
 mod presentation;
 mod preview;
 mod selection;
@@ -107,6 +108,7 @@ pub struct Browser {
     picker: Option<upload::Picker>,
     editing: Option<Sheet>,
     field: input::Field,
+    composition: preedit::Composition,
     menu: Option<(Panel, Pos)>,
     pointer: usize,
     choice_scroll: ScrollHandle,
@@ -216,6 +218,7 @@ impl Browser {
             picker: None,
             editing: None,
             field: input::Field::default(),
+            composition: Default::default(),
             menu: None,
             pointer: 0,
             choice_scroll: ScrollHandle::new(),

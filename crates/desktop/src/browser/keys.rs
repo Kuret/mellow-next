@@ -243,6 +243,9 @@ impl Browser {
             // Let the platform's text services handle dead keys and AltGr.
             return;
         }
+        if self.composing_key(e, w) {
+            return;
+        }
         let cmd = shortcut(k.modifiers, cfg!(target_os = "macos"));
         let shift = k.modifiers.shift;
         let keyname = k.key.as_str();
@@ -594,6 +597,7 @@ impl Browser {
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, w: &mut Window, _: &mut Cx) {
         if self.accepts_typing(w)
+            && !self.composition.pending()
             && (self.typing.is_none() || !quick_access_key(&e.keystroke))
             && self.closing.is_none()
             && self.switcher.is_none()

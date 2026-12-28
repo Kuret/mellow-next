@@ -22,6 +22,7 @@ pub(super) struct Gate {
     snapshot: Option<std::path::PathBuf>,
     incoming: Option<(Arc<Session>, String)>,
     link: Option<Box<link::LinkSheet>>,
+    input: Arc<()>,
     password: Entity<Password>,
     first: Option<Zeroizing<String>>,
     remember_sites: bool,
@@ -30,8 +31,13 @@ pub(super) struct Gate {
 }
 
 impl Gate {
-    fn new(entry: Option<ProtectedEntry>, cx: &mut Cx) -> Self {
-        let password = cx.new(|_| Password::default());
+    pub(super) fn input_target(&self) -> std::sync::Weak<()> {
+        Arc::downgrade(&self.input)
+    }
+
+    fn new(entry: Option<ProtectedEntry>, ime: &preedit::Composition, cx: &mut Cx) -> Self {
+        let input = Arc::new(());
+        let password = cx.new(|_| Password::bound(Arc::downgrade(&input), ime.clone()));
         let observer = cx.observe(&password, |_, _, cx| cx.notify());
         Self {
             entry,
@@ -39,6 +45,7 @@ impl Gate {
             snapshot: None,
             incoming: None,
             link: None,
+            input,
             password,
             first: None,
             remember_sites: false,
@@ -177,7 +184,7 @@ impl Browser {
         {
             return;
         }
-        let mut gate = Gate::new(entry, cx);
+        let mut gate = Gate::new(entry, &self.composition, cx);
         if gate.entry.is_none() && matches!(self.editing, Some(Sheet::NewIsolated)) {
             match self.core.protected_title(self.field.line.text().to_owned()) {
                 Ok(name) => gate.title = name,
@@ -215,7 +222,7 @@ impl Browser {
             }
             return;
         }
-        let mut gate = Gate::new(Some(entry), cx);
+        let mut gate = Gate::new(Some(entry), &self.composition, cx);
         gate.incoming = Some((main, url));
         self.gate = Some(gate);
         cx.notify();

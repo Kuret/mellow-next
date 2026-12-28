@@ -80,7 +80,7 @@ impl Browser {
             self.tell("Save your edits and close recovery copies before linking this device.");
         } else if let Some(link) = LinkSheet::load(&self.core) {
             let start = backup && link.page.step == LinkStep::Linked;
-            let mut gate = Gate::new(None, cx);
+            let mut gate = Gate::new(None, &self.composition, cx);
             gate.link = Some(Box::new(link));
             self.gate = Some(gate);
             if start {
@@ -229,7 +229,7 @@ impl Browser {
                         this.tell("Device connected.");
                     }
                 } else if let Some(link) = next.filter(|_| visible) {
-                    let mut gate = Gate::new(None, cx);
+                    let mut gate = Gate::new(None, &this.composition, cx);
                     if let Err(error) = result {
                         gate.error(error.to_string(), cx);
                     }

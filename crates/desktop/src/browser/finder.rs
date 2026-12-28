@@ -2,6 +2,13 @@ use super::*;
 
 impl Browser {
     pub(super) fn show_editor(&mut self, kind: Sheet, w: &mut Window, cx: &mut Cx) {
+        // A native Gecko surface can commit on loss of seat focus before
+        // chrome's control message arrives. Finish in the original editor
+        // first so both engines keep exactly what is visible when leaving.
+        if self.page_preedit().is_some() && self.accepts_typing(w) {
+            self.composition.abandon(None);
+            self.compose_page(Web::FinishComposition, w, cx);
+        }
         let initial = match &kind {
             Sheet::Go => self.url(),
             Sheet::Rename(id) => self.row(id).map(|r| r.title.clone()).unwrap_or_default(),

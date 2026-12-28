@@ -8,6 +8,8 @@ use zeroize::Zeroizing;
 const MAX_BYTES: usize = 4096;
 
 pub(super) struct Password {
+    target: std::sync::Weak<()>,
+    ime: preedit::Composition,
     value: Zeroizing<String>,
     mark: Option<usize>,
     select_all: bool,
@@ -17,6 +19,8 @@ pub(super) struct Password {
 impl Default for Password {
     fn default() -> Self {
         Self {
+            target: Default::default(),
+            ime: Default::default(),
             value: Zeroizing::new(String::with_capacity(MAX_BYTES)),
             mark: None,
             select_all: false,
@@ -26,8 +30,17 @@ impl Default for Password {
 }
 
 impl Password {
+    pub fn bound(target: std::sync::Weak<()>, ime: preedit::Composition) -> Self {
+        Self {
+            target,
+            ime,
+            ..Self::default()
+        }
+    }
+
     pub fn take(&mut self) -> Zeroizing<String> {
-        std::mem::take(self).value
+        let empty = Self::bound(self.target.clone(), self.ime.clone());
+        std::mem::replace(self, empty).value
     }
 
     pub fn composing(&self) -> bool {
@@ -49,7 +62,7 @@ impl Password {
 
     fn keep(&mut self, n: usize) {
         // Truncating a String leaves the removed bytes in its allocation.
-        let mut next = Self::default();
+        let mut next = Self::bound(self.target.clone(), self.ime.clone());
         next.value.push_str(&self.value[..n]);
         *self = next;
     }
@@ -74,7 +87,7 @@ impl Password {
         };
         if text.len() > MAX_BYTES - n || text.chars().any(char::is_control) {
             // Reject the whole input, never create a silently truncated password.
-            *self = Self::default();
+            *self = Self::bound(self.target.clone(), self.ime.clone());
             self.error = Some("Enter a single line of 15 to 256 characters.".into());
             return;
         }
@@ -117,6 +130,7 @@ impl EntityInputHandler for Password {
         Some(self.value[..self.mark?].encode_utf16().count()..self.value.encode_utf16().count())
     }
     fn unmark_text(&mut self, _: &mut Window, _: &mut ContextOf) {
+        self.ime.finish(Some(self.target.clone()));
         self.mark = None;
     }
     fn replace_text_in_range(
@@ -126,8 +140,14 @@ impl EntityInputHandler for Password {
         _: &mut Window,
         cx: &mut ContextOf,
     ) {
-        self.insert(text, false);
-        cx.notify();
+        let kind = self.ime.finish(Some(self.target.clone()));
+        if self.target.strong_count() != 0
+            && kind != preedit::ResultKind::Stale
+            && (!text.is_empty() || self.composing())
+        {
+            self.insert(text, false);
+            cx.notify();
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -137,8 +157,15 @@ impl EntityInputHandler for Password {
         _: &mut Window,
         cx: &mut ContextOf,
     ) {
-        self.insert(text, true);
-        cx.notify();
+        if text.is_empty() {
+            if self.ime.finish(Some(self.target.clone())) == preedit::ResultKind::Commit {
+                self.insert("", false);
+                cx.notify();
+            }
+        } else if self.ime.begin(self.target.clone(), 0..0, 0).is_some() {
+            self.insert(text, true);
+            cx.notify();
+        }
     }
     fn bounds_for_range(
         &mut self,
