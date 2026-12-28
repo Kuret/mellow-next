@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v18";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v19";
 
 /// Leave room for Chromium's Default directory, its subdirectories and
 /// SQLite sidecars in code paths that still use legacy Win32 APIs.
@@ -101,6 +101,8 @@ pub enum WebAction {
         fresh: bool,
     },
     Focus(bool),
+    /// A positive, view-local subscription token or zero to stop reporting.
+    Accessibility(u32),
     /// Percent of standard page scale.
     Zoom(u16),
     Shield(bool),
@@ -192,6 +194,7 @@ impl WebAction {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
+    Accessibility(super::PageSemantics),
     Capture(super::CaptureEvent),
     Dialog(super::DialogEvent),
     Upload(super::UploadEvent),
@@ -270,6 +273,7 @@ pub enum WebEvent {
 impl WebEvent {
     pub fn valid(&self) -> bool {
         match self {
+            Self::Accessibility(tree) => tree.valid(),
             Self::Capture(event) => event.valid(),
             Self::Dialog(event) => event.valid(),
             Self::Upload(event) => event.valid(),

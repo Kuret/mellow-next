@@ -1,5 +1,6 @@
 //! Private per-pane IPC for desktop rendering. This crate has
 //! no dependency on the browser model, sync credentials or profile files.
+mod accessibility;
 mod capture;
 mod dialog;
 #[cfg(target_os = "windows")]
@@ -11,6 +12,7 @@ mod inspector;
 mod profile;
 mod upload;
 mod web;
+pub use accessibility::*;
 use anyhow::{Result, ensure};
 pub use capture::*;
 pub use dialog::*;
