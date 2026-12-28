@@ -75,6 +75,13 @@ private struct SelectedCommands: View {
     }
     Divider()
     Button("Clear selection", systemImage: "xmark") { browser.resetSelection() }
+    if pickup.picks.count > 1 {
+      Button(role: .destructive) {
+        browser.reviewClose(pickup)
+      } label: {
+        Label("Close selected tabs…", systemImage: "xmark")
+      }
+    }
   }
 }
 

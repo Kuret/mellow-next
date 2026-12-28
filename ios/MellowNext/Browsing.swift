@@ -17,6 +17,7 @@ enum Panel: Hashable, Identifiable {
   case unfinished
   case confirmMove(AddressMove)
   case close(String)
+  case confirmClose(CloseReview)
   var id: Panel { self }
 }
 
@@ -377,7 +378,7 @@ final class Browsing {
           selections[source] = key
         }
         if selected == id { selected = key }
-        message = "This tab changed. Your edits are in Recovered on this device."
+        message = "Your edits are in Recovered on this device."
       default: break
       }
     }
@@ -621,6 +622,27 @@ final class Browsing {
     write { core in
       if success, let title { document.title(session: core, url: url, title: title) }
       document.finish(session: core, success: success)
+    }
+  }
+
+  func reviewClose(_ pickup: TabPickup) {
+    guard pickup.picks.count > 1, pickup.current(in: side), sheet == nil else { return }
+    write({ try $0.reviewClose(space: pickup.space, picks: pickup.picks) }) { [weak self] review in
+      guard let self, sheet == nil, pickup.current(in: side),
+        selectionPickup?.picks == pickup.picks
+      else { return }
+      sheet = .confirmClose(review)
+    }
+  }
+
+  func closeSelection(_ review: CloseReview) {
+    guard sheet == .confirmClose(review), !side.locked, review.space == side.spaceId else { return }
+    sheet = nil
+    write({ try $0.closeSelected(review: review) }) { [weak self] in
+      guard let self, side.spaceId == review.space else { return }
+      resetSelection()
+      refresh()
+      persist()
     }
   }
 

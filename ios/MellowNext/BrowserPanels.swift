@@ -29,6 +29,7 @@ extension Panel {
       request.receipt == nil ? "Move only the address?" : "Finish this move?"
     case .split: "Split with"
     case .close: "Unsaved changes"
+    case .confirmClose(let request): request.title
     }
   }
 }
@@ -734,6 +735,12 @@ struct BrowserPanels: View {
         }
         Button("Next") { browser.active?.driver?.find(find, reverse: false) }
         Button("Previous") { browser.active?.driver?.find(find, reverse: true) }
+      }
+    case .confirmClose(let request):
+      Form {
+        Text(request.detail)
+        Button("Cancel", role: .cancel) { browser.sheet = nil }
+        Button("Close tabs", role: .destructive) { browser.closeSelection(request) }
       }
     case .close(let id):
       Form {

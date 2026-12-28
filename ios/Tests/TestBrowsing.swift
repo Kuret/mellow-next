@@ -1384,6 +1384,34 @@ private func exerciseTabPositions() async throws {
   browser.dock(source, on: target, edge: .top)
   await browser.drain()
   precondition(browser.selected == second.id && browser.message == nil)
+
+  let before = browser.side.rows
+  let draft = browser.active!
+  draft.input()
+  browser.mark(browser.side.item(second.id)!)
+  browser.mark(browser.side.item(link.id)!)
+  browser.reviewClose(browser.selectionPickup!)
+  await browser.drain()
+  guard case .confirmClose(let cancelled) = browser.sheet else { fatalError() }
+  browser.sheet = nil
+  browser.closeSelection(cancelled)
+  await browser.drain()
+  precondition(browser.side.rows == before && browser.marked.count == 2)
+  browser.reviewClose(browser.selectionPickup!)
+  await browser.drain()
+  guard case .confirmClose(let review) = browser.sheet else { fatalError() }
+  precondition(review.picks.count == 2)
+  browser.closeSelection(review)
+  await browser.drain()
+  precondition(browser.side.rows.count == before.count - 2 && browser.marked.isEmpty)
+  precondition(browser.recovered == [browser.selected] && browser.active === draft)
+  precondition(session.savedTabs(space: space).count == 2)
+  browser.restore()
+  await browser.drain()
+  precondition(browser.side.rows.map(\.url) == before.map(\.url))
+  precondition(browser.active?.url == link.url && browser.selected != link.id)
+  precondition(browser.pages[browser.recovered.first!] === draft && draft.edited)
+  precondition(session.savedTabs(space: space).isEmpty)
 }
 // Arguments and logs never carry codes. The JVM parent owns the other end
 // of these pipes, which stand in for the QR and user-verified digits.
