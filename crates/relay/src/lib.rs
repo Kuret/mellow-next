@@ -175,6 +175,7 @@ async fn catch_up(
     device: Id,
     stream: Stream,
     cursor: &mut Seq,
+    checkpoint: Option<Seq>,
 ) -> Result<()> {
     let since = *cursor;
     let head = checked(
@@ -198,7 +199,15 @@ async fn catch_up(
             send(ws, &Reply::Entry(entry)).await?;
         }
     }
-    send(ws, &Reply::Watermark { stream, head }).await
+    send(
+        ws,
+        &Reply::Watermark {
+            stream,
+            head,
+            checkpoint,
+        },
+    )
+    .await
 }
 
 async fn session(
@@ -247,6 +256,7 @@ async fn session(
     // Subscribe before registration so a change cannot fall between
     // accepting the client's revision and waiting for the next update.
     let mut changes = relay.changes.subscribe();
+    let linked_client = linked.is_some();
     let known = linked.as_ref().map(|(r, _, _)| *r).unwrap_or_default();
     let checkpoint = linked.as_ref().and_then(|(_, _, v)| *v);
     if let Some((revision, card, _)) = linked {
@@ -273,9 +283,18 @@ async fn session(
             .await?;
         checked(ws, registration).await?;
     }
+    let cached = if linked_client {
+        relay
+            .with_log(move |db| db.cached_position(stream))
+            .await
+            .ok()
+    } else {
+        None
+    };
     // A new client pays for a second connection only if there is actually
     // a cached snapshot. Old clients proceed directly to normal replay.
     if cursor == 0
+        && cached.is_some_and(|seq| seq > 0)
         && checkpoint == Some(mellow_wire::checkpoint::VERSION)
         && relay
             .with_log(move |db| db.has_checkpoint(device, stream, known))
@@ -306,7 +325,7 @@ async fn session(
     let mut live = relay.events.subscribe();
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
-    catch_up(relay, ws, device, stream, &mut cursor).await?;
+    catch_up(relay, ws, device, stream, &mut cursor, cached).await?;
     let _connected = observer
         .as_ref()
         .filter(|_| child.is_none())
@@ -345,7 +364,7 @@ async fn session(
                         send(ws, &receipt).await?;
                     }
                 }
-                if ping { catch_up(relay, ws, device, stream, &mut cursor).await?; }
+                if ping { catch_up(relay, ws, device, stream, &mut cursor,None).await?; }
             }
             event = live.recv() => {
                 let ws = socket.get_mut();
@@ -359,12 +378,12 @@ async fn session(
                         cursor = seq;
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        catch_up(relay, ws, device, stream, &mut cursor).await?;
+                        catch_up(relay, ws, device, stream, &mut cursor,None).await?;
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
             },
-            _ = heartbeat.tick() => catch_up(relay, socket.get_mut(), device, stream, &mut cursor).await?,
+            _ = heartbeat.tick() => catch_up(relay, socket.get_mut(), device, stream, &mut cursor,None).await?,
         }
     }
 }

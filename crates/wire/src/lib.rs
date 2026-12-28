@@ -80,10 +80,23 @@ pub enum Request {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Reply {
-    Checkpoint { stream: Stream, version: u16 },
-    Watermark { stream: Stream, head: Seq },
+    Checkpoint {
+        stream: Stream,
+        version: u16,
+    },
+    Watermark {
+        stream: Stream,
+        head: Seq,
+        /// Present on the first reply of a personal relay that accepts
+        /// checkpoints. Zero means no checkpoint is currently stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<Seq>,
+    },
     Entry(Entry),
-    Receipt { op: Id, seq: Seq },
+    Receipt {
+        op: Id,
+        seq: Seq,
+    },
     Stop(Stop),
 }
 

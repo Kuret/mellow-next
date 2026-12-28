@@ -64,16 +64,18 @@ async fn offer(shared: &Arc<Shared>, profile: &Profile) -> Result<(Revision, Seq
     }
 }
 
-/// Keep the last offered position across reconnects. A key rotation makes
-/// the previous ciphertext obsolete even if no new tabs have been opened.
+/// The relay advertises its cache on the first watermark. Avoid sealing
+/// the full model on every launch or contacting a missing route on an
+/// older relay. A key rotation clears the cache before clients reconnect.
 pub(super) async fn publish(
     shared: &Arc<Shared>,
     profile: &Profile,
-    last: &mut Option<(Revision, Seq)>,
+    cached: &std::sync::OnceLock<Seq>,
 ) {
     let Some(account) = shared.account.get() else {
         return;
     };
+    let mut last: Option<(Revision, Seq)> = None;
     let mut state = shared.view.subscribe();
     loop {
         let delay = {
@@ -82,7 +84,9 @@ pub(super) async fn publish(
                 && view.model.is_some()
                 && view.pending == 0
                 && view.applied == view.received
-                && view.received >= INTERVAL
+                && cached
+                    .get()
+                    .is_some_and(|seq| view.received >= seq.saturating_add(INTERVAL))
                 && last.is_none_or(|(r, seq)| {
                     r != account.history().revision()
                         || view.received >= seq.saturating_add(INTERVAL)
@@ -92,7 +96,7 @@ pub(super) async fn publish(
         match delay {
             Some(duration) if duration.is_zero() => {
                 match timeout(TRANSFER, offer(shared, profile)).await {
-                    Ok(Ok(mark)) => *last = Some(mark),
+                    Ok(Ok(mark)) => last = Some(mark),
                     _ => sleep(Duration::from_secs(60)).await,
                 }
             }

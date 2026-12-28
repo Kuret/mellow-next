@@ -134,6 +134,14 @@ impl Log {
         Ok(true)
     }
 
+    pub(crate) fn cached_position(&self, stream: Stream) -> Result<Seq> {
+        Ok(self.db.query_row(
+            "SELECT COALESCE(MAX(seq),0) FROM join_checkpoint WHERE scope=?",
+            [stream.scope.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
     pub(crate) fn has_checkpoint(
         &self,
         device: Id,

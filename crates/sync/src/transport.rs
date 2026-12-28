@@ -41,7 +41,6 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, online: watch::Receiver<
 
 async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
     let mut wait = 100;
-    let mut published = None;
     loop {
         if !*online.borrow_and_update() {
             shared.status(Connection::Offline);
@@ -52,13 +51,14 @@ async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
             continue;
         }
         shared.status(Connection::Connecting);
+        let cached = std::sync::OnceLock::new();
         let outcome = tokio::select! {
             _ = online.changed() => {
                 wait = 100;
                 continue;
             }
-            outcome = cycle(&shared, &profile) => outcome,
-            _ = checkpoint::publish(&shared, &profile, &mut published),
+            outcome = cycle(&shared, &profile,&cached) => outcome,
+            _ = checkpoint::publish(&shared, &profile, &cached),
                 if shared.account.get().is_some() => return,
         };
         match outcome {
@@ -186,10 +186,14 @@ async fn connect(
     }
 }
 
-async fn cycle(shared: &Arc<Shared>, profile: &Profile) -> Result<Option<Stop>> {
+async fn cycle(
+    shared: &Arc<Shared>,
+    profile: &Profile,
+    cached: &std::sync::OnceLock<mellow_wire::Seq>,
+) -> Result<Option<Stop>> {
     use crate::devices::DeviceError;
     let known = shared.account.get().map(|a| a.history().revision());
-    let reason = connected(shared, profile, known).await?;
+    let reason = connected(shared, profile, known, cached).await?;
     if reason != Stop::Rekey {
         return Ok(Some(reason));
     }
@@ -209,6 +213,7 @@ async fn connected(
     shared: &Arc<Shared>,
     profile: &Profile,
     known: Option<mellow_wire::devices::Revision>,
+    cached: &std::sync::OnceLock<mellow_wire::Seq>,
 ) -> Result<Stop> {
     let Some(mut socket) = authenticated(&profile.endpoint, "/v1/live", &profile.token).await?
     else {
@@ -311,7 +316,11 @@ async fn connected(
                     .await?;
                     deadline.as_mut().reset(tokio::time::Instant::now() + IO);
                 }
-                Reply::Watermark { stream, head } => {
+                Reply::Watermark {
+                    stream,
+                    head,
+                    checkpoint,
+                } => {
                     if stream != profile.binding.stream {
                         return Ok(Stop::WrongStream);
                     }
@@ -320,6 +329,9 @@ async fn connected(
                         return Ok(Stop::Rollback);
                     }
                     ensure!(db.received() == head, "Missing entries.");
+                    if !ready && let Some(seq) = checkpoint.filter(|seq| *seq <= head) {
+                        let _ = cached.set(seq);
+                    }
                     refill |= !ready;
                     ready = true;
                     shared.status(Connection::Connected);

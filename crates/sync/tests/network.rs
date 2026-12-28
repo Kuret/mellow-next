@@ -169,9 +169,13 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
             request(ws.next().await.unwrap().unwrap()),
             Request::Follow { cursor: 0, .. }
         ));
-        ws.send(wire(Reply::Watermark { stream, head: 0 }))
-            .await
-            .unwrap();
+        ws.send(wire(Reply::Watermark {
+            stream,
+            head: 0,
+            checkpoint: None,
+        }))
+        .await
+        .unwrap();
         for seq in 1..=TOTAL {
             let Request::Push(envelope) = request(ws.next().await.unwrap().unwrap()) else {
                 panic!("Expected a push.")
@@ -195,6 +199,7 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
         ws.send(wire(Reply::Watermark {
             stream,
             head: TOTAL,
+            checkpoint: None,
         }))
         .await
         .unwrap();

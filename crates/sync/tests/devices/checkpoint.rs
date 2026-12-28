@@ -279,3 +279,46 @@ async fn offline_checkpoint_keeps_the_waiting_edit_out_of_the_confirmed_base() {
     assert_eq!(reopened.snapshot().model, local.model);
     assert_eq!(reopened.snapshot().conflicts, 0);
 }
+#[test]
+fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
+    use mellow_wire::{Reply, Request};
+    #[derive(serde::Deserialize)]
+    enum Earlier {
+        Watermark { stream: Stream, head: u64 },
+    }
+    let stream = Stream {
+        server: Id::new_v4(),
+        epoch: Id::new_v4(),
+        scope: Id::new_v4(),
+    };
+    let raw = serde_json::json!({"FollowLinked":{"stream":stream,"version":mellow_wire::VERSION,
+        "parent":null, "cursor":0, "create":false, "card":"sample", "revision":Revision::default()}});
+    let follow: Request = serde_json::from_value(raw.clone()).unwrap();
+    assert!(matches!(
+        follow,
+        Request::FollowLinked {
+            checkpoint: None,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(follow).unwrap(), raw);
+    let old = serde_json::json!({"Watermark":{"stream":stream,"head":1091}});
+    let mark: Reply = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(
+        mark,
+        Reply::Watermark {
+            stream,
+            head: 1091,
+            checkpoint: None
+        }
+    );
+    assert_eq!(serde_json::to_value(mark).unwrap(), old);
+    let current = serde_json::to_value(Reply::Watermark {
+        stream,
+        head: 1091,
+        checkpoint: Some(1024),
+    })
+    .unwrap();
+    let Earlier::Watermark { stream: read, head } = serde_json::from_value(current).unwrap();
+    assert_eq!((read, head), (stream, 1091));
+}
