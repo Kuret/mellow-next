@@ -435,7 +435,12 @@ impl Browser {
             return root.child(self.start_page(cx));
         }
         for (id, bounds) in rects {
-            root = root.child(self.pane(id, bounds, cx));
+            let zone = if cx.has_active_drag() {
+                self.split_zone(&id, bounds, cx)
+            } else {
+                None
+            };
+            root = root.child(self.pane(id, bounds, cx)).children(zone);
         }
         if !self.presenting()
             && let Some(grid) = &self.layout

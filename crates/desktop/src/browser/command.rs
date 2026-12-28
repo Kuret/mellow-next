@@ -82,6 +82,7 @@ pub(super) enum Op {
     KeepIsolated(String, String),
     KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
+    Dock(Arc<drag::PaneDrop>),
     ClearSelection,
     PlaceSelected(Arc<selection::Batch>, DropTarget, String),
     SplitSelected(Arc<selection::Batch>, bool),
@@ -500,6 +501,7 @@ impl Browser {
                 }
                 self.update_side(cx);
             }
+            Op::Dock(drop) => self.dock_tabs(&drop, cx),
             Op::ClearSelection => {
                 self.selection.clear();
             }

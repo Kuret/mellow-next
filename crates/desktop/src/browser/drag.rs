@@ -1,4 +1,5 @@
 use super::*;
+use mellow_session::{SplitEdge, TabPick, split_edge};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone)]
@@ -10,6 +11,8 @@ struct Drag {
     space: String,
     title: String,
     folder: bool,
+    tile: bool,
+    layout: Option<String>,
     theme: Theme,
 }
 impl Drag {
@@ -113,9 +116,14 @@ impl Browser {
                         .as_ref()
                         .map(|set| format!("{} tabs", set.picks.len()))
                         .unwrap_or_else(|| row.title.clone()),
-                    batch,
                     source: Arc::downgrade(&self.core),
                     folder,
+                    tile: tile
+                        || batch.as_ref().is_some_and(|set| {
+                            self.sidebar.essentials.iter().any(|r| set.contains(&r.id))
+                        }),
+                    batch,
+                    layout: self.layout.as_ref().map(|l| l.revision.clone()),
                     theme,
                 },
                 |d, pt, _, cx| cx.new(|_| Ghost(d.clone(), pt)),
@@ -165,6 +173,120 @@ impl Browser {
                 this.run(d.place(target, &anchor), w, cx);
             }
         }))
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct PaneDrop {
+    picks: Vec<TabPick>,
+    target: TabPick,
+    expected: Option<String>,
+    edge: SplitEdge,
+}
+
+fn edge_at(bounds: Rect, pos: Pos) -> Option<SplitEdge> {
+    split_edge(
+        f32::from(pos.x - bounds.left()) / f32::from(bounds.size.width),
+        f32::from(pos.y - bounds.top()) / f32::from(bounds.size.height),
+    )
+}
+
+impl Drag {
+    fn can_split(&self, target: &str) -> bool {
+        !self.folder && !self.tile && (self.id != target || self.batch.is_some())
+    }
+    fn picks(&self) -> Vec<TabPick> {
+        self.batch
+            .as_ref()
+            .map(|set| set.picks.clone())
+            .unwrap_or_else(|| {
+                vec![TabPick {
+                    id: self.id.clone(),
+                    position_id: self.position.clone(),
+                }]
+            })
+    }
+}
+
+impl Browser {
+    pub(super) fn split_zone(&self, id: &str, bounds: Rect, cx: &mut Cx) -> Option<Stateful<Div>> {
+        if self.presenting()
+            || self.preview.is_some()
+            || self.sidebar.locked
+            || self.sidebar.essentials.iter().any(|r| r.id == id)
+        {
+            return None;
+        }
+        let target = TabPick::from(self.row(id)?);
+        let mut zone = place(bounds).id(format!("split-zone-{id}")).occlude();
+        let accent = self.theme.accent;
+        let width = f32::from(bounds.size.width);
+        let height = f32::from(bounds.size.height);
+        use SplitEdge::*;
+        for (edge, x, y, w, h) in [
+            (Left, 0., 0., width / 2., height),
+            (Right, width / 2., 0., width / 2., height),
+            (Top, 0., 0., width, height / 2.),
+            (Bottom, 0., height / 2., width, height / 2.),
+        ] {
+            let other = id.to_string();
+            zone = zone.child(
+                place(rect(x + 3., y + 3., (w - 6.).max(0.), (h - 6.).max(0.)))
+                    .id(format!("split-{edge:?}-{id}"))
+                    .rounded(px(9.))
+                    .border_2()
+                    .border_color(transparent_black())
+                    .drag_over::<Drag>(move |s, d, w, _| {
+                        if d.can_split(&other) && edge_at(bounds, w.mouse_position()) == Some(edge)
+                        {
+                            s.bg(Rgba { a: 0.24, ..accent })
+                                .border_color(accent)
+                                .shadow(vec![BoxShadow {
+                                    color: rgba(0xffffffbd).into(),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(1.),
+                                    spread_radius: px(1.25),
+                                    inset: false,
+                                }])
+                        } else {
+                            s
+                        }
+                    }),
+            );
+        }
+        Some(zone.on_drop(cx.listener(move |this, d: &Drag, w, cx| {
+            if d.here(this)
+                && d.can_split(&target.id)
+                && let Some(edge) = edge_at(bounds, w.mouse_position())
+            {
+                this.run(
+                    Op::Dock(Arc::new(PaneDrop {
+                        picks: d.picks(),
+                        target: target.clone(),
+                        expected: d.layout.clone(),
+                        edge,
+                    })),
+                    w,
+                    cx,
+                );
+            }
+        })))
+    }
+
+    pub(super) fn dock_tabs(&mut self, drop: &PaneDrop, cx: &mut Cx) {
+        match self.core.split_at(
+            self.sidebar.space_id.clone(),
+            drop.picks.clone(),
+            drop.target.clone(),
+            drop.expected.clone(),
+            drop.edge,
+        ) {
+            Ok(()) => {
+                self.update_side(cx);
+                self.select(drop.target.id.clone(), cx);
+            }
+            Err(e) => self.tell(e.to_string()),
+        }
     }
 }
 
