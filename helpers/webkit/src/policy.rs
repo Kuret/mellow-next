@@ -150,6 +150,7 @@ fn decide(
     decision: &PolicyDecision,
     kind: PolicyDecisionType,
     nav: &RefCell<Navigation>,
+    downloads: bool,
 ) -> bool {
     use PolicyDecisionType::*;
     match kind {
@@ -187,17 +188,26 @@ fn decide(
         Response => {
             if let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>()
                 && let Some(reply) = response.response()
-                && inline(&reply)
                 && let Some(uri) = reply.uri()
                 && web_url(&uri)
-                && response.is_mime_type_supported()
             {
-                if response.is_main_frame_main_resource() {
-                    let method = response.request().and_then(|r| r.http_method());
-                    nav.borrow_mut().responded(&uri, method.as_deref());
+                let top = response.is_main_frame_main_resource();
+                let method = response.request().and_then(|r| r.http_method());
+                if inline(&reply) && response.is_mime_type_supported() {
+                    if top {
+                        nav.borrow_mut().responded(&uri, method.as_deref());
+                    }
+                    decision.use_();
+                    return true;
                 }
-                decision.use_();
-                return true;
+                if downloads
+                    && top
+                    && method.as_deref() == Some("GET")
+                    && reply.status_code() == 200
+                {
+                    decision.download();
+                    return true;
+                }
             }
         }
         _ => {}
@@ -277,10 +287,15 @@ fn history(web: &WebView, nav: &Rc<RefCell<Navigation>>, out: Output) {
     );
 }
 
-pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) -> Rc<RefCell<Navigation>> {
+pub fn install(
+    web: &WebView,
+    out: Output,
+    shield: Rc<Cell<bool>>,
+    downloads: bool,
+) -> Rc<RefCell<Navigation>> {
     let state = Rc::new(RefCell::new(Navigation::default()));
     let nav = state.clone();
-    web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav));
+    web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav, downloads));
     web.connect_create(move |_, action| {
         popup(action, out);
         None
@@ -324,7 +339,10 @@ pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) -> Rc<RefCell
         status(web, out);
     });
     web.connect_load_failed(move |_, _, uri, error| {
-        if !error.matches(NetworkError::Cancelled) && web_url(uri) {
+        if !error.matches(NetworkError::Cancelled)
+            && !error.matches(webkit6::PolicyError::FrameLoadInterruptedByPolicyChange)
+            && web_url(uri)
+        {
             out.send(Event::Failure {
                 url: uri.to_owned(),
                 code: -2,

@@ -859,7 +859,13 @@ fn supervise(
         }
         #[cfg(target_os = "linux")]
         Backend::WebKit { dedicated, .. } => {
-            let suffix = if dedicated { "-private" } else { "" };
+            let suffix = if dedicated {
+                "-private"
+            } else if hub.can_download {
+                "-files"
+            } else {
+                ""
+            };
             let mut process = isolated(binary, dir.path());
             process
                 .stdin(Stdio::piped())

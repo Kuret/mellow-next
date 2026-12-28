@@ -303,6 +303,18 @@ impl Site {
                             let _ = BufReader::new(&stream).read_line(&mut end);
                             return Ok(());
                         }
+                        "/oversize-file" | "/incomplete-file" | "/streamed-file" => {
+                            let stream_to_end = request.contains("/streamed-file ");
+                            status.push_str("\r\nContent-Disposition: attachment; filename=\"notes.exe\"");
+                            if !stream_to_end {
+                                let length = if request.contains("/oversize-file ") { 536870913 } else { 262144 };
+                                status.push_str(&format!("\r\nContent-Length: {length}"));
+                            }
+                            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n\r\n")?;
+                            stream.write_all(&[b'z'; 65536])?;
+                            thread::sleep(Duration::from_millis(650));
+                            return Ok(());
+                        }
                         "/long-transfer" => {
                             status.push_str("\r\nContent-Disposition: attachment; filename=\"data.txt\"");
                             write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n")?;

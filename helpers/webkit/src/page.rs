@@ -123,6 +123,7 @@ pub struct Page {
     ime: crate::input::Input,
     window: gtk::Window,
     web: WebView,
+    pub transfers: Rc<crate::download::Transfers>,
     manager: UserContentManager,
     filter: UserContentFilter,
     shield: Rc<Cell<bool>>,
@@ -141,6 +142,7 @@ impl Page {
         filter: &UserContentFilter,
         size: Size,
         active: bool,
+        downloads: bool,
     ) -> Result<Self> {
         let settings = Settings::builder()
             .allow_file_access_from_file_urls(false)
@@ -208,7 +210,7 @@ impl Page {
             "WebKit did not attach the assigned session."
         );
         let shield = Rc::new(Cell::new(active));
-        let navigation = policy::install(&web, out, shield.clone());
+        let navigation = policy::install(&web, out, shield.clone(), downloads);
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
             edits.borrow_mut().edited();
@@ -246,6 +248,7 @@ impl Page {
             dropdown,
             ime,
             window,
+            transfers: crate::download::Transfers::new(&web, out, downloads),
             web,
             manager,
             filter: filter.clone(),
@@ -256,10 +259,6 @@ impl Page {
             muted: false,
             frozen: false,
         })
-    }
-
-    pub fn target(&self) -> webkit6::glib::WeakRef<WebView> {
-        self.web.downgrade()
     }
 
     pub fn load(&self, uri: &str) {
@@ -323,8 +322,10 @@ impl Page {
                 },
             ),
             Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
+            Control::Download(reply) => self.transfers.answer(reply),
             Control::Freeze(hidden) => {
                 self.frozen = hidden;
+                self.transfers.hide(hidden);
                 self.apply_sound();
                 if hidden {
                     self.ime.end(None, true);
@@ -487,6 +488,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.transfers.close();
         self.dropdown.dismiss();
         self.web.stop_loading();
         self.window.destroy();

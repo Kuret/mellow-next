@@ -9,11 +9,11 @@ use std::io::{Read, Write};
 /// exact marker in the release binaries before it distributes them.
 pub const WEB_PROTOCOL: &str = "MellowNext-Web-v19";
 
-/// The GTK input seat waits for edit receipts, including preedit updates.
-/// Refuse helpers with the old acknowledgment rules before opening a page.
+/// WebKit uses an extra handshake for the GTK edit receipts and the
+/// download-enabled network session. Older helpers cannot run this mode.
 #[cfg(target_os = "linux")]
 pub fn webkit_protocol() -> String {
-    format!("{WEB_PROTOCOL}-webkit-v2")
+    format!("{WEB_PROTOCOL}-webkit-v3")
 }
 
 /// Leave room for Chromium's Default directory, its subdirectories and

@@ -1,5 +1,6 @@
 //! A single network session per Mellow site-data lease. Only the helper
 //! creates toplevels. HTML titles never become a Wayland routing key.
+mod download;
 mod dropdown;
 mod find;
 mod input;
@@ -73,10 +74,11 @@ fn main() -> Result<()> {
     let mode = env::var("MELLOW_MODE")?;
     let protocol = mellow_surface::webkit_protocol();
     let dedicated = mode == format!("{protocol}-private");
+    let downloads = mode == format!("{protocol}-files");
     ensure!(
         namespace.len() == 48
             && namespace.bytes().all(|c| c.is_ascii_alphanumeric())
-            && (dedicated || mode == protocol)
+            && (downloads || dedicated || mode == protocol)
             && env::var("WAYLAND_DISPLAY")? == "wayland-0"
             && env::var("GDK_BACKEND")? == "wayland"
             && env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none(),
@@ -110,7 +112,15 @@ fn main() -> Result<()> {
             }
         })?;
     glib::MainContext::default().block_on(async {
-        let heartbeat = glib::timeout_add_local(Duration::from_secs(1), || {
+        let targets = Rc::new(RefCell::new(
+            BTreeMap::<ViewId, Rc<download::Transfers>>::new(),
+        ));
+        let timer = targets.clone();
+        let heartbeat = glib::timeout_add_local(Duration::from_secs(1), move || {
+            let views: Vec<_> = timer.borrow().values().cloned().collect();
+            for view in views {
+                view.expire();
+            }
             if ProfileReply::heartbeat(&mut io::stdout().lock()).is_err() {
                 std::process::exit(1);
             }
@@ -122,21 +132,21 @@ fn main() -> Result<()> {
         let mut pages = BTreeMap::new();
         // download-started belongs to the whole network session. WebKit
         // does not always emit a response decision for an HTML download.
-        let targets = Rc::new(RefCell::new(BTreeMap::<
-            ViewId,
-            glib::WeakRef<webkit6::WebView>,
-        >::new()));
         let views = targets.clone();
         network.connect_download_started(move |_, download| {
-            if let Some(web) = download.web_view()
-                && let Some((&id, _)) = views
+            let target = download.web_view().and_then(|web| {
+                views
                     .borrow()
-                    .iter()
-                    .find(|(_, target)| target.upgrade().as_ref() == Some(&web))
-            {
-                Output(id).send(WebEvent::Refused);
+                    .values()
+                    .find(|view| view.owns(&web))
+                    .cloned()
+            });
+            if let Some(view) = target {
+                view.start(download);
+            } else {
+                download.connect_decide_destination(|_, _| true);
+                download.cancel();
             }
-            download.cancel();
         });
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
@@ -153,10 +163,11 @@ fn main() -> Result<()> {
                     );
                     last_id = Some(id);
                     let out = Output(id);
-                    let view = Page::new(&namespace, out, &network, &filter, size, shield)?;
+                    let view =
+                        Page::new(&namespace, out, &network, &filter, size, shield, downloads)?;
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
+                    targets.borrow_mut().insert(id, view.transfers.clone());
                     view.load(&url);
-                    targets.borrow_mut().insert(id, view.target());
                     pages.insert(id, view);
                 }
                 ProfileCommand::Send {

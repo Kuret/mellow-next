@@ -386,3 +386,69 @@ fn webkit_dropdown_cancel() -> Result<()> {
 fn webkit_composition() -> Result<()> {
     composition::check(private)
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_downloads() -> Result<()> {
+    downloads::exercise(launch)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_protected_downloads() -> Result<()> {
+    downloads::restricted(launch)
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_saved_downloads() -> Result<()> {
+    downloads::saved(launch)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_download_limits() -> Result<()> {
+    use mellow_host::{DownloadCommand as Command, DownloadEvent as Event};
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut page = Tab {
+        host: launch(
+            &mut profile,
+            format!("{}/files", site.origin),
+            Size::new(720, 460),
+        )?,
+        seen: vec![],
+    };
+    page.title("Transfers")?;
+    page.painted([0xd0, 0x70, 0x14, 0xff])?;
+    page.seen.clear();
+    page.host
+        .web(A::Load(format!("{}/oversize-file", site.origin)));
+    page.wait(|e| *e == E::Refused)?;
+    assert!(!page.seen.iter().any(|e| matches!(e, E::Download(_))));
+    page.click(22.);
+    let ticket = downloads::offer(&mut page)?;
+    page.host.freeze(true);
+    page.wait(|e| matches!(e,E::Download(Event::Failed{id,..}) if *id==ticket.id))?;
+    page.host.freeze(false);
+    assert!(!page.host.download(Command::Accept(ticket.id)));
+    page.host
+        .web(A::Load(format!("{}/incomplete-file", site.origin)));
+    let ticket = downloads::offer(&mut page)?;
+    assert_eq!(ticket.bytes, Some(262144));
+    assert!(page.host.download(Command::Accept(ticket.id)));
+    page.wait(|e| matches!(e,E::Download(Event::Failed{id,..}) if *id==ticket.id))?;
+    assert!(page.host.take_download(ticket.id).is_err());
+    page.host
+        .web(A::Load(format!("{}/streamed-file", site.origin)));
+    let ticket = downloads::offer(&mut page)?;
+    assert_eq!(ticket.bytes, None);
+    assert_eq!(ticket.name, "notes.bin");
+    assert!(page.host.download(Command::Accept(ticket.id)));
+    page.wait(|e| matches!(e,E::Download(Event::Complete{id,received:65536}) if *id==ticket.id))?;
+    let file = page.host.take_download(ticket.id)?;
+    assert_eq!(file.metadata()?.len(), 65536);
+    assert!(!page.seen.iter().any(|e| matches!(
+        e,
+        E::Download(Event::Complete { .. }) | E::Address { .. } | E::Failure { .. }
+    )));
+    Ok(())
+}

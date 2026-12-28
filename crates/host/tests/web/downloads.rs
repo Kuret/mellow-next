@@ -12,7 +12,7 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Tra
 <form action="/file-ticket" method="post"><button>Post</button></form>
 <button onclick="document.title='Interactive'">Press</button>"#;
 
-fn offer(tab: &mut Tab) -> Result<DownloadOffer> {
+pub(super) fn offer(tab: &mut Tab) -> Result<DownloadOffer> {
     let found = std::cell::RefCell::new(None);
     tab.wait(|e| {
         if let E::Download(Event::Offer(value)) = e {
@@ -118,12 +118,18 @@ fn gecko_downloads() -> Result<()> {
 #[ignore = "Requires Gecko with the Mellow chrome module"]
 fn gecko_saved_downloads() -> Result<()> {
     let binary = env::var("MELLOW_GECKO")?;
+    saved(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
+}
+
+pub(super) fn saved(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let site = Site::new(String::new())?;
     let saved = tempfile::tempdir()?;
     let store = mellow_sites::Store::reserve(saved.path(), mellow_model::Id::new_v4())?;
     let mut profile = SiteData::saved(store);
-    let host = profile.gecko(
-        binary.into(),
+    let host = launch(
+        &mut profile,
         format!("{}/files", site.origin),
         Size::new(720, 460),
     )?;
