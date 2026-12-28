@@ -1,0 +1,18 @@
+ac_add_options --target=x86_64-pc-windows-gnu
+ac_add_options --with-toolchain-prefix=x86_64-w64-mingw32-
+ac_add_options --disable-webrtc
+ac_add_options --disable-default-browser-agent
+ac_add_options --disable-notification-server
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/../windows
+export HOST_CC="${HOST_CC:-/usr/bin/clang}"
+export HOST_CXX="${HOST_CXX:-/usr/bin/clang++}"
+export CC="$LLVM_MINGW/bin/x86_64-w64-mingw32-clang"
+export CXX="$LLVM_MINGW/bin/x86_64-w64-mingw32-clang++"
+export FXC="$MOZ_GECKO_OUT/tools/bin/fxc2.exe"
+export CFLAGS="-include _mingw.h"
+export CXXFLAGS="-fms-extensions -include _mingw.h"
+ac_add_options --with-libclang-path="${LIBCLANG_PATH:-/usr/lib}"
+export MOZ_WINDOWS_APP_SDK_DIR="$MOZ_GECKO_OUT/winappsdk"
+export MOZ_WINDOWS_RS_DIR="$MOZ_GECKO_OUT/tools/windows-0.62.2"
+export MIDL_FLAGS="-L$MOZ_GECKO_OUT/tools/tlb"
+export LDFLAGS="-static -Wl,-lwinpthread"

@@ -1,0 +1,78 @@
+"""Guard the optional native patch and the Windows cross-build inputs."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from helpers.gecko import compositor
+
+
+class SourceBuild(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def test_require_the_browser_sandbox_signed_extensions_and_wasm(self):
+        config = self.root / "config/autoconf.mk"
+        config.parent.mkdir()
+        entries = [f"{flag} = 1\n" for flag in compositor.SANDBOXES]
+        config.write_text("".join(entries))
+        compositor.verify_config(self.root)
+        for flag, entry in zip(compositor.SANDBOXES, entries, strict=True):
+            for replacement in ["", f"{flag} = 0\n", entry + f"{flag} = 0\n"]:
+                with self.subTest(flag=flag, replacement=replacement):
+                    config.write_text("".join(entries).replace(entry, replacement))
+                    with self.assertRaisesRegex(ValueError, flag):
+                        compositor.verify_config(self.root)
+
+    def test_private_version_history(self):
+        with self.assertRaisesRegex(ValueError, "Git index"):
+            compositor.version_file(self.root)
+        subprocess.run(["git", "init", "-q", "-b", "master"], cwd=self.root, check=True)
+        path = self.root / "config/milestone.txt"
+        path.parent.mkdir()
+        path.write_text("162.0.2\n")
+        for _ in range(2):
+            compositor.version_file(self.root)
+        self.assertEqual(
+            subprocess.check_output(["git", "ls-files"], cwd=self.root),
+            b"config/milestone.txt\n",
+        )
+
+    def test_patch_reuses_an_exact_match_and_rejects_drift(self):
+        subprocess.run(["git", "init", "-q", "-b", "master"], cwd=self.root, check=True)
+        diff = self.root / "example.patch"
+        diff.write_text(
+            "--- a/one\n+++ b/one\n@@ -1,2 +1,2 @@\n header\n-original\n+patched\n"
+        )
+        path = self.root / "one"
+        path.write_text("header\noriginal\n")
+        with patch.object(compositor, "PATCH", diff):
+            compositor.patch_source(self.root)
+            compositor.patch_source(self.root)
+            self.assertEqual(path.read_text(), "header\npatched\n")
+            path.write_text("header\nunrelated\n")
+            with self.assertRaisesRegex(ValueError, "WebRender patch"):
+                compositor.patch_source(self.root)
+            self.assertEqual(path.read_text(), "header\nunrelated\n")
+
+    def test_cpp_fixes_do_not_modify_the_shared_toolchain(self):
+        header = self.root / "dwrite_3.h"
+        header.write_text("virtual HRESULT STDMETHODCALLTYPE GetGlyphImageFormats_(\n")
+        foundation = self.root / "windows.foundation.h"
+        foundation.write_text("enum PropertyType {\n")
+        out = self.root / "private"
+        compositor.patched_headers(self.root, out)
+        self.assertIn("GetGlyphImageFormats_(", header.read_text())
+        self.assertIn("GetGlyphImageFormats(", (out / header.name).read_text())
+        self.assertEqual(foundation.read_text(), "enum PropertyType {\n")
+        self.assertEqual(
+            (out / foundation.name).read_text(), "enum PropertyType : int {\n"
+        )
+        compositor.patched_headers(out, self.root / "again")
+        header.write_text("changed method\n")
+        with self.assertRaisesRegex(ValueError, "dwrite_3"):
+            compositor.patched_headers(self.root, out)

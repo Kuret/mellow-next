@@ -1,0 +1,13 @@
+ac_add_options --enable-application=browser
+ac_add_options --disable-tests
+ac_add_options --disable-bootstrap
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-updater
+ac_add_options --disable-crashreporter
+ac_add_options --disable-warnings-as-errors
+ac_add_options --disable-profiling
+ac_add_options --with-branding=browser/branding/unofficial
+ac_add_options --with-wasi-sysroot="$MOZ_GECKO_OUT/wasi/share/wasi-sysroot"
+export WASM_CC="$MOZ_GECKO_OUT/wasi/bin/clang"
+export WASM_CXX="$MOZ_GECKO_OUT/wasi/bin/clang++"
+mk_add_options AUTOCLOBBER=1

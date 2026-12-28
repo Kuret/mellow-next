@@ -1,0 +1,222 @@
+--- a/dom/interfaces/base/nsIDOMWindowUtils.idl
++++ b/dom/interfaces/base/nsIDOMWindowUtils.idl
+@@ -58,7 +58,7 @@
+   void onCompleteDispatch();
+ };
+
+-[builtinclass, scriptable, uuid(4d6732ca-9da7-4176-b8a1-8dde15cd0bf9)]
++[builtinclass, scriptable, uuid(f7f5a1b0-c49e-4252-8109-643c720a2db6)]
+ interface nsIDOMWindowUtils : nsISupports {
+
+   /**
+@@ -2238,6 +2238,12 @@
+   // Get/Set microtask level. If you don't know how microtasks work both in the
+   // specification and Gecko, please don't use this.
+   attribute unsigned long microTaskLevel;
++
++  // Consume the newest completed BGRA frame of this chrome window. The
++  // parent process can request the last frame again for a native popup.
++  [implicit_jscontext] jsval takeMellowFrame(in unsigned long width,
++                                              in unsigned long height,
++                                              in boolean repeat);
+ };
+
+ /**
+--- a/dom/base/nsDOMWindowUtils.cpp
++++ b/dom/base/nsDOMWindowUtils.cpp
+@@ -4,6 +4,9 @@
+
+ #include "nsDOMWindowUtils.h"
+
++#include "js/ArrayBuffer.h"
++#include "mozilla/widget/HeadlessCompositorWidget.h"
++
+ #include <algorithm>
+
+ #include "CubebDeviceEnumerator.h"
+@@ -4116,6 +4119,47 @@
+   return NS_OK;
+ }
+
++NS_IMETHODIMP
++nsDOMWindowUtils::TakeMellowFrame(uint32_t aWidth, uint32_t aHeight, bool aRepeat,
++                                  JSContext* aCx, JS::MutableHandle<JS::Value> aOut) {
++  aOut.setNull();
++  if (!XRE_IsParentProcess() ||
++      !mozilla::widget::HeadlessCompositorWidget::MellowEnabled() ||
++      !nsContentUtils::SubjectPrincipal(aCx)->IsSystemPrincipal()) {
++    return NS_ERROR_DOM_SECURITY_ERR;
++  }
++  PresShell* shell = GetPresShell();
++  nsIWidget* widget = GetWidget();
++  if (!shell || !shell->GetDocument()->NodePrincipal()->IsSystemPrincipal() ||
++      !widget || !widget->IsHeadlessWidget()) {
++    return NS_ERROR_DOM_SECURITY_ERR;
++  }
++  if (!aWidth || !aHeight || aWidth > 4096 || aHeight > 2560) {
++    return NS_ERROR_INVALID_ARG;
++  }
++  auto* compositor = static_cast<mozilla::widget::HeadlessWidget*>(widget)
++                         ->MellowCompositor();
++  gfx::IntSize size(aWidth, aHeight);
++  if (!compositor || !compositor->CopyMellowFrame(size, aRepeat, nullptr)) {
++    return NS_OK;
++  }
++  const size_t bytes = aWidth * aHeight * 4;
++  UniquePtr<uint8_t[], JS::FreePolicy> data(
++      js_pod_arena_malloc<uint8_t>(js::ArrayBufferContentsArena, bytes));
++  if (!data) {
++    return NS_ERROR_OUT_OF_MEMORY;
++  }
++  if (!compositor->CopyMellowFrame(size, aRepeat, data.get())) {
++    return NS_OK;
++  }
++  JSObject* frame = JS::NewArrayBufferWithContents(aCx, bytes, std::move(data));
++  if (!frame) {
++    return NS_ERROR_OUT_OF_MEMORY;
++  }
++  aOut.setObject(*frame);
++  return NS_OK;
++}
++
+ NS_IMETHODIMP
+ nsDOMWindowUtils::GetFrameUniformityTestData(
+     JSContext* aContext, JS::MutableHandle<JS::Value> aOutFrameUniformity) {
+--- a/widget/headless/HeadlessWidget.h
++++ b/widget/headless/HeadlessWidget.h
+@@ -86,6 +86,12 @@
+   WindowRenderer* GetWindowRenderer() override;
+
+   void SetCompositorWidgetDelegate(CompositorWidgetDelegate* delegate) override;
++  HeadlessCompositorWidget* MellowCompositor() {
++    MOZ_ASSERT(NS_IsMainThread());
++    return mCompositorWidgetDelegate
++               ? mCompositorWidgetDelegate->AsHeadlessCompositorWidget()
++               : nullptr;
++  }
+
+   [[nodiscard]] nsresult AttachNativeKeyEvent(
+       WidgetKeyboardEvent& aEvent) override;
+--- a/widget/headless/HeadlessCompositorWidget.h
++++ b/widget/headless/HeadlessCompositorWidget.h
+@@ -5,6 +5,7 @@
+ #ifndef widget_headless_HeadlessCompositorWidget_h
+ #define widget_headless_HeadlessCompositorWidget_h
+
++#include "mozilla/gfx/2D.h"
+ #include "mozilla/widget/CompositorWidget.h"
+ #include "mozilla/widget/HeadlessWidget.h"
+
+@@ -33,6 +34,11 @@
+
+   void ObserveVsync(VsyncObserver* aObserver) override;
+
++  already_AddRefed<gfx::DrawTarget> StartRemoteDrawing() override;
++  void EndRemoteDrawing() override;
++  static bool MellowEnabled();
++  bool CopyMellowFrame(const gfx::IntSize& aSize, bool aRepeat, uint8_t* aOut);
++
+   // CompositorWidgetDelegate Overrides
+
+   HeadlessCompositorWidget* AsHeadlessCompositorWidget() override {
+@@ -40,6 +46,18 @@
+   }
+
+  private:
++  // SWGL owns the back buffer on the render thread. A frame remains
++  // private to its widget until EndRemoteDrawing publishes it. At most
++  // one unread frame survives a slow reader.
++  UniquePtr<uint8_t[]> mBack;
++  gfx::IntSize mBackSize;
++  RefPtr<gfx::DrawTarget> mDrawTarget;
++  struct Published {
++    UniquePtr<uint8_t[]> mPixels;
++    gfx::IntSize mSize;
++    bool mFresh = false;
++  };
++  DataMutex<Published> mLatest{"HeadlessCompositorWidget::mLatest"};
+   HeadlessWidget* mWidget;
+
+   // See GtkCompositorWidget for the justification for this mutex.
+--- a/widget/headless/HeadlessCompositorWidget.cpp
++++ b/widget/headless/HeadlessCompositorWidget.cpp
+@@ -5,6 +5,8 @@
+ #include "HeadlessCompositorWidget.h"
+
+ #include "VsyncDispatcher.h"
++#include "mozilla/UniquePtrExtensions.h"
++#include "prenv.h"
+ #include "mozilla/widget/PlatformWidgetTypes.h"
+
+ namespace mozilla {
+@@ -18,6 +20,70 @@
+       mClientSize(LayoutDeviceIntSize(aInitData.InitialClientSize()),
+                   "HeadlessCompositorWidget::mClientSize") {}
+
++/* static */
++bool HeadlessCompositorWidget::MellowEnabled() {
++  static const bool enabled = [] {
++    const char* opt = PR_GetEnv("MELLOW_HEADLESS_COMPOSITOR");
++    return opt && !strcmp(opt, "1");
++  }();
++  return enabled;
++}
++
++already_AddRefed<gfx::DrawTarget>
++HeadlessCompositorWidget::StartRemoteDrawing() {
++  if (!mWidget || !MellowEnabled()) {
++    return nullptr;
++  }
++  const auto size = GetClientSize().ToUnknownSize();
++  if (size.IsEmpty() || size.width > 4096 || size.height > 2560) {
++    return nullptr;
++  }
++  if (!mDrawTarget || mBackSize != size) {
++    mDrawTarget = nullptr;
++    mBackSize = size;
++    mBack = MakeUniqueFallible<uint8_t[]>(size.width * size.height * 4);
++    if (!mBack) {
++      return nullptr;
++    }
++    mDrawTarget = gfx::Factory::CreateDrawTargetForData(
++        gfx::BackendType::SKIA, mBack.get(), size, size.width * 4,
++        gfx::SurfaceFormat::B8G8R8A8);
++  }
++  return do_AddRef(mDrawTarget);
++}
++
++void HeadlessCompositorWidget::EndRemoteDrawing() {
++  if (!mDrawTarget) {
++    return;
++  }
++  const size_t bytes = mBackSize.width * mBackSize.height * 4;
++  auto frame = mLatest.Lock();
++  if (!frame->mPixels || frame->mSize != mBackSize) {
++    frame->mPixels = MakeUniqueFallible<uint8_t[]>(bytes);
++    if (!frame->mPixels) {
++      return;
++    }
++    frame->mSize = mBackSize;
++  }
++  memcpy(frame->mPixels.get(), mBack.get(), bytes);
++  frame->mFresh = true;
++}
++
++bool HeadlessCompositorWidget::CopyMellowFrame(const gfx::IntSize& aSize,
++                                              bool aRepeat, uint8_t* aOut) {
++  MOZ_ASSERT(NS_IsMainThread());
++  auto frame = mLatest.Lock();
++  if (!frame->mPixels || frame->mSize != aSize ||
++      (!frame->mFresh && !aRepeat)) {
++    return false;
++  }
++  if (aOut) {
++    memcpy(aOut, frame->mPixels.get(), aSize.width * aSize.height * 4);
++    frame->mFresh = false;
++  }
++  return true;
++}
++
+ void HeadlessCompositorWidget::ObserveVsync(VsyncObserver* aObserver) {
+   if (RefPtr<CompositorVsyncDispatcher> cvd =
+           mWidget->GetCompositorVsyncDispatcher()) {
