@@ -54,6 +54,7 @@ impl LinkSheet {
     fn input(&self) -> Option<&'static str> {
         match self.page.step {
             LinkStep::Enter => Some("Setup, link or recovery code"),
+            LinkStep::ServerEntry => Some("Server key change code"),
             LinkStep::Approve => Some("Verification digits"),
             _ => None,
         }
@@ -61,7 +62,8 @@ impl LinkSheet {
 
     fn primary(&self) -> LinkCommand {
         match self.page.step {
-            LinkStep::Enter => LinkCommand::Review,
+            LinkStep::Enter | LinkStep::ServerEntry => LinkCommand::Review,
+            LinkStep::ServerReview => LinkCommand::ConfirmServer,
             LinkStep::Linked => LinkCommand::Invite,
             LinkStep::Approve => LinkCommand::Approve,
             _ => LinkCommand::Next,
@@ -70,7 +72,7 @@ impl LinkSheet {
 }
 
 impl Browser {
-    pub(in super::super) fn prompt_link(&mut self, backup: bool, cx: &mut Cx) {
+    pub(in super::super) fn prompt_link(&mut self, command: Option<LinkCommand>, cx: &mut Cx) {
         if self.importing || self.sidebar.locked || self.core.is_isolated() || self.gate.is_some() {
             return;
         }
@@ -79,12 +81,16 @@ impl Browser {
         if !self.sidebar.paired && self.has_local_edits() {
             self.tell("Save your edits and close recovery copies before linking this device.");
         } else if let Some(link) = LinkSheet::load(&self.core) {
-            let start = backup && link.page.step == LinkStep::Linked;
+            let start = match command {
+                Some(LinkCommand::Backup) => link.page.step == LinkStep::Linked,
+                Some(LinkCommand::ChangeServer) => link.page.can_change_server,
+                _ => false,
+            };
             let mut gate = Gate::new(None, &self.composition, cx);
             gate.link = Some(Box::new(link));
             self.gate = Some(gate);
             if start {
-                self.act_link(Some(LinkCommand::Backup), cx);
+                self.act_link(command, cx);
             }
         } else {
             self.tell("Couldn’t open device setup.");
@@ -223,7 +229,9 @@ impl Browser {
                         .as_ref()
                         .is_some_and(|l| l.page.step == LinkStep::Linked)
                 {
-                    if saved {
+                    if command == LinkCommand::ConfirmServer {
+                        this.tell("Server key updated.");
+                    } else if saved {
                         this.message = None;
                     } else {
                         this.tell("Device connected.");
@@ -254,6 +262,7 @@ enum LinkAction {
     Paste,
     Copy,
     Submit,
+    Change,
     Cancel,
 }
 
@@ -290,6 +299,7 @@ impl LinkSheet {
                             Paste => this.paste_link(cx),
                             Copy => this.copy_link(cx),
                             Submit => this.act_link(None, cx),
+                            Change => this.act_link(Some(LinkCommand::ChangeServer), cx),
                             Cancel => this.act_link(Some(LinkCommand::Cancel), cx),
                         }))
                 })
@@ -401,6 +411,13 @@ impl LinkSheet {
                 el.child(div().text_color(p.danger).child(message))
             })
             .child(buttons)
+            .when(card.can_change_server, |content| {
+                content.child(center().w_full().child(button(
+                    "Update server key…".into(),
+                    Change,
+                    cx,
+                )))
+            })
             .when(
                 !card.id.is_empty()
                     && !matches!(card.step, LinkStep::Install | LinkStep::BackupCode),
@@ -410,7 +427,10 @@ impl LinkSheet {
                         LinkStep::First | LinkStep::Review | LinkStep::Restore
                     ) {
                         "Use a different code"
-                    } else if card.step == LinkStep::BeforeBackup {
+                    } else if matches!(
+                        card.step,
+                        LinkStep::BeforeBackup | LinkStep::ServerEntry | LinkStep::ServerReview
+                    ) {
                         "Cancel"
                     } else {
                         "Cancel link"

@@ -126,6 +126,7 @@ pub(super) enum Op {
     ToggleFolder(String),
     Pair,
     LinkDevice,
+    ChangeServer,
     RecoveryCode,
     CopyLocal,
     ManageDevices(Option<Box<mellow_session::SyncDevice>>),
@@ -358,6 +359,7 @@ impl Browser {
                 | Op::Online(_)
                 | Op::Pair
                 | Op::LinkDevice
+                | Op::ChangeServer
                 | Op::RecoveryCode
                 | Op::CopyLocal
                 | Op::ManageDevices(_)
@@ -648,8 +650,11 @@ impl Browser {
                 self.check_selection();
             }
             Op::Pair => self.pair(cx),
-            Op::LinkDevice => self.prompt_link(false, cx),
-            Op::RecoveryCode => self.prompt_link(true, cx),
+            Op::LinkDevice => self.prompt_link(None, cx),
+            Op::ChangeServer => {
+                self.prompt_link(Some(mellow_session::LinkCommand::ChangeServer), cx)
+            }
+            Op::RecoveryCode => self.prompt_link(Some(mellow_session::LinkCommand::Backup), cx),
             Op::CopyLocal => self.copy_local(cx),
             Op::ManageDevices(remove) => self.manage_devices(remove.map(|d| *d), at, cx),
             Op::ChangeProfile => self.change_profile(cx),

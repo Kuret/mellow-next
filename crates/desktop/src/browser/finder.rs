@@ -86,6 +86,7 @@ impl Browser {
                         entry.op,
                         Op::Online(_)
                             | Op::LinkDevice
+                            | Op::ChangeServer
                             | Op::RecoveryCode
                             | Op::CopyLocal
                             | Op::ManageDevices(None)

@@ -263,7 +263,7 @@ impl Browser {
             return;
         }
         if self.gate.is_some() {
-            if cmd && keyname == "s" && e.is_held {
+            if e.is_held && (keyname == "enter" || (cmd && keyname == "s")) {
                 cx.stop_propagation();
                 return;
             }

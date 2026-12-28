@@ -657,7 +657,9 @@ impl Browser {
                 {
                     let recovery =
                         matches!(link.step, LinkStep::BeforeBackup | LinkStep::BackupCode);
-                    if !recovery {
+                    let changing =
+                        matches!(link.step, LinkStep::ServerEntry | LinkStep::ServerReview);
+                    if !recovery && !changing {
                         v.push(Item::new(
                             "link",
                             if s.paired {
@@ -666,6 +668,13 @@ impl Browser {
                                 "Link this device"
                             },
                             Op::LinkDevice,
+                        ));
+                    }
+                    if link.can_change_server || changing {
+                        v.push(Item::new(
+                            "cloud-sync",
+                            "Update server key…",
+                            Op::ChangeServer,
                         ));
                     }
                     if recovery || link.step == LinkStep::Linked {
