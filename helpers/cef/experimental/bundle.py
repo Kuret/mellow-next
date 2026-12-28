@@ -81,6 +81,12 @@ def bundle(work, archive, destination):
         (stage / "uBlock0.chromium").rename(stage / "mellow-ublock")
         for name in RUNTIME:
             shutil.copyfile(runtime / name, stage / name)
+        credits = runtime / "gen/components/resources/about_credits.html"
+        if credits.stat().st_size < 100_000 or b"sample credits page" in credits.read_bytes():
+            raise ValueError("Rebuild CEF with generate_about_credits enabled.")
+        shutil.copyfile(credits, stage / "CREDITS.html")
+        shutil.copyfile(src / "cef/LICENSE.txt", stage / "LICENSE.txt")
+        shutil.copyfile(src / "LICENSE", stage / "Chromium-LICENSE.txt")
         locales = stage / "locales"
         locales.mkdir()
         for pak in (runtime / "locales").glob("*.pak"):

@@ -16,6 +16,7 @@ use_qt6 = false
 use_sysroot = true
 enable_widevine = true
 optimize_webui = true
+generate_about_credits = true
 clang_use_chrome_plugins = false
 is_clang = true
 chrome_pgo_phase = 0
