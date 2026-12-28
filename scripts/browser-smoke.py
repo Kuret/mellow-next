@@ -3900,7 +3900,16 @@ def exercise_stall(root, mixed):
         key("t", value=base + "/ridge")
         left.pixel(PLUM)
         ridge = renderer_children(first, binary)
-        key("t", value=base + "/lake")
+        if mixed:
+            key("t", value=base + "/lake")
+        else:
+            (pid,) = ridge
+            before = visits.copy()
+            with suspended(first, binary, pid):
+                key("t", value=base + "/lake")
+                # Let the old unconditional startup deadline expire.
+                time.sleep(31)
+                assert visits == before
         left.pixel(BLUE)
         time.sleep(0.3)
         if mixed:

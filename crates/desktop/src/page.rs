@@ -761,14 +761,7 @@ impl Page {
 
     fn poll_current(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
         let Some(host) = &self.host else { return false };
-        if let Some(error) = host.error().or_else(|| {
-            (self.image.is_none()
-                && self.question.is_none()
-                && self.attachment.is_none()
-                && self.visible
-                && self.started.elapsed() > Duration::from_secs(30))
-            .then(|| format!("{} didn’t start. Try opening the page again.", self.engine))
-        }) {
+        if let Some(error) = host.error() {
             if self.download.is_some() {
                 out.push(Signal::DownloadFailed(
                     "The browser engine stopped during the download.",
@@ -791,6 +784,19 @@ impl Page {
             true
         });
         let changed = self.apply(core, events, frame, out, cx);
+        // Consume queued frames and prompts before deciding whether the
+        // engine is late. A hidden or suspended tab can be hours old.
+        let waiting = self.image.is_none()
+            && self.question.is_none()
+            && self.attachment.is_none()
+            && self.capture.is_none()
+            && self.upload.is_none()
+            && self.download.is_none()
+            && self.failure.is_none()
+            && !self.inspector.active();
+        if self.visible || !waiting {
+            self.health.need_frame(now, waiting);
+        }
         if self.visible
             && self.image.is_some()
             && let Some(host) = &self.host
