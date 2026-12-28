@@ -348,7 +348,7 @@ impl Browser {
                 if e.is_held
                     && matches!(
                         panel,
-                        Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_)
+                        Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_) | Panel::Updates
                     )
                 {
                     cx.stop_propagation();

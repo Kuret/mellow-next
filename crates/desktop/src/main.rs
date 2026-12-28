@@ -237,7 +237,16 @@ fn run() -> Result<()> {
                 })
             } else {
                 open(cx, opts, move |w, cx| {
-                    cx.new(|cx| browser::Browser::new(session, inbox, options.zen, w, cx))
+                    cx.new(|cx| {
+                        browser::Browser::new(
+                            session,
+                            inbox,
+                            options.zen,
+                            options.directory.join("updates"),
+                            w,
+                            cx,
+                        )
+                    })
                 })
             };
             cx.spawn(async move |cx| {

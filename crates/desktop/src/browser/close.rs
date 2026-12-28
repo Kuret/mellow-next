@@ -46,7 +46,7 @@ pub(super) struct Review {
 impl Browser {
     fn risk(&self) -> Risk {
         let mut risk = Risk::default();
-        risk.add(&self.pages, self.files.pending());
+        risk.add(&self.pages, self.files.pending() || self.updates.saving());
         risk.local |= self.linked.as_ref().is_some_and(|s| s.edited);
         for space in self.parked.values() {
             risk.add(&space.pages, space.files.pending());

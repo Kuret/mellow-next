@@ -259,6 +259,9 @@ impl Browser {
                     "Sidebar before import",
                     Op::BeforeImport,
                 ));
+                if !self.core.is_isolated() {
+                    v.extend(self.updates.entry());
+                }
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
             #[cfg(windows)]
@@ -922,7 +925,13 @@ impl Browser {
                     v.push(Item::new("info", "About Mellow Next", Menu(About)));
                 }
             }
-            About => v.push(Item::new("settings", "Settings", Menu(Settings))),
+            Updates => v.extend(self.updates.items()),
+            About => {
+                if !self.core.is_isolated() {
+                    v.extend(self.updates.entry());
+                }
+                v.push(Item::new("settings", "Settings", Menu(Settings)));
+            }
             LinkedSetup(id, revision) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 for (i, name) in ["Chromium", "Gecko"].iter().enumerate() {
@@ -987,6 +996,7 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            Updates => return self.updates.header(),
             #[cfg(windows)]
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
@@ -1222,9 +1232,8 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About | Interrupted | Downloads | Sites | ConfirmSites(_) | SwitchProfile => {
-                346.
-            }
+            History | About | Updates | Interrupted | Downloads | Sites | ConfirmSites(_)
+            | SwitchProfile => 346.,
             SavedTabs(_) | Devices(_) => 396.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,

@@ -26,6 +26,7 @@ mod site_data;
 mod switcher;
 mod theme;
 mod transfer;
+mod updates;
 mod upload;
 mod vault;
 #[cfg(windows)]
@@ -84,6 +85,7 @@ pub struct Browser {
     pages: HashMap<String, Page>,
     storage: mellow_host::SiteData,
     files: downloads::Files,
+    updates: updates::Updates,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
     icon_generation: u64,
     wallpaper: Arc<Image>,
@@ -131,6 +133,7 @@ impl Browser {
         core: Arc<Session>,
         inbox: Inbox,
         zen: Option<std::path::PathBuf>,
+        updates: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
@@ -194,6 +197,7 @@ impl Browser {
             pages: HashMap::new(),
             storage: Default::default(),
             files: Default::default(),
+            updates: updates::Updates::new(updates),
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
             full: false,
@@ -517,6 +521,8 @@ impl Browser {
         self.receive_link(cx);
         let mut change = self.reveal_switcher();
         change |= self.presentation.hide_notice();
+        change |=
+            self.updates.poll() && matches!(self.menu, Some((Panel::Updates | Panel::Settings, _)));
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
             self.clock_tick = Instant::now();

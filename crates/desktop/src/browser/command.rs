@@ -44,6 +44,7 @@ pub(super) enum Panel {
     Protection,
     Media(capture::PanelState),
     About,
+    Updates,
     ClearHistory,
     Sites,
     ConfirmSites(site_data::Change),
@@ -61,6 +62,7 @@ pub(super) enum Panel {
 #[derive(Clone, Debug)]
 pub(super) enum Op {
     Menu(Panel),
+    Update(updates::Action),
     #[cfg(windows)]
     WindowsLinks(windows_links::Action),
     Sheet(Sheet),
@@ -394,6 +396,7 @@ impl Browser {
             }
             Op::Sheet(kind) => self.show_editor(kind, w, cx),
             Op::Menu(panel) => self.popup(panel, at),
+            Op::Update(action) => self.update_release(action, at, cx),
             #[cfg(windows)]
             Op::WindowsLinks(action) => self.windows_links(action, at),
             Op::Select(id) => self.select(id, cx),
