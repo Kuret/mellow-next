@@ -184,7 +184,7 @@ impl Page {
             Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
             Control::Freeze(hidden) => {
                 self.frozen = hidden;
-                web.set_is_muted(self.muted || hidden);
+                self.apply_sound();
                 if hidden {
                     self.exit_fullscreen();
                 }
@@ -196,6 +196,15 @@ impl Page {
             Control::Web(command) => self.action(command),
             _ => {}
         }
+    }
+
+    fn apply_sound(&self) {
+        self.web.set_is_muted(self.muted || self.frozen);
+        self.out.send(Event::Sound {
+            requested: self.muted,
+            hidden: self.frozen,
+            muted: self.web.is_muted(),
+        });
     }
 
     fn apply_scale(&self) {
@@ -239,7 +248,7 @@ impl Page {
             }
             Action::Mute(muted) => {
                 self.muted = muted;
-                web.set_is_muted(muted || self.frozen);
+                self.apply_sound();
             }
             Action::Text(text) | Action::Paste(text) | Action::CommitComposition(text)
                 if !text.contains('\0') =>

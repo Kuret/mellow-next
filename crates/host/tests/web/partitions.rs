@@ -371,7 +371,9 @@ fn gecko_mute() -> Result<()> {
 
 // No audio device or sound playback required. The helper reads the native
 // browser's mute state after each change. Exercise two views of one profile.
-fn mute(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+pub(super) fn mute(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     fn check(tab: &mut Tab, requested: bool, hidden: bool) -> Result<()> {
         tab.wait(|e| {
             *e == E::Sound {
