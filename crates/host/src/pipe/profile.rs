@@ -450,13 +450,9 @@ impl Hub {
                     {
                         continue;
                     }
-                    let mut events = target.events.lock().unwrap();
-                    if events.len() < 512 {
-                        events.push(event);
-                    } else {
+                    if !target.enqueue(event) {
                         // Only the overflowing view is retired. A page may
                         // never exhaust the queue for other tabs.
-                        drop(events);
                         if !target.stop.swap(true, Ordering::AcqRel) {
                             *target.error.lock().unwrap() =
                                 Some("The page generated too many events.".into());

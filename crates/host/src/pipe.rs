@@ -44,6 +44,43 @@ struct State {
     output: Option<NativeOutput>,
 }
 
+impl State {
+    // Semantics describe the whole current document. Retain at most one
+    // pending copy, preserving the relative order of every discrete event.
+    fn enqueue(&self, event: WebEvent) -> bool {
+        let mut events = self.events.lock().unwrap();
+        if matches!(
+            event,
+            WebEvent::Accessibility(_)
+                | WebEvent::Address {
+                    same_document: false,
+                    ..
+                }
+        ) {
+            events.retain(|e| !matches!(e, WebEvent::Accessibility(_)));
+            if matches!(event, WebEvent::Accessibility(_)) && self.frozen.load(Ordering::Acquire) {
+                return true;
+            }
+        }
+        // Never let an unresponsive UI turn a stream into an unbounded allocation.
+        if events.len() >= 512 {
+            return false;
+        }
+        events.push(event);
+        true
+    }
+
+    fn set_frozen(&self, frozen: bool) {
+        self.frozen.store(frozen, Ordering::Release);
+        if frozen {
+            self.events
+                .lock()
+                .unwrap()
+                .retain(|e| !matches!(e, WebEvent::Accessibility(_)));
+        }
+    }
+}
+
 // Only the private compositor can supply frames in native mode. The helper
 // still controls document state over the authenticated event connection.
 #[cfg(target_os = "linux")]
@@ -471,7 +508,7 @@ impl Host for PipeHost {
     }
     fn freeze(&self, frozen: bool) {
         self.post(Control::Freeze(frozen));
-        self.state.frozen.store(frozen, Ordering::Release);
+        self.state.set_frozen(frozen);
         self.notify();
     }
     fn frozen(&self) -> bool {
@@ -692,12 +729,9 @@ fn serve(
                             output.present.store(true, Ordering::Release);
                             supervisor.unpark();
                         }
-                        let mut events = frame_target.events.lock().unwrap();
-                        // Never let an unresponsive UI turn a stream into an unbounded allocation.
-                        if events.len() >= 512 {
+                        if !frame_target.enqueue(event) {
                             break;
                         }
-                        events.push(event);
                     }
                     _ => {}
                 }
@@ -755,6 +789,41 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_last_visible_reading_order_can_wait_in_the_queue() {
+        let state = State::default();
+        let snapshot = |generation| {
+            WebEvent::Accessibility(mellow_surface::PageSemantics {
+                generation,
+                nodes: vec![],
+                truncated: false,
+            })
+        };
+        assert!(state.enqueue(snapshot(1)));
+        assert!(state.enqueue(WebEvent::Edited));
+        for n in 2..=900 {
+            assert!(state.enqueue(snapshot(n)));
+        }
+        assert_eq!(
+            *state.events.lock().unwrap(),
+            vec![WebEvent::Edited, snapshot(900)]
+        );
+        state.set_frozen(true);
+        assert!(state.enqueue(snapshot(901)));
+        assert_eq!(*state.events.lock().unwrap(), vec![WebEvent::Edited]);
+        state.set_frozen(false);
+        assert!(state.enqueue(snapshot(902)));
+        assert!(state.enqueue(WebEvent::Address {
+            url: "https://example.org".into(),
+            share: true,
+            same_document: false
+        }));
+        assert!(matches!(
+            state.events.lock().unwrap().as_slice(),
+            [WebEvent::Edited, WebEvent::Address { .. }]
+        ));
+    }
+
     #[test]
     fn pointer_floods_preserve_click_locations() {
         let q = Pending::default();
