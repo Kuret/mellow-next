@@ -144,6 +144,11 @@ class Mirror(http.server.BaseHTTPRequestHandler):
         with path.open("rb") as source:
             while chunk := source.read(128 * 1024):
                 if parts[2] == "targets" and server.fault:
+                    if server.fault == "pause":
+                        self.wfile.write(chunk[: len(chunk) // 2])
+                        server.started.set()
+                        server.released.wait(timeout=20)
+                        return
                     if server.fault == "interrupt":
                         self.wfile.write(chunk[: len(chunk) // 2])
                         return
@@ -232,6 +237,8 @@ def mirror(directory, repo):
         server.fault = None
         server.redirect = None
         server.requests = []
+        server.started = threading.Event()
+        server.released = threading.Event()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
