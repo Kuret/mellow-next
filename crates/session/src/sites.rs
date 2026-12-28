@@ -1,5 +1,5 @@
 //! Local-only site storage policy. Neither the location nor a reset command
-//! belongs to the shared tab log. A protected Space is always temporary.
+//! belongs to the shared tab log. Each partition starts temporary on desktop.
 use crate::{Id, LabError, Session};
 use mellow_sites::Store;
 use serde::{Deserialize, Serialize};
@@ -47,8 +47,8 @@ impl Session {
 
 impl Session {
     fn site_record(&self) -> Result<Record, LabError> {
-        if self.is_protected() {
-            return Ok(Record::default());
+        if self.is_protected() && !self.protected_active() {
+            return Err(LabError::Locked);
         }
         self.client.read_local(SITES).map_err(|_| LabError::Save)
     }
@@ -74,7 +74,7 @@ impl Session {
         expected: Option<Id>,
         remember: bool,
     ) -> Result<(), LabError> {
-        if self.is_protected() || self.client.snapshot().model.is_none() {
+        if self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         if self.site_record()?.active != expected {
@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn protected_and_locked_partitions_cannot_opt_in() {
+    fn protected_storage_requires_an_active_grant_and_an_explicit_local_choice() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
         let child = core
@@ -237,8 +237,36 @@ mod tests {
             )
             .unwrap();
         assert!(child.mobile_site_id().is_err());
-        assert!(child.change_site_storage(None, true).is_err());
         assert!(child.site_storage().unwrap().saved.is_none());
+        let id = child.partition_id().unwrap();
+        child.change_site_storage(None, true).unwrap();
+        let data = child.site_storage().unwrap().saved.unwrap();
+        assert!(core.site_storage().unwrap().saved.is_none());
+        {
+            let engine = data.claim(Engine::Gecko).unwrap();
+            fs::write(engine.path().join("record"), b"work").unwrap();
+        }
+        child.lock().unwrap();
+        assert!(child.site_storage().is_err());
+        assert!(child.change_site_storage(Some(data.id()), false).is_err());
+        drop(child);
+        let reopened = core
+            .open_protected(
+                core.begin_protected().unwrap(),
+                id,
+                "Synthetic private test password".into(),
+            )
+            .unwrap();
+        let saved = reopened.site_storage().unwrap().saved.unwrap();
+        {
+            let engine = saved.claim(Engine::Gecko).unwrap();
+            assert_eq!(fs::read(engine.path().join("record")).unwrap(), b"work");
+        }
+        reopened
+            .change_site_storage(Some(data.id()), false)
+            .unwrap();
+        reopened.clear_retired_sites().unwrap();
+        assert!(data.claim(Engine::Gecko).is_err());
         let _ = core.mobile_site_id().unwrap();
         core.lock().unwrap();
         assert!(core.mobile_site_id().is_err());
