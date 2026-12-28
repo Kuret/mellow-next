@@ -135,6 +135,11 @@ impl Log {
                 [],
                 |row| row.get(0),
             )?;
+            if schema >= 9 {
+                ensure!(!tx.prepare("SELECT 1 FROM retired_relay_keys
+                    WHERE ?1 IS NULL OR pin=?1 OR length(pin)<>32 OR pin=zeroblob(32) OR generation<=0")?
+                    .exists([pin])?, "The backup has an invalid server key history.");
+            }
             if let Some(pin) = pin {
                 ensure!(
                     pin != [0; 32] && setup::personal(&tx, server)?.is_some(),

@@ -23,12 +23,16 @@ pub(super) fn personal(db: &Connection, server: Id) -> Result<Option<Stream>> {
     .transpose()
 }
 
-fn transport(db: &Connection) -> Result<Transport> {
-    let pin: Option<[u8; 32]> = db.query_row(
-        "SELECT direct_pin FROM server WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
+pub(super) fn transport(db: &Connection) -> Result<Transport> {
+    let pin: Option<[u8; 32]> = db
+        .query_row(
+            "SELECT direct_pin FROM server WHERE singleton=1
+           AND NOT EXISTS(SELECT 1 FROM retired_relay_keys
+                          WHERE direct_pin IS NULL OR pin=direct_pin)",
+            [],
+            |row| row.get(0),
+        )
+        .context("The relay identity is missing or has already been retired.")?;
     ensure!(pin != Some([0; 32]), "The relay identity is missing.");
     Ok(pin.map_or(Transport::Proxy, Transport::Direct))
 }
