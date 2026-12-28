@@ -18,8 +18,12 @@ internal enum class Engine {
     Chromium,
 }
 
-internal fun engineFor(requested: String) =
-    if (requested == "Chromium") Engine.Chromium else Engine.Gecko
+internal fun engineFor(requested: String, platform: Engine = Engine.Gecko) =
+    when (requested) {
+        "Chromium" -> Engine.Chromium
+        "Gecko" -> Engine.Gecko
+        else -> platform
+    }
 
 /** The UI holds a renderer only for tabs opened by a local gesture. */
 internal interface NativePage {

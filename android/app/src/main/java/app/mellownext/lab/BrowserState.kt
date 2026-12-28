@@ -137,7 +137,14 @@ internal class BrowserState(
 
     // WebView always writes a named profile. It is unavailable to a
     // protected Space until this device opts in to persistent storage.
-    fun localEngine(requested: String) = if (canUseChromium) engineFor(requested) else Engine.Gecko
+    // A named WebView profile can keep a sign-in across lock. Isolated
+    // GeckoView sessions must stay private to exclude ordinary extensions.
+    // This local fallback must never turn into a synced override.
+    val platformEngine
+        get() = if (separate && canUseChromium) Engine.Chromium else Engine.Gecko
+
+    fun localEngine(requested: String) =
+        if (canUseChromium) engineFor(requested, platformEngine) else Engine.Gecko
 
     var prefs by mutableStateOf(initial)
         private set

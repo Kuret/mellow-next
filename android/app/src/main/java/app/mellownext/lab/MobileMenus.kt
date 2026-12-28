@@ -597,6 +597,10 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             "Chromium will keep cookies and storage in this Space after locking. Android protects these files. The Space password does not encrypt them."
                         else "This signs you out and turns off Chromium in this Space."
                     )
+                    if (enable)
+                        Note(
+                            "This Space will use Chromium by default. Your global, Space and tab engine choices still apply."
+                        )
                     Note(
                         "GeckoView data stays temporary. Open pages will close. Unsaved edits and recovery copies will be lost."
                     )
@@ -901,7 +905,11 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
             "This device uses $active. Switching engines reopens the address. Sign-ins and page history stay with the original engine."
         )
     }
-    Note("Android uses Gecko when the requested engine is unavailable.")
+    Note(
+        if (state.separate)
+            "Chromium is the platform default for this Space and keeps site data after locking. GeckoView tabs use temporary storage."
+        else "Android uses GeckoView when the requested engine is unavailable."
+    )
 }
 
 @Composable

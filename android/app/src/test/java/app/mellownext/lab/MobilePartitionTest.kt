@@ -110,6 +110,7 @@ class MobilePartitionTest {
                 val draft = requireNotNull(root.current)
                 draft.userInput()
                 draft.lifecycle(true, true)
+                core.perform(Action.GLOBAL_ENGINE, "", "Gecko")
                 spaces.open(null, "Office", chromium = true)
                 val office = spaces.current
                 val partition = requireNotNull(office.partition)

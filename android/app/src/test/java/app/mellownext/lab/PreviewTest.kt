@@ -169,7 +169,10 @@ class PreviewTest {
             assertSame(child, window.current)
             assertEquals(target, child.row?.parentId)
             assertEquals(link.url, child.row?.url)
-            assertNotNull(child.current?.privateContext)
+            val opened = requireNotNull(child.current)
+            assertEquals(Engine.Chromium, opened.engine)
+            assertEquals(child.sites!!.webView, opened.partition?.profile)
+            assertNotEquals(state.sites!!.webView, opened.partition?.profile)
             assertTrue(root.findTabs("", "docs.test", 10u).isEmpty())
             assertTrue(root.recent().isEmpty())
 

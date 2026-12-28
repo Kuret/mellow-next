@@ -72,6 +72,67 @@ class MobileSiteDataTest {
     }
 
     @Test
+    fun savedIsolatedProfilesUseThePersistentEngineUnlessThereIsAnOverride() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = true)
+            val spaces = BrowserPartitions(root)
+            try {
+                assertEquals(Engine.Gecko, root.localEngine("Inherit"))
+                assertEquals(Engine.Gecko, root.localEngine("WebKit"))
+                spaces.open(null, "Separate", true)
+                val first = spaces.current
+                val id = first.sitePartition!!.id
+                val profile = first.sites!!.webView
+                first.open("https://lake.test/consent")
+                first.drain()
+                val tab = first.current!!
+                assertEquals("Inherit", first.row!!.requested)
+                assertEquals(Engine.Chromium, tab.engine)
+                assertEquals(profile, tab.partition!!.profile)
+                first.open("https://lake.test/report")
+                first.drain()
+                assertSame(tab.partition, first.current!!.partition)
+                assertEquals(Engine.Chromium, first.current!!.engine)
+                spaces.lock(first)
+                assertTrue(tab.partition.workers.blocked)
+                spaces.open(id, "", true)
+                val child = spaces.current
+                child.select(tab.id)
+                val current = child.current!!
+                assertEquals(Engine.Chromium, current.engine)
+                assertEquals(profile, current.partition!!.profile)
+                assertFalse(current.partition.workers.blocked)
+                assertNotSame(tab.partition, current.partition)
+                assertEquals("Inherit", child.row!!.tabEngine)
+                assertEquals("Inherit", child.side.globalEngine)
+                assertEquals("Inherit", child.side.spaceEngine)
+                core.perform(Action.GLOBAL_ENGINE, "", "Gecko")
+                child.observe()
+                assertSame(current, child.current)
+                child.open("https://lake.test/global")
+                child.drain()
+                assertEquals(Engine.Gecko, child.current!!.engine)
+                assertEquals(child.sitePartition!!.context, child.current!!.privateContext)
+                child.core.perform(Action.SPACE_ENGINE, child.side.spaceId, "Chromium")
+                child.observe()
+                child.open("https://lake.test/space")
+                child.drain()
+                assertEquals(Engine.Chromium, child.current!!.engine)
+                val explicit = child.core.openUrl("", "https://lake.test/tab").id
+                child.core.perform(Action.TAB_ENGINE, explicit, "Gecko")
+                child.observe()
+                child.select(explicit)
+                assertEquals(Engine.Gecko, child.current!!.engine)
+                assertEquals(child.sitePartition!!.context, child.current!!.privateContext)
+                assertNotEquals(root.sites!!.webView, profile)
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun ordinarySpacesShareOneStoreWhileAnIsolatedResetLeavesThemAndItsSiblingsAlone() =
         runBlocking {
             Session.open(folder.newFolder().path, null).use { core ->
@@ -188,6 +249,15 @@ class MobileSiteDataTest {
                     assertNull(chromium.privateContext)
                     state.open("https://lake.test/other")
                     state.drain()
+                    val sibling = requireNotNull(state.current)
+                    assertEquals("Inherit", state.row!!.requested)
+                    assertEquals(Engine.Chromium, sibling.engine)
+                    assertSame(chromium.partition, sibling.partition)
+                    assertNull(sibling.sites)
+                    val gecko = child.openUrl("", "https://lake.test/another").id
+                    child.perform(Action.TAB_ENGINE, gecko, "Gecko")
+                    state.observe()
+                    state.select(gecko)
                     val other = requireNotNull(state.current)
                     assertEquals(Engine.Gecko, other.engine)
                     assertNotNull(other.privateContext)
