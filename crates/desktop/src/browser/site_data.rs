@@ -120,9 +120,9 @@ impl Browser {
 
     pub(super) fn interval_header(&self) -> (String, String) {
         let when = if self.core.is_isolated() {
-            "The next time you open this isolated Space after the interval, both engines will sign you out here and reset uBlock Origin."
+            "The next time you open this isolated Space after the interval, both engines will sign you out of its sites and reset uBlock Origin."
         } else {
-            "The next time you open this profile after the interval, both engines will sign you out in all ordinary Spaces and reset uBlock Origin."
+            "The next time you open this profile after the interval, both engines will sign you out of sites in all ordinary Spaces on this device and reset uBlock Origin."
         };
         (
             "Clear site data automatically".into(),
@@ -181,7 +181,7 @@ impl Browser {
                     if result.is_ok() {
                         this.site_days = days;
                     } else {
-                        this.tell("Couldn’t save when to clear site data. Try again.");
+                        this.tell("Couldn’t save automatic site data clearing. Try again.");
                     }
                 } else if result.is_ok()
                     && let Some(parked) = this
@@ -238,7 +238,7 @@ impl Browser {
         };
         self.site_days = state.clear_after_days;
         if state.cleared {
-            self.tell("Scheduled site data clear finished. Tabs and history are still here.");
+            self.tell("Site data cleared as scheduled. Tabs and history stay.");
         }
         if self.core.is_protected() {
             self.storage = mellow_host::SiteData::restricted(state.saved);
