@@ -222,6 +222,9 @@ function makeSurface() {
       }
       failures = 0;
       if (!changed) return;
+      // Canvas and video can change without another DOM paint notification.
+      // Continue while pixels are changing, then return to the idle interval.
+      activeUntil = Date.now() + 110;
       previous = pixels;
       const header = new DataView(new ArrayBuffer(12));
       header.setUint32(0, 0x4d4c5731); // MLW1
