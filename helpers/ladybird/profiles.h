@@ -86,8 +86,8 @@ struct ProfileTest {
                 window.current_index = window.view_ids.size();
                 window.bounds.set_size(pane.bounds);
             }
-            if (pane.toolbar.has_value() && (key != selected || !focused))
-                pane.toolbar->close();
+            if (pane.toolbar.has_value() && (key != selected || !focused) && !pane.toolbar->dismiss())
+                return false;
             window.view_ids.append(pane.view->view_id());
         }
         return WebView::ExtensionTabs::window_did_report(window);
@@ -188,8 +188,13 @@ struct ProfileTest {
             pane->composition.watch(stream, id);
         if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv)
             pane->history.emplace(page, loop, stream, id, *url);
-        if (Core::Environment::get("MELLOW_FILTER"sv).has_value())
+        if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
             pane->toolbar.emplace(page, loop, stream, id);
+            page.on_ready_to_paint = [this, &toolbar = *pane->toolbar] {
+                if (!toolbar.present())
+                    loop.quit(4);
+            };
+        }
         panes.set(id, move(pane));
         last_id = id;
         if (!report_tabs())
@@ -249,11 +254,18 @@ struct ProfileTest {
         if (auto pulse = command->get_object("Pulse"sv); pulse.has_value())
             return Comparison::pulse(page, stream, *pulse, id);
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
-            if (*hidden)
+            if (*hidden) {
                 pane.composition.cancel();
+                if (pane.toolbar.has_value() && !pane.toolbar->dismiss())
+                    return false;
+            }
             using Visibility = Web::HTML::VisibilityState;
             page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
             return true;
+        }
+        if (pane.toolbar.has_value()) {
+            if (auto sent = pane.toolbar->intercept(*command); sent.has_value())
+                return *sent;
         }
         if (auto input = command->get_object("Input"sv); input.has_value()) {
             if (!pane.controls.input(*command))

@@ -10,7 +10,6 @@ namespace {
 // Authorize the real toolbar popup of that add-on, never a renderer URL.
 class ToolbarProbe {
     using Application = WebView::Application;
-    using Page = WebView::ViewImplementation;
     static constexpr auto ublock = "uBlock0@raymondhill.net"sv;
 
 public:
@@ -24,22 +23,107 @@ public:
 
     ~ToolbarProbe() { close(); }
 
+    bool present()
+    {
+        auto* popup = Application::the().extension_popup_of_tab(m_page.view_id());
+        if (!m_checked || !popup || popup->view().url() != m_url)
+            return paint(m_page, m_stream, m_id);
+        return visit_frame(popup->view(), [this](auto const& image, int width, int height) {
+            return paint(m_page, m_stream, m_id, PopupFrame { image, { width, height }, m_bounds });
+        }, WebView::ExtensionPopup::minimum_size);
+    }
+
+    bool dismiss()
+    {
+        if (!m_open)
+            return true;
+        close();
+        return present() && protection(false, m_enabled);
+    }
+
+    // Route all pointer events to the popup as long as it is visible.
+    // The press that dismisses it must not activate the document below.
+    Optional<bool> intercept(JsonObject const& command)
+    {
+        auto web = command.get_object("Web"sv);
+        if (web.has_value() && (web->get_bool("Focus"sv).has_value() || web->has_string("Blocker"sv)))
+            return {};
+        auto input = command.get_object("Input"sv);
+        if (input.has_value() && input->has_object("Resize"sv))
+            return dismiss() ? Optional<bool> {} : false;
+        Optional<bool> down;
+        if (web.has_value() && web->has_object("Click"sv)) {
+            auto const& click = *web->get_object("Click"sv);
+            if (click.get_string("button"sv) != "Left"sv)
+                return m_open ? Optional<bool> { refused() } : Optional<bool> {};
+            down = click.get_bool("down"sv);
+            if (!down.has_value())
+                return false;
+        }
+        if (input.has_value() && input->has_array("Button"sv)) {
+            auto const& button = *input->get_array("Button"sv);
+            if (button.size() != 2 || button.at(0).get_int() != 0x110 || !button.at(1).is_bool())
+                return false;
+            down = button.at(1).as_bool();
+        }
+        if (!m_open) {
+            if (down.has_value() && m_captured) {
+                m_captured = false;
+                if (!*down)
+                    return true;
+            }
+            return {};
+        }
+        if (down.has_value())
+            m_captured = *down;
+        auto* popup = Application::the().extension_popup_of_tab(m_page.view_id());
+        if (!popup)
+            return dismiss();
+        auto& view = popup->view();
+        if (!m_checked || m_bounds.is_empty() || view.url() != m_url)
+            return true;
+        if (down.has_value()) {
+            auto x = m_pointer.position.x();
+            auto y = m_pointer.position.y();
+            if (*down && (x < 0 || y < 0 || x >= m_bounds.width() || y >= m_bounds.height()))
+                return dismiss();
+            if (!*down && m_pointer.buttons == Web::UIEvents::MouseButton::None)
+                return true;
+            return m_pointer.press(view, *down);
+        }
+        if (input.has_value() && (input->has_array("Motion"sv) || input->has_array("Scroll"sv)))
+            return m_pointer.input(view, *input, m_page.device_pixel_ratio(), m_bounds.x());
+        if (command.get_string("Web"sv) == "Leave"sv) {
+            m_pointer.leave(view);
+            return true;
+        }
+        return refused();
+    }
+
+private:
     void close()
     {
+        m_open = false;
+        m_pointer = {};
+        m_pointer.position = { -1, -1 };
+        m_checked = false;
+        m_bounds = {};
         Application::the().close_extension_popup(m_page.view_id());
     }
 
+public:
     bool command(StringView panel, auto const& panes)
     {
         if (panel == "Closed"sv) {
             close();
-            return protection(false, m_enabled);
+            return present() && protection(false, m_enabled);
         }
         auto& app = Application::the();
         if (panel != "Controls"sv || !Application::has_extension_registry()
             || !Application::extension_registry().find_by_id(ublock))
             return refused();
 
+        close();
         m_expected.clear();
         for (auto const& item : panes) {
             auto const& tab = *item.value->view;
@@ -53,7 +137,14 @@ public:
         if (!popup || popup->extension_id() != ublock)
             return refused();
         auto& view = popup->view();
+        m_open = true;
+        m_url = url.value();
         view.set_presents_from_cpu_memory(true);
+        view.set_device_pixel_ratio_for_testing(view.page(), m_page.device_pixel_ratio());
+        view.on_ready_to_paint = [this] {
+            if (m_checked && !present())
+                m_loop.quit(4);
+        };
         view.on_title_change = [this, &view, expected = url.value()](Utf16String const& title) {
             if (view.url() == expected && !check(title))
                 m_loop.quit(4);
@@ -77,6 +168,15 @@ public:
                     const selected = tabs.find(t => t.active);
                     const correct = !!selected && selected.id === active.tabId && selected.url === active.pageURL;
                     document.title = 'fixture:' + JSON.stringify({tabs, ready, enabled, correct});
+                    let last = enabled;
+                    new MutationObserver(async () => {
+                        const next = !document.body.classList.contains('off');
+                        if (next === last) return;
+                        last = next;
+                        const current = await vAPI.messaging.send('popupPanel', {what: 'getPopupData'});
+                        if (last !== next || current.tabId !== active.tabId || current.pageURL !== active.pageURL) return;
+                        if (current.isTrustedSite === !next) document.title = next ? 'filter:on' : 'filter:off';
+                    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
                 } catch {
                     document.title = 'fixture:{}';
                 }
@@ -102,6 +202,10 @@ private:
     bool check(Utf16String const& title)
     {
         auto status = title.to_well_formed_utf8();
+        if (m_checked && (status == "filter:on"sv || status == "filter:off"sv)) {
+            m_enabled = status == "filter:on"sv;
+            return protection(true, m_enabled);
+        }
         if (!status.bytes_as_string_view().starts_with("fixture:"sv))
             return true;
         auto parsed = JsonValue::from_string(status.bytes_as_string_view().substring_view(8));
@@ -133,14 +237,21 @@ private:
         if (!m_expected.is_empty() || !found_owner || !report.get_bool("correct"sv).value_or(false))
             return refused();
         m_enabled = report.get_bool("enabled"sv).value_or(false);
-        return protection(true, m_enabled);
+        m_checked = true;
+        return present() && protection(true, m_enabled);
     }
 
-    Page& m_page;
+    WebView::HeadlessWebView& m_page;
     Core::EventLoop& m_loop;
     FILE* m_stream;
     u32 m_id;
     bool m_enabled { true };
+    bool m_checked { false };
+    bool m_open { false };
+    bool m_captured { false };
+    Pointer m_pointer;
+    URL::URL m_url;
+    Gfx::IntRect m_bounds;
     HashMap<u64, String> m_expected;
 };
 

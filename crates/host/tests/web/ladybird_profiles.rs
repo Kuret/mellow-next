@@ -133,8 +133,12 @@ pub(super) const FILTER_PAGE: &[u8] = br#"<!doctype html>
 <div class="lighting-sample" id=card>Ad</div>
 <script src="/lighting-sample.js"></script>
 <script>
+  let presses = 0;
+  let releases = 0;
+  onmousedown = () => presses++;
+  onmouseup = () => releases++;
   setInterval(() => {
-    const status = [
+    const status = presses || releases ? 'input ' + presses + ' ' + releases : [
       window.promoted === true ? 'loaded' : 'blocked',
       getComputedStyle(document.getElementById('card')).display === 'none' ? 'hidden' : 'visible',
       window.mellowFilterMarker === true ? 'marked' : 'unmarked'
@@ -294,6 +298,10 @@ fn ladybird_history_keeps_load_and_reload_on_the_test_site() -> Result<()> {
     Ok(())
 }
 
+fn expect_panel(tab: &mut Tab, mode: mellow_host::BlockerPanel, on: bool) -> Result<()> {
+    tab.wait(|e| matches!(e, E::Protection {panel, enabled, ..} if *panel==mode && *enabled==on))
+}
+
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_popup_sees_only_current_profile_tabs() -> Result<()> {
@@ -314,7 +322,7 @@ fn ladybird_popup_sees_only_current_profile_tabs() -> Result<()> {
         tab.host.web(A::Focus(true));
         for mode in [Controls, Closed] {
             tab.host.web(A::Blocker(mode));
-            tab.wait(|e| matches!(e, E::Protection {panel, enabled:true, ..} if *panel==mode))?;
+            expect_panel(tab, mode, true)?;
         }
         Ok(())
     };
@@ -327,6 +335,68 @@ fn ladybird_popup_sees_only_current_profile_tabs() -> Result<()> {
     inspect(&mut b)?;
     drop(regular.retire());
     inspect(&mut c)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_toolbar_switch() -> Result<()> {
+    use mellow_host::BlockerPanel::{Closed, Controls};
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store.clone());
+    let mut a = history_page(&mut profile, &format!("{}/write-filter", site.origin))?;
+    a.title("blocked hidden marked")?;
+    a.host.web(A::Focus(true));
+    a.host.web(A::Blocker(Controls));
+    expect_panel(&mut a, Controls, true)?;
+    a.wait_for_ubo_popup()?;
+    a.click_at(594., 85., Button::Left);
+    expect_panel(&mut a, Controls, false)?;
+    a.host.web(A::Blocker(Closed));
+    expect_panel(&mut a, Closed, false)?;
+    drop(profile.retire());
+    profile = SiteData::saved(store.clone());
+    let mut b = history_page(&mut profile, &format!("{}/read-filter", site.origin))?;
+    b.title("loaded visible unmarked")?;
+    let mut isolated = SiteData::restricted(Some(mellow_sites::Store::reserve(
+        dir.path(),
+        mellow_model::Id::new_v4(),
+    )?));
+    let mut c = history_page(&mut isolated, &format!("{}/write-filter", site.origin))?;
+    c.title("blocked hidden marked")?;
+    let size = Size::new(720, 460).scaled(1.5);
+    b.host.send(Input::Resize(size));
+    b.host.web(A::Focus(true));
+    b.host.web(A::Blocker(Controls));
+    expect_panel(&mut b, Controls, false)?;
+    // At 150% the disabled switch is a dark gray outline on a light panel.
+    // Wait for that shape at the physical coordinates of this logical button.
+    b.paint(|frame| {
+        size.accepts(frame.size)
+            && (70..220)
+                .filter(|y| {
+                    (820..960).any(|x| {
+                        let i = (1080 * y + x) * 4;
+                        frame.pixels[i] < 170 && frame.pixels[i + 2] < 150
+                    })
+                })
+                .count()
+                > 100
+    })?;
+    b.click_at(594., 85., Button::Left);
+    expect_panel(&mut b, Controls, true)?;
+    b.click_at(200., 120., Button::Left);
+    expect_panel(&mut b, Closed, true)?;
+    b.paint(|frame| size.accepts(frame.size) && frame.pixels[(1080 * 120 + 835) * 4 + 2] > 250)?;
+    // Only the second click outside the popup can reach the page.
+    b.click_at(200., 120., Button::Left);
+    b.title("input 1 1")?;
+    drop(profile.retire());
+    profile = SiteData::saved(store);
+    history_page(&mut profile, &format!("{}/read-filter", site.origin))?
+        .title("blocked hidden marked")?;
     Ok(())
 }
 

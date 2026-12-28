@@ -87,7 +87,7 @@ struct Viewport {
 
 // The protocol always carries opaque BGRA rows, even when the compositor
 // supplies a larger backing allocation or a stride with padding.
-bool visit_frame(WebView::HeadlessWebView const& view, auto visit)
+bool visit_frame(WebView::ViewImplementation const& view, auto visit, Gfx::IntSize minimum = { 160, 120 })
 {
     auto frame = view.backing_stores().displayed_frame();
     if (!frame.has_value() || !frame->shared_image_buffer)
@@ -98,7 +98,7 @@ bool visit_frame(WebView::HeadlessWebView const& view, auto visit)
     auto image = frame->shared_image_buffer->bitmap_if_present();
     int width = frame->size.width();
     int height = frame->size.height();
-    if (!image || image->format() != Gfx::BitmapFormat::BGRA8888 || width < 160 || width > 4096 || height < 120 || height > 2560 || width > image->width() || height > image->height())
+    if (!image || image->format() != Gfx::BitmapFormat::BGRA8888 || width < minimum.width() || width > 4096 || height < minimum.height() || height > 2560 || width > image->width() || height > image->height())
         return false;
     return visit(*image, width, height);
 }
