@@ -6,8 +6,8 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use mellow_wire::{
-    Envelope, Seq,
-    checkpoint::{CHUNK, INTERVAL, PATH, Point, Reply, Request, VERSION, valid_length},
+    Entry, Envelope, Seq,
+    checkpoint::{CHUNK, INTERVAL, PATH, Point, RESUME, Reply, Request, VERSION, valid_length},
     devices::Revision,
 };
 use std::sync::{
@@ -118,27 +118,67 @@ impl Drop for Attempt {
     }
 }
 
-async fn fetch(profile: &Profile, revision: Revision) -> Result<(Point, Envelope, String)> {
+pub(super) fn capability(shared: &Shared, after: Seq) -> Option<u16> {
+    let view = shared.view.borrow();
+    if view.model.is_none()
+        || view.held.is_some()
+        || view.received != after
+        || view.applied != after
+    {
+        return None;
+    }
+    if after == 0 {
+        return (view.pending == 0).then_some(VERSION);
+    }
+    // A very large local import already needs a full rebase. Don't copy
+    // an unbounded outbox or keep local input waiting behind a transfer.
+    (view.pending <= INTERVAL as usize).then_some(RESUME)
+}
+
+struct Transfer {
+    point: Point,
+    tip: Envelope,
+    body: String,
+    overlap: Option<Entry>,
+}
+
+async fn fetch(profile: &Profile, revision: Revision, after: Seq) -> Result<Transfer> {
     let stream = profile.binding.stream;
-    let (mut socket, reply) = timeout(Duration::from_secs(3), async {
-        let mut socket = request(
-            profile,
+    let (mut socket, overlap, header) = timeout(Duration::from_secs(3), async {
+        let load = if after == 0 {
             Request::Load {
                 stream,
                 revision,
                 version: VERSION,
-            },
-        )
-        .await?;
+            }
+        } else {
+            Request::Resume {
+                stream,
+                revision,
+                after,
+                version: RESUME,
+            }
+        };
+        let mut socket = request(profile, load).await?;
+        let overlap = if after == 0 {
+            None
+        } else {
+            let Reply::Overlap(entry) = reply(&mut socket).await? else {
+                bail!("Missing checkpoint overlap.")
+            };
+            ensure!(entry.seq == after && entry.envelope.header.stream == stream);
+            Some(*entry)
+        };
         let header = reply(&mut socket).await?;
-        Ok::<_, anyhow::Error>((socket, header))
+        Ok::<_, anyhow::Error>((socket, overlap, header))
     })
     .await??;
-    let Reply::Found { point, bytes, tip } = reply else {
+    let Reply::Found { point, bytes, tip } = header else {
         bail!("No checkpoint.")
     };
     ensure!(
         valid_length(bytes)
+            && point.seq >= after.saturating_add(INTERVAL)
             && point.matches(&tip)
             && point.stream == stream
             && point.revision == revision
@@ -153,24 +193,31 @@ async fn fetch(profile: &Profile, revision: Revision) -> Result<(Point, Envelope
         ensure!(data.len() == CHUNK.min(bytes as usize - payload.len()));
         payload.extend_from_slice(&data);
     }
-    Ok((point, *tip, String::from_utf8(payload)?))
+    Ok(Transfer {
+        point,
+        tip: *tip,
+        body: String::from_utf8(payload)?,
+        overlap,
+    })
 }
 
-pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile) -> Result<()> {
+pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile, after: Seq) -> Result<()> {
     let Some(account) = shared.account.get() else {
         return Ok(());
     };
     let mut outgoing = shared.outgoing.subscribe();
-    {
-        let view = shared.view.borrow();
-        if view.received != 0 || view.pending != 0 || view.model.is_none() {
-            return Ok(());
-        }
+    if capability(shared, after).is_none() {
+        return Ok(());
     }
     let revision = account.history().revision();
-    let (point, tip, body) = tokio::select! {
+    let Transfer {
+        point,
+        tip,
+        body,
+        overlap,
+    } = tokio::select! {
         _=outgoing.changed()=> return Ok(()),
-        result=timeout(TRANSFER,fetch(profile,revision))=>result??,
+        result=timeout(TRANSFER,fetch(profile,revision,after))=>result??,
     };
     let weak = Arc::downgrade(shared);
     let attempt = Attempt(Arc::new(AtomicBool::new(true)));
@@ -178,7 +225,7 @@ pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile) -> Result<()> 
     tokio::task::spawn_blocking(move || {
         weak.upgrade()
             .context("Storage unavailable.")?
-            .install_join(point, tip, body, None, || active.load(Ordering::Acquire))
+            .install_join(point, tip, body, overlap, || active.load(Ordering::Acquire))
     })
     .await??;
     Ok(())

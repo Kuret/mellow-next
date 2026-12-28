@@ -570,3 +570,5 @@ mod join;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;
+#[path = "devices/resume.rs"]
+mod resume;

@@ -267,10 +267,7 @@ async fn connected(
     // old identity and length but a different edit at our last durable cursor.
     // Verify the complete saved envelope before replay, including while locked.
     let mut cursor = shared.db.lock().unwrap().received();
-    let mut can_join = known.is_some() && cursor == 0 && {
-        let view = shared.view.borrow();
-        view.model.is_some() && view.pending == 0
-    };
+    let mut can_join = known.and_then(|_| checkpoint::capability(shared, cursor));
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
     let stream = profile.binding.stream;
@@ -284,7 +281,7 @@ async fn connected(
             create: shared.parent.is_some() && cursor == 0,
             revision,
             card: account.card().to_owned(),
-            checkpoint: can_join.then_some(mellow_wire::checkpoint::VERSION),
+            checkpoint: can_join,
             positions,
         }
     } else {
@@ -344,15 +341,12 @@ async fn connected(
             match reply? {
                 Reply::Stop(reason) => return Ok(reason),
                 Reply::Checkpoint { stream, version } => {
-                    if !offered
-                        || stream != profile.binding.stream
-                        || version != mellow_wire::checkpoint::VERSION
-                    {
+                    if offered != Some(version) || stream != profile.binding.stream {
                         return Ok(Stop::Invalid);
                     }
                     // If the transfer is interrupted, unavailable or invalid,
-                    // request full replay from the original zero cursor.
-                    let _ = checkpoint::join(shared, profile).await;
+                    // request replay with the original journal overlap.
+                    let _ = checkpoint::join(shared, profile, cursor).await;
                     cursor = shared.db.lock().unwrap().received();
                     verify_tip = cursor != 0;
                     send(
