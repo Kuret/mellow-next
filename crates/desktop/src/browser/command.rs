@@ -5,6 +5,7 @@ pub(super) enum Sheet {
     Go,
     Rename(String),
     NewFolder,
+    Subfolder(String),
     NewSpace,
     NewIsolated,
     RenameSpace(String),

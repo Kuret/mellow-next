@@ -226,6 +226,14 @@ impl Browser {
                 cx.notify();
                 return;
             }
+            Sheet::Subfolder(parent) => self
+                .core
+                .folder_with_tabs(self.sidebar.space_id.clone(), parent.clone(), text, vec![])
+                .map(|child| {
+                    self.closed.remove(&parent);
+                    self.tab_list.invalidate();
+                    self.tab_list.reveal(&child);
+                }),
             Sheet::NewFolder => self
                 .core
                 .perform(Edit::NewFolder, self.sidebar.space_id.clone(), text)
@@ -304,7 +312,7 @@ impl Browser {
         let (glyph, placeholder) = match kind {
             Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
-            Sheet::NewFolder => ("folder-plus", "Name this folder"),
+            Sheet::NewFolder | Sheet::Subfolder(_) => ("folder-plus", "Name this folder"),
             Sheet::NewSpace => ("layers", "Name this Space"),
             Sheet::NewIsolated => ("box", "Name this isolated Space"),
             Sheet::RenameSpace(_) => ("pencil", "Rename Space"),

@@ -361,7 +361,13 @@ impl Browser {
                     return vec![Item::new("x", "Close local copy", Op::Close(id.clone()))];
                 };
                 let essential = s.essentials.iter().any(|r| &r.id == id);
-                if !row.folder {
+                if row.folder {
+                    v.push(Item::new(
+                        "folder-plus",
+                        "New subfolder",
+                        Show(Sheet::Subfolder(id.clone())),
+                    ));
+                } else {
                     if essential {
                         v.push(Item::new(
                             "star",
