@@ -24,7 +24,7 @@ def extract(archive, directory, prefixes):
             source.extract(member, directory, filter="data")
 
 
-def test_binary():
+def test_binary(*, extension=False):
     build = subprocess.check_output(
         [
             "cargo",
@@ -33,7 +33,7 @@ def test_binary():
             "-p",
             "mellow-host",
             "--features",
-            "patch-tests",
+            "patch-tests,extension-tests" if extension else "patch-tests",
             "--test",
             "web",
             "--no-run",
@@ -69,6 +69,11 @@ def exercise(binary, before, after, engine):
         env.update(
             MELLOW_CEF_PRIOR="/prior/mellowcef", MELLOW_CEF_OSR="/current/mellowcef"
         )
+    elif engine == "ubo":
+        check_ubo_pair(before, after)
+        env.update(
+            MELLOW_CEF_PRIOR="/prior/mellowcef", MELLOW_CEF_UBO="/current/mellowcef"
+        )
     else:
         env.update(MELLOW_GECKO_PRIOR="/prior/firefox", MELLOW_GECKO="/current/firefox")
     for key, value in env.items():
@@ -77,13 +82,23 @@ def exercise(binary, before, after, engine):
     cmd.extend(
         ["--chdir", "/tmp", "/tmp/web", "--ignored", "--nocapture", "--exact", name]
     )
-    report = subprocess.check_output(cmd, timeout=160, text=True)
-    print(report)
-    if f"test {name} ... ok" not in report:
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=160, text=True)
+    print(result.stdout)
+    result.check_returncode()
+    if f"test {name} ... ok" not in result.stdout:
         raise AssertionError(f"Missing test result for {name}.")
 
 
-def compare(work, download, cef, gecko, ubo=False):
+def check_ubo_pair(before, after):
+    for directory, expected in ((before, "1.78.0"), (after, "1.78.2")):
+        manifest = json.loads((directory / "mellow-ublock/manifest.json").read_bytes())
+        if manifest.get("version") != expected or manifest.get("manifest_version") != 2:
+            raise ValueError(f"Expected uBlock Origin {expected} in {directory}.")
+    print("Chromium · uBlock Origin 1.78.0 → 1.78.2")
+
+
+def compare(work, download, cef, gecko, ubo=False, prior_ubo=None):
+    ubo = ubo or prior_ubo is not None
     current = work / "Mellow-Next"
     prefixes = ["Mellow-Next/cef/", "Mellow-Next/gecko/"]
     if ubo:
@@ -101,9 +116,11 @@ def compare(work, download, cef, gecko, ubo=False):
             check=True,
             timeout=360,
         )
-    if not (cef or gecko):
+    if not (cef or gecko or prior_ubo):
         return
-    binary = test_binary()
+    binary = test_binary(extension=prior_ubo is not None)
+    if prior_ubo:
+        exercise(binary, prior_ubo.resolve(), current / "cef-ubo", "ubo")
     if cef:
         with cef.open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != SHA256:

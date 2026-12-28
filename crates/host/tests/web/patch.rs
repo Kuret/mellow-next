@@ -35,6 +35,28 @@ fn gecko_profile_patch() -> Result<()> {
     })
 }
 
+#[cfg(feature = "extension-tests")]
+#[test]
+#[ignore = "run with scripts/test-browser-update.py --prior-ubo"]
+fn ubo_profile_patch() -> Result<()> {
+    let before = "MELLOW_CEF_PRIOR";
+    let after = "MELLOW_CEF_UBO";
+    let chromium = "158.0.8127.108";
+    // Only the pinned extension changes in this pair. Both helpers check
+    // the full package and require a working blocker on the first request.
+    profile_patch(
+        "Chromium with uBlock Origin",
+        (before, chromium),
+        (after, chromium),
+        SiteData::chromium_ubo,
+    )?;
+    let first = std::cell::Cell::new(true);
+    partitions::saved_filter(|owner, url, size| {
+        let key = if first.replace(false) { before } else { after };
+        owner.chromium_ubo(env::var(key)?.into(), url, size)
+    })
+}
+
 fn profile_patch(
     engine: &str,
     before: (&str, &str),
