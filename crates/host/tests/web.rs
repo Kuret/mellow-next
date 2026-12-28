@@ -59,6 +59,12 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "extension-tests", feature = "ladybird-profiles")
+))]
+#[path = "web/test_origin.rs"]
+mod test_origin;
 #[path = "web/uploads.rs"]
 mod uploads;
 #[path = "web/video.rs"]
