@@ -59,6 +59,7 @@ async fn paused_websocket_reader_catches_up_without_delaying_other_peers() {
         version: VERSION,
         stream,
         cursor: 0,
+        positions: vec![],
     };
     stalled
         .send(Message::Text(

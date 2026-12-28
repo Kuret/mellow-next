@@ -284,6 +284,7 @@ async fn connected(
             revision,
             card: account.card().to_owned(),
             checkpoint: can_join.then_some(mellow_wire::checkpoint::VERSION),
+            positions: vec![],
         }
     } else {
         match shared.parent {
@@ -292,12 +293,14 @@ async fn connected(
                 parent,
                 stream,
                 cursor: cursor.saturating_sub(1),
+                positions: vec![],
                 create: cursor == 0,
             },
             None => Request::Follow {
                 version: VERSION,
                 stream,
                 cursor: cursor.saturating_sub(1),
+                positions: vec![],
             },
         }
     };

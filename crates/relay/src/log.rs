@@ -7,6 +7,7 @@ mod rebuild;
 #[cfg(feature = "restore")]
 pub use rebuild::Rebuild;
 mod checkpoint;
+mod continuity;
 mod devices;
 mod invitation;
 mod recovery;

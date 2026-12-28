@@ -40,12 +40,24 @@ pub struct Entry {
     pub envelope: Envelope,
 }
 
+/// Last stored position for another stream belonging to this device.
+/// These fields are already visible to the relay on every edit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Position {
+    pub scope: Id,
+    pub epoch: Id,
+    pub seq: Seq,
+    pub op: Id,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Follow {
         version: u16,
         stream: Stream,
         cursor: Seq,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        positions: Vec<Position>,
     },
     /// Independently sequenced encrypted stream. The device must be a
     /// member of the parent at the exact epoch it originally joined.
@@ -54,6 +66,8 @@ pub enum Request {
         parent: Stream,
         stream: Stream,
         cursor: Seq,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        positions: Vec<Position>,
         create: bool,
     },
     /// Register the local recipient on the account before following any
@@ -63,6 +77,8 @@ pub enum Request {
         parent: Option<Stream>,
         stream: Stream,
         cursor: Seq,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        positions: Vec<Position>,
         create: bool,
         card: String,
         revision: devices::Revision,

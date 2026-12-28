@@ -219,39 +219,58 @@ async fn session(
     let Some(Ok(Message::Text(first))) = timeout(IO, ws.recv()).await? else {
         return Ok(());
     };
-    let (version, stream, mut cursor, child, linked) = match serde_json::from_str(&first)? {
-        Request::Follow {
-            version,
-            stream,
-            cursor,
-        } => (version, stream, cursor, None, None),
-        Request::FollowSpace {
-            version,
-            parent,
-            stream,
-            cursor,
-            create,
-        } => (version, stream, cursor, Some((parent, create)), None),
-        Request::FollowLinked {
-            version,
-            parent,
-            stream,
-            cursor,
-            create,
-            card,
-            revision,
-            checkpoint,
-        } if parent.is_some() || !create => (
-            version,
-            stream,
-            cursor,
-            parent.map(|id| (id, create)),
-            Some((revision, card, checkpoint)),
-        ),
-        _ => return Ok(()),
-    };
+    let (version, stream, mut cursor, child, linked, positions) =
+        match serde_json::from_str(&first)? {
+            Request::Follow {
+                version,
+                stream,
+                cursor,
+                positions,
+            } => (version, stream, cursor, None, None, positions),
+            Request::FollowSpace {
+                version,
+                parent,
+                stream,
+                cursor,
+                create,
+                positions,
+            } => (
+                version,
+                stream,
+                cursor,
+                Some((parent, create)),
+                None,
+                positions,
+            ),
+            Request::FollowLinked {
+                version,
+                parent,
+                stream,
+                cursor,
+                create,
+                card,
+                revision,
+                checkpoint,
+                positions,
+            } if parent.is_some() || !create => (
+                version,
+                stream,
+                cursor,
+                parent.map(|id| (id, create)),
+                Some((revision, card, checkpoint)),
+                positions,
+            ),
+            _ => return Ok(()),
+        };
     if version != VERSION {
         return send(ws, &Reply::Stop(Stop::Unsupported)).await;
+    }
+    if !positions.is_empty() {
+        let account = child.map(|(parent, _)| parent).unwrap_or(stream);
+        let continuity = relay
+            .with_log(move |log| log.check_positions(device, account, stream.scope, &positions))
+            .await?;
+        checked(ws, continuity).await?;
     }
     // Subscribe before registration so a change cannot fall between
     // accepting the client's revision and waiting for the next update.
