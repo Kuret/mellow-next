@@ -300,7 +300,7 @@ impl Browser {
             if let Some(page) = self.pages.remove(&id) {
                 self.preserve(&id, page);
                 self.tell(
-                    "This tab changed while you were offline. Your previous page is in Recovered.",
+                    "This tab changed while you were offline. Your previous page is in Recovered on this device.",
                 );
             }
         }

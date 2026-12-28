@@ -161,7 +161,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                 val previous = if (page == null) state.previousPage(id) else null
                 if (previous != null) {
                     Text(
-                        "This tab has two different addresses after syncing.",
+                        "Sync found two different addresses for this tab.",
                         color = p.sub,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,

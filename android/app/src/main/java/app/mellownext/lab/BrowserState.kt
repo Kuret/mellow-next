@@ -331,7 +331,7 @@ internal class BrowserState(
         if (following || previous) {
             message =
                 if (previous)
-                    "This tab changed while you were offline. Your previous page is in Recovered."
+                    "This tab changed while you were offline. Your previous page is in Recovered on this device."
                 else "Your edits are in Recovered on this device."
             return
         }

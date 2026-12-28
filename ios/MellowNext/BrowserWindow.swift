@@ -38,7 +38,7 @@ private struct PageView: View {
             .enabled)
           let previous = browser.previousPage(id)
           if previous != nil {
-            Text("This tab has two different addresses after syncing.").font(.footnote)
+            Text("Sync found two different addresses for this tab.").font(.footnote)
               .foregroundStyle(
                 look.sub)
           }

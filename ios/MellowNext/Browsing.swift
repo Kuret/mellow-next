@@ -333,7 +333,7 @@ final class Browsing {
         if page.previous || follow.contains(id) {
           message =
             page.previous
-            ? "This tab changed while you were offline. Your previous page is in Recovered."
+            ? "This tab changed while you were offline. Your previous page is in Recovered on this device."
             : "Your edits are in Recovered on this device."
           continue
         }

@@ -578,7 +578,7 @@ def exercise(root, mixed):
         time.sleep(0.3)
         assert visits == {"/lake": 5, "/ridge": 2}, visits
         left.focus()
-        print("A live tab follows a peer navigation once without another selection.")
+        print("A live tab follows a peer navigation once without being selected again.")
 
         key("t", value=base + "/lake")
         left.pixel(BLUE)

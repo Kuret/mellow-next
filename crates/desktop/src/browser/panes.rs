@@ -183,7 +183,7 @@ impl Browser {
             let mut message = self.panel_message(
                 &id,
                 if previous.is_some() {
-                    "This tab has two different addresses after syncing."
+                    "Sync found two different addresses for this tab."
                 } else {
                     "This page hasn’t loaded on this device yet."
                 },
