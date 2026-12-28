@@ -8,6 +8,8 @@ import Observation
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, createIsolated, renameSpace
   case subfolder(String)
+  case group(TabPickup)
+  case position(TabPickup, Bool)
   case rename(String)
   case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
   case split(String)
@@ -201,6 +203,8 @@ final class Browsing {
   func recovered(in space: String) -> [String] {
     copies.filter { pages[$0]?.document?.recoverySpace(session: session) == space }
   }
+  var drag = TabDragSession()
+  var marked = Set<String>()
   var folded = Set<String>()
   var reveal = false {
     didSet { if reveal { cancelRequests() } }
@@ -375,6 +379,7 @@ final class Browsing {
 
   private func update() {
     side = session.workspace(space: side.spaceId)
+    pruneSelection()
     if side.item(selected) == nil && !recovered.contains(selected) { selected = "" }
     layout = session.layout(tab: selected)
   }
@@ -396,6 +401,7 @@ final class Browsing {
   }
 
   func home() {
+    resetSelection()
     reveal = false
     sheet = nil
     selected = ""
@@ -405,6 +411,7 @@ final class Browsing {
 
   func choose(_ space: String) {
     guard space != side.spaceId else { return }
+    resetSelection()
     selections[side.spaceId] = selected
     side = session.workspace(space: space)
     let id = selections[side.spaceId] ?? ""
@@ -415,6 +422,7 @@ final class Browsing {
 
   func select(_ id: String) {
     guard side.item(id)?.folder == false || recovered.contains(id) else { return }
+    resetSelection()
     reveal = false
     sheet = nil
     selected = id
@@ -717,6 +725,7 @@ final class Browsing {
   #endif
 
   private func clear() {
+    resetSelection()
     cancelRequests()
     dismissDownload()
     sheet = nil

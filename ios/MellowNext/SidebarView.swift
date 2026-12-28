@@ -46,11 +46,47 @@ struct TabMediaControl: View {
   }
 }
 
+private struct SelectedCommands: View {
+  let browser: Browsing
+  let pickup: TabPickup
+  var body: some View {
+    if pickup.picks.count > 1
+      && !browser.side.essentials.contains(where: { tile in
+        pickup.picks.contains(where: { $0.id == tile.id })
+      })
+    {
+      Button("Split side by side", systemImage: "rectangle.split.2x1") {
+        browser.split(pickup, stacked: false)
+      }
+      Button("Split top and bottom", systemImage: "rectangle.split.1x2") {
+        browser.split(pickup, stacked: true)
+      }
+    }
+    Button("New folder with selection…", systemImage: "folder.badge.plus") {
+      browser.sheet = .group(pickup)
+    }
+    Button("Add to folder…", systemImage: "folder") { browser.sheet = .position(pickup, true) }
+    Button("Choose position…", systemImage: "arrow.up.arrow.down") {
+      browser.sheet = .position(pickup, false)
+    }
+    Divider()
+    Button("Clear selection", systemImage: "xmark") { browser.resetSelection() }
+  }
+}
+
 private struct TabCommands: View {
   let browser: Browsing
   let item: Row
   let essential: Bool
   var body: some View {
+    if browser.marked.contains(item.id), let group = browser.selectionPickup {
+      SelectedCommands(browser: browser, pickup: group)
+    } else {
+      individual
+    }
+  }
+
+  @ViewBuilder private var individual: some View {
     if item.folder {
       Button("New subfolder", systemImage: "folder.badge.plus") {
         browser.sheet = .subfolder(item.id)
@@ -58,6 +94,7 @@ private struct TabCommands: View {
     }
     Button("Rename", systemImage: "pencil") { browser.sheet = .rename(item.id) }
     if !item.folder {
+      Button("Select tabs", systemImage: "checkmark.circle") { browser.mark(item) }
       Button(
         essential ? "Remove from Essentials" : "Add to Essentials", systemImage: "square.grid.2x2"
       ) {
@@ -107,7 +144,6 @@ private struct TabCommands: View {
 private struct SpaceList: View {
   let browser: Browsing
   let side: Sidebar
-  @State private var drag = TabDragSession()
   @Environment(\.look) private var look
 
   func activate(_ item: Row) {
@@ -117,7 +153,10 @@ private struct SpaceList: View {
         browser.folded.remove(item.id)
       } else {
         browser.folded.insert(item.id)
+        browser.pruneSelection()
       }
+    } else if !browser.marked.isEmpty {
+      browser.mark(item)
     } else {
       browser.select(item.id)
     }
@@ -125,7 +164,8 @@ private struct SpaceList: View {
 
   @ViewBuilder
   private func tab(_ item: Row) -> some View {
-    let selected = browser.selected == item.id
+    let marked = browser.marked.contains(item.id)
+    let selected = browser.marked.isEmpty ? browser.selected == item.id : marked
     let folded = browser.folded.contains(item.id)
     Button {
       activate(item)
@@ -148,6 +188,8 @@ private struct SpaceList: View {
         if item.folder {
           Image(systemName: folded ? "chevron.right" : "chevron.down").font(
             .caption2.weight(.semibold))
+        } else if marked {
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accent)
         } else if item.split {
           Image(systemName: "rectangle.split.2x1").font(.subheadline)
         }
@@ -163,7 +205,7 @@ private struct SpaceList: View {
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { TabCommands(browser: browser, item: item, essential: false) }
-    .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false, drag: $drag))
+    .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
   }
 
   var body: some View {
@@ -179,15 +221,20 @@ private struct SpaceList: View {
               } label: {
                 SiteBadge(host: item.host, size: 24).frame(maxWidth: .infinity, minHeight: 52)
                   .background(
-                    browser.selected == item.id ? look.selected : look.field,
+                    (browser.marked.isEmpty
+                      ? browser.selected == item.id : browser.marked.contains(item.id))
+                      ? look.selected : look.field,
                     in: RoundedRectangle(cornerRadius: 13, style: .continuous)
                   )
-                  .overlay(RoundedRectangle(cornerRadius: 13).stroke(look.edge, lineWidth: 0.6))
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 13).stroke(
+                      browser.marked.contains(item.id) ? look.accent : look.edge,
+                      lineWidth: browser.marked.contains(item.id) ? 2 : 0.6))
               }.buttonStyle(.plain).accessibilityLabel(item.title)
                 .contextMenu { TabCommands(browser: browser, item: item, essential: true) }
                 .modifier(
                   TabDrag(
-                    browser: browser, item: item, space: side.spaceId, tile: true, drag: $drag))
+                    browser: browser, item: item, space: side.spaceId, tile: true))
             }
           }.padding(.bottom, 10)
         }
@@ -224,8 +271,9 @@ private struct SpaceList: View {
         ForEach(side.visible(browser.folded), id: \.id) { item in tab(item) }
       }
     }.scrollIndicators(.hidden)
-      .onDisappear { drag = TabDragSession() }
-      .onChange(of: browser.side.spaceId) { _, _ in drag = TabDragSession() }
+      .onDisappear {
+        if browser.drag.pickup?.space == side.spaceId { browser.drag = TabDragSession() }
+      }
   }
 }
 
@@ -373,7 +421,20 @@ struct SidebarView: View {
 
   var body: some View {
     VStack(spacing: 5) {
-      structure
+      if let pickup = browser.selectionPickup {
+        HStack {
+          SymbolButton("Clear selection", "xmark") { browser.resetSelection() }
+          Text("\(pickup.picks.count) selected").font(.headline).foregroundStyle(look.ink)
+          Spacer()
+          Menu {
+            SelectedCommands(browser: browser, pickup: pickup)
+          } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+          }.accessibilityLabel("Selection options")
+        }
+      } else {
+        structure
+      }
       let spaces = browser.visibleSpaces
       TabView(selection: paging) {
         ForEach(spaces, id: \.id) { space in

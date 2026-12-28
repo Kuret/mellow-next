@@ -2,14 +2,18 @@ import Foundation
 
 /// Only the opaque, one-use token is handed to the system drag session.
 /// All tab data stays inside this Space until the move commits.
-struct TabPickup: Equatable, Sendable {
+struct TabPickup: Hashable, Sendable {
   let source: String
   let originalPosition: String
   let space: String
   let folder: Bool
   let token = UUID()
+  let picks: [TabPick]
+  let revision: String?
 
-  init(_ row: Row, in space: String) {
+  init(_ row: Row, in space: String, picks: [TabPick] = [], revision: String? = nil) {
+    self.picks = picks
+    self.revision = revision
     source = row.id
     originalPosition = row.positionId
     self.space = space
@@ -17,11 +21,18 @@ struct TabPickup: Equatable, Sendable {
   }
 
   func current(in side: Sidebar) -> Bool {
-    !side.locked && space == side.spaceId && side.item(source)?.positionId == originalPosition
+    guard !side.locked && space == side.spaceId && side.item(source)?.positionId == originalPosition
+    else { return false }
+    if picks.isEmpty { return true }
+    let selected = Set(picks.map { $0.id })
+    return (side.essentials + side.rows).filter { !$0.folder && selected.contains($0.id) }.map {
+      $0.pick
+    } == picks
   }
 
   func excludes(in side: Sidebar) -> Set<String> {
-    var excluded: Set<String> = [source]
+    var excluded = Set(picks.map { $0.id })
+    excluded.insert(source)
     guard folder, let index = side.rows.firstIndex(where: { $0.id == source }) else {
       return excluded
     }
@@ -46,7 +57,9 @@ struct TabPickup: Equatable, Sendable {
   }
 
   func target(on row: Row, tile: Bool, rtl: Bool, at point: CGPoint, size: CGSize) -> DropTarget? {
-    guard row.id != source, size.height > 0, size.width > 0 else { return nil }
+    guard row.id != source, !picks.contains(where: { $0.id == row.id }), size.height > 0,
+      size.width > 0
+    else { return nil }
     if tile {
       if folder { return nil }
       return ((point.x < size.width / 2) != rtl) ? .before : .after
@@ -61,7 +74,10 @@ struct TabDragSession {
   private(set) var pickup: TabPickup?
 
   mutating func begin(_ row: Row, in space: String) -> Data {
-    let source = TabPickup(row, in: space)
+    begin(TabPickup(row, in: space))
+  }
+
+  mutating func begin(_ source: TabPickup) -> Data {
     pickup = source
     return Data(source.token.uuidString.utf8)
   }
@@ -74,7 +90,60 @@ struct TabDragSession {
   }
 }
 
+extension Row {
+  var pick: TabPick { TabPick(id: id, positionId: positionId) }
+}
+
 extension Browsing {
+  func resetSelection() {
+    marked.removeAll()
+    drag = TabDragSession()
+  }
+
+  func pruneSelection() {
+    if marked.isEmpty { return }
+    let visible = (side.essentials + side.visible(folded)).filter { !$0.folder }.map(\.id)
+    marked.formIntersection(visible)
+  }
+
+  func mark(_ row: Row) {
+    guard !row.folder, !side.locked, side.item(row.id) != nil else { return }
+    if marked.remove(row.id) == nil { marked.insert(row.id) }
+    if !docked { reveal = true }
+  }
+
+  func pickup(_ row: Row) -> TabPickup {
+    let group: [TabPick] =
+      !row.folder && marked.contains(row.id)
+      ? (side.essentials + side.rows).filter { marked.contains($0.id) && !$0.folder }.map(\.pick)
+      : []
+    return TabPickup(row, in: side.spaceId, picks: group, revision: layout?.revision)
+  }
+
+  var selectionPickup: TabPickup? {
+    guard !marked.isEmpty,
+      let one = (side.essentials + side.rows).first(where: { marked.contains($0.id) })
+    else { return nil }
+    return pickup(one)
+  }
+
+  func group(_ pickup: TabPickup, title: String) {
+    guard pickup.current(in: side), !pickup.picks.isEmpty else { return }
+    let parents = Set(pickup.picks.compactMap { side.item($0.id)?.parentId })
+    createFolder(title, under: parents.count == 1 ? parents.first ?? "" : "", picks: pickup.picks)
+  }
+
+  func split(_ pickup: TabPickup, stacked: Bool) {
+    guard pickup.current(in: side), pickup.picks.count > 1 else { return }
+    let active = selected
+    write({ core in
+      try core.splitSelected(sourceSpace: pickup.space, picks: pickup.picks, stacked: stacked)
+    }) { [weak self] first in
+      guard let self, side.spaceId == pickup.space, selected == active else { return }
+      select(pickup.picks.contains(where: { $0.id == active }) ? active : first)
+    }
+  }
+
   func createFolder(_ name: String, under parent: String, picks: [TabPick] = []) {
     let space = side.spaceId
     write({ core in
@@ -86,6 +155,7 @@ extension Browsing {
       while let id = next, !id.isEmpty, remaining.insert(id).inserted {
         next = side.item(id)?.parentId
       }
+      resetSelection()
       folded.subtract(remaining)
     }
   }
@@ -101,9 +171,18 @@ extension Browsing {
       parent = side.item(id)?.parentId
     }
     write({ core in
-      try core.placeRow(
-        item: pickup.source, positionId: pickup.originalPosition, sourceSpace: pickup.space,
-        placement: placement, anchor: anchor)
-    }) { [weak self] in self?.folded.subtract(reveal) }
+      if pickup.picks.isEmpty {
+        try core.placeRow(
+          item: pickup.source, positionId: pickup.originalPosition, sourceSpace: pickup.space,
+          placement: placement, anchor: anchor)
+      } else {
+        try core.placeTabs(
+          sourceSpace: pickup.space, picks: pickup.picks, placement: placement, anchor: anchor)
+      }
+    }) { [weak self] in
+      guard let self, side.spaceId == pickup.space else { return }
+      resetSelection()
+      folded.subtract(reveal)
+    }
   }
 }

@@ -4,7 +4,13 @@ struct TabPositionView: View {
   let browser: Browsing
   // Keep the original revision across re-renders of the parent navigation link.
   @State var pickup: TabPickup
-  @State private var placement = DropTarget.before
+  @State private var placement: DropTarget
+
+  init(browser: Browsing, pickup: TabPickup, inside: Bool = false) {
+    self.browser = browser
+    _pickup = State(initialValue: pickup)
+    _placement = State(initialValue: inside ? .inside : .before)
+  }
   @State private var query = ""
 
   var body: some View {
@@ -20,7 +26,8 @@ struct TabPositionView: View {
           }
           .pickerStyle(.segmented)
         } header: {
-          Text("Move \(selected.title)").textCase(nil).lineLimit(2)
+          Text(pickup.picks.count > 1 ? "\(pickup.picks.count) selected" : "Move \(selected.title)")
+            .textCase(nil).lineLimit(2)
         }
         let tiles = Set(side.essentials.map(\.id))
         ForEach(matches, id: \.id) { item in

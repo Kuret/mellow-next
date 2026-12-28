@@ -90,6 +90,7 @@ final class SpaceAccess {
       let reveal = source.reveal
       source.cancelRequests()
       source.dismissDownload()
+      source.resetSelection()
       source.reveal = false
       source.offered = nil
       child = destination.protectedSpace ? destination : nil
@@ -232,6 +233,7 @@ final class SpaceAccess {
     if destination !== source {
       source.cancelRequests()
       source.dismissDownload()
+      source.resetSelection()
       source.reveal = false
       if source === isolated { leave() }
       if destination !== primary { isolated = enteredSpace(destination) }

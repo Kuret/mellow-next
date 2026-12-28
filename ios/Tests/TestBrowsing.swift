@@ -1236,7 +1236,37 @@ private func exerciseTabPositions() async throws {
   browser.createFolder("Hotels", under: folder)
   await browser.drain()
   precondition(browser.side.rows[1].parentId == folder && browser.folded.isEmpty)
+  let hotels = browser.side.rows[1]
+  browser.mark(browser.side.item(link.id)!)
+  browser.mark(browser.side.item(second.id)!)
+  let ordered = browser.selectionPickup!
+  precondition(ordered.picks.map(\.id) == [second.id, link.id])
+  let token = browser.drag.begin(ordered)
+  precondition(browser.drag.claim(token, for: ordered.token) == ordered)
+  precondition(
+    !ordered.choices(in: browser.side, for: .before, matching: "").contains(where: {
+      $0.id == link.id
+    }))
+  browser.place(ordered, .inside, hotels.id)
+  await browser.drain()
+  precondition(
+    browser.marked.isEmpty && browser.side.rows.suffix(2).allSatisfy { $0.parentId == hotels.id })
+  precondition(!ordered.current(in: browser.side))
+  browser.mark(browser.side.item(link.id)!)
+  browser.mark(browser.side.item(second.id)!)
+  browser.group(browser.selectionPickup!, title: "Reviews")
+  await browser.drain()
+  let group = browser.side.rows[2]
+  precondition(group.parentId == hotels.id && group.title == "Reviews")
+  precondition(browser.side.rows.suffix(2).allSatisfy { $0.parentId == group.id })
   precondition(browser.active == nil)
+  browser.mark(browser.side.item(link.id)!)
+  browser.mark(browser.side.item(second.id)!)
+  browser.split(browser.selectionPickup!, stacked: true)
+  await browser.drain()
+  precondition(browser.selected == second.id && browser.layout?.dividers.first?.vertical == true)
+  precondition(browser.marked.isEmpty && browser.pages[link.id] == nil)
+
 }
 // Arguments and logs never carry codes. The JVM parent owns the other end
 // of these pipes, which stand in for the QR and user-verified digits.

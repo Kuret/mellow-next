@@ -8,7 +8,6 @@ struct TabDrag: ViewModifier {
   let item: Row
   let space: String
   let tile: Bool
-  @Binding var drag: TabDragSession
   @State private var size = CGSize.zero
   @State private var marker: DropTarget?
   @Environment(\.layoutDirection) private var direction
@@ -24,12 +23,12 @@ struct TabDrag: ViewModifier {
         }
       }
       .overlay {
-        if let marker, drag.pickup != nil {
+        if let marker, browser.drag.pickup != nil {
           indicator(marker).allowsHitTesting(false)
         }
       }
       .onDrag {
-        let data = drag.begin(item, in: space)
+        let data = browser.drag.begin(browser.pickup(item))
         let provider = NSItemProvider()
         provider.registerDataRepresentation(
           forTypeIdentifier: sidebarRow.identifier, visibility: .ownProcess
@@ -47,7 +46,7 @@ struct TabDrag: ViewModifier {
         of: [sidebarRow],
         delegate: PlaceRow(
           browser: browser, anchor: item, space: space, tile: tile,
-          rtl: direction == .rightToLeft, size: size, drag: $drag, marker: $marker)
+          rtl: direction == .rightToLeft, size: size, marker: $marker)
       )
       .onDisappear { marker = nil }
   }
@@ -72,11 +71,10 @@ struct TabDrag: ViewModifier {
   let tile: Bool
   let rtl: Bool
   let size: CGSize
-  @Binding var drag: TabDragSession
   @Binding var marker: DropTarget?
 
   private func target(_ info: DropInfo) -> DropTarget? {
-    guard let pickup = drag.pickup, pickup.space == space, pickup.current(in: browser.side),
+    guard let pickup = browser.drag.pickup, pickup.space == space, pickup.current(in: browser.side),
       !pickup.excludes(in: browser.side).contains(anchor.id)
     else { return nil }
     return pickup.target(on: anchor, tile: tile, rtl: rtl, at: info.location, size: size)
@@ -99,11 +97,11 @@ struct TabDrag: ViewModifier {
     marker = nil
     let providers = info.itemProviders(for: [sidebarRow])
     guard providers.count == 1, let provider = providers.first,
-      let placement = target(info), let expected = drag.pickup?.token
+      let placement = target(info), let expected = browser.drag.pickup?.token
     else { return false }
     provider.loadDataRepresentation(forTypeIdentifier: sidebarRow.identifier) { data, _ in
       Task { @MainActor in
-        if let source = drag.claim(data, for: expected) {
+        if let source = browser.drag.claim(data, for: expected) {
           browser.place(source, placement, anchor.id)
         }
       }

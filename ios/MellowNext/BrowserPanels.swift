@@ -8,6 +8,8 @@ extension Panel {
     case .location: "Address"
     case .newFolder: "New folder"
     case .subfolder: "New subfolder"
+    case .group: "New folder with selection"
+    case .position(_, let inside): inside ? "Add to folder" : "Choose position"
     case .createSpace: "New Space"
     case .createIsolated: "New isolated Space"
     case .renameSpace: "Rename Space"
@@ -169,6 +171,7 @@ private struct EditName: View {
     case .rename(let id): browser.edit(.rename, id, title)
     case .newFolder: browser.edit(.newFolder, space, title)
     case .subfolder(let parent): browser.createFolder(title, under: parent)
+    case .group(let pickup): browser.group(pickup, title: title)
     default: return
     }
     browser.sheet = nil
@@ -644,7 +647,7 @@ struct BrowserPanels: View {
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
-    case .newFolder, .subfolder, .createSpace, .createIsolated, .renameSpace, .rename:
+    case .newFolder, .subfolder, .group, .createSpace, .createIsolated, .renameSpace, .rename:
       EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
@@ -652,6 +655,8 @@ struct BrowserPanels: View {
     case .copyLocal: LocalCopyPanel(browser: browser)
     case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let id): destinations(id)
+    case .position(let pickup, let inside):
+      TabPositionView(browser: browser, pickup: pickup, inside: inside)
     case .confirmMove(let request): review(request)
     case .unfinished:
       List(browser.pendingMoves, id: \.tab) { request in
