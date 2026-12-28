@@ -71,7 +71,7 @@ extension Browsing {
     from page: BrowserPage, source: String, multiple: Bool,
     completion: @escaping @MainActor ([URL]?) -> Void
   ) {
-    guard upload == nil, question == nil, canAsk(page),
+    guard capture.prompt == nil, upload == nil, question == nil, canAsk(page),
       let origin = siteOrigin(page: page.url), siteOrigin(page: source) == origin
     else {
       completion(nil)
@@ -124,6 +124,7 @@ extension Browsing {
   }
 
   func cancelRequests(from page: BrowserPage? = nil) {
+    capture.cancel(from: page)
     if page == nil || offeredLink?.owner == page?.key { offeredLink = nil }
     cancelQuestion(from: page)
     if let request = upload, page == nil || request.owner == page?.key {

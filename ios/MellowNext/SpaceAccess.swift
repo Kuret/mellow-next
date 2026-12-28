@@ -57,9 +57,15 @@ final class PasswordRequest {
 final class SpaceAccess {
   private let root: Session
   @ObservationIgnored weak var primary: Browsing?
-  private(set) var prompt: PasswordRequest?
-  private(set) var child: Browsing?
-  private(set) var isolated: Browsing?
+  private(set) var prompt: PasswordRequest? {
+    didSet { if prompt != nil { primary?.capture.leave() } }
+  }
+  private(set) var child: Browsing? {
+    didSet { if child != nil { primary?.capture.leave() } }
+  }
+  private(set) var isolated: Browsing? {
+    didSet { if isolated != nil { primary?.capture.leave() } }
+  }
   @ObservationIgnored private var parked = [String: Browsing]()
   private var entered = Set<String>()
   var current: Browsing? { child ?? isolated ?? primary }

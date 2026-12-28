@@ -252,6 +252,7 @@ func exerciseBrowser() async throws {
   try await exerciseInPageHistory()
   try await exercisePageLinks()
   try await exerciseSiteQuestions()
+  try await exerciseCapturePermissions()
   try await exerciseFileDownloads()
   try exerciseUploadCopies()
   try await exerciseUploadReview()
@@ -722,6 +723,10 @@ private func exerciseIsolatedWindow() async throws {
     work.submit("https://notes.test")
     await work.drain()
     guard let page = work.active else { fatalError("Missing draft") }
+    work.commit(page, url: page.url, share: true)
+    work.finished(page, title: "Test", success: true)
+    await work.drain()
+    precondition(page.canReopen && CapturePage(page, in: work) == nil)
     page.input()
     work.hide()
     precondition(access.isolated == nil && ordinary.active === draft && draft.edited)
@@ -1526,4 +1531,126 @@ func exercisePersonalLink(directory: String) async throws {
   await management.load()
   precondition(management.peers.count == 3 && !management.peers.contains(where: { $0.recovery }))
   try send("updated")
+}
+@MainActor
+private func exerciseCapturePermissions() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: root)
+  let capture = browser.capture
+  let address = "https://lake.test:8443/path?private"
+  let origin = "https://lake.test:8443/"
+  browser.submit(address)
+  await browser.drain()
+  let page = browser.active!
+  func load(_ url: String, share: Bool = true) {
+    browser.commit(page, url: url, share: share)
+    browser.finished(page, title: "Lake", success: true)
+  }
+  precondition(CapturePage(page, in: browser) == nil)
+  load("http://lake.test")
+  precondition(CapturePage(page, in: browser) == nil)
+  load(address, share: false)
+  precondition(CapturePage(page, in: browser) == nil)
+  load(address)
+  await browser.drain()
+  let stamp = ContinuousClock.now
+  var responses: [Bool] = []
+  var stopped: [@MainActor () -> Void] = []
+  var accessible = true
+  func review(_ devices: CaptureInput = .both) {
+    browser.sheet = .protections
+    let site = CapturePage(page, in: browser)!
+    precondition(site.origin == "https://lake.test:8443")
+    precondition(capture.listen(in: browser, for: site, devices: devices, now: stamp))
+    precondition(browser.sheet == nil)
+  }
+  func request(
+    _ devices: CaptureInput = .both, principal: String = "https://lake.test:8443/",
+    frame: String = "https://lake.test:8443/", delay: Duration = .seconds(1)
+  ) {
+    capture.request(
+      in: browser, from: page, origin: principal, frame: frame, devices: devices,
+      now: stamp + delay, ready: { accessible }, shutdown: { stopped.append($0) },
+      reply: { responses.append($0) })
+  }
+  func answer(_ prompt: CapturePrompt, _ allow: Bool = true, delay: Duration = .seconds(2)) {
+    capture.answer(prompt, in: browser, approve: allow, now: stamp + delay)
+  }
+  request()
+  review(.microphone)
+  request(.microphone)
+  capture.touched(page, in: browser, now: stamp)
+  request(.microphone, principal: "https://lake.test/")
+  request(.microphone, frame: "https://other.example/")
+  request(.both)
+  request(.camera)
+  request(.microphone, delay: .seconds(3))
+  precondition(responses.count == 7 && responses.allSatisfy { !$0 })
+  let waiting = capture.review!
+  request(.microphone)
+  let first = capture.prompt!
+  precondition(first.candidate.devices == .microphone && capture.review == nil)
+  precondition(
+    browser.pageLink(from: page, url: address) == nil && !browser.acceptsFile(from: page))
+  browser.ask(.alert, from: page, source: origin, message: "Other") { precondition($0 == nil) }
+  precondition(browser.question == nil)
+  request(.microphone)
+  answer(first, false)
+  answer(first)
+  precondition(responses.count == 9 && capture.grant == nil)
+  review()
+  capture.dismiss(waiting)
+  capture.touched(page, in: browser, now: stamp + .seconds(59))
+  request(delay: .seconds(60))
+  precondition(responses.count == 10 && capture.prompt == nil)
+  capture.cancel()
+  func ask() -> CapturePrompt {
+    review()
+    capture.touched(page, in: browser, now: stamp)
+    request()
+    return capture.prompt!
+  }
+  let expired = ask()
+  answer(expired, delay: .seconds(31))
+  let revoked = ask()
+  accessible = false
+  answer(revoked)
+  accessible = true
+  let changed = ask()
+  load(address)
+  answer(changed)
+  let hidden = ask()
+  browser.reveal = true
+  answer(hidden)
+  browser.reveal = false
+  let shifted = ask()
+  browser.inPage(page, url: address + "#section", title: nil)
+  answer(shifted)
+  precondition(responses.count == 15 && responses.allSatisfy { !$0 })
+  precondition(!capture.busy && stopped.isEmpty)
+  await browser.drain()
+  let revision = root.revision()
+  let accepted = ask()
+  answer(accepted)
+  answer(accepted)
+  let grant = capture.grant!
+  precondition(responses.count == 16 && responses.last == true && stopped.isEmpty)
+  capture.stop(grant)
+  capture.stop(grant)
+  precondition(grant.stopping && stopped.count == 1 && capture.busy)
+  stopped[0]()
+  precondition(!capture.busy)
+  answer(ask())
+  let next = capture.grant!
+  stopped[0]()
+  browser.unloadCapture(grant)
+  precondition(capture.grant === next && !page.closed && root.revision() == revision)
+  browser.home()
+  precondition(next.stopping && stopped.count == 2)
+  browser.unloadCapture(next)
+  stopped[1]()
+  precondition(page.closed && !capture.busy && browser.side.item(page.tab) != nil)
+  browser.dispose()
 }

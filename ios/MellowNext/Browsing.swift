@@ -70,6 +70,7 @@ final class BrowserPage {
     return siteOrigin(page: url)
   }
   var canReopen: Bool { committed && shareable && !loading && failure == nil && !closed }
+  var captureDocument = UUID()
   var mediaSuspended = false
   var loading = true
   var back = false
@@ -170,7 +171,12 @@ final class Browsing {
   @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
   private(set) var selected: String {
-    didSet { if oldValue != selected { cancelRequests() } }
+    didSet {
+      if oldValue != selected {
+        cancelRequests()
+        capture.leave()
+      }
+    }
   }
   private(set) var layout: Layout?
   private(set) var prefs: Preferences
@@ -216,6 +222,7 @@ final class Browsing {
   var transfer: ZenTransfer?
   var zenSource: URL?
   @ObservationIgnored weak var offeredLink: PageLink?
+  let capture = SiteCapture()
   var question: SiteQuestion? { didSet { if question != nil { offeredLink = nil } } }
   var upload: SiteUpload? { didSet { if upload != nil { offeredLink = nil } } }
   var download: FileDownload? { didSet { if download != nil { offeredLink = nil } } }
@@ -352,6 +359,7 @@ final class Browsing {
           page.previous = true
         }
         cancelRequests(from: page)
+        capture.leave(page)
         if download?.owner == page.key { dismissDownload() }
         pages[id] = nil
         let key = page.key.uuidString
@@ -419,6 +427,7 @@ final class Browsing {
 
   func choose(_ space: String) {
     guard space != side.spaceId else { return }
+    capture.leave()
     resetSelection()
     selections[side.spaceId] = selected
     side = session.workspace(space: space)
@@ -486,7 +495,8 @@ final class Browsing {
   private func sourceForLink(_ page: BrowserPage) -> Row? {
     guard live, page === active, !page.closed, page.committed, page.failure == nil, !page.preview,
       !page.local, !side.locked, !reveal, preview == nil, sheet == nil, message == nil,
-      upload == nil, question == nil, download == nil, access?.isolated == nil,
+      upload == nil, question == nil, download == nil, capture.prompt == nil,
+      access?.isolated == nil,
       access?.child == nil, access?.prompt == nil, let row, row.id == page.tab,
       session.currentVisit(tab: page.tab)?.navigationId == row.navigationId
     else { return nil }
@@ -558,7 +568,9 @@ final class Browsing {
 
   func commit(_ page: BrowserPage, url: String, share: Bool) {
     guard !page.closed, let dest = webAddress(url: url) else { return }
-    if page.url != dest.url { cancelRequests(from: page) }
+    cancelRequests(from: page)
+    capture.leave(page)
+    page.captureDocument = UUID()
     if page.url.split(separator: "#").first != dest.url.split(separator: "#").first {
       page.edited = false
     }
@@ -627,9 +639,21 @@ final class Browsing {
 
   private func drop(_ id: String) {
     if let page = pages[id], download?.owner == page.key { dismissDownload() }
-    if let page = pages[id] { cancelRequests(from: page) }
+    if let page = pages[id] {
+      cancelRequests(from: page)
+      capture.closed(page)
+    }
     pages.removeValue(forKey: id)?.close()
     copies.removeAll { $0 == id }
+  }
+
+  func unloadCapture(_ grant: CaptureGrant) {
+    guard capture.grant === grant,
+      let id = pages.first(where: { $0.value.key == grant.page.owner })?.key
+    else { return }
+    let local = pages[id]?.local == true
+    drop(id)
+    if selected == id && local { home() }
   }
 
   func retry(_ id: String) {
@@ -654,6 +678,7 @@ final class Browsing {
     dismissDownload()
     sheet = nil
     offered = nil
+    capture.leave()
     linkAccess?.close()
     preview?.close()
     preview = BrowserPage(preview: link)
@@ -761,7 +786,10 @@ final class Browsing {
     reveal = false
     dismissPreview()
     offered = nil
-    for page in pages.values { page.close() }
+    for page in pages.values {
+      capture.closed(page)
+      page.close()
+    }
     pages = [:]
     #if os(iOS)
       currentStore = nil
