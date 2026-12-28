@@ -376,10 +376,10 @@ class Window:
         ppm = checked("grim", "-g", f"{origin + 8},{top} 44x{height}", "-t", "ppm", "-")
         return ppm.count(ICON) >= 70
 
-    def logger_toolbar(self):
+    def logger_toolbar(self, offset=598):
         # The blue filter in the pinned logger sits above the request list.
         origin = self.get()["rect"]["x"]
-        ppm = checked("grim", "-g", f"{origin + 598},12 325x115", "-t", "ppm", "-")
+        ppm = checked("grim", "-g", f"{origin + offset},12 325x115", "-t", "ppm", "-")
         return ppm.count(bytes.fromhex("2d75db")) >= 48
 
     def pixel(self, shade, x=550, tolerance=2, y=140):
@@ -2508,6 +2508,13 @@ def exercise_storage(root, mixed):
         left.pixel(GREEN)
         assert requests["cookie"] == 1
         assert visits == Counter({"/entry": 1, "/article": 1})
+        if os.environ.get("MELLOW_CEF_UBO"):
+            key("t", value="> logger")
+            wait("Chromium logger", lambda: left.logger_toolbar(245))
+            checked("wtype", "-s", "90", "-k", "Escape")
+            left.pixel(GREEN)
+            assert visits == Counter({"/entry": 1, "/article": 1})
+            print("Chromium opened the uBlock Origin logger without navigating the tab.")
         right.focus()
         key("2")
         right.pixel(PLUM)

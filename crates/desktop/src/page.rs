@@ -67,6 +67,8 @@ pub struct Page {
     pub back: bool,
     pub forward: bool,
     pub shield: bool,
+    pub ublock: bool,
+    pub blocker_ready: bool,
     muted: bool,
     pub panel: BlockerPanel,
     pub badge: String,
@@ -242,21 +244,38 @@ impl Page {
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
+        // The experiment never changes the engine of an incoming Preview
+        // or a restricted Space. It has its own helper and site-data lease.
+        let experiment = (cfg!(target_os = "linux")
+            && engine == "Chromium"
+            && storage.as_ref().is_some_and(|p| !p.is_restricted()))
+        .then(|| std::env::var_os("MELLOW_CEF_UBO"))
+        .flatten()
+        .map(std::path::PathBuf::from);
+        let ublock = engine == "Gecko" || experiment.is_some();
         let path = if engine == "Gecko" {
             mellow_host::gecko_helper()
         } else {
-            mellow_host::cef_helper()
+            experiment.or_else(mellow_host::cef_helper)
         };
-        let result = path.filter(|p|p.is_file())
-            .ok_or_else(|| format!("The {engine} helper is missing. Open Mellow Next from the extracted browser folder."))
+        let result = path
+            .filter(|path| path.is_file())
+            .ok_or_else(|| {
+                format!(
+                    "The {engine} helper is missing. Open Mellow Next from the extracted browser folder."
+                )
+            })
             .and_then(|path| {
-                let url=document.url.clone();
-                match (engine,storage) {
-                    ("Gecko",Some(profile))=>profile.gecko(path,url,size),
-                    ("Gecko",None)=>mellow_host::browse_gecko(path,url,size),
-                    (_,Some(profile))=>profile.chromium(path,url,size,true),
-                    (_,None)=>mellow_host::browse(path,url,size,true),
-                }.map_err(|e|e.to_string())
+                let url = document.url.clone();
+                match (engine, storage) {
+                    ("Gecko", Some(profile)) => profile.gecko(path, url, size),
+                    ("Gecko", None) => mellow_host::browse_gecko(path, url, size),
+                    #[cfg(target_os = "linux")]
+                    ("Chromium", Some(profile)) if ublock => profile.chromium_ubo(path, url, size),
+                    (_, Some(profile)) => profile.chromium(path, url, size, true),
+                    (_, None) => mellow_host::browse(path, url, size, true),
+                }
+                .map_err(|e| e.to_string())
             });
         let (host, failure) = match result {
             Ok(host) => (Some(host), None),
@@ -282,6 +301,8 @@ impl Page {
             back: false,
             forward: false,
             shield: true,
+            ublock,
+            blocker_ready: false,
             muted: false,
             panel: BlockerPanel::Closed,
             badge: String::new(),
@@ -738,6 +759,7 @@ impl Page {
                     badge,
                 } => {
                     self.shield = enabled;
+                    self.blocker_ready = true;
                     self.badge = badge;
                     if panel != self.panel {
                         self.context = Arc::new(());

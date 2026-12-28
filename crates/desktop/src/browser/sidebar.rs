@@ -271,12 +271,17 @@ impl Browser {
             row = row.child(
                 self.tool(
                     "protect",
-                    if protection {
+                    if self
+                        .page()
+                        .is_some_and(|p| p.ublock && (!p.blocker_ready || p.crashed()))
+                    {
+                        "shield"
+                    } else if protection {
                         "shield-check"
                     } else {
                         "shield-off"
                     },
-                    if self.page().is_some_and(|p| p.engine == "Gecko") {
+                    if self.page().is_some_and(|p| p.ublock) {
                         "uBlock Origin"
                     } else {
                         "Page protections"

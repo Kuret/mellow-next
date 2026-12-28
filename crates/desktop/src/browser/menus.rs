@@ -847,7 +847,7 @@ impl Browser {
             }
             Media(state) => return state.entries(),
             Protection => {
-                if let Some(page) = self.page().filter(|p| p.engine == "Gecko") {
+                if let Some(page) = self.page().filter(|p| p.ublock) {
                     if page.panel != BlockerPanel::Closed {
                         v.push(
                             Item::new(
@@ -1116,9 +1116,16 @@ impl Browser {
             ),
             Protection
                 if let Some(page) = self.page()
-                    && page.engine == "Gecko" =>
+                    && page.ublock =>
             {
-                let status = if !page.shield {
+                let status = if page.crashed() {
+                    return (
+                        "uBlock Origin".into(),
+                        "Reload the page to restart the extension.".into(),
+                    );
+                } else if !page.blocker_ready {
+                    return ("uBlock Origin".into(), "Starting uBlock Origin…".into());
+                } else if !page.shield {
                     "Off for this site".into()
                 } else if page.badge.is_empty() {
                     "On for this site".into()
@@ -1128,7 +1135,8 @@ impl Browser {
                 return (
                     "uBlock Origin".into(),
                     format!(
-                        "{status}. Tabs that share this Gecko session use the same extension settings."
+                        "{status}. Tabs in this {} session share extension settings.",
+                        page.engine
                     ),
                 );
             }
