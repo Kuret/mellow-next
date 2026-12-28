@@ -107,9 +107,37 @@ python3 helpers/gecko/build.py linux windows macos
 python3 helpers/gecko/build.py --refresh linux windows macos
 ```
 
-Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper connects back once to the local shell. Its profile is temporary unless the user chooses to [keep site data](BROWSER.md#site-data-on-this-device). A regular Firefox executable has no Mellow integration.
+Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper connects back once to the local shell. It follows the [site data setting](BROWSER.md#site-data-on-this-device) for that profile or isolated Space. A regular Firefox executable has no Mellow integration.
 
 On Linux each Gecko profile connects to a private Wayland compositor. Each page presents shared-memory buffers in its own window. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
+
+### Test WebRender output from source
+
+The optional [source build](../helpers/gecko/compositor.py) keeps the most recent completed WebRender frame for each headless window. This experiment runs on x86-64 Linux. It keeps the [native patch](../helpers/gecko/compositor/webrender.patch) and its build tree separate from the Gecko binaries in the Windows and Linux packages.
+
+Use Mozilla’s [Linux build prerequisites](https://firefox-source-docs.mozilla.org/setup/linux_build.html) with Clang, LLD, Rust, NASM and cbindgen on PATH. The test machine used NASM 3.01 and cbindgen 0.29.4. The Windows target also needs LLVM-MinGW, WIDL and Wine. Keep the host compiler first on PATH. The builder checks the downloaded source and tools against their pinned hashes, then checks the process and WebAssembly sandbox settings. Allow room for the source archive, a second checkout and one object directory per target under `target/gecko-compositor`.
+
+```sh
+python3 helpers/gecko/compositor.py linux -j 10
+export MELLOW_GECKO="$PWD/target/gecko-compositor/linux/dist/firefox/firefox"
+MELLOW_GECKO_COMPOSITOR=1 scripts/desktop-lab.sh target/release/mellow-lab demo 2
+unset MELLOW_GECKO
+
+python3 helpers/gecko/compositor.py windows -j 10
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --gecko-compositor --filter gecko
+```
+
+Run the builds one at a time. Use `--refresh` after JavaScript-only changes. When the native patch changes, reverse the previous patch in the disposable source checkout or start with a fresh build directory. The builder rejects a partial patch. The Windows test replaces Gecko only inside a temporary Wine prefix. This MinGW build omits WebRTC. Keep using the packaged renderer for microphone and camera tests.
+
+To test Windows texture transfers, use the [graphics prerequisites](#windows-and-macos) below and a Proton distribution with DXVK. The [window test](../scripts/windows-ui.py) checks the first launch separately, samples the animated page at three sizes, tests a dropdown in a second window, then checks wheel scrolling in GPUI. Chromium sends ordinary pixels in this test, so every texture import comes from Gecko.
+
+```sh
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files \
+    --gecko-compositor --gecko-textures --wheel --scale 1.5
+```
+
+The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITOR=1` with `MELLOW_GECKO_D3D11=1` lets the helper upload a frame to a new Direct3D texture and send a handle. The shell checks that the process belongs to the helper’s [Windows job](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-isprocessinjob) before duplicating any handle. The helper holds at most three unacknowledged handles per profile. A full queue, a failed export or an open dropdown uses the pixel path. Preview, protected Spaces and linked comparison panes always use pixels. See the [test results and startup limitations](RESULTS.md#gecko-compositor-experiment).
 
 ### Check full uBlock Origin on Chromium
 

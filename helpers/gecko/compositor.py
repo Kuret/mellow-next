@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a test Gecko renderer with a WebRender output for headless windows."""
+"""Build a test Gecko renderer that keeps WebRender frames for headless windows."""
 
 import argparse
 import os
@@ -257,7 +257,7 @@ def build_source(platform, jobs, refresh):
     if refresh:
         if not stamp.exists() or stamp.read_text().strip() != pin:
             raise ValueError(
-                "Build the current native Gecko patch before refreshing the modules."
+                "Build the current WebRender patch before refreshing the modules."
             )
         verify_config(obj)
     else:
@@ -293,7 +293,9 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("platform", choices=("linux", "windows"))
     cli.add_argument("-j", "--jobs", type=int, default=10)
-    cli.add_argument("--refresh", action="store_true")
+    cli.add_argument(
+        "--refresh", action="store_true", help="rebuild after JavaScript-only changes"
+    )
     args = cli.parse_args()
     if sys.platform != "linux" or os.uname().machine != "x86_64" or args.jobs < 1:
         cli.error("Use an x86-64 Linux host with at least one build job.")

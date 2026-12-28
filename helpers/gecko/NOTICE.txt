@@ -1,7 +1,8 @@
 Mellow Next · Private Gecko renderer
 
 This experimental renderer uses Gecko from Mozilla Firefox 162.0.2.
-It uses Mozilla artifact builds to run the Mellow browser interface.
+The packaged renderer uses Mozilla artifact builds. A separate local
+test build applies compositor/webrender.patch to the same Gecko source.
 Mozilla does not publish or support Mellow Next. The renderer is for
 private tests. Replace it with a fresh build when you update the engine.
 
