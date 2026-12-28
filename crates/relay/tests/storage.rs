@@ -173,7 +173,7 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM recovery", [], |r| r.get::<_, u32>(0))
@@ -451,5 +451,25 @@ fn a_backup_path_cannot_replace_a_symlink() -> anyhow::Result<()> {
     std::os::unix::fs::symlink(&destination, &alias)?;
     assert!(log.backup(&alias).is_err());
     assert!(alias.is_symlink() && !destination.exists());
+    Ok(())
+}
+#[test]
+fn existing_backups_remain_readable_across_the_transport_migration() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let db = dir.path().join("relay.sqlite");
+    let mut log = Log::create(&db)?;
+    let server = log.server;
+    log.first_device("wss://private.test/v1/live", false)?;
+    drop(log);
+    let old = rusqlite::Connection::open(&db)?;
+    old.execute_batch("ALTER TABLE server DROP COLUMN direct_pin; PRAGMA user_version=6; PRAGMA journal_mode=DELETE;")?;
+    drop(old);
+    assert_eq!(Log::verify_backup(&db)?.server, server);
+    assert_eq!(Log::open(&db)?.server, server);
+    let updated = rusqlite::Connection::open(&db)?;
+    assert!(
+        updated.query_row("SELECT direct_pin IS NULL FROM server", [], |row| row
+            .get::<_, bool>(0))?
+    );
     Ok(())
 }

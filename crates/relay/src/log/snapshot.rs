@@ -110,7 +110,10 @@ impl Log {
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
         let tx = db.transaction()?;
         let schema = tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        ensure!(schema == SCHEMA, "Unsupported relay backup version.");
+        ensure!(
+            matches!(schema, 6..=SCHEMA),
+            "Unsupported relay backup version."
+        );
         ensure!(
             tx.query_row("PRAGMA integrity_check(1)", [], |r| r.get::<_, String>(0))? == "ok",
             "SQLite found damage in the backup."
@@ -126,6 +129,19 @@ impl Log {
             !server.is_nil() && id == server.to_string(),
             "Invalid relay ID."
         );
+        if schema >= 7 {
+            let pin: Option<[u8; 32]> = tx.query_row(
+                "SELECT direct_pin FROM server WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )?;
+            if let Some(pin) = pin {
+                ensure!(
+                    pin != [0; 32] && setup::personal(&tx, server)?.is_some(),
+                    "The backup has an invalid relay identity."
+                );
+            }
+        }
         verify_account(&tx, server)?;
         let mut revisions = Revisions::new(&tx)?;
         let mut info = Snapshot {
