@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from build import HERE, REPO, SOURCES, VERSION, download, verify
+from build import HERE, REPO, SOURCES, VERSION, download, verify, verify_prepared
 
 EXTENSION = {
     "url": "https://github.com/gorhill/uBlock/releases/download/1.78.2/uBlock0_1.78.2.chromium.zip",
@@ -33,6 +33,7 @@ RUNTIME = (
 def bundle(work, archive, destination):
     if destination.exists() or destination.is_symlink():
         raise ValueError(f"Choose a new directory. {destination} already exists.")
+    verify_prepared(work)
     src = work / "src"
     runtime = src / "out/Mellow"
     version = f'#define CEF_VERSION "{SOURCES["cef"]["version"]}"'

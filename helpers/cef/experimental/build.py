@@ -124,6 +124,25 @@ def prepare(work, source):
     shutil.copyfile(SETTINGS, source / "out/Mellow/args.gn")
 
 
+def fingerprint(source):
+    pinned = {p.name: digest(p) for p in (HERE / "sources.json", PATCH, SETTINGS)}
+    pinned["prepared"] = {p: digest(source / p) for p in SOURCES["before_patch"]}
+    return pinned
+
+
+def verify_prepared(work):
+    source = work / "src"
+    stamp = work / "prepared.json"
+    if not stamp.is_file():
+        raise ValueError(
+            f"No completed preparation found. Choose a new --work directory outside {source}."
+        )
+    pinned = fingerprint(source)
+    if json.loads(stamp.read_bytes()) != pinned:
+        raise ValueError("CEF inputs changed. Start with a new --work directory.")
+    verify(source / "out/Mellow/args.gn", pinned["args.gn"])
+
+
 def build(work, jobs, prepare_only):
     source = work / "src"
     stamp = work / "prepared.json"
@@ -132,21 +151,11 @@ def build(work, jobs, prepare_only):
         PATH=f"{source}/buildtools/linux64:{os.environ['PATH']}",
         PYTHONDONTWRITEBYTECODE="1",
     )
-    files = [HERE / "sources.json", PATCH, SETTINGS]
-    pinned = {p.name: digest(p) for p in files}
     if not source.exists():
         prepare(work, source)
-        pinned["prepared"] = {p: digest(source / p) for p in SOURCES["before_patch"]}
-        stamp.write_text(json.dumps(pinned, sort_keys=True))
+        stamp.write_text(json.dumps(fingerprint(source), sort_keys=True))
     else:
-        if not stamp.is_file():
-            raise ValueError(
-                f"No completed preparation found. Choose a new --work directory outside {source}."
-            )
-        pinned["prepared"] = {p: digest(source / p) for p in SOURCES["before_patch"]}
-        if json.loads(stamp.read_bytes()) != pinned:
-            raise ValueError("CEF inputs changed. Start with a new --work directory.")
-        verify(source / "out/Mellow/args.gn", pinned["args.gn"])
+        verify_prepared(work)
     run(source, "buildtools/linux64/gn", "gen", "out/Mellow", f"--threads={jobs}")
     ninja = ["ninja", "-C", "out/Mellow", "-j", str(jobs)]
     if prepare_only:
