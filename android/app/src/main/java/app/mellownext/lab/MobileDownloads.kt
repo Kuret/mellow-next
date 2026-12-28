@@ -96,12 +96,16 @@ private fun parse(response: WebResponse, page: MobileTab, body: InputStream): Of
  * The document provider creates a new file. Refuse an unexpected existing file, and truncate our
  * own partial write on a failed or cancelled copy.
  */
-internal suspend fun saveDocument(handle: ParcelFileDescriptor, file: OfferedFile) {
+internal suspend fun writeNewDocument(
+    handle: ParcelFileDescriptor,
+    copy: suspend (OutputStream) -> Unit,
+) {
     ParcelFileDescriptor.AutoCloseOutputStream(handle).use { out ->
         val channel = out.channel
         if (channel.size() != 0L || channel.position() != 0L) throw IOException()
         try {
-            file.copyTo(out)
+            copy(out)
+            currentCoroutineContext().ensureActive()
             channel.force(true)
         } catch (error: Throwable) {
             runCatching { channel.truncate(0) }
@@ -110,11 +114,21 @@ internal suspend fun saveDocument(handle: ParcelFileDescriptor, file: OfferedFil
     }
 }
 
-internal suspend fun saveDocument(context: Context, uri: Uri, file: OfferedFile) {
+internal suspend fun writeNewDocument(
+    context: Context,
+    uri: Uri,
+    copy: suspend (OutputStream) -> Unit,
+) {
     require(uri.scheme == "content" && DocumentsContract.isDocumentUri(context, uri))
     val handle = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException()
-    saveDocument(handle, file)
+    writeNewDocument(handle, copy)
 }
+
+internal suspend fun saveDocument(handle: ParcelFileDescriptor, file: OfferedFile) =
+    writeNewDocument(handle, file::copyTo)
+
+internal suspend fun saveDocument(context: Context, uri: Uri, file: OfferedFile) =
+    writeNewDocument(context, uri, file::copyTo)
 
 internal class MobileDownloads(
     private val state: BrowserState,
