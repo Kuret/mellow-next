@@ -21,23 +21,23 @@ impl Review {
         match self {
             Self::Current(State::Available) => (
                 "Add Mellow Next to Default apps?",
-                "This lists Mellow Next for HTTP and HTTPS links on your Windows account. You choose the default in Windows. Links open in Preview. Use test pages only.",
+                "This adds Mellow Next to Default apps for HTTP and HTTPS links on your Windows account. You choose the default in Windows. Links open in Preview. Use test pages only.",
             ),
             Self::Current(State::Registered) => (
                 "Windows web links",
-                "Mellow Next is listed in Default apps. Windows decides which browser opens HTTP and HTTPS links. Remove this entry before moving the folder.",
+                "Mellow Next is listed in Default apps. Windows decides which browser opens HTTP and HTTPS links. Remove this listing before moving or deleting the folder.",
             ),
             Self::Current(State::Incomplete) => (
-                "Finish adding Mellow Next?",
-                "Some entries are missing. You can repair or remove this copy’s listing in Windows.",
+                "The listing is incomplete",
+                "Some entries are missing. Repair or remove this copy’s listing here.",
             ),
             Self::Current(State::Conflict) => (
                 "Another listing already exists",
-                "This copy can’t change the existing listing. Remove it from the copy that added it.",
+                "This copy can’t change the existing listing. Open the copy that added it and remove the listing there.",
             ),
             Self::Current(State::Unavailable) => (
-                "Can’t register this copy",
-                "Extract the full ZIP to a local folder without a % sign in its path. Open Mellow Next from that folder.",
+                "Can’t add this copy to Default apps",
+                "Extract the full ZIP, including the cef folder, to a local path without a % sign. Open Mellow Next from that folder.",
             ),
             Self::Remove => (
                 "Remove Mellow Next from Default apps?",
@@ -58,7 +58,7 @@ impl Review {
         );
         let remove = Entry::new(
             "trash-2",
-            "Remove from list…",
+            "Remove listing…",
             Op::Menu(Panel::WebLinks(Self::Remove)),
         );
         let settings = Entry::new(
@@ -91,7 +91,7 @@ impl Review {
                 settings,
                 Entry::new(
                     "trash-2",
-                    "Remove from list",
+                    "Remove listing",
                     Op::WindowsLinks(Action::Remove),
                 )
                 .danger(),

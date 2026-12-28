@@ -45,6 +45,8 @@ Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-
 
 Type spaces, shifted punctuation, an AltGr character and a dead-key accent into the address field and a test form in both engines. Inspect a heading, leave the page open for several minutes and switch tabs. Launch Mellow again with an HTTP or HTTPS link. Preview should open in the existing window.
 
+In the personal Windows build, use a test account and choose **Settings → Windows web links → Add to Default apps**. Choose **Open Default apps** and check the HTTP and HTTPS entries. The previous default should stay selected. Remove the listing before deleting or moving the test folder.
+
 ## Check the site and tab sound
 
 Use two controlled pages with separate audio controls. Open **Page protections** on each one. Check the origin and engine. Where **Copy origin** is available, check that the clipboard omits the path, query and fragment. Choose **Mute tab** on one page and confirm the other can still play. On iPhone and iPad, check that **Suspend media** also pauses video. Switch tabs twice and check that the first page is still muted or paused on this device. The peer should have its own sound setting.

@@ -158,7 +158,9 @@ Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/de
 
 ## Open an incoming link in Preview
 
-On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link over a local socket. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. Use **Keep** or **Ctrl+Enter** to choose a Space or folder for the current address. If the page redirects during the review, choose **Keep** again.
+On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link to the running browser over a local socket on Linux and macOS or a named pipe on Windows. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. Use **Keep** or **Ctrl+Enter** to choose a Space or folder for the current address. If the page redirects during the review, choose **Keep** again.
+
+**Windows** · In the personal desktop ZIP, choose **Settings → Windows web links → Add to Default apps**. This lists Mellow Next for HTTP and HTTPS links under your Windows account. Leave your everyday browser as the default during testing. Adding the listing leaves your default browser unchanged. **Open Default apps** takes you to [Windows Settings](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). Choose **Remove listing** before moving or deleting the extracted folder. The two-device test and custom profiles omit this option.
 
 Android handles incoming web links in a private GeckoView session. **Keep original link** saves the address the other app sent, even after a redirect. The private session can’t establish whether a later page came from a form. The iOS client handles incoming links through WebKit. Default-browser distribution needs Apple entitlements. Avoid making a test build the system default.
 
