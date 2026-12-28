@@ -79,6 +79,22 @@ Use the second command after JavaScript-only changes. See the [Gecko build notes
 
 On Linux each Gecko profile connects to a private Wayland compositor. Each page presents shared-memory buffers in its own window. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
 
+### Check full uBlock Origin on Chromium
+
+This Linux check tests whether CEF can load the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Build the helper first. Install bubblewrap so the test can use only loopback. The script checks the ZIP against the pinned SHA-256 before extracting it. It opens two local pages in a fresh saved profile and in a temporary profile. It never uses your browser profile.
+
+```sh
+scripts/desktop-lab.sh true
+curl -fLSs --proto '=https' --proto-redir '=https' \
+    https://github.com/gorhill/uBlock/releases/download/1.78.2/uBlock0_1.78.2.chromium.zip \
+    -o target/ubo-chromium.zip
+bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
+    --dev /dev --proc /proc --tmpfs /tmp \
+    python3 -B scripts/cef-extensions.py target/ubo-chromium.zip
+```
+
+On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). Only the test uses the command-line extension loader. If the result changes after an upgrade, check blocking on cold load, the picker, the logger and tab selection in a split before enabling the extension.
+
 ### Windows and macOS
 
 **Windows x64** · Use the MSVC Rust toolchain, Visual Studio C++ tools, a Windows SDK with the DirectX shader compiler, CMake and Python. In a developer PowerShell, build the release executables, then start the demo with the bundled CEF sandbox bootstrap.
