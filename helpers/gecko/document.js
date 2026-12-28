@@ -1,42 +1,94 @@
 function findInPage(view) {
+  // FinderParent launches an asynchronous frame search. Calling findAgain
+  // before the count arrives can reset the selection or cancel that count.
+  // Keep the latest text and run its Return/Shift+Return steps in order.
+  let finder = null;
   let query = "";
+  let running = null;
+  let timer = null;
+  const pending = [];
+
+  function finish() {
+    clearTimeout(timer);
+    timer = null;
+    running = null;
+    pump();
+  }
+
+  function pump() {
+    if (running || !pending.length || closed || !finder) return;
+    const job = (running = pending.shift());
+    // A discarded subframe can leave the finder without a count.
+    // Never let a missing reply strand later searches.
+    timer = setTimeout(() => {
+      if (running === job) finish();
+    }, 2000);
+    if (job.next) finder.findAgain(job.text, !job.forward, false, false);
+    else {
+      finder.onFindbarOpen();
+      finder.fastFind(job.text, false, false);
+    }
+  }
+
   const listener = {
     onCurrentSelection() {},
     onHighlightFinished() {},
     onFindResult({ searchString }) {
-      if (searchString !== query || !query) return;
-      // FinderParent.doFind has already queued the highlight and count.
-      // A second count races the next step and can report the previous index.
-      view.wake();
+      if (running?.text !== searchString || closed) return;
+      running.found = true;
+      if (query === searchString) view.wake();
     },
     onMatchesCountResult({ searchString, current, total, limit }) {
-      if (searchString !== query || !query) return;
-      const count = total < 0 ? limit : total;
-      emit({
-        Matches: {
-          index: Math.max(current || 0, 0),
-          total: Math.max(count || 0, 0),
-        },
-      });
-      view.wake();
+      if (!running?.found || running.text !== searchString || closed) return;
+      if (searchString === query && !running.superseded) {
+        const count = total < 0 ? limit : total;
+        emit({
+          Matches: {
+            index: Math.max(current || 0, 0),
+            total: Math.max(count || 0, 0),
+          },
+        });
+        view.wake();
+      }
+      finish();
     },
   };
-  return ({ text, next, forward }) => {
-    const finder = browser.finder;
-    finder.addResultListener(listener);
-    const again = next && text === query;
-    query = text;
-    if (!query) {
-      finder.removeSelection(false);
-      finder.onFindbarClose();
-      finder.removeResultListener(listener);
+
+  function reset() {
+    pending.length = 0;
+    query = "";
+    if (!finder) return;
+    finder.removeResultListener(listener);
+    finder = null;
+    finish();
+  }
+
+  function submit({ text, next, forward }) {
+    if (finder && finder !== browser.finder) reset();
+    if (!text) {
+      const current = finder;
+      reset();
+      current?.removeSelection(false);
+      current?.onFindbarClose();
       browser.focus();
-    } else if (again) finder.findAgain(query, !forward, false, false);
-    else {
-      finder.onFindbarOpen();
-      finder.fastFind(query, false, false);
+      return;
     }
-  };
+    if (!finder) {
+      finder = browser.finder;
+      finder.addResultListener(listener);
+    }
+    if (!next || text !== query) {
+      if (running) running.superseded = true;
+      pending.length = 0;
+      query = text;
+      next = false;
+    }
+    if (pending.length < 128) pending.push({ text, next, forward });
+    pump();
+  }
+
+  submit.reset = reset;
+  return submit;
 }
 
 // Firefox loads site icons with the document's security policy. Use only a

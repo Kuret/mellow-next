@@ -1242,6 +1242,36 @@ fn gecko_links() -> Result<()> {
 }
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_find_burst() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let root = format!("{}/", a.origin);
+    let mut tab = Tab::gecko(&root)?;
+    tab.title("Seabirds")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    // Paste a search and hit Return before the first result comes back.
+    // Every step must move from the preceding selection, including reverse.
+    for (next, forward) in [(false, true), (true, true), (true, true), (true, false)] {
+        tab.host.web(A::Find {
+            text: "puffin".into(),
+            forward,
+            next,
+        });
+    }
+    let mut replies = Vec::new();
+    let start = Instant::now();
+    while replies.len() < 4 && start.elapsed() < Duration::from_secs(8) {
+        for event in tab.host.events() {
+            if let E::Matches { index, total } = event {
+                replies.push((index, total));
+            }
+        }
+        thread::sleep(Duration::from_millis(8));
+    }
+    assert_eq!(replies, [(1, 2), (2, 2), (1, 2), (2, 2)]);
+    Ok(())
+}
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_find() -> Result<()> {
     let a = Site::new(String::new())?;
     let root = format!("{}/", a.origin);

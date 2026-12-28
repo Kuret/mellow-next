@@ -271,6 +271,7 @@ function startView({ extension, action }, owners) {
     share = safe;
     previousTitle = "";
     if (!sameDocument) {
+      find.reset();
       input.reset();
       reader.changed();
       if (muted || hidden) applySound();
@@ -416,6 +417,7 @@ function startView({ extension, action }, owners) {
 
   function control(data) {
     if (data === "Close") {
+      find.reset();
       uploads?.cancel();
       quit();
     } else if (data.Pulse) {
