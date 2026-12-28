@@ -21,6 +21,7 @@ const FLAGS: u32 =
 pub struct SharedImage {
     pub(super) size: Size,
     pub(super) handle: OwnedHandle,
+    pub(super) fallback: Option<super::Readback>,
 }
 
 impl SharedImage {
@@ -29,8 +30,15 @@ impl SharedImage {
     }
 
     pub fn readback(&self) -> Result<Frame> {
+        if let Some(reader) = &self.fallback {
+            return self.read(&mut reader.lock().unwrap());
+        }
+        self.read(&mut Reader::default())
+    }
+
+    fn read(&self, reader: &mut Reader) -> Result<Frame> {
         let size = self.size;
-        let pixels = Reader::default().with_input(
+        let pixels = reader.with_input(
             self.handle.as_handle(),
             size.width(),
             size.height(),
@@ -200,7 +208,11 @@ impl Device {
         let handle = unsafe { OwnedHandle::from_raw_handle(raw.0) };
         self.finish_copy(&output, input)?;
         key.release()?;
-        Ok(SharedImage { size, handle })
+        Ok(SharedImage {
+            size,
+            handle,
+            fallback: None,
+        })
     }
 }
 

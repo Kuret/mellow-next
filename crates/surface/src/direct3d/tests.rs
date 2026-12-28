@@ -161,6 +161,7 @@ fn synthetic_handle() -> SharedImage {
     let (reader, _writer) = std::io::pipe().unwrap();
     SharedImage {
         handle: reader.into(),
+        fallback: None,
         size: crate::Size::new(323, 225),
     }
 }

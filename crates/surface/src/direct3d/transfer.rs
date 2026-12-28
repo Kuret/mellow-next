@@ -102,6 +102,7 @@ impl Exports {
 /// Host side. No API in the helper needs the host process handle or PID.
 pub struct Imports {
     child: OwnedHandle,
+    fallback: super::Readback,
     last: u64,
     receipt: Option<NonZeroU64>,
 }
@@ -110,6 +111,7 @@ impl Imports {
     pub fn new(child: &std::process::Child) -> Result<Self> {
         Ok(Self {
             child: child.as_handle().try_clone_to_owned()?,
+            fallback: Default::default(),
             last: 0,
             receipt: None,
         })
@@ -142,6 +144,7 @@ impl Imports {
         self.receipt = Some(offer.index);
         Ok(SharedImage {
             size: offer.size,
+            fallback: Some(self.fallback.clone()),
             handle,
         })
     }

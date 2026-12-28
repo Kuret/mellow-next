@@ -32,6 +32,10 @@ pub struct Reader {
     gpu: Option<Device>,
 }
 
+// Only callers requesting pixels use this device. Share it across successive
+// frames on the same connection. Never hold a reference to the sender.
+type Readback = std::sync::Arc<std::sync::Mutex<Reader>>;
+
 impl Reader {
     fn adapter(&mut self, handle: HANDLE) -> Result<Option<LUID>> {
         if self.use_default {
