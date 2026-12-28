@@ -4,6 +4,8 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CookieJar.h>
 
+#include "composition.h"
+
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
 // The lab gives each process an empty home and mounts no user directories.
@@ -18,7 +20,7 @@ bool profile_fixture(URL::URL const& url)
     auto path = url.serialize_path();
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
-        || path == "/screen"sv;
+        || path == "/screen"sv || path == "/ime"sv;
 }
 
 struct ProfilePane {
@@ -28,11 +30,13 @@ public:
     explicit ProfilePane(NonnullOwnPtr<WebView::HeadlessWebView> owner)
         : view(move(owner))
         , controls { *view }
+        , composition(*view)
     {
     }
 
     NonnullOwnPtr<WebView::HeadlessWebView> view;
     Controls controls;
+    MarkedText composition;
 };
 
 struct ProfileTest {
@@ -119,7 +123,10 @@ struct ProfileTest {
             if (next != expected && next.serialize() != "about:blank"sv)
                 loop.quit(8);
         };
-        panes.set(id, make<ProfilePane>(move(view)));
+        auto pane = make<ProfilePane>(move(view));
+        if (url->serialize_path() == "/ime"sv)
+            pane->composition.watch(stream, id);
+        panes.set(id, move(pane));
         last_id = id;
         page.load_from_browser_ui(*url);
         return true;
@@ -142,18 +149,37 @@ struct ProfileTest {
         if (auto pulse = command->get_object("Pulse"sv); pulse.has_value())
             return Comparison::pulse(page, stream, *pulse, id);
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
+            if (*hidden)
+                pane.composition.cancel();
             using Visibility = Web::HTML::VisibilityState;
             page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
             return true;
         }
         if (command->has_object("Input"sv))
             return pane.controls.input(*command);
+        if (auto simple = command->get_string("Web"sv); simple.has_value()) {
+            if (*simple == "CancelComposition"sv)
+                pane.composition.cancel();
+            else if (*simple == "FinishComposition"sv)
+                pane.composition.finish();
+            else
+                return false;
+            return true;
+        }
         if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto compose = event->get_object("Compose"sv); compose.has_value())
+                return pane.composition.compose(*compose, stream, id);
+            if (auto text = event->get_string("CommitComposition"sv); text.has_value())
+                return pane.composition.commit(*text);
             if (auto click = event->get_object("Click"sv); click.has_value()) {
                 auto down = click->get_bool("down"sv);
+                if (down.value_or(false))
+                    pane.composition.cancel();
                 return down.has_value() && click->get_string("button"sv) == "Left"sv && pane.controls.press(*down);
             }
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
+                if (!*focus)
+                    pane.composition.cancel();
                 page.set_has_system_focus(*focus);
                 return true;
             }

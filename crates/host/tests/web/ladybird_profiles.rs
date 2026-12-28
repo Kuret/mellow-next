@@ -165,6 +165,19 @@ fn ladybird_permissions() -> Result<()> {
     let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
     permissions::check(host, &url, false)
 }
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_ime() -> Result<()> {
+    let mut profile = SiteData::default();
+    composition::check(|url| {
+        Ok(Tab {
+            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
+            seen: vec![],
+        })
+    })
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]
