@@ -2847,6 +2847,29 @@ def exercise_persistent(root, mixed):
             if cancel:
                 checked("wtype", "-k", "Escape", "-s", "100")
 
+        def interval(days):
+            key("t", value="> site data")
+            down = ["-k", "Down", "-s", "80"]
+            checked(
+                "wtype",
+                "-s",
+                "150",
+                *(down * 2),
+                "-k",
+                "Return",
+                "-s",
+                "180",
+                *(down * {1: 2, 7: 3}[days]),
+                "-k",
+                "Return",
+                "-s",
+                "300",
+                "-k",
+                "Escape",
+                "-s",
+                "130",
+            )
+
         def markers():
             return set((root / "db-1" / "sites").glob("*.owner"))
 
@@ -2945,6 +2968,64 @@ def exercise_persistent(root, mixed):
         print(
             "A saved sign-in in the protected Space survived a restart. Clearing it left the ordinary sign-in intact."
         )
+        if clock := os.getenv("MELLOW_TEST_CLOCK"):
+            # Shift only this one shell. Helpers run with a clean environment
+            # and the relay, second window and host clock stay untouched.
+            left.focus()
+            interval(7)
+            left.pixel(GREEN)
+            key("t", value="> orchard")
+            left.title("Orchard · Isolated Space · Mellow Next")
+            key("2")
+            left.pixel(GREEN)
+            interval(1)
+            left.pixel(GREEN)
+            old = (set((root / "db-1").rglob("*.owner")) - markers()).pop()
+            key("t", value="> back to spaces")
+            left.pixel(GREEN)
+            key("q")
+            first.wait(timeout=12)
+            start("keyboard-advanced", "wtype", "-k", "Escape", "-s", "3600000")
+            time.sleep(0.25)
+            before = visits.copy()
+            first = start(
+                "later",
+                BIN / "mellow-desktop",
+                "--data",
+                root / "db-1",
+                "--profile",
+                db / "peer-1.mellow.json",
+                env={
+                    **os.environ,
+                    "LD_PRELOAD": str(Path(clock).resolve(strict=True)),
+                    "FAKETIME_DONT_FAKE_MONOTONIC": "1",
+                    "FAKETIME": "+2d",
+                },
+            )
+            left = Window(first)
+            left.focus()
+            time.sleep(0.45)
+            assert old.exists() and markers() == {initial} and visits == before
+            key("2")
+            left.pixel(GREEN)
+            key("t", value="> orchard")
+            left.title("Orchard · Isolated Space · Mellow Next")
+            wait("expired isolated site data", lambda: not old.exists())
+            assert markers() == {initial} and saved_count() == 2
+            assert visits == before + Counter({"/article": 1})
+            key("2")
+            left.pixel(PLUM)
+            print(
+                "After two simulated days, the one-day isolated store started clean. The seven-day ordinary sign-in survived."
+            )
+            key("t", value=base + "/stay")
+            left.pixel(GECKO if mixed else BLUE)
+            key("2")
+            key("r")
+            left.pixel(GREEN)
+            key("t", value="> back to spaces")
+            left.pixel(GREEN)
+
         configure(clear=True, cancel=True)
         assert markers() == {initial}
         left.pixel(GREEN)
