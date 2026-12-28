@@ -1410,8 +1410,29 @@ private func exerciseTabPositions() async throws {
   await browser.drain()
   precondition(browser.side.rows.map(\.url) == before.map(\.url))
   precondition(browser.active?.url == link.url && browser.selected != link.id)
+  precondition(browser.layout == nil)
   precondition(browser.pages[browser.recovered.first!] === draft && draft.edited)
   precondition(session.savedTabs(space: space).isEmpty)
+
+  // This time, close the whole split. A narrow screen loads only the selected pane.
+  let pair = browser.side.rows.filter { $0.parentId == group.id }
+  try session.splitTabs(first: pair[1].id, second: pair[0].id, stacked: true)
+  browser.refresh()
+  let previous = browser.layout!
+  for row in pair { browser.mark(row) }
+  browser.reviewClose(browser.selectionPickup!)
+  await browser.drain()
+  guard case .confirmClose(let complete) = browser.sheet else { fatalError() }
+  browser.closeSelection(complete)
+  await browser.drain()
+  browser.restore()
+  await browser.drain()
+  let next = browser.layout!
+  let members = browser.side.rows.filter { $0.parentId == group.id }
+  precondition(next.gridId != previous.gridId && next.dividers.first?.vertical == true)
+  precondition(next.panes.map(\.tab) == members.reversed().map(\.id))
+  precondition(browser.active?.url == link.url && browser.pages[members[0].id] == nil)
+  precondition(browser.pages[browser.recovered.first!] === draft && draft.edited)
 }
 // Arguments and logs never carry codes. The JVM parent owns the other end
 // of these pipes, which stand in for the QR and user-verified digits.

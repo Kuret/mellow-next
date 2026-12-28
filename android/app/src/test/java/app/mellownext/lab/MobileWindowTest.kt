@@ -798,7 +798,12 @@ class MobileWindowTest {
     @Test
     fun closingASelectionKeepsLocalDraftsAndRestoresInSidebarOrder() =
         window(factory = { Surface(it) }) {
-            val original = side.rows
+            val original = compose.runOnIdle {
+                val (first, last) = side.rows.takeLast(2)
+                core.splitTabs(first.id, last.id, true)
+                observe()
+                side.rows
+            }
             val first = original.takeLast(2).first()
             val draft = compose.runOnIdle {
                 select(first.id)
@@ -836,6 +841,10 @@ class MobileWindowTest {
                 assertEquals(original.map { it.url }, side.rows.map { it.url })
                 assertEquals(original.last().url, current?.url)
                 assertNotEquals(original.last().id, selected)
+                val restored = checkNotNull(layout)
+                assertEquals(side.rows.takeLast(2).map { it.id }, restored.panes.map { it.tab })
+                assertTrue(restored.dividers.single().vertical)
+                assertFalse(tabs.containsKey(restored.panes.first().tab))
                 assertTrue(tabs[recovered.single()] === draft && draft.edited)
                 assertTrue(core.savedTabs(side.spaceId).isEmpty())
             }

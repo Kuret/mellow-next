@@ -1548,7 +1548,9 @@ def exercise_groups(left, right, send, base, visits, mixed):
     assert visits == {"/lake": 2, "/ridge": 2, "/detour": 2}, visits
     key("t", shift=True)
     left.title("Marble Ridge · Mellow Next")
-    left.pixel(PLUM)
+    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+    left.pixel(color, x=380)
+    left.pixel(GREEN, x=790)
 
     # A peer does not fetch icons for restored tabs. Wait for the New tab
     # row to move down by exactly three slots on the otherwise empty rail.
@@ -1560,17 +1562,20 @@ def exercise_groups(left, right, send, base, visits, mixed):
 
     wait("peer received restored rows", restored)
     right.title(EMPTY)
-    assert visits == {"/lake": 2, "/ridge": 3, "/detour": 2}, visits
+    assert visits == {"/lake": 3, "/ridge": 3, "/detour": 3}, visits
     right.focus()
     key("1")
     right.title("Lake journal · Mellow Next")
-    right.pixel(color)
+    right.pixel(color, x=380)
+    right.pixel(GREEN, x=790)
+    right.pixel(PLUM, x=380, y=rect["height"] - 70)
+    assert visits == {"/lake": 4, "/ridge": 4, "/detour": 4}, visits
     key("2")
     right.title("Later address · Mellow Next")
     key("3")
     right.title("Marble Ridge · Mellow Next")
     print(
-        "Cancel left the split intact. Closing three tabs kept the draft. One undo restored all three in order and loaded only the focused page."
+        "Cancel left the split intact. Closing three tabs kept the draft. One undo restored the nested split on both devices. The peer loaded it on selection."
     )
 
 
