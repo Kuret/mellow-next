@@ -34,11 +34,11 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
         "http://127.0.0.1:8080/write-state?save",
         "http://127.0.0.1:8080@somewhere.invalid/read-state",
     ] {
-        assert!(
-            profile
-                .ladybird_probe("/missing".into(), url.into(), Size::new(720, 460))
-                .is_err()
-        );
+        let error = profile
+            .ladybird_probe("/missing".into(), url.into(), Size::new(720, 460))
+            .err()
+            .expect("A non-fixture address must be rejected");
+        assert_eq!(error.to_string(), "Ladybird requires a local test page.");
     }
     assert!(!profile.in_use());
 }
@@ -83,5 +83,62 @@ fn ladybird_losing_a_renderer_keeps_an_unsubmitted_draft_alive() -> Result<()> {
     drop(profile.retire());
     assert!(draft.host.error().is_some());
     store.erase()?;
+    Ok(())
+}
+pub(super) const FILTER_PAGE: &[u8] = br#"<!doctype html>
+<title>Checking</title>
+<div class="lighting-sample" id=card>Ad</div>
+<script src="/lighting-sample.js"></script>
+<script>
+  setInterval(() => {
+    const status = [
+      window.promoted === true ? 'loaded' : 'blocked',
+      getComputedStyle(document.getElementById('card')).display === 'none' ? 'hidden' : 'visible',
+      window.mellowFilterMarker === true ? 'marked' : 'unmarked'
+    ].join(' ');
+    if (document.title !== status) document.title = status;
+  }, 20);
+</script>"#;
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_filter_rules_follow_only_the_profile_that_saved_them() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let owner = mellow_model::Id::new_v4();
+    let main = mellow_sites::Store::reserve(dir.path(), owner)?;
+    let other = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let open = |profile: &mut SiteData, path: &str| -> Result<Tab> {
+        let host = launch(
+            profile,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    let mut regular = SiteData::saved(main.clone());
+    let mut isolated = SiteData::restricted(Some(other.clone()));
+    let mut seeded = open(&mut regular, "write-filter")?;
+    seeded.title("blocked hidden marked")?;
+    let mut clean = open(&mut isolated, "read-filter")?;
+    clean.title("loaded visible unmarked")?;
+    drop(regular.retire());
+    assert!(seeded.host.error().is_some());
+    regular = SiteData::saved(main.clone());
+    open(&mut regular, "read-filter")?.title("blocked hidden marked")?;
+    drop(regular.retire());
+    main.erase()?;
+    regular = SiteData::saved(mellow_sites::Store::reserve(dir.path(), owner)?);
+    open(&mut regular, "read-filter")?.title("loaded visible unmarked")?;
+    assert!(clean.host.error().is_none());
+    // Give the clean profile time to finish loading its own lists.
+    // A late cosmetic change or scriptlet would set another title.
+    clean.seen.extend(clean.host.events());
+    assert!(
+        !clean.seen.iter().any(|e| matches!(e, E::Title { title, .. }
+        if title.contains("hidden") || title.ends_with(" marked")))
+    );
+    drop(isolated.retire());
+    other.erase()?;
     Ok(())
 }

@@ -75,9 +75,12 @@ bool install_test_rules(auto& settings)
     return settings.custom_content_blocker_filters() == rules;
 }
 
-// Uses a fresh temporary profile. The launcher mounts only the
-// checksum-verified Mozilla package and the synthetic test site.
-ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme)
+// The launcher mounts only the checksum-verified Mozilla package and
+// the synthetic test site. A second run can exercise existing rules
+// without writing anything through the dashboard.
+enum class FixtureRules { Install, ReadOnly };
+
+ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme, FixtureRules action = FixtureRules::Install)
 {
     auto result = app.load_extension("/mellow-fixture/ublock.xpi"sv);
     if (result.is_error()) {
@@ -95,6 +98,10 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     if (expired)
         return Error::from_string_literal("uBlock Origin did not start listening for requests.");
     warnln("uBlock Origin registered its request listener");
+    // Only the dashboard test writes filters. On a cold restart, exercise
+    // the very first page once the extension has registered its listener.
+    if (action == FixtureRules::ReadOnly)
+        return { };
     auto settings_page = addon->options_url();
     if (!settings_page.has_value())
         return Error::from_string_literal("uBlock Origin has no options page.");
@@ -119,7 +126,7 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     options->run_javascript(R"js((async () => {
         try {
             const send = (what, options) => vAPI.messaging.send('dashboard', {what, ...options});
-            const rules = '/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n127.0.0.1##+js(set-constant, mellowFilterMarker, true)\n';
+            const rules = '/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n/lighting-sample.js$script,domain=127.0.0.1\n127.0.0.1##.lighting-sample\n127.0.0.1##+js(set-constant, mellowFilterMarker, true)\n';
             const installed = await send('writeUserFilters', {content:rules, enabled:true, trusted:false});
             if (!installed || installed.error) throw Error();
             await send('reloadAllFilters');

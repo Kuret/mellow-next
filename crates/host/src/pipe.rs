@@ -153,7 +153,9 @@ impl Pending {
 #[derive(Clone, Copy)]
 pub enum Backend {
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-    LadybirdProfile,
+    LadybirdProfile {
+        filter: Option<&'static str>,
+    },
     #[cfg(target_os = "linux")]
     LadybirdProbe {
         filter: crate::LadybirdFilter,
@@ -220,7 +222,7 @@ impl Backend {
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { .. } => "Ladybird",
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-            Self::LadybirdProfile => "Ladybird",
+            Self::LadybirdProfile { .. } => "Ladybird",
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
             #[cfg(target_os = "linux")]
@@ -240,7 +242,7 @@ impl Backend {
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-            Self::LadybirdProfile => bail!("Probe pages require separate storage."),
+            Self::LadybirdProfile { .. } => bail!("Probe pages require separate storage."),
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { filter, .. } => {
                 let address = probe.context("Ladybird requires a local test page.")?;

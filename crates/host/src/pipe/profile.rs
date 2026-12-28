@@ -164,11 +164,13 @@ impl SiteData {
         url: String,
         size: Size,
     ) -> Result<Box<dyn Host>> {
+        ensure!(binary.is_absolute(), "Ladybird requires a local test page.");
+        let filter = ladybird_filter(&url)?;
         ensure!(
-            binary.is_absolute() && ladybird_url(&url),
-            "Ladybird requires a local test page."
+            filter.is_none() || (self.saved.is_some() && self.ladybird.is_none()),
+            "Probe pages require separate storage."
         );
-        self.open(binary, url, size, Backend::LadybirdProfile)
+        self.open(binary, url, size, Backend::LadybirdProfile { filter })
     }
 
     fn open(
@@ -191,7 +193,7 @@ impl SiteData {
             #[cfg(target_os = "linux")]
             Backend::WebKit { filtering, .. } => (&mut self.webkit, Engine::WebKit, filtering),
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-            Backend::LadybirdProfile => (&mut self.ladybird, Engine::LadybirdLab, true),
+            Backend::LadybirdProfile { .. } => (&mut self.ladybird, Engine::LadybirdLab, true),
             #[cfg(target_os = "linux")]
             Backend::LadybirdProbe { .. } => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
@@ -255,19 +257,22 @@ pub(super) struct Hub {
 }
 
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-fn ladybird_url(url: &str) -> bool {
-    let Some((port, path)) = url
+fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
+    let (port, path) = url
         .strip_prefix("http://127.0.0.1:")
         .and_then(|u| u.split_once('/'))
-    else {
-        return false;
-    };
-    port.parse::<std::num::NonZeroU16>()
-        .is_ok_and(|n| n.to_string() == port)
-        && matches!(
-            path,
-            "write-state" | "read-state" | "write-saved" | "crash-view"
-        )
+        .context("Ladybird requires a local test page.")?;
+    ensure!(
+        port.parse::<std::num::NonZeroU16>()
+            .is_ok_and(|n| n.to_string() == port),
+        "Ladybird requires a local test page."
+    );
+    match path {
+        "write-state" | "read-state" | "write-saved" | "crash-view" => Ok(None),
+        "write-filter" => Ok(Some("install")),
+        "read-filter" => Ok(Some("read")),
+        _ => bail!("Ladybird requires a local test page."),
+    }
 }
 
 fn refuse_files(event: &WebEvent) -> Option<Control> {
@@ -932,12 +937,15 @@ fn supervise(
             Connection::piped(&mut process)?
         }
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-        Backend::LadybirdProfile => {
+        Backend::LadybirdProfile { filter } => {
             let mut process = isolated(binary, dir.path());
             process
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .env("MELLOW_MODE", "ladybird-profile-1");
+            if let Some(action) = filter {
+                process.env("MELLOW_FILTER", action);
+            }
             if let Some(lease) = &lease {
                 ensure!(
                     lease.path().starts_with("/tmp") && lease.path().ends_with("ladybird-lab"),

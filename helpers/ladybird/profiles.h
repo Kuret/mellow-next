@@ -16,7 +16,8 @@ bool profile_fixture(URL::URL const& url)
         || url.query().has_value() || url.fragment().has_value())
         return false;
     auto path = url.serialize_path();
-    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv;
+    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
+        || path == "/write-filter"sv || path == "/read-filter"sv;
 }
 
 Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
@@ -202,6 +203,16 @@ ErrorOr<int> run_profile_probe()
     if (settings.automatic_filter_list_updates_allowed() || app->tab_processes() != WebView::TabProcesses::PerTab
         || settings.tab_settings().discard_hidden_tabs_after_minutes != 0)
         return 7;
+    if (auto filter = Core::Environment::get("MELLOW_FILTER"sv); filter.has_value()) {
+        if (!saved.has_value() || (*filter != "install"sv && *filter != "read"sv))
+            return 7;
+        settings.set_content_blocker_enabled(false);
+        if (app->content_blocking_enabled())
+            return 7;
+        auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+        auto action = *filter == "install"sv ? FixtureRules::Install : FixtureRules::ReadOnly;
+        TRY(configure_ublock(*app, loop, theme_path.string(), action));
+    }
     ProfileTest test { loop, stream, {} };
     auto beat = [&] {
         u32 bytes[] { 0, 0 };
