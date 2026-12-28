@@ -133,6 +133,14 @@ function profileController(blocker, owners, transfers, media) {
       if (data.SharedTextures) textures = textureOffers(window.windowUtils);
     } else if (textures && data.Received !== undefined) {
       textures.received(data.Received);
+    } else if (data.Prepare !== undefined) {
+      const id = data.Prepare;
+      if (!Number.isInteger(id) || id <= last || id > 0xffffffff)
+        throw new Error("Invalid page ID.");
+      const packet = new DataView(new ArrayBuffer(8));
+      packet.setUint32(0, id, true);
+      packet.setUint32(4, 0x4d4c5031); // MLP1
+      socket.send(packet.buffer);
     } else if (data.Open) launch(data.Open).catch(quit);
     else if (data.Send) {
       const { id, command } = data.Send;
