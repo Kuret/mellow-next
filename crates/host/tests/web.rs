@@ -52,6 +52,8 @@ mod filter_list;
 mod graphics;
 #[path = "web/history.rs"]
 mod history;
+#[path = "web/input_order.rs"]
+mod input_order;
 #[cfg(all(target_os = "linux", feature = "ladybird-comparison"))]
 #[path = "web/ladybird.rs"]
 mod ladybird;
@@ -139,10 +141,8 @@ impl Site {
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/watch-click" | "/watch-history" | "/watch-load" => webkit::WATCH_CLICK.as_bytes().to_vec(),
-                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
-                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
-                        "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" => webkit::LAGGED_FIELDS.as_bytes().to_vec(),
+                        "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
                             <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
                             <input id=one><input id=two>

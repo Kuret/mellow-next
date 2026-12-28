@@ -236,29 +236,15 @@ fn webkit_restrictions() -> Result<()> {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_rapid_input() -> Result<()> {
-    type_between_fields("fields")
+    input_order::type_between_fields("fields", private)
 }
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_queued_clicks_precede_edits() -> Result<()> {
-    type_between_fields("lagged-fields")
+    input_order::type_between_fields("lagged-fields", private)
 }
 
-fn type_between_fields(path: &str) -> Result<()> {
-    let a = Site::new(String::new())?;
-    let mut tab = private(&format!("{}/{path}", a.origin))?;
-    tab.title("Fields")?;
-    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
-    for _ in 0..5 {
-        tab.click(25.);
-        tab.host.web(A::Text("á".into()));
-        tab.click(75.);
-        tab.host.web(A::Paste("雪".into()));
-    }
-    tab.title("ááááá/雪雪雪雪雪")?;
-    Ok(())
-}
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_protection() -> Result<()> {
@@ -496,32 +482,10 @@ fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {
     Ok(())
 }
 
-pub(super) const LAGGED_FIELDS: &str = r#"<!doctype html><meta charset=utf-8><title>Fields</title>
-<style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
-<input id=one><input id=two><input id=disabled disabled>
-<script>
-    function busy(ms) {
-        const deadline = performance.now() + ms;
-        while (performance.now() < deadline) {}
-    }
-    if (location.pathname === '/lagged-fields') onmousemove = () => busy(85);
-    if (location.pathname === '/key-fields') onkeydown = () => busy(85);
-    if (location.pathname === '/slow-keys') addEventListener("keydown", () => busy(1050), {once:true});
-    if (location.pathname === '/busy-fields') {
-        one.focus();
-        two.onpointerdown = () => {
-            two.dispatchEvent(new PointerEvent("pointerup", {bubbles:true, pointerType:"mouse", button:0}));
-            busy(1050);
-        };
-        two.onclick = () => document.title = 'Settled';
-    }
-    top.document.title = "Fields";
-    oninput = () => top.document.title = one.value + '/' + two.value;
-</script>"#;
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_queued_clicks_inside_a_frame() -> Result<()> {
-    type_between_fields("fields-frame")
+    input_order::type_between_fields("fields-frame", private)
 }
 
 #[test]
