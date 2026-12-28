@@ -156,3 +156,12 @@ fn ladybird_filter_rules_follow_only_the_profile_that_saved_them() -> Result<()>
     other.erase()?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_permissions() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/permissions", site.origin);
+    let mut profile = SiteData::default();
+    let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+    permissions::check(host, &url, false)
+}

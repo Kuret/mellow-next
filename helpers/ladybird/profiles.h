@@ -17,7 +17,7 @@ bool profile_fixture(URL::URL const& url)
         return false;
     auto path = url.serialize_path();
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
-        || path == "/write-filter"sv || path == "/read-filter"sv;
+        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv;
 }
 
 Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
@@ -29,10 +29,24 @@ Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
     return Web::DevicePixelSize { width, height };
 }
 
+struct ProfilePane {
+    AK_ALLOC_WITH_KMALLOC;
+
+public:
+    explicit ProfilePane(NonnullOwnPtr<WebView::HeadlessWebView> owner)
+        : view(move(owner))
+        , controls { *view }
+    {
+    }
+
+    NonnullOwnPtr<WebView::HeadlessWebView> view;
+    Controls controls;
+};
+
 struct ProfileTest {
     Core::EventLoop& loop;
     FILE* stream;
-    HashMap<u32, NonnullOwnPtr<WebView::HeadlessWebView>> panes;
+    HashMap<u32, NonnullOwnPtr<ProfilePane>> panes;
     u32 last_id { 0 };
 
     bool close(u32 id)
@@ -66,6 +80,9 @@ struct ProfileTest {
         page.set_presents_from_cpu_memory(true);
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
+        page.on_request_permission = [](auto const&, auto respond) {
+            respond(Web::Permissions::PromptOutcome::Block);
+        };
         // Unwind the WebContent callback before destroying its view.
         auto close_later = [this, id] {
             loop.deferred_invoke([this, id] {
@@ -99,7 +116,7 @@ struct ProfileTest {
             if (next != expected && next.serialize() != "about:blank"sv)
                 loop.quit(8);
         };
-        panes.set(id, move(view));
+        panes.set(id, make<ProfilePane>(move(view)));
         last_id = id;
         page.load_from_browser_ui(*url);
         return true;
@@ -114,7 +131,8 @@ struct ProfileTest {
             return id && id <= last_id;
         if (message.get_string("command"sv) == "Close"sv)
             return close(id);
-        auto& page = *found->value;
+        auto& pane = *found->value;
+        auto& page = *pane.view;
         auto command = message.get_object("command"sv);
         if (!command.has_value())
             return false;
@@ -125,16 +143,13 @@ struct ProfileTest {
             page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
             return true;
         }
-        if (auto input = command->get_object("Input"sv); input.has_value()) {
-            if (auto resize = input->get_object("Resize"sv); resize.has_value()) {
-                auto bounds = profile_size(*resize);
-                if (!bounds.has_value())
-                    return false;
-                page.reset_viewport_size(*bounds);
-                return true;
-            }
-        }
+        if (command->has_object("Input"sv))
+            return pane.controls.input(*command);
         if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto click = event->get_object("Click"sv); click.has_value()) {
+                auto down = click->get_bool("down"sv);
+                return down.has_value() && click->get_string("button"sv) == "Left"sv && pane.controls.press(*down);
+            }
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
                 page.set_has_system_focus(*focus);
                 return true;

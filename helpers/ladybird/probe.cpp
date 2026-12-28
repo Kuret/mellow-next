@@ -260,6 +260,11 @@ struct Controls {
                 return Comparison::emit(linked_output, "Refused"sv, JsonValue { });
         }
 #endif
+        return input(command);
+    }
+
+    bool input(JsonObject const& command)
+    {
         auto event = command.get_object("Input"sv);
         if (!event.has_value())
             return false;
