@@ -167,7 +167,7 @@ async fn fetch(profile: &Profile, revision: Revision, after: Seq) -> Result<Tran
             None
         } else {
             let Reply::Overlap(entry) = reply(&mut socket).await? else {
-                bail!("Missing checkpoint overlap.")
+                bail!("Missing last saved edit.")
             };
             ensure!(entry.seq == after && entry.envelope.header.stream == stream);
             Some(*entry)

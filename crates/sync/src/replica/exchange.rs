@@ -309,7 +309,7 @@ impl Replica {
                 seq,
                 &proof,
                 &base,
-                rebase.context("Missing projection.")?,
+                rebase.context("Missing rebase.")?,
             )?
         } else {
             tx.execute_batch(

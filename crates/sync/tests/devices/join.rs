@@ -229,7 +229,7 @@ async fn direct_tls_returning_authors() {
         )
         .unwrap();
     println!(
-        "Local direct TLS. Returning authors missed {} edits. The {AT} covered edits used {bytes} bytes in the log. The checkpoint used {} bytes. Reconnected in {:?} with the checkpoint and {:?} with full replay.",
+        "Local direct TLS. Returning authors missed {} edits. The {AT} edits covered by the checkpoint used {bytes} bytes in the log. The checkpoint used {} bytes. Reconnected in {:?} with the checkpoint and {:?} with full replay.",
         AT + TAIL,
         body.len(),
         measurements[0],
