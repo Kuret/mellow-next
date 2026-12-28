@@ -10,13 +10,18 @@ let starts=0, ends=0;
 note.onclick = () => document.title = "First field";
 second.onclick = () => document.title = "Second field";
 let moved = false;
+function switchField() {
+    second.value = "";
+    second.focus();
+    moved = true;
+    document.title = "Focus moved";
+}
 note.addEventListener("compositionupdate", event => {
-    if (event.data === "jump") setTimeout(() => {
-        second.value = "";
-        second.focus();
-        moved = true;
-        document.title = "Focus moved";
-    }, 0);
+    if (event.data === "jump") setTimeout(switchField, 0);
+    if (event.data === "now") switchField();
+});
+note.addEventListener("input", () => {
+    if (note.value === "otp" && !moved) switchField();
 });
 function report() {
     if (moved) {
@@ -95,4 +100,25 @@ pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     tab.host.web(A::Text("ok".into()));
     tab.title("Next ok")?;
     Ok(())
+}
+
+pub(super) fn change_focus(open: impl FnOnce(&str) -> Result<Tab>, candidate: &str) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = open(&format!("{}/ime", a.origin))?;
+    tab.title("Preedit")?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    tab.title("First field")?;
+    // The IME flushed a new candidate and its commit in one transaction.
+    // The site moves focus during compositionupdate or input.
+    tab.host.web(A::Compose {
+        text: candidate.into(),
+        start: 3,
+        end: 3,
+        initial: true,
+    });
+    tab.host.web(A::CommitComposition("late".into()));
+    tab.title("Focus moved")?;
+    tab.host.web(A::Text("ok".into()));
+    tab.title("Next ok")
 }
