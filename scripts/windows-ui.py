@@ -26,6 +26,26 @@ div{position:fixed;width:95px;height:95px}
 <div id=blue></div><div id=pink></div>"""
 
 
+APP = r"C:\Mellow\mellow-desktop.exe"
+DATA = "C:\\" + "browser-profile-" * 8
+
+DRAFT = b"""<!doctype html>
+<title>Lake journal</title>
+<body style="background:#375b80"><textarea id=note autofocus></textarea>
+<script>
+document.cookie = 'mellow=ordinary; path=/';
+note.oninput = () => document.body.style.background =
+    note.value === 'Marble Ridge' && document.cookie.includes('mellow=ordinary') ? '#3d825c' : '#375b80';
+</script>"""
+
+INCOMING = b"""<!doctype html>
+<title>Trail map</title>
+<body style="background:#99312a"><script>
+if (!document.cookie.includes('mellow=ordinary'))
+    document.body.style.background = '#eeaf36';
+</script>"""
+
+
 def start_x(root, start, gpu, width, height):
     # Both the X server and the outer Wayland display belong to this run.
     auth = root / "auth"
@@ -172,9 +192,9 @@ def check_window(options, start, env, root):
     process = start(
         "peer-1",
         "wine",
-        r"C:\Mellow\mellow-desktop.exe",
+        APP,
         "--data",
-        r"C:\Test",
+        DATA,
         "--exit-after",
         "100",
         env=env,
@@ -297,6 +317,30 @@ def check_window(options, start, env, root):
                 seconds=20,
             )
         print("Reloaded the page after terminating the Chromium helper.")
+        # A second launch must deliver one Preview to *this* window, with
+        # a disposable cookie jar and without navigating the draft away.
+        with site(DRAFT) as draft, site(INCOMING) as link:
+            key("ctrl+t")
+            checked("xdotool", "type", "--delay", "18", draft)
+            key("Return")
+            wait_for(lambda: matches(center(snapshot()), (55, 91, 128)))
+            time.sleep(0.25)
+            checked("xdotool", "type", "--delay", "24", "Marble Ridge")
+            wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
+            sp.run(
+                ["wine", APP, "--data", DATA, "--preview", link],
+                env=env,
+                cwd=root,
+                check=True,
+                timeout=12,
+            )
+            wait_for(lambda: matches(center(snapshot()), (238, 175, 54)))
+            assert checked("xdotool", "getwindowname", window).startswith(b"Preview ")
+            key("Escape")
+            wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
+            print(
+                "Preview opened without the site's cookie. Escape restored the draft."
+            )
         key("alt+F4")
         if process.wait(timeout=12) != 0:
             raise RuntimeError("The window closed with an error.")
