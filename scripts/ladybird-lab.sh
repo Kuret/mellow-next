@@ -92,6 +92,7 @@ done
 printf '%s\n' '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' >"$stage/fonts.conf"
 run_checks() {
     local feature=$1 suite=$2 testbin
+    ulimit -c 0
     cargo test --locked -p mellow-host --features "$feature" --test "$suite" --no-run --message-format=json >"$stage/build.json"
     testbin=$(jq -r --arg suite "$suite" 'select(.target.name==$suite and .executable)|.executable' "$stage/build.json")
     test -x "$testbin"

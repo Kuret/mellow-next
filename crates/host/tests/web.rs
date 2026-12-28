@@ -151,6 +151,8 @@ impl Site {
                             <img src="https://ads.doubleclick.net/favicon.ico" referrerpolicy=no-referrer>"#.as_bytes().to_vec(),
                         #[cfg(any(target_os = "linux",target_os = "windows"))]
                         "/animation" => graphics::ANIMATION.to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                        "/crash-view" => b"<title>Disposable view</title>".to_vec(),
                         "/signed-in" => {
                             status.push_str("\r\nCache-Control: no-store");
                             if signed_in { b"cookie".to_vec() } else { b"guest".to_vec() }

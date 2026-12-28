@@ -16,7 +16,7 @@ bool profile_fixture(URL::URL const& url)
         || url.query().has_value() || url.fragment().has_value())
         return false;
     auto path = url.serialize_path();
-    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/screen"sv;
+    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv;
 }
 
 Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
@@ -33,6 +33,14 @@ struct ProfileTest {
     FILE* stream;
     HashMap<u32, NonnullOwnPtr<WebView::HeadlessWebView>> panes;
     u32 last_id { 0 };
+
+    bool close(u32 id)
+    {
+        if (!panes.remove(id))
+            return id && id <= last_id;
+        u32 closed[] { 0, id };
+        return fwrite(closed, sizeof(u32), 2, stream) == 2 && fflush(stream) == 0;
+    }
 
     bool open(JsonObject const& message)
     {
@@ -57,14 +65,30 @@ struct ProfileTest {
         page.set_presents_from_cpu_memory(true);
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
-        page.on_web_content_crashed = [this](auto) { loop.quit(3); };
+        // Unwind the WebContent callback before destroying its view.
+        auto close_later = [this, id] {
+            loop.deferred_invoke([this, id] {
+                if (!close(id))
+                    loop.quit(4);
+            });
+        };
+        page.on_close = [close_later] { close_later(); };
+        page.on_web_content_crashed = [close_later](auto) { close_later(); };
         page.on_ready_to_paint = [this, &page, id] {
             if (!paint(page, stream, id))
                 loop.quit(4);
         };
-        page.on_load_finish = [this, id, expected = *url](auto const& loaded) {
-            if (loaded == expected && !Comparison::loaded(stream, loaded, id))
+        page.on_load_finish = [this, id, &page, expected = *url](auto const& loaded) {
+            if (loaded != expected)
+                return;
+            if (!Comparison::loaded(stream, loaded, id)) {
                 loop.quit(4);
+                return;
+            }
+            // Only the offline profile fixture can open this page. Use
+            // Ladybird's own test action, with no arbitrary debug command.
+            if (expected.serialize_path() == "/crash-view"sv)
+                page.debug_request("crash-current-page");
         };
         page.on_title_change = [this, id, &page, expected = *url](auto const& title) {
             if (page.url() == expected && !Comparison::title(stream, expected, title, id))
@@ -84,13 +108,11 @@ struct ProfileTest {
     {
         auto id = message.get_u32("id"sv).value_or(0);
         auto found = panes.find(id);
+        // A command already in flight can arrive after a crash.
         if (found == panes.end())
-            return false;
-        if (message.get_string("command"sv) == "Close"sv) {
-            panes.remove(id);
-            u32 closed[] { 0, id };
-            return fwrite(closed, sizeof(u32), 2, stream) == 2 && fflush(stream) == 0;
-        }
+            return id && id <= last_id;
+        if (message.get_string("command"sv) == "Close"sv)
+            return close(id);
         auto& page = *found->value;
         auto command = message.get_object("command"sv);
         if (!command.has_value())
@@ -170,7 +192,15 @@ ErrorOr<int> run_profile_probe()
         return 2;
     auto& settings = app->settings();
     settings.set_background_networking_enabled(false);
-    if (settings.automatic_filter_list_updates_allowed())
+    // A renderer shared by origin takes every open page on that site
+    // down on a crash. Leave site isolation on. Mellow, not the helper,
+    // knows which hidden tabs still own drafts.
+    auto tabs = settings.tab_settings();
+    tabs.tab_processes = WebView::TabProcesses::PerTab;
+    tabs.discard_hidden_tabs_after_minutes = 0;
+    settings.set_tab_settings(tabs);
+    if (settings.automatic_filter_list_updates_allowed() || app->tab_processes() != WebView::TabProcesses::PerTab
+        || settings.tab_settings().discard_hidden_tabs_after_minutes != 0)
         return 7;
     ProfileTest test { loop, stream, {} };
     auto beat = [&] {

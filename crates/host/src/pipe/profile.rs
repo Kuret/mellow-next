@@ -266,7 +266,7 @@ fn ladybird_url(url: &str) -> bool {
         .is_ok_and(|n| n.to_string() == port)
         && matches!(
             path,
-            "write-state" | "read-state" | "write-saved" | "screen"
+            "write-state" | "read-state" | "write-saved" | "crash-view"
         )
 }
 
