@@ -1776,6 +1776,7 @@ def exercise_linked(left, right, send, base, visits, mixed):
         # the user explicitly chooses to work separately. The caption of
         # the other pane cannot implicitly authorize a retry either.
         click(305 if mixed else 805, height - 20)
+        key("1" if mixed else "2")
         time.sleep(0.1)
         click(x + 181, 674)
         time.sleep(0.1)
@@ -1919,11 +1920,11 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         send("release")
         observed("click", lanes)
         time.sleep(0.3)
-        # Exercise caption and sidebar switching while the pages are live.
+        # Exercise caption and keyboard switching while the pages are live.
         if four:
             click(406, height - 20)
         else:
-            click(78, 105)
+            key("1")
         time.sleep(0.15)
         move(315, 276)
         send("press")

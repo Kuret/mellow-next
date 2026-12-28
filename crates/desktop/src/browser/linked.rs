@@ -600,6 +600,12 @@ impl Browser {
         }
         if cmd {
             match name {
+                "1" | "2" | "3" | "4" if !e.is_held && !k.modifiers.shift && scene.linked() => {
+                    let pane = usize::from(name.as_bytes()[0] - b'1');
+                    if pane < scene.panes.len() && pane != scene.leader() {
+                        scene.resume(pane);
+                    }
+                }
                 "=" | "+" => scene.change_zoom(10),
                 "-" => scene.change_zoom(-10),
                 "0" => scene.change_zoom(0),
