@@ -91,17 +91,17 @@ function makeReader(isVisible) {
     return Array.from(normalized).slice(0, 256).join("");
   }
 
-  function project(doc, activeControls, source) {
+  function project(doc, activeControls, source, initialFocus = null) {
     const nodes = [];
     const ids = new Map();
-    const stack = [[doc, false]];
+    const stack = [[doc, false, true]];
     const active = doc.focusedChild;
     let count = 0;
     let bytes = 0;
     let focused = false;
     let truncated = false;
     while (stack.length && count++ < 8192) {
-      const [node, skipText] = stack.pop();
+      const [node, skipText, top] = stack.pop();
       if (!node) continue;
       const normal = {},
         extended = {};
@@ -134,7 +134,13 @@ function makeReader(isVisible) {
         const limit = Math.min(total, 8192 - stack.length);
         if (total > limit) truncated = true;
         for (let i = limit - 1; i >= 0; --i)
-          stack.push([node.getChildAt(i), ignoreText]);
+          stack.push([
+            node.getChildAt(i),
+            ignoreText,
+            top &&
+              kind !== role.ROLE_INTERNAL_FRAME &&
+              (node === doc || kind !== role.ROLE_DOCUMENT),
+          ]);
       }
       if (
         !mapped ||
@@ -143,7 +149,10 @@ function makeReader(isVisible) {
       )
         continue;
       const selected =
-        !focused && (node === active || bits & state.STATE_FOCUSED);
+        !focused &&
+        (node === active ||
+          bits & state.STATE_FOCUSED ||
+          (initialFocus !== null && node.uniqueID === initialFocus && top));
       const length = encode.encode(name).length;
       // Leave space for keyboard focus below a long article.
       if (!selected && (nodes.length >= 383 || bytes + length > 27 * 1024)) {
@@ -169,13 +178,13 @@ function makeReader(isVisible) {
         node.groupPosition(position, {}, {});
         level = Math.max(0, Math.min(9, position.value || 0));
       }
-      // Never send an engine pointer to the shell.
-      const key = node.uniqueID;
-      const id = seen.get(key) || ++counter;
-      ids.set(key, id);
+      // IDs inside content processes can collide across nested documents.
+      // Keep native object identity private to this window.
+      const id = seen.get(node) || ++counter;
+      ids.set(node, id);
       const item = { id, role: mapped, label: name, flags, level };
       if (flags & 128 && !(flags & 2))
-        activeControls.set(id, { node, item, source });
+        activeControls.set(id, { node, item, source, top });
       nodes.push(item);
     }
     seen = ids;
@@ -228,7 +237,7 @@ function makeReader(isVisible) {
         return;
       if (
         !(normal.value & state.STATE_FOCUSED) &&
-        (await focusId(source)) !== node.uniqueID
+        (!target.top || (await focusId(source)) !== node.uniqueID)
       )
         return;
       if (valid() && node.actionCount > 0) node.doAction(0);
@@ -253,8 +262,15 @@ function makeReader(isVisible) {
         snapshot = project(doc, activeControls, source);
         if (source && !snapshot.nodes.some((n) => n.flags & 1)) {
           const key = await focusId(source);
-          const active = snapshot.nodes.find((n) => n.id === seen.get(key));
-          if (active) active.flags |= 1;
+          if (
+            key !== null &&
+            generation === request &&
+            revision === refreshing &&
+            source === browser.browsingContext?.currentWindowGlobal
+          ) {
+            activeControls.clear();
+            snapshot = project(doc, activeControls, source, key);
+          }
         }
       }
     } catch {

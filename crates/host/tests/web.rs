@@ -145,6 +145,7 @@ impl Site {
                             partitions::page(create)
                         }
                         "/reader" => accessibility::PAGE.to_vec(),
+                        "/long-reader" => format!("<!doctype html><title>Gazetteer</title><main>{}<button autofocus>Last entry</button></main>", "<p>Other towns</p>".repeat(480)).into_bytes(),
                         "/ime" => composition::EDITOR.to_vec(),
                         "/editor" => history::ENTRY.to_vec(),
                         "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),

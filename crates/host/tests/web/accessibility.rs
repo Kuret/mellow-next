@@ -123,5 +123,14 @@ fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
             if doc.nodes.iter().any(|n| n.id==checkbox.get() && n.flags & N::CHECKED==0))
     })?;
 
+    tab.host.web(A::Accessibility(0));
+    tab.host
+        .web(A::Load(format!("{}/long-reader", site.origin)));
+    tab.title("Gazetteer")?;
+    tab.host.web(A::Accessibility(35));
+    tab.wait(|e| {
+        matches!(e,E::Accessibility(doc) if doc.generation==35 && doc.truncated &&
+        doc.nodes.iter().any(|n| n.label=="Last entry" && n.can_activate()))
+    })?;
     Ok(())
 }
