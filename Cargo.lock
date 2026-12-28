@@ -4031,6 +4031,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-android-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mellow-update",
+ "thiserror 2.0.24",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
 name = "mellow-bindgen"
 version = "0.1.0"
 dependencies = [

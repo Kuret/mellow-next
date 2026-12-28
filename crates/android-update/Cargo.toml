@@ -1,0 +1,15 @@
+[package]
+name = "mellow-android-update"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow.workspace = true
+mellow-update = { path = "../update", default-features = false }
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }

@@ -1,0 +1,5 @@
+[bindings.kotlin]
+android = true
+java_8_compatible = true
+package_name = "app.mellownext.release"
+cdylib_name = "mellow_android_update"
