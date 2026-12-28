@@ -54,6 +54,40 @@ For a new relay on a host with Bash and GNU coreutils, you can instead use `./me
 
 The direct listener uses TLS 1.3. Linking pins the full server key fingerprint. Compare the shorter **Server ID** on the host and in the browser before approving. Both sides authenticate with [raw public keys](https://www.rfc-editor.org/rfc/rfc7250.html). The direct connection requires [X25519MLKEM768](https://www.rfc-editor.org/rfc/rfc10024.html) for key exchange and ML-DSA-65 for signatures. [ML-DSA in TLS](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/) is still a draft. Use matching builds. A proxy must pass TCP through unchanged. The Tailscale setup uses HTTPS through Tailscale Serve.
 
+### Run the relay as a systemd user service
+
+Use this option on a Linux host with [systemd user services](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) to keep the relay running after you close your SSH session. Set up and test the relay first. Stop the foreground process with Ctrl+C. Keep the same data directory and use the same Linux account. You can skip this section if you use Docker.
+
+Choose **one** of these commands to prepare the service. The Tailscale example uses the same `MELLOW_RELAY_HOME` as `init`. Direct TLS needs the IP address and port the relay should listen on.
+
+```sh
+# Tailscale
+unit=$(./mellow-sync service-unit)
+
+# Direct TLS
+unit=$(./mellow-relay service-unit "$HOME/mellow-data" "$RELAY_IP:8443")
+```
+
+Inspect the unit with `printf '%s\n' "$unit"`. Check the paths and address. The unit contains no credentials. To install it, run the following in the same shell. This block stops if the unit file already exists.
+
+```sh
+(
+  set -eC
+  umask 077
+  dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  mkdir -p "$dir"
+  test -n "$unit"
+  printf '%s\n' "$unit" >"$dir/mellow-next-relay.service"
+  systemctl --user daemon-reload
+  systemctl --user enable --now mellow-next-relay.service
+  systemctl --user status --no-pager mellow-next-relay.service
+)
+```
+
+To start the relay at boot and keep it running after logout, check `loginctl show-user "$USER" -p Linger`. If it says `Linger=no`, you can run [`loginctl enable-linger "$USER"`](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html). This keeps the user manager running for your whole account. The host may require administrator approval.
+
+After updating the tools, use `systemctl --user restart mellow-next-relay.service`. Read recent logs with `journalctl --user -u mellow-next-relay.service -n 40`. To stop the service and disable automatic startup, run `systemctl --user disable --now mellow-next-relay.service`. This leaves the unit file, relay data and device links in place.
+
 ### Docker
 
 [Load](https://docs.docker.com/reference/cli/docker/image/load/) the image archive on the host. Change `amd64` to `arm64` on ARM64. Replace the sample address with the private IP your devices will use. Check [Docker’s port publishing rules](https://docs.docker.com/engine/network/port-publishing/) and the host firewall before starting the container.
