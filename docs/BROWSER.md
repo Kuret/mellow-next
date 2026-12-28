@@ -232,7 +232,7 @@ The file review on iPhone and iPad requires [iOS 18.4 or later](https://develope
 
 ## Recover an unresponsive page
 
-If a visible desktop page stops responding, Mellow Next hides that page and waits. Pages in another profile, the sidebar and sync keep running. A stalled engine process can affect several tabs in the same profile. When the page responds, you can continue editing. To reopen the tab’s saved address, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
+If a visible desktop page stops responding, Mellow Next hides the page and waits. If a tab stays blank for eight seconds while it’s visible, you get the same warning. You can keep waiting or restart the page. Pages in another profile, the sidebar and sync keep running. A stalled engine process can affect several tabs in the same profile. When the page responds, you can continue editing. To reopen the tab’s saved address, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
 
 In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the renderer crashes, choose **Try again**. A crash can erase unsaved form entries.
 

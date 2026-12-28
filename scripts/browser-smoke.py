@@ -4007,7 +4007,7 @@ def exercise_stall(root, mixed):
             left.title("Lake journal · Mellow Next")
             left.pixel(BLUE)
             assert visits == before + Counter({"/ridge": 1}), (before, visits)
-            print("A new tab can wait for its first frame or restart on its own.")
+            print("Restarting a tab before its first frame sends only one page request.")
         else:
             key("t", value=base + "/compare")
             left.pixel("1470d0", x=560, y=50)
@@ -4034,7 +4034,7 @@ def exercise_stall(root, mixed):
             assert visits["/compare"] == 3, visits
             checked("wtype", "-k", "Escape")
             left.pixel("1470d0", x=560, y=50)
-            print("Both comparison panes survived a long pause during a resize.")
+            print("Both comparison panes recovered after a 31-second pause during a resize.")
         for window in (right, left):
             window.focus()
             key("q")
