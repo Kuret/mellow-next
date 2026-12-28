@@ -426,7 +426,43 @@ internal class ChromiumPage(
             return true
         }
 
-        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+        override fun onPermissionRequest(request: PermissionRequest) {
+            page.comparison?.block()
+            // WebView can introduce new resource kinds. Never pass through
+            // the request array, even if a known resource is also present.
+            val media = page.media
+            val resources = request.resources?.toList().orEmpty()
+            val camera = PermissionRequest.RESOURCE_VIDEO_CAPTURE
+            val microphone = PermissionRequest.RESOURCE_AUDIO_CAPTURE
+            val devices = DeviceInput.requested(camera in resources, microphone in resources)
+            if (
+                closed ||
+                    browser == null ||
+                    page.driver !== this@ChromiumPage ||
+                    media == null ||
+                    devices == null ||
+                    resources.any { it != camera && it != microphone } ||
+                    resources.size != resources.distinct().size
+            ) {
+                request.deny()
+                return
+            }
+            val pending =
+                media.offer(page, request.origin.toString(), devices, request) { approve ->
+                    if (approve && !closed && page.driver === this@ChromiumPage) {
+                        val reviewed = buildList {
+                            if (devices.camera) add(camera)
+                            if (devices.microphone) add(microphone)
+                        }
+                        request.grant(reviewed.toTypedArray())
+                    } else request.deny()
+                }
+            if (!pending) request.deny()
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            page.media?.withdrawn(request)
+        }
 
         override fun onGeolocationPermissionsShowPrompt(
             origin: String,
@@ -535,6 +571,7 @@ internal class ChromiumPage(
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)
         old.destroy()
+        page.media?.closed(page)
         window?.baseContext = old.context.applicationContext
         window = null
     }

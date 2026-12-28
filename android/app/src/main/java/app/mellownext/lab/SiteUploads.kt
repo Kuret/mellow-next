@@ -46,6 +46,7 @@ internal class SiteUploads(private val page: MobileTab) {
             page.focused &&
             page.failure == null &&
             !page.recovered &&
+            !page.reviewingDevices &&
             page.questions.current == null &&
             page.downloads?.active == null
 

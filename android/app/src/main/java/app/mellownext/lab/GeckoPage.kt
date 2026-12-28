@@ -51,7 +51,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                     if (session.valid()) mediaSession.muteAudio(!page.visible || page.muted)
                 }
             }
-        session.permissionDelegate = WebMediaPolicy
+        val policy = GeckoDevicePolicy(page) { it.valid() && page.driver === this }
+        session.permissionDelegate = policy
+        session.mediaDelegate = policy
         session.navigationDelegate = Navigation()
         session.contentDelegate = Content()
         session.progressDelegate = Progress()
@@ -373,11 +375,14 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.uploads.close()
         session.promptDelegate = null
         session.mediaSessionDelegate = null
+        session.mediaDelegate = null
+        session.permissionDelegate = WebMediaPolicy
         screen?.let(page.access::detach)
         screen?.releaseSession()
         screen = null
         if (privateContext == null) blocker.detach(session)
         if (session.isOpen) session.close()
+        page.media?.closed(page)
         if (privateContext != null && page.partition == null)
             blocker.runtime.storageController.clearDataForSessionContext(privateContext)
     }

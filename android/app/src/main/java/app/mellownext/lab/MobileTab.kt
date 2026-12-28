@@ -95,6 +95,7 @@ internal class MobileTab(
                 recovered ||
                 origin == null ||
                 driver !== owner ||
+                reviewingDevices ||
                 view?.parent != null ||
                 fullscreen != null
         ) {
@@ -143,6 +144,9 @@ internal class MobileTab(
     val access = PageAccess(this, accessOwner)
     val forms = PageAutofill(this)
     val links = SiteLinks(this)
+    val reviewingDevices
+        get() = media?.request?.review?.tab === this
+
     val questions = SiteQuestions(this)
     val uploads = SiteUploads(this)
     var hasCommit = false
@@ -299,6 +303,7 @@ internal class MobileTab(
                 focused &&
                 !recovered &&
                 links.current == null &&
+                !reviewingDevices &&
                 questions.current == null &&
                 uploads.current == null
         )

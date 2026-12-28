@@ -23,6 +23,7 @@ internal class SiteLinks(private val page: MobileTab) {
             !page.recovered &&
             page.failure == null &&
             page.questions.current == null &&
+            !page.reviewingDevices &&
             page.uploads.current == null &&
             page.downloads?.active == null
 

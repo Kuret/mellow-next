@@ -36,6 +36,7 @@ internal class SiteQuestions(private val page: MobileTab) {
             page.links.current == null &&
             page.focused &&
             page.hasCommit &&
+            !page.reviewingDevices &&
             page.uploads.current == null &&
             page.sites != null &&
             page.failure == null &&
