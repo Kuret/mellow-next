@@ -56,6 +56,12 @@ fetch ladybird.tar.gz "$digest" \
     "https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/$revision"
 fetch ublock.xpi "$(jq -er '.ublock.sha256' "$pins")" "$(jq -er '.ublock.url' "$pins")"
 
+targets=(mellow-ladybird)
+if [[ $linked == ON ]]; then
+    fetch ublock-1.78.0.xpi "$(jq -er '.prior_ublock.sha256' "$pins")" "$(jq -er '.prior_ublock.url' "$pins")"
+    targets+=(mellow-ladybird-prior)
+fi
+
 if [[ ! -d $root/src ]]; then
     mkdir "$stage/src"
     tar -xzf "$root/ladybird.tar.gz" --strip-components=1 --no-same-owner --no-same-permissions -C "$stage/src"
@@ -81,7 +87,7 @@ build="$root/src/Build/release"
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
         -DMELLOW_LADYBIRD_LINKED="$linked" \
         -DCMAKE_PROJECT_ladybird_INCLUDE="$repo/helpers/ladybird/project.cmake"
-    cmake --build "$build" --target mellow-ladybird -j "$jobs"
+    cmake --build "$build" --target "${targets[@]}" -j "$jobs"
 )
 test -x "$build/bin/mellow-ladybird"
 runtime=()
@@ -92,19 +98,32 @@ done
 printf '%s\n' '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' >"$stage/fonts.conf"
 run_checks() {
     local feature=$1 suite=$2 testbin
+    local helper=mellow-ladybird xpi=ublock.xpi
+    local -a upgrade=() tests=(ladybird_ --skip ::ladybird_extension_upgrade)
+    if [[ -n ${3:-} ]]; then
+        # The registry associates an add-on ID with its first path. Mount
+        # just one verified XPI at that path in each private namespace.
+        upgrade+=(--bind "$stage/upgrade" /tmp/extension-upgrade --setenv MELLOW_EXTENSION_UPGRADE "$3")
+        tests=(--exact ladybird_profiles::ladybird_extension_upgrade)
+        if [[ $3 == prior ]]; then
+            helper=mellow-ladybird-prior
+            xpi=ublock-1.78.0.xpi
+        fi
+    fi
+    test -x "$build/bin/$helper"
     ulimit -c 0
     cargo test --locked -p mellow-host --features "$feature" --test "$suite" --no-run --message-format=json >"$stage/build.json"
     testbin=$(jq -r --arg suite "$suite" 'select(.target.name==$suite and .executable)|.executable' "$stage/build.json")
     test -x "$testbin"
     timeout -k 2s 120s bwrap --die-with-parent --new-session --unshare-all --clearenv \
         --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv XDG_RUNTIME_DIR /tmp --setenv TMPDIR /tmp \
-        --setenv MELLOW_LADYBIRD "$build/bin/mellow-ladybird" \
+        --setenv MELLOW_LADYBIRD "$build/bin/$helper" \
         --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
         --ro-bind "$stage/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
         --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
-        --ro-bind "$testbin" /test --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
-        "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 ladybird_ 2>&1 | tee "$stage/runtime.log"
+        --ro-bind "$testbin" /test --ro-bind "$root/$xpi" /mellow-fixture/ublock.xpi \
+        "${upgrade[@]}" "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
     if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
         echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
         [[ $linked == OFF ]] || exit 1
@@ -114,4 +133,9 @@ run_checks ladybird-tests engines
 if [[ $linked == ON ]]; then
     run_checks ladybird-comparison web
     run_checks ladybird-profiles web
+    mkdir "$stage/upgrade"
+    run_checks ladybird-profiles web prior
+    grep -Fq 'uBlock0@raymondhill.net 1.78.0 (MV2)' "$stage/runtime.log"
+    run_checks ladybird-profiles web current
+    grep -Fq 'uBlock0@raymondhill.net 1.78.2 (MV2)' "$stage/runtime.log"
 fi

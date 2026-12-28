@@ -417,6 +417,59 @@ fn ladybird_picker() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Requires both offline Ladybird extension builds"]
+fn ladybird_extension_upgrade() -> Result<()> {
+    use mellow_model::Id;
+    use mellow_sites::Store;
+
+    // One network namespace per run. Keep the port so the origin is
+    // identical, including for IndexedDB and service worker registration.
+    let site = Site::at_port(String::new(), 17682)?;
+    let dir = std::path::Path::new("/tmp/extension-upgrade");
+    let record = dir.join("profile.json");
+    let picker = format!("{}/picker", site.origin);
+    let read = format!("{}/read-filter", site.origin);
+    let state = format!("{}/read-state", site.origin);
+    let stage = env::var("MELLOW_EXTENSION_UPGRADE")?;
+    if stage == "prior" {
+        let owner = Id::new_v4();
+        let store = Store::reserve(dir, owner)?;
+        let mut profile = SiteData::saved(store.clone());
+        history_page(&mut profile, &format!("{}/write-filter", site.origin))?
+            .title("blocked hidden marked")?;
+        history_page(&mut profile, &format!("{}/write-saved", site.origin))?
+            .title("Ready cookie local page index cache worker")?;
+        drop(profile.retire());
+
+        profile = SiteData::saved(store.clone());
+        let host = launch(&mut profile, picker.clone(), Size::new(720, 900))?;
+        host.web(A::Focus(true));
+        apply_picker(Tab { host, seen: vec![] }, &picker)?;
+        drop(profile.retire());
+        let file = std::fs::File::create_new(record)?;
+        serde_json::to_writer(file, &(owner, store.id()))?;
+        return Ok(());
+    }
+
+    // Only the saved profile and this record cross the upgrade. No
+    // dashboard writes after switching to the new package.
+    ensure!(stage == "current");
+    let (owner, id): (Id, Id) = serde_json::from_slice(&std::fs::read(record)?)?;
+    let store = Store::recorded(dir, owner, id)?;
+    let mut profile = SiteData::saved(store.clone());
+    history_page(&mut profile, &read)?.title("blocked hidden marked")?;
+    history_page(&mut profile, &state)?.title("Ready cookie local - index cache worker")?;
+    drop(profile.retire());
+    profile = SiteData::saved(store);
+    history_page(&mut profile, &picker)?.title("Target hidden")?;
+
+    let mut isolated = SiteData::restricted(Some(Store::reserve(dir, Id::new_v4())?));
+    history_page(&mut isolated, &read)?.title("loaded visible unmarked")?;
+    history_page(&mut isolated, &state)?.title("Ready guest - - - - -")?;
+    Ok(())
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]

@@ -44,6 +44,12 @@ enum class FixtureRules { Install, ReadOnly };
 
 ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme, FixtureRules action)
 {
+#ifdef MELLOW_PRIOR_UBLOCK
+    constexpr auto version = "1.78.0"sv;
+#else
+    constexpr auto version = "1.78.2"sv;
+#endif
+    // The verified archive keeps its installation path on upgrade.
     auto result = app.load_extension("/mellow-fixture/ublock.xpi"sv);
     if (result.is_error()) {
         warnln("uBlock Origin: {}", result.error());
@@ -51,7 +57,7 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     }
     auto addon = result.release_value();
     warnln("{} {} (MV{})", addon->id(), addon->version(), addon->manifest_version());
-    if (addon->id() != "uBlock0@raymondhill.net"sv || addon->version() != "1.78.2"sv || addon->manifest_version() != 2)
+    if (addon->id() != "uBlock0@raymondhill.net"sv || addon->version() != version || addon->manifest_version() != 2)
         return Error::from_string_literal("Ladybird could not load the expected uBlock Origin package.");
     bool expired = false;
     auto limit = Core::Timer::create_single_shot(AK::Duration::from_seconds(12), [&] { expired = true; });
@@ -214,6 +220,10 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     TRY(Core::System::signal(SIGPIPE, SIG_IGN));
     auto address = Core::Environment::get("MELLOW_PROBE"sv);
     auto mode = Core::Environment::get("MELLOW_MODE"sv);
+#ifdef MELLOW_PRIOR_UBLOCK
+    if (mode != "ladybird-profile-1"sv || !Core::Environment::get("MELLOW_FILTER"sv).has_value())
+        return 2;
+#endif
     bool linked = false;
 #ifdef MELLOW_LADYBIRD_LINKED
     if (mode == "ladybird-profile-1"sv)
