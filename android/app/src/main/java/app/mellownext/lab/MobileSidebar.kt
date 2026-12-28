@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Row as Item
 import app.mellownext.core.Sidebar
+import app.mellownext.core.SpaceChoice
+import app.mellownext.core.SpaceKind
 
 private val hues = listOf(0x4460a2, 0xa54a6a, 0x80622f, 0x35736b, 0x7648a2, 0x396b91)
 private val emblems =
@@ -42,6 +44,24 @@ private val emblems =
     )
 
 internal fun marker(index: Int) = emblems[index.mod(emblems.size)]
+
+internal fun SpaceChoice.markerAt(index: Int) =
+    when (kind) {
+        SpaceKind.ORDINARY -> marker(index)
+        SpaceKind.ISOLATED -> R.drawable.ic_box
+        SpaceKind.PROTECTED -> R.drawable.ic_lock
+    }
+
+internal fun BrowserState.visibleSpaces(): List<SpaceChoice> =
+    window?.spaces() ?: side.spaces.map { SpaceChoice(it.id, it.name, SpaceKind.ORDINARY) }
+
+internal fun BrowserState.activeSpaceId() = sitePartition?.id ?: side.spaceId
+
+internal fun BrowserState.chooseVisible(space: SpaceChoice) {
+    val host = window
+    if (host != null) host.choose(this, space)
+    else if (space.kind == SpaceKind.ORDINARY) changeSpace(space.id)
+}
 
 @Composable
 internal fun spaceTint(index: Int): Color {
@@ -343,7 +363,7 @@ private fun Tools(state: BrowserState) {
 }
 
 @Composable
-private fun Footer(state: BrowserState) {
+private fun Footer(state: BrowserState, spaces: List<SpaceChoice>, index: Int) {
     val p = LocalShades.current
     val side = state.side
     val syncIcon =
@@ -363,8 +383,7 @@ private fun Footer(state: BrowserState) {
             state.revealing = false
         }
         val list = androidx.compose.foundation.lazy.rememberLazyListState()
-        LaunchedEffect(side.spaceId, side.spaces.size) {
-            val index = side.spaces.indexOfFirst { it.id == side.spaceId }
+        LaunchedEffect(index, spaces.size) {
             if (index >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == index })
                 list.scrollToItem(index)
         }
@@ -374,14 +393,14 @@ private fun Footer(state: BrowserState) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            itemsIndexed(side.spaces, key = { _, space -> space.id }) { i, space ->
-                val active = side.spaceId == space.id
+            itemsIndexed(spaces, key = { _, space -> space.kind.name + space.id }) { i, space ->
+                val active = index == i
                 Box(
                     Modifier.width(42.dp)
                         .height(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .semantics { selected = active }
-                        .clickable(role = Role.Button) { state.changeSpace(space.id) },
+                        .clickable(role = Role.Button) { state.chooseVisible(space) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -392,7 +411,12 @@ private fun Footer(state: BrowserState) {
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Glyph(marker(i), space.name, 19.dp, if (active) spaceTint(i) else p.quiet)
+                        Glyph(
+                            space.markerAt(i),
+                            space.label,
+                            19.dp,
+                            if (active) spaceTint(i) else p.quiet,
+                        )
                     }
                 }
             }
@@ -411,22 +435,27 @@ private fun Footer(state: BrowserState) {
 @Composable
 internal fun MobileSidebar(state: BrowserState, modifier: Modifier = Modifier) {
     val side = state.side
-    if (side.spaces.isEmpty()) return
+    val spaces = state.visibleSpaces()
+    if (spaces.isEmpty()) return
     // A previous pager can be measured until the next composition commits.
     // Replace its page count and indexed keys together on insert or removal.
-    key(side.spaces.map { it.id }) { SpacePager(state, side, modifier) }
+    key(spaces.map { it.kind to it.id }) { SpacePager(state, side, spaces, modifier) }
 }
 
 @Composable
-private fun SpacePager(state: BrowserState, side: Sidebar, modifier: Modifier) {
+private fun SpacePager(
+    state: BrowserState,
+    side: Sidebar,
+    spaces: List<SpaceChoice>,
+    modifier: Modifier,
+) {
     val p = LocalShades.current
-    val spaces = side.spaces
-    val index = spaces.indexOfFirst { it.id == side.spaceId }.coerceAtLeast(0)
+    val index = spaces.indexOfFirst { it.id == state.activeSpaceId() }.coerceAtLeast(0)
     val pager = rememberPagerState(initialPage = index) { spaces.size }
     LaunchedEffect(index, spaces.size) { if (pager.settledPage != index) pager.scrollToPage(index) }
     LaunchedEffect(pager.settledPage) {
         if (pager.settledPage != index)
-            spaces.getOrNull(pager.settledPage)?.let { state.changeSpace(it.id) }
+            spaces.getOrNull(pager.settledPage)?.let { state.chooseVisible(it) }
     }
     BoxWithConstraints(modifier.background(p.wash)) {
         val short = maxHeight < 500.dp
@@ -478,13 +507,26 @@ private fun SpacePager(state: BrowserState, side: Sidebar, modifier: Modifier) {
             HorizontalPager(
                 pager,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                key = { i -> spaces[i].id },
+                key = { i -> spaces[i].kind.name + spaces[i].id },
             ) { i ->
                 val space = spaces[i]
-                val visible =
-                    if (i == index) side
-                    else remember(space.id, side) { state.core.workspace(space.id) }
-                Tree(state, visible, Modifier.fillMaxSize())
+                if (i == index || !state.separate && space.kind == SpaceKind.ORDINARY) {
+                    val visible =
+                        if (i == index) side
+                        else remember(space.id, side) { state.core.workspace(space.id) }
+                    Tree(state, visible, Modifier.fillMaxSize())
+                } else {
+                    // Show only the directory entry until the swipe settles.
+                    // Never look up another partition's rows in this Session.
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Glyph(space.markerAt(i), size = 24.dp, color = spaceTint(i))
+                        Text(space.label, color = p.ink, modifier = Modifier.padding(12.dp))
+                    }
+                }
             }
             if (!short) {
                 HorizontalDivider(color = p.line)
@@ -518,7 +560,7 @@ private fun SpacePager(state: BrowserState, side: Sidebar, modifier: Modifier) {
             Tools(state)
             if (!short) {
                 HorizontalDivider(color = p.line)
-                Footer(state)
+                Footer(state, spaces, index)
             }
         }
     }

@@ -20,6 +20,15 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
                         if (event.isShiftPressed) Card.NewSpace else Card.NewFolder,
                         state.side.spaceId,
                     )
+                KeyEvent.KEYCODE_PAGE_UP,
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (!event.isShiftPressed) return false
+                    val spaces = state.visibleSpaces()
+                    val at = spaces.indexOfFirst { it.id == state.activeSpaceId() }
+                    if (at < 0 || spaces.size < 2) return false
+                    val delta = if (event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) 1 else -1
+                    state.chooseVisible(spaces[(at + delta).mod(spaces.size)])
+                }
                 KeyEvent.KEYCODE_COMMA -> state.show(Card.Settings)
                 KeyEvent.KEYCODE_R -> state.reload()
                 KeyEvent.KEYCODE_M ->
