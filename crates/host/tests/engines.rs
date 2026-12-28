@@ -51,6 +51,8 @@ async fn load(
     isolated: bool,
 ) -> Result<(Box<dyn Host>, impl Fn() -> mellow_probe::Counters + '_)> {
     let path = match mode {
+        #[cfg(target_os = "linux")]
+        Mode::LadybirdProbe(_) => "MELLOW_LADYBIRD",
         Mode::Offscreen { .. } => "MELLOW_CEF_OSR",
         Mode::Wayland(Engine::Gecko) => "MELLOW_FIREFOX",
         Mode::Wayland(_) => "MELLOW_CEF",

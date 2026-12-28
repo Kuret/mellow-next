@@ -152,6 +152,8 @@ impl Pending {
 
 #[derive(Clone, Copy)]
 pub enum Backend {
+    #[cfg(target_os = "linux")]
+    LadybirdProbe(crate::LadybirdFilter),
     Probe {
         filtering: bool,
     },
@@ -171,6 +173,15 @@ pub enum Backend {
 }
 
 impl Backend {
+    fn probe(self) -> bool {
+        match self {
+            Self::Probe { .. } => true,
+            #[cfg(target_os = "linux")]
+            Self::LadybirdProbe(_) => true,
+            _ => false,
+        }
+    }
+
     fn native(self) -> bool {
         #[cfg(target_os = "linux")]
         if matches!(self, Self::WebKit { .. }) {
@@ -193,6 +204,8 @@ impl Backend {
 
     fn label(self) -> &'static str {
         match self {
+            #[cfg(target_os = "linux")]
+            Self::LadybirdProbe(_) => "Ladybird",
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
             #[cfg(target_os = "linux")]
@@ -211,6 +224,26 @@ impl Backend {
         match self {
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
+            #[cfg(target_os = "linux")]
+            Self::LadybirdProbe(filter) => {
+                let address = probe.context("Ladybird requires a local test page.")?;
+                validate(address)?;
+                let mut child = isolated(binary, home);
+                child
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .env("MELLOW_MODE", "ladybird-probe-1")
+                    .env("MELLOW_PROBE", address)
+                    .env(
+                        "MELLOW_FILTER",
+                        match filter {
+                            crate::LadybirdFilter::Off => "off",
+                            crate::LadybirdFilter::Native => "native",
+                            crate::LadybirdFilter::Ublock => "ublock",
+                        },
+                    );
+                Connection::piped(&mut child)
+            }
             Self::Gecko { inspector } => gecko::connect(
                 binary,
                 home,
@@ -278,7 +311,7 @@ pub struct PipeHost {
 
 impl PipeHost {
     pub fn launch(binary: PathBuf, url: String, size: Size, backend: Backend) -> Result<Self> {
-        let web = !matches!(backend, Backend::Probe { .. });
+        let web = !backend.probe();
         let label = backend.label();
         if web {
             ensure!(web_url(&url), "This web address cannot open here.");

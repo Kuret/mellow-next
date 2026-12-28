@@ -105,10 +105,24 @@ impl Host for mellow_wayland::Host {
     }
 }
 
+/// Only synthetic test pages in a loopback-only process. This experiment
+/// has no corresponding synced engine value or access to saved sites.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LadybirdFilter {
+    Off,
+    Native,
+    Ublock,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
+    #[cfg(target_os = "linux")]
+    LadybirdProbe(LadybirdFilter),
     Wayland(Engine),
-    Offscreen { filtering: bool },
+    Offscreen {
+        filtering: bool,
+    },
 }
 
 pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
@@ -119,6 +133,13 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
         )?)),
         #[cfg(not(target_os = "linux"))]
         Mode::Wayland(_) => anyhow::bail!("Wayland is available only on Linux."),
+        #[cfg(target_os = "linux")]
+        Mode::LadybirdProbe(filter) => Ok(Box::new(PipeHost::launch(
+            binary,
+            url,
+            size,
+            Backend::LadybirdProbe(filter),
+        )?)),
         Mode::Offscreen { filtering } => Ok(Box::new(PipeHost::launch(
             binary,
             url,

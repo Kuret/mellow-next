@@ -179,6 +179,8 @@ impl SiteData {
             Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
             #[cfg(target_os = "linux")]
             Backend::WebKit { filtering, .. } => (&mut self.webkit, Engine::WebKit, filtering),
+            #[cfg(target_os = "linux")]
+            Backend::LadybirdProbe(_) => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -857,6 +859,8 @@ fn supervise(
             }
             Connection::piped(&mut process)?
         }
+        #[cfg(target_os = "linux")]
+        Backend::LadybirdProbe(_) => unreachable!(),
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();
