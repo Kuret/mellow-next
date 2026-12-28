@@ -1,5 +1,8 @@
 package app.mellownext.lab
 
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
 import app.mellownext.core.*
 import java.util.UUID
 import org.json.JSONObject
@@ -28,6 +31,79 @@ class MobileComparisonTest {
         override fun cancel() {
             cancelCount++
         }
+    }
+
+    @Test
+    fun onlyCheckedEventsReachTheTwoNativeChildrenAtTheirOwnScale() = exercise { pair ->
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val native = List(2) { TestComparisonEngine() }
+        val views =
+            List(2) { i ->
+                ComparisonView(context, pair, i, native[i]).apply {
+                    fun exact(n: Int) = MeasureSpec.makeMeasureSpec(n, MeasureSpec.EXACTLY)
+                    measure(exact((i + 1) * 200), exact(250))
+                    layout(0, 0, (i + 1) * 200, 250)
+                }
+            }
+        fun tap(action: Int, i: Int = 1) {
+            val event = MotionEvent.obtain(1L, 5L, action, 100f, 44f, 0)
+            try {
+                views[i].dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        fun answer() {
+            pair.reply(1)
+            pair.reply(0)
+        }
+        tap(MotionEvent.ACTION_DOWN, 0)
+        tap(MotionEvent.ACTION_DOWN)
+        tap(MotionEvent.ACTION_UP)
+        assertTrue(native.all { it.touches.isEmpty() })
+        answer()
+        answer()
+        native.forEachIndexed { i, child ->
+            assertEquals(
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
+                child.touches.map { it.first },
+            )
+            assertEquals((i + 1) * 50f, child.touches.first().second, .01f)
+        }
+        pair.gesture(1, ComparisonAction.WHEEL, 0.2, 0.6, 0, -120)
+        answer()
+        pair.gesture(1, ComparisonAction.MOVE)
+        answer()
+        assertTrue(
+            native.all {
+                it.generic == listOf(MotionEvent.ACTION_SCROLL, MotionEvent.ACTION_HOVER_MOVE)
+            }
+        )
+        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+        answer()
+        assertTrue(
+            native.all {
+                it.keys == listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT)
+            }
+        )
+        tap(MotionEvent.ACTION_DOWN)
+        answer()
+        tap(MotionEvent.ACTION_CANCEL)
+        assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
+        tap(MotionEvent.ACTION_DOWN)
+        assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
+        assertTrue(native.all { it.touches.size == 4 })
+        pair.link(1)
+        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
+        assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+        assertTrue(native.none { KeyEvent.KEYCODE_A in it.keys })
+        pair.useSeparately()
+        tap(MotionEvent.ACTION_DOWN)
+        tap(MotionEvent.ACTION_UP)
+        assertEquals(6, native[1].touches.size)
+        assertEquals(4, native[0].touches.size)
+        views.forEach { it.release() }
+        assertTrue(native.all { it.released })
     }
 
     private var now = 100L

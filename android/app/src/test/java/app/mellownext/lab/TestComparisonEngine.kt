@@ -1,0 +1,52 @@
+package app.mellownext.lab
+
+import android.content.Context
+import android.view.*
+
+internal class TestComparisonEngine : NativePage {
+    val touches = mutableListOf<Pair<Int, Float>>()
+    val generic = mutableListOf<Int>()
+    val keys = mutableListOf<Int>()
+    var released = false
+    var closed = false
+
+    override fun attach(context: Context): View =
+        object : View(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                touches += event.actionMasked to event.x
+                return true
+            }
+
+            override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+                generic += event.actionMasked
+                return true
+            }
+
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                keys += event.keyCode
+                return true
+            }
+        }
+
+    override fun release(view: View) {
+        released = true
+    }
+
+    override fun present(visible: Boolean, focused: Boolean) = Unit
+
+    override fun go(url: String) = Unit
+
+    override fun stop() = Unit
+
+    override fun reload() = Unit
+
+    override fun back() = Unit
+
+    override fun forward() = Unit
+
+    override fun find(text: String, backward: Boolean) = Unit
+
+    override fun close() {
+        closed = true
+    }
+}
