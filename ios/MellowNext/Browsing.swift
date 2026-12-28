@@ -155,6 +155,7 @@ final class Browsing {
   var separate: Bool { access == nil }
 
   private(set) var dataStore: UUID?
+  private(set) var siteDays: UInt16 = 0
   #if os(iOS)
     @ObservationIgnored private var currentStore: WKWebsiteDataStore?
 
@@ -247,7 +248,9 @@ final class Browsing {
     protectedSpace = session.isProtected()
     // Never fall back to WebKit's default store. Only an explicit local
     // opt-in gives a protected Space its own persistent identifier.
-    dataStore = (try? session.mobileSiteStorage()).flatMap(UUID.init(uuidString:))
+    let sites = try? session.prepareMobileSites(namedProfiles: true)
+    dataStore = sites?.key.flatMap(UUID.init(uuidString:))
+    siteDays = sites?.clearAfterDays ?? 0
     isolatedID = session.isolatedId()
     access = session.isIsolated() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()
@@ -260,6 +263,11 @@ final class Browsing {
     layout = session.layout(tab: selected)
     access?.primary = self
     linkAccess = access
+    if sites == nil {
+      message = "Couldn’t open saved site data. This session is temporary. Reopen the app to retry."
+    } else if sites?.cleared == true {
+      message = "Site data cleared as scheduled. Tabs and history stay."
+    }
   }
 
   var row: Row? { side.item(selected) }
@@ -670,6 +678,16 @@ final class Browsing {
     }
   }
 
+  func chooseSiteInterval(_ days: UInt16) {
+    guard live, !side.locked, let owner = dataStore, [0, 1, 7, 30].contains(days) else { return }
+    write({ core in
+      try core.setMobileSiteInterval(expected: owner.uuidString, days: days)
+    }) { [weak self] _ in
+      guard let self, self.dataStore == owner else { return }
+      self.siteDays = days
+    }
+  }
+
   func resetSites() {
     guard live, !side.locked else { return }
     guard let previous = dataStore else {
@@ -692,6 +710,7 @@ final class Browsing {
       guard let self, self.dataStore == previous else { return }
       self.clear()
       self.dataStore = key.flatMap(UUID.init(uuidString:))
+      if self.dataStore == nil { self.siteDays = 0 }
       self.persist()
     }
   }

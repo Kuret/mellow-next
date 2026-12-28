@@ -312,6 +312,25 @@ private struct PreferencesView: View {
             )
           }
         }
+        if browser.dataStore != nil {
+          Picker(
+            "Clear site data automatically",
+            selection: Binding(
+              get: { browser.siteDays }, set: { browser.chooseSiteInterval($0) }
+            )
+          ) {
+            Text("Off").tag(UInt16(0))
+            Text("1 day").tag(UInt16(1))
+            Text("7 days").tag(UInt16(7))
+            Text("30 days").tag(UInt16(30))
+          }
+          .pickerStyle(.menu)
+          Text(
+            browser.separate
+              ? "The next time you open this isolated Space after the interval, you’ll be signed out of its sites. Tabs and history stay. Open pages won’t be interrupted."
+              : "The next time you open this profile after the interval, you’ll be signed out of sites in all ordinary Spaces on this device. Tabs and history stay. Open pages won’t be interrupted."
+          ).font(.footnote).foregroundStyle(.secondary)
+        }
         Button("Clear site data", role: .destructive) { clearSites = true }
           .confirmationDialog(
             "Clear site data?", isPresented: $clearSites, titleVisibility: .visible

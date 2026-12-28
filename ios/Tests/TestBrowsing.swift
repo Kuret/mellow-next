@@ -777,11 +777,21 @@ private func exerciseSiteReset() async throws {
   await work.drain()
   let note = work.active!
   note.input()
+  ordinary.chooseSiteInterval(7)
+  work.chooseSiteInterval(1)
+  await ordinary.drain()
+  await work.drain()
+  precondition(ordinary.siteDays == 7 && work.siteDays == 1)
+  precondition(
+    !note.closed && !draft.closed && original == work.dataStore && ordinary.dataStore == main)
   work.resetSites()
   await work.drain()
   precondition(note.closed && work.pages.isEmpty && work.side.rows.count == 1)
   precondition(!draft.closed && ordinary.dataStore == main)
-  precondition(work.dataStore != original && work.dataStore != main)
+  precondition(work.dataStore != original && work.dataStore != main && work.siteDays == 1)
+  work.chooseSiteInterval(0)
+  await work.drain()
+  precondition(work.siteDays == 0 && ordinary.siteDays == 7)
   await work.clearRetiredSites { old in
     precondition(old == original)
     throw CocoaError(.fileWriteUnknown)
@@ -821,6 +831,9 @@ private func exerciseProtectedSiteStorage() async throws {
     first.keepSitesAfterLock(true)
     await first.drain()
     saved = first.dataStore!
+    first.chooseSiteInterval(30)
+    await first.drain()
+    precondition(first.siteDays == 30)
     precondition(initial.closed && first.pages.isEmpty && saved != main)
     first.dispose()
   }
@@ -830,21 +843,21 @@ private func exerciseProtectedSiteStorage() async throws {
   }
   do {
     let next = try reopen()
-    precondition(next.dataStore == saved)
+    precondition(next.dataStore == saved && next.siteDays == 30)
     next.resetSites()
     await next.drain()
     fresh = next.dataStore!
     precondition(fresh != saved && fresh != main)
     next.keepSitesAfterLock(false)
     await next.drain()
-    precondition(next.dataStore == nil)
+    precondition(next.dataStore == nil && next.siteDays == 0)
     next.dispose()
   }
   let clean = try reopen()
   var retired = [UUID]()
   await clean.clearRetiredSites { retired.append($0) }
   await clean.clearRetiredSites { retired.append($0) }
-  precondition(retired == [saved, fresh] && clean.dataStore == nil)
+  precondition(retired == [saved, fresh] && clean.dataStore == nil && clean.siteDays == 0)
   ordinary.keepSitesAfterLock(false)
   await ordinary.drain()
   precondition(ordinary.dataStore == main && ordinary.side.rows.isEmpty)
