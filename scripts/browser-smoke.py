@@ -3447,6 +3447,14 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         open_separate(window)
         assert requests["cookie"] == 4
         assert marker_counts(requests) == [2, 2]
+        if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
+            stores = list(home.rglob("chromium-ubo.lock"))
+            assert len(stores) == 2, stores
+            assert not list(home.rglob("chromium.lock"))
+            key("t", value="> logger")
+            wait("isolated Chromium logger", lambda: window.logger_toolbar(245))
+            checked("wtype", "-s", "90", "-k", "Escape")
+            window.pixel(GREEN)
         key("t", value="> back to spaces")
         window.pixel(GREEN)
         key("q")
@@ -3513,6 +3521,10 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         window.pixel(GREEN)
         assert requests["cookie"] == prior + 2, requests
         assert marker_counts(requests) == [2, 3, 4], requests
+        if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
+            assert len(list(home.rglob("chromium-ubo.lock"))) == 1
+            assert len(list(home.rglob("chromium.lock"))) == 1
+            print("Clearing the isolated Chromium profile left the ordinary profile signed in.")
         key("q")
         assert third.wait(timeout=12) == 0
         print("Saving site data during setup kept the protected Space signed in.")
