@@ -329,7 +329,6 @@ fn gecko_saved_filter() -> Result<()> {
     saved_filter(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
 
-#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 pub(super) fn edit_rule(tab: &mut Tab, replace: bool, rule: &str) -> Result<()> {
     // At 720px, a horizontal scrollbar can move the iframe down by
     // 15–17px. Find the first two blue checkmarks on Settings.
@@ -369,6 +368,61 @@ pub(super) fn edit_rule(tab: &mut Tab, replace: bool, rule: &str) -> Result<()> 
     tab.paint(active)?;
     tab.click_at(78., 78., Button::Left);
     tab.paint(|f| !active(f))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Gecko with the signed extension"]
+fn gecko_typed_rule() -> Result<()> {
+    typed_rule(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
+}
+
+pub(super) fn typed_rule(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let url = format!("{origin}/picker");
+    let dir = tempfile::Builder::new().prefix("mellow-rules-").tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let open = |owner: &mut SiteData| -> Result<Tab> {
+        let host = launch(owner, url.clone(), Size::new(720, 780))?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    {
+        let mut profile = SiteData::saved(store.clone());
+        let mut tab = open(&mut profile)?;
+        tab.title("Target visible")?;
+        tab.host.web(A::Focus(true));
+        tab.host.web(A::Blocker(Dashboard));
+        tab.wait(|e| {
+            matches!(
+                e,
+                E::Protection {
+                    panel: Dashboard,
+                    ..
+                }
+            )
+        })?;
+        edit_rule(&mut tab, false, "rules.localhost###target")?;
+        tab.host.web(A::Blocker(Closed));
+        tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
+        tab.seen.extend(tab.host.events());
+        ensure!(tab.seen.iter().all(|e| match e {
+            E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
+            E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
+            _ => true,
+        }));
+    }
+    {
+        let mut next = SiteData::saved(store.clone());
+        let mut first = open(&mut next)?;
+        first.title("Target hidden")?;
+        first.paint(|f| f.pixels[(720 * 110 + 85) * 4..][..4] == [208, 112, 20, 255])?;
+        open(&mut SiteData::default())?.title("Target visible")?;
+    }
+    store.erase()?;
     Ok(())
 }
 

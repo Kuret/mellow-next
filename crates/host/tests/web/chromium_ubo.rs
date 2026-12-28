@@ -62,6 +62,12 @@ fn saved_profile() -> Result<()> {
 
 #[test]
 #[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn typed_rule() -> Result<()> {
+    partitions::typed_rule(launch)
+}
+
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
 fn saved_filter() -> Result<()> {
     partitions::saved_filter(launch)
 }
