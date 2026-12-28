@@ -1980,6 +1980,13 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
     print("Only the chosen pair loaded. The peer received only the original tab.")
 
 
+def shell_environment(base, ladybird):
+    shell = os.environ.copy()
+    if ladybird:
+        shell["MELLOW_LADYBIRD_SITE_PORT"] = base.rsplit(":", 1)[1]
+    return shell
+
+
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, linked=False,
     three=False, four=False, webkit=False, ladybird=False
@@ -2027,9 +2034,7 @@ def exercise_pointer(
             time.sleep(0.18)
 
         clients = []
-        shell = os.environ.copy()
-        if ladybird:
-            shell["MELLOW_LADYBIRD_SITE_PORT"] = base.rsplit(":", 1)[1]
+        shell = shell_environment(base, ladybird)
         for i in (1, 2):
             process = start(
                 f"peer-{i}",
@@ -2749,7 +2754,7 @@ def exercise_reader(root, mixed):
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 
 
-def exercise_preedit(root, mixed, *, webkit=False):
+def exercise_preedit(root, mixed, *, webkit=False, ladybird=False):
     binary = ROOT / "target/debug/examples/smoke-ime"
     assert binary.is_file(), "Build the smoke-ime example first."
     with (
@@ -2758,6 +2763,7 @@ def exercise_preedit(root, mixed, *, webkit=False):
     ):
         ime = start("ime", binary, root, stdin=sp.PIPE)
         clients = []
+        shell = shell_environment(base, ladybird)
         for i in (1, 2):
             process = start(
                 f"peer-{i}",
@@ -2766,6 +2772,7 @@ def exercise_preedit(root, mixed, *, webkit=False):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                env=shell if i == 1 else None,
             )
             wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
             clients.append(process)
@@ -2812,6 +2819,10 @@ def exercise_preedit(root, mixed, *, webkit=False):
         left.title("Released b · Mellow Next")
         right.title(EMPTY)
         assert visits == {"/preedit": 1}, visits
+        if ladybird:
+            renderer = Path(shell["MELLOW_LADYBIRD"]).resolve()
+            assert len(renderer_children(clients[0], renderer)) == 1
+            assert not renderer_children(clients[1], renderer)
         print("Preedit, conversion, cancellation, focus change and single commits passed.")
 
 
@@ -3422,9 +3433,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         headless_display(root, WIDTH, keyring=True) as start,
     ):
         home = root / "managed"
-        shell = os.environ.copy()
-        if ladybird:
-            shell["MELLOW_LADYBIRD_SITE_PORT"] = base.rsplit(":", 1)[1]
+        shell = shell_environment(base, ladybird)
 
         def open_browser(name):
             start("keyboard-" + name, "wtype", "-k", "Escape", "-s", "3600000")
@@ -5139,9 +5148,9 @@ if __name__ == "__main__":
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
     if args.ladybird and (
-        args.mixed or args.webkit or not (args.fullscreen or args.device_sites)
+        args.mixed or args.webkit or not (args.fullscreen or args.device_sites or args.preedit)
     ):
-        cli.error("Use --ladybird with --fullscreen or --device-sites.")
+        cli.error("Use --ladybird with --fullscreen, --preedit or --device-sites.")
     if (args.four_engines or args.ladybird) and not os.getenv("MELLOW_LADYBIRD"):
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
@@ -5191,7 +5200,7 @@ if __name__ == "__main__":
             if args.uploads
             else exercise_reader
             if args.reader
-            else partial(exercise_preedit, webkit=args.webkit)
+            else partial(exercise_preedit, webkit=args.webkit, ladybird=args.ladybird)
             if args.preedit
             else exercise_login
             if args.login

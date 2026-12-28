@@ -33,6 +33,10 @@ if [[ ${1:-} == --sites && $# == 1 ]]; then
     runtime+=(--ro-bind "$PWD/artwork/dusk.svg" /work/artwork/dusk.svg)
 elif [[ ${1:-} == --fullscreen && $# == 1 ]]; then
     test_mode=(--ladybird --fullscreen)
+elif [[ ${1:-} == --preedit && $# == 1 ]]; then
+    cargo build --locked -p mellow-wayland --example smoke-ime
+    test_mode=(--ladybird --preedit)
+    runtime+=(--ro-bind "$PWD/target/debug/examples/smoke-ime" /work/target/debug/examples/smoke-ime)
 elif [[ $# != 0 ]]; then
     exit 2
 fi
