@@ -3594,6 +3594,16 @@ def exercise_protected(root, mixed):
         left.title(EMPTY)
         right.title(EMPTY)
         assert not requests["cookie"]
+        key("t", value=base + "/article")
+        child.pixel(GREEN, x=420)
+        if mixed:
+            choose_engine(True)
+            wait("Gecko uses the same protected profile", lambda: requests["cookie"] == 2)
+            time.sleep(0.35)
+            child.pixel(GREEN, x=420)
+        assert requests["cookie"] == (2 if mixed else 1)
+        key("w")
+        print("Two protected tabs shared a cookie and local storage in each engine.")
         key("l", shift=True)
         locked()
         before = requests.copy()
@@ -3626,6 +3636,8 @@ def exercise_protected(root, mixed):
             "Wrong passwords leave the Space locked. Unlocking alone makes no page requests. Focus loss closes the protected window."
         )
 
+        binary = helper_binary(mixed)
+        earlier = renderer_children(first, binary)
         child = unlock(left)
         assert visits["/ridge"] == 1
         key("2")
@@ -3633,10 +3645,8 @@ def exercise_protected(root, mixed):
         key("1")
         child.pixel(GECKO if mixed else BLUE, x=420)
         child.title(PROTECTED_TITLE)
-        assert not requests["cookie"], requests
+        assert requests["cookie"] == before["cookie"], requests
 
-        binary = helper_binary(mixed)
-        earlier = renderer_children(first, binary)
         key("t", value=base + "/lookout")
         child.pixel("f01e72", x=420, tolerance=7)
         if mixed:
@@ -3669,6 +3679,7 @@ def exercise_protected(root, mixed):
             raw = path.read_bytes()
             for secret in [
                 SPACE_PASSWORD,
+                "Field notes",
                 "An outside link",
                 "Marble Ridge",
                 "/lookout",

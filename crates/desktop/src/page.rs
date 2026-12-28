@@ -209,7 +209,7 @@ impl Page {
             &row.requested,
             bounds,
             scale,
-            (!core.is_protected()).then_some(storage),
+            (storage.is_restricted() == core.is_protected()).then_some(storage),
         )
     }
 

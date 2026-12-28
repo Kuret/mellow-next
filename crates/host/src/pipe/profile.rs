@@ -10,6 +10,7 @@ const LIMIT: usize = 32;
 
 #[derive(Default)]
 pub struct SiteData {
+    restricted: bool,
     saved: Option<Store>,
     chromium: Option<Pool>,
     gecko: Option<Pool>,
@@ -17,6 +18,20 @@ pub struct SiteData {
 }
 
 impl SiteData {
+    /// A protected partition still owns a shared engine profile. Keep the
+    /// developer tools and media-capture capability off even for the first tab.
+    pub fn restricted(saved: Option<Store>) -> Self {
+        Self {
+            restricted: true,
+            saved,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_restricted(&self) -> bool {
+        self.restricted
+    }
+
     pub fn saved(store: Store) -> Self {
         Self {
             saved: Some(store),
@@ -55,13 +70,20 @@ impl SiteData {
             size,
             Backend::Chromium {
                 filtering: shield,
-                inspector: desktop_available(),
+                inspector: !self.restricted && desktop_available(),
             },
         )
     }
 
     pub fn gecko(&mut self, binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
-        self.open(binary, url, size, Backend::Gecko { inspector: true })
+        self.open(
+            binary,
+            url,
+            size,
+            Backend::Gecko {
+                inspector: !self.restricted,
+            },
+        )
     }
 
     fn open(
@@ -97,7 +119,7 @@ impl SiteData {
                 .clone()
                 .filter(|_| !suspended)
                 .map(|s| (s, engine));
-            *slot = Some(Pool::start(binary, backend, store)?);
+            *slot = Some(Pool::start(binary, backend, store, self.restricted)?);
         }
         slot.as_mut().unwrap().open(url, size, shield)
     }
@@ -431,7 +453,12 @@ struct Pool {
     capture: bool,
 }
 impl Pool {
-    fn start(binary: PathBuf, backend: Backend, store: Option<(Store, Engine)>) -> Result<Self> {
+    fn start(
+        binary: PathBuf,
+        backend: Backend,
+        store: Option<(Store, Engine)>,
+        restricted: bool,
+    ) -> Result<Self> {
         let saved = store.as_ref().map(|(_, engine)| *engine);
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a browser host executable.");
@@ -462,7 +489,8 @@ impl Pool {
             wake,
             next: 0,
             inspectable: backend.inspectable(),
-            capture: cfg!(any(target_os = "linux", target_os = "windows"))
+            capture: !restricted
+                && cfg!(any(target_os = "linux", target_os = "windows"))
                 && matches!(backend, Backend::Chromium { .. }),
         })
     }

@@ -117,7 +117,11 @@ impl Browser {
     }
 
     pub(super) fn prepare_storage(&mut self, retry: Option<&mut Cx>) -> bool {
-        if self.storage.in_use() || self.core.is_protected() {
+        if self.storage.in_use() {
+            return true;
+        }
+        if self.core.is_protected() {
+            self.storage = mellow_host::SiteData::restricted(None);
             return true;
         }
         let Ok(state) = self.core.site_storage() else {
