@@ -82,7 +82,7 @@ bool install_test_rules(auto& settings)
 // without writing anything through the dashboard.
 enum class FixtureRules { Install, ReadOnly };
 
-ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme, FixtureRules action = FixtureRules::Install)
+ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme, FixtureRules action)
 {
     auto result = app.load_extension("/mellow-fixture/ublock.xpi"sv);
     if (result.is_error()) {
@@ -440,7 +440,7 @@ ErrorOr<int> ladybird_main(Main::Arguments)
         return 7;
     auto theme = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
     if (extension)
-        TRY(configure_ublock(*app, loop, theme.string()));
+        TRY(configure_ublock(*app, loop, theme.string(), linked ? FixtureRules::ReadOnly : FixtureRules::Install));
 #ifdef MELLOW_LADYBIRD_LINKED
     bool ready = false;
 #endif
