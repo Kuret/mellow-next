@@ -6,6 +6,42 @@
 mod worker;
 
 #[cfg(target_os = "linux")]
+mod reload {
+    use cef::*;
+    use std::{fs, path::PathBuf};
+
+    // The test opens this exact first-party extension page. Never evaluate
+    // code in a website, even if its title or URL resembles the dashboard.
+    const DASHBOARD: &str = "chrome-extension://mnmnfblalbjhemldbmfclgnlgbefmlkb/dashboard.html";
+
+    wrap_task! {
+        struct Request {
+            marker: PathBuf,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                // Three views plus the startup check in a fresh process.
+                // Match the exact privileged page, never rely on tab order.
+                for id in 1..=16 {
+                    let Some(browser) = browser_host_get_browser_by_identifier(id) else { continue };
+                    let Some(frame) = browser.main_frame() else { continue };
+                    let url = CefString::from(&frame.url()).to_string();
+                    if url.split('#').next() != Some(DASHBOARD) { continue }
+                    frame.execute_java_script(Some(&CefString::from("chrome.runtime.reload()")), None, 0);
+                    let _ = fs::write(&self.marker, b"sent");
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(super) fn schedule(marker: PathBuf) {
+        post_task(ThreadId::UI, Some(&mut Request::new(marker)));
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     use std::{env, fs, path::PathBuf, thread, time::Duration};
 
@@ -25,6 +61,17 @@ fn main() -> anyhow::Result<()> {
                     let marker = home.join("observed-part");
                     fs::write(&marker, format!("{} {pid}", std::process::id())).unwrap();
                     fs::rename(marker, home.join("observed")).unwrap();
+                    // Only the isolated host test can request the fixed
+                    // action. The private command file contains no script.
+                    let trigger = home.join("reload");
+                    while !trigger.exists() {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    reload::schedule(
+                        home.parent()
+                            .unwrap()
+                            .join(format!("reload-{}", std::process::id())),
+                    );
                     return;
                 }
                 thread::sleep(Duration::from_millis(5));

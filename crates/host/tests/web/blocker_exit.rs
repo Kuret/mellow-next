@@ -7,13 +7,16 @@ use mellow_host::SiteData;
 use rustix::process::{self, Pid, PidfdFlags, Signal};
 use std::{fs, io::Read};
 
-fn stop_extension() -> Result<()> {
+fn stop_extension(reload: bool, tab: &mut Tab) -> Result<()> {
     ensure!(process::getpid().as_raw_nonzero().get() == 2);
     ensure!(env::var("MELLOW_ISOLATED_CHECK")? == "1");
     let homes = env::temp_dir().join(format!("mellow-next-{}", process::geteuid().as_raw()));
-    let mut files = fs::read_dir(homes)?
-        .filter_map(|e| fs::read_to_string(e.ok()?.path().join("observed")).ok());
-    let marker = files
+    let mut files = fs::read_dir(&homes)?.filter_map(|e| {
+        let home = e.ok()?.path();
+        let marker = fs::read_to_string(home.join("observed")).ok()?;
+        Some((home, marker))
+    });
+    let (home, marker) = files
         .next()
         .expect("the observer reported the verified renderer");
     ensure!(files.next().is_none());
@@ -25,14 +28,50 @@ fn stop_extension() -> Result<()> {
     ensure!(process::getpgid(Some(pid))? == group);
     let status = fs::read_to_string(format!("/proc/{parent}/status"))?;
     ensure!(status.lines().any(|line| line == "PPid:\t2"));
-    process::pidfd_send_signal(child, Signal::KILL)?;
+    if reload {
+        use mellow_host::BlockerPanel::Dashboard;
+        tab.host.web(A::Blocker(Dashboard));
+        tab.wait(|e| {
+            matches!(
+                e,
+                E::Protection {
+                    panel: Dashboard,
+                    ..
+                }
+            )
+        })?;
+        tab.paint(|f| {
+            f.pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] < 180)
+                .count()
+                > 1500
+        })?;
+        let issued = homes.join(format!("reload-{parent}"));
+        ensure!(!issued.exists());
+        fs::write(home.join("reload"), [])?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while tab.host.error().is_none() {
+            ensure!(
+                Instant::now() < deadline,
+                "The helper kept running after the dashboard requested a reload."
+            );
+            thread::sleep(Duration::from_millis(3));
+        }
+        ensure!(fs::read(&issued)? == b"sent");
+        fs::remove_file(issued)?;
+    } else {
+        process::pidfd_send_signal(child, Signal::KILL)?;
+    }
     Ok(())
 }
 
 #[test]
 #[ignore = "runs alone inside the private extension fixture"]
 fn temporary() -> Result<()> {
-    check(&mut SiteData::default())
+    check(&mut SiteData::default(), false)
 }
 
 #[test]
@@ -40,12 +79,28 @@ fn temporary() -> Result<()> {
 fn saved() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
-    check(&mut SiteData::saved(store.clone()))?;
+    check(&mut SiteData::saved(store.clone()), false)?;
     store.erase()?;
     Ok(())
 }
 
-fn check(owner: &mut SiteData) -> Result<()> {
+#[test]
+#[ignore = "runs alone inside the private extension fixture"]
+fn reload_from_dashboard() -> Result<()> {
+    check(&mut SiteData::default(), true)
+}
+
+#[test]
+#[ignore = "runs alone inside the private extension fixture"]
+fn reload_saved_from_dashboard() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    check(&mut SiteData::saved(store.clone()), true)?;
+    store.erase()?;
+    Ok(())
+}
+
+fn check(owner: &mut SiteData, reload: bool) -> Result<()> {
     let origin = Site::new(String::new())?;
     let url = format!(
         "{}/protection",
@@ -103,7 +158,7 @@ fn check(owner: &mut SiteData) -> Result<()> {
                             ("text/javascript", "location.assign('/pending');")
                         }
                         "/pending" if control => {
-                            stop_extension()?;
+                            stop_extension(reload, &mut first)?;
                             stopped = Some(Instant::now());
                             thread::sleep(Duration::from_millis(15));
                             ("text/html", HTML)

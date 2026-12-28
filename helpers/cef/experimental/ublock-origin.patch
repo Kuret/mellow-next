@@ -55,25 +55,30 @@
  // be restricted from installation.
 --- a/extensions/browser/unpacked_installer.cc
 +++ b/extensions/browser/unpacked_installer.cc
-@@ -29,4 +29,5 @@
+@@ -25,8 +25,10 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "extensions/browser/api/declarative_net_request/install_index_helper.h"
++#include "extensions/browser/disable_reason.h"
+ #include "extensions/browser/event_router_factory.h"
+ #include "extensions/browser/extension_file_task_runner.h"
  #include "extensions/browser/extension_management_client.h"
  #include "extensions/browser/extension_prefs.h"
 +#include "extensions/browser/manifest_v2_util.h"
  #include "extensions/browser/extension_registrar.h"
  #include "extensions/browser/extension_registry.h"
-@@ -64,4 +65,11 @@
-
+@@ -65,4 +67,11 @@
  namespace {
-+
+
 +// This is our private installation, not an ID from an extension store.
 +// Moving the application directory must not reset the user's filters.
 +std::string MellowBlockerId() {
 +  return crx_file::id_util::GenerateId(
 +      "app.mellownext.experimental.chromium/ublock-origin");
 +}
-
++
  const char16_t kUnpackedExtensionsBlocklistedError[] =
-@@ -274,9 +282,15 @@
+     u"Loading of unpacked extensions is disabled by the administrator.";
+@@ -274,9 +283,15 @@
  int UnpackedInstaller::GetFlags() {
    DCHECK_CURRENTLY_ON(BrowserThread::UI);
 -  std::string id = crx_file::id_util::GenerateIdForPath(extension_path_);
@@ -91,14 +96,14 @@
 +  } else if (allow_file_access_.has_value()) {
      allow_file_access = *allow_file_access_;
    } else if (prefs->HasAllowFileAccessSetting(id)) {
-@@ -284,5 +298,5 @@
+@@ -284,5 +299,5 @@
    }
 
 -  int result = Extension::FOLLOW_SYMLINKS_ANYWHERE;
 +  int result = mellow ? 0 : Extension::FOLLOW_SYMLINKS_ANYWHERE;
    if (allow_file_access) {
      result |= Extension::ALLOW_FILE_ACCESS;
-@@ -315,6 +329,9 @@
+@@ -315,6 +330,9 @@
    }
 
 +  const auto id = manifest_v2_util::IsMellowUblockPath(extension_path_)
@@ -109,7 +114,7 @@
 +      file_util::LoadExtension(extension_path_, id, location, flags, error);
 
    return extension_ &&
-@@ -400,5 +417,10 @@
+@@ -400,5 +418,10 @@
  void UnpackedInstaller::LoadWithFileAccessOnFileThread(int flags) {
    std::u16string error;
 -  if (!LoadExtension(mojom::ManifestLocation::kUnpacked, flags, &error)) {
@@ -121,7 +126,7 @@
 +  if (!LoadExtension(location, flags, &error)) {
      // Set priority explicitly to avoid unwanted task priority inheritance.
      content::GetUIThreadTaskRunner({base::TaskPriority::USER_BLOCKING})
-@@ -439,5 +461,6 @@
+@@ -439,5 +462,6 @@
    // requested.
    ExtensionPrefs* prefs = ExtensionPrefs::Get(browser_context_);
 -  if (allow_file_access_.has_value()) {
@@ -129,6 +134,26 @@
 +      !manifest_v2_util::IsMellowUblockPath(extension_path_)) {
      prefs->SetAllowFileAccess(extension()->id(), *allow_file_access_);
    }
+@@ -458,4 +482,19 @@
+                              std::move(ruleset_install_prefs_));
+
++  // A helper exits as soon as the verified background page goes away.
++  // If that interrupted runtime.reload(), the saved profile still carries
++  // DISABLE_RELOAD. This command-line load can finish after the startup
++  // sweep for reloadable extensions. Use the same registrar check for
++  // just our newly installed extension. Never clear another disable reason.
++  if (manifest_v2_util::IsMellowUblockPath(extension_path_) &&
++      extension()->id() == MellowBlockerId() &&
++      ExtensionRegistry::Get(browser_context_)
++              ->disabled_extensions()
++              .GetByID(extension()->id()) == extension() &&
++      prefs->HasOnlyDisableReason(extension()->id(),
++                                  disable_reason::DISABLE_RELOAD)) {
++    ExtensionRegistrar::Get(browser_context_)->EnableExtension(extension()->id());
++  }
++
+   // Record metrics here since the registry would contain the extension by now.
+   ExtensionsBrowserClient::Get()
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
 @@ -24,4 +24,5 @@
