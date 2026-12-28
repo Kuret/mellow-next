@@ -11,7 +11,16 @@ struct Pair {
 
 impl Pair {
     fn new(url: &str) -> Result<Self> {
-        let mut tabs = [Tab::open(url)?, Tab::gecko(url)?];
+        let chromium = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
+        assert!(!chromium.can_inspect());
+        assert!(!chromium.can_request_capture());
+        let mut tabs = [
+            Tab {
+                host: chromium,
+                seen: vec![],
+            },
+            Tab::gecko(url)?,
+        ];
         for tab in &mut tabs {
             tab.address(url, true)?;
             tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;

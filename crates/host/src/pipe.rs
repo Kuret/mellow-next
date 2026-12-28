@@ -163,6 +163,15 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
+            #[cfg(target_os = "linux")]
+            Self::Chromium { ublock: true, .. } => {
+                let mut child = command(binary, home, None, false, false);
+                child.env(
+                    "MELLOW_MODE",
+                    format!("{}-ubo-compare", mellow_surface::WEB_PROTOCOL),
+                );
+                Connection::piped(&mut child)
+            }
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => Connection::piped(
                 &mut command(binary, home, probe, filtering, self.inspectable()),
             ),

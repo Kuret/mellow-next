@@ -13,10 +13,19 @@ testbin=$(
         | jq -er 'select(.target.name=="web" and .executable!=null)|.executable'
 )
 test -x "$testbin"
+fixtures=()
+suites=(chromium_ubo)
+if [[ -n ${MELLOW_GECKO:-} ]]; then
+    gecko=$(realpath -e "$MELLOW_GECKO")
+    test -x "$gecko"
+    runtime=$(dirname "$gecko")
+    fixtures+=(--ro-bind "$runtime" "$runtime" --setenv MELLOW_GECKO "$gecko")
+    suites+=(comparison:: dynamic::)
+fi
 ulimit -c 0
 exec bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
     --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs /home \
     --ro-bind "$bundle" "$bundle" --ro-bind "$testbin" /tmp/web \
     --clearenv --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \
     --setenv HOME /tmp --setenv MELLOW_CEF_UBO "$helper" --chdir /tmp \
-    /tmp/web --ignored --test-threads 2 chromium_ubo
+    "${fixtures[@]}" /tmp/web --ignored --test-threads 2 "${suites[@]}"

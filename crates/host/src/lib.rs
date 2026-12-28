@@ -192,6 +192,38 @@ pub fn gecko_helper() -> Option<PathBuf> {
     helper.is_file().then_some(helper)
 }
 
+/// Experimental build for ordinary tabs and disposable local comparisons.
+pub fn ubo_helper() -> Option<PathBuf> {
+    cfg!(target_os = "linux")
+        .then(|| std::env::var_os("MELLOW_CEF_UBO"))
+        .flatten()
+        .map(PathBuf::from)
+}
+
+/// A fresh browser with the same blocker as the ordinary Chromium path.
+/// Never fall back to another blocker if an explicit helper fails.
+pub fn compare_chromium(url: String, size: Size) -> Result<Box<dyn Host>> {
+    #[cfg(target_os = "linux")]
+    if let Some(binary) = ubo_helper() {
+        anyhow::ensure!(
+            binary.is_absolute(),
+            "Use the experimental Chromium helper in an ordinary Space."
+        );
+        return Ok(Box::new(PipeHost::launch(
+            binary,
+            url,
+            size,
+            Backend::Chromium {
+                ublock: true,
+                filtering: false,
+                inspector: false,
+            },
+        )?));
+    }
+    let binary = cef_helper().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
+    browse(binary, url, size, true)
+}
+
 pub fn cef_helper() -> Option<PathBuf> {
     use std::env;
     if let Some(configured) = env::var_os("MELLOW_CEF_OSR") {

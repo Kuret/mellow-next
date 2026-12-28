@@ -145,3 +145,72 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
 fn chromium_dynamic_rule() -> Result<()> {
     dynamic::check(launch)
 }
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn comparison_blocks_on_first_load() -> Result<()> {
+    check_ubo_blocking(|url, size| {
+        let host = mellow_host::compare_chromium(url.into(), size)?;
+        assert!(!host.can_request_capture());
+        assert!(!host.can_inspect());
+        Ok(Tab { host, seen: vec![] })
+    })
+}
+
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn comparison_discards_its_site_data() -> Result<()> {
+    let source = Site::new(String::new())?;
+    let size = Size::new(720, 460);
+    let load = |route: &str| format!("{}/{route}", source.origin);
+    let mut profile = SiteData::default();
+    let mut ordinary = tab(&mut profile, &load("write-state"), size)?;
+    ordinary.title("Ready cookie local page index cache worker")?;
+    for _ in 0..2 {
+        let host = mellow_host::compare_chromium(load("read-state"), size)?;
+        let mut dedicated = Tab { host, seen: vec![] };
+        dedicated.title("Ready guest - - - - -")?;
+        dedicated.host.web(A::Load(load("write-state")));
+        dedicated.title("Ready cookie local page index cache worker")?;
+    }
+    tab(&mut profile, &load("read-state"), size)?
+        .title("Ready cookie local - index cache worker")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn comparison_refuses_an_existing_profile() -> Result<()> {
+    use std::process::Command;
+    let helper = std::fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
+    let home = tempfile::tempdir()?;
+    let saved = tempfile::tempdir()?;
+    let path = saved.path().to_str().unwrap();
+    for (name, value) in [
+        ("MELLOW_SITES", path),
+        ("MELLOW_PROFILE", "1"),
+        ("MELLOW_INSPECTABLE", "1"),
+        ("MELLOW_PROBE", "1"),
+    ] {
+        let out = Command::new(&helper)
+            .env_clear()
+            .env("LD_LIBRARY_PATH", helper.parent().unwrap())
+            .env("HOME", home.path())
+            .env("MELLOW_HOST_HOME", home.path())
+            .env(
+                "MELLOW_MODE",
+                format!("{}-ubo-compare", mellow_surface::WEB_PROTOCOL),
+            )
+            .env(name, value)
+            .args([
+                "--ozone-platform=headless",
+                "--disable-gpu",
+                "--no-first-run",
+            ])
+            .output()?;
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ordinary Spaces"));
+        assert!(saved.path().read_dir()?.next().is_none());
+    }
+    Ok(())
+}
