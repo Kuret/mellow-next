@@ -1226,7 +1226,7 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     key("w")
     left.title("Walks near the lake · Mellow Next")
     print(
-        "Copy link copied only the destination address. Middle-click created an unloaded tab."
+        "Copy link saved only the destination address. Middle-click created a tab without loading it."
     )
     key("l", value=base + "/moving-links")
     left.pixel(color, x=800)
@@ -2593,7 +2593,7 @@ def exercise_persistent(root, mixed):
         wait("ordinary windows restored", no_protected_view)
         left.pixel(GREEN)
         print(
-            "A saved protected sign-in survived a restart. Clearing it left the ordinary sign-in intact."
+            "A saved sign-in in the protected Space survived a restart. Clearing it left the ordinary sign-in intact."
         )
         configure(clear=True, cancel=True)
         assert markers() == {initial}
@@ -3801,7 +3801,7 @@ def exercise_protected(root, mixed):
             ]:
                 assert secret.encode() not in raw, path.name
         print(
-            "The encrypted stream catches up while locked. The default session clears cookies on lock. Ordinary tabs still sync independently."
+            "The encrypted stream catches up while locked. Temporary site data clears cookies on lock. Ordinary tabs still sync independently."
         )
 
 
