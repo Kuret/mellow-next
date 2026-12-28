@@ -14,7 +14,20 @@ jobs=${JOBS:-8}
 for tool in bwrap cmake clang clang++ git ninja jq tar curl python3 zip nasm patchelf flock timeout; do
     command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
-revision=20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649
+case "$#:$*" in
+    0:)
+        revision=20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649
+        digest=bba7488378bbe55eee407add5de47d7d3901cc4ed72ceee2f67b32456515d31c
+        ;;
+    1:--snapshot)
+        revision=2be9ce865c9f1355aa58823c8edc3bc177519b55
+        digest=effa260e569ceae35d195eda898acb065c06dee7c9e77438dd69dd95b6bc67d7
+        ;;
+    *)
+        echo 'Usage: scripts/ladybird-lab.sh [--snapshot]' >&2
+        exit 2
+        ;;
+esac
 root="$repo/target/ladybird/$revision"
 mkdir -p "$root"
 exec 9>"$root/.build.lock"
@@ -36,7 +49,7 @@ fetch() {
     fi
     printf '%s  %s\n' "$digest" "$root/$name" | sha256sum --check
 }
-fetch ladybird.tar.gz bba7488378bbe55eee407add5de47d7d3901cc4ed72ceee2f67b32456515d31c \
+fetch ladybird.tar.gz "$digest" \
     "https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/$revision"
 fetch ublock.xpi 8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe \
     'https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi'
@@ -85,4 +98,8 @@ timeout -k 2s 120s bwrap --die-with-parent --new-session --unshare-all --clearen
     --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
     --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
     --ro-bind "$testbin" /test --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
-    "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 ladybird_
+    "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 ladybird_ 2>&1 | tee "$stage/runtime.log"
+if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
+    echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
+    [[ $# -eq 0 ]] || exit 1
+fi
