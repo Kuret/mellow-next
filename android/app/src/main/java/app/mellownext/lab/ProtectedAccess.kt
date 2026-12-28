@@ -8,6 +8,23 @@ import androidx.lifecycle.lifecycleScope
 import app.mellownext.core.*
 import kotlinx.coroutines.*
 
+// Only called after creating a fresh password-protected Space. A failure
+// to enable a named store must never retry creation or use a shared store.
+internal fun newProtectedState(child: Session, profiles: Boolean, remember: Boolean): BrowserState {
+    val requested = remember && profiles && child.isProtected()
+    if (requested) {
+        try {
+            child.changeAndroidSites(null, true, true)
+        } catch (_: LabException) {
+            // Read back the committed policy below, including on an error.
+        }
+    }
+    return BrowserState(child, profiles = profiles).also {
+        if (requested && !it.canUseChromium)
+            it.message = "Space created. Couldn’t save site data. Check Settings."
+    }
+}
+
 /**
  * A password, an incoming URL or an import never goes into an intent, a ViewModel or saved state.
  * Losing the foreground revokes the ticket as well as any grant that finished derivation in the
@@ -99,9 +116,10 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
         }
     }
 
-    private fun submit(offer: Prompt, password: String) {
+    private fun submit(offer: Prompt, password: String, remember: Boolean) {
         if (prompt !== offer || !activity.awake || offer.ticket != null) return
         val root = offer.window.root.core
+        val profiles = offer.window.root.canUseChromium
         val ticket = runCatching { root.beginProtected() }.getOrNull() ?: return cancel()
         offer.ticket = ticket
         offer.failure = null
@@ -115,7 +133,8 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
                                 root.createNamedProtected(ticket, offer.title, password)
                             else root.openProtected(ticket, offer.entry.id, password)
                         opened = child
-                        BrowserState(child, profiles = offer.window.root.canUseChromium)
+                        if (offer.entry == null) newProtectedState(child, profiles, remember)
+                        else BrowserState(child, profiles = profiles)
                     }
                 if (prompt === offer && enter(offer, state)) opened = null
                 else {
@@ -146,7 +165,8 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
                 offer.entry,
                 offer.ticket != null,
                 offer.failure,
-                { submit(offer, it) },
+                offer.window.root.canUseChromium,
+                { password, keep -> submit(offer, password, keep) },
                 ::cancel,
             )
         }

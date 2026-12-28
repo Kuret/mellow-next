@@ -1,6 +1,8 @@
 package app.mellownext.lab
 
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import app.mellownext.core.Action
@@ -187,6 +189,56 @@ class ProtectedActivityTest {
             compose.onNodeWithText(link.url).assertDoesNotExist()
         } finally {
             screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun onlyAConfirmedChoiceAtCreationKeepsTheProtectedProfile() {
+        val root = app.profiles.open()
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        var id: String? = null
+        var store: String? = null
+        try {
+            activity.get().setContent {
+                MellowTheme("Dusk") {
+                    PasswordPrompt(
+                        entry = null,
+                        busy = false,
+                        failure = null,
+                        canKeepSites = true,
+                        accept = { password, keep ->
+                            root.createProtected(root.beginProtected(), password).use { child ->
+                                val state = newProtectedState(child, true, keep)
+                                id = child.partitionId()
+                                store = state.sites?.key
+                                assertTrue(state.canUseChromium)
+                                assertNotEquals(root.mobileSiteId(), store)
+                                state.close()
+                                child.lock()
+                            }
+                        },
+                        cancel = {},
+                    )
+                }
+            }
+            val option = compose.onNodeWithText("Keep Chromium site data after locking")
+            option.assertDoesNotExist()
+            submit(phrase)
+            option.performScrollTo().assertIsOff().performClick()
+            option.assertIsOn()
+            submit("a different password")
+            option.assertDoesNotExist()
+            assertTrue(root.protectedSpaces().isEmpty())
+            submit(phrase)
+            option.performScrollTo().assertIsOff().performClick()
+            compose.onRoot().saveScreen("keep-sites")
+            submit(phrase)
+            root.openProtected(root.beginProtected(), requireNotNull(id), phrase).use { child ->
+                assertEquals(requireNotNull(store), child.androidSiteStorage(true))
+                child.lock()
+            }
+        } finally {
+            activity.pause().stop().destroy()
         }
     }
 

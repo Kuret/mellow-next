@@ -11,6 +11,23 @@ class MobileSiteDataTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun protectedSitesRequireBothAnExplicitChoiceAndNamedProfileSupport() {
+        Session.open(folder.newFolder().path, null).use { root ->
+            val password = "the meadows above a still lake"
+            for ((profiles, keep) in listOf(false to true, true to false)) {
+                root.createProtected(root.beginProtected(), password).use { child ->
+                    val state = newProtectedState(child, profiles, keep)
+                    assertNull(state.sites)
+                    assertFalse(state.canUseChromium)
+                    assertEquals(Engine.Gecko, state.platformEngine)
+                    state.close()
+                    child.lock()
+                }
+            }
+        }
+    }
+
+    @Test
     fun automaticClearAppliesToOneStoreAtReopenWithoutInterruptingThePage() = runBlocking {
         val home = folder.newFolder()
         lateinit var shared: String

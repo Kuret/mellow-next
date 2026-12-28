@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -28,13 +30,15 @@ internal fun PasswordPrompt(
     entry: ProtectedEntry?,
     busy: Boolean,
     failure: String?,
-    accept: (String) -> Unit,
+    canKeepSites: Boolean,
+    accept: (String, Boolean) -> Unit,
     cancel: () -> Unit,
 ) {
     // No rememberSaveable. Do not write either field to saved instance state.
     val input = remember { TextFieldState() }
     var first by remember { mutableStateOf<CharArray?>(null) }
     var issue by remember { mutableStateOf<String?>(null) }
+    var rememberSites by remember { mutableStateOf(false) }
     val confirm = first != null
     val p = LocalShades.current
     val label =
@@ -60,8 +64,9 @@ internal fun PasswordPrompt(
         issue = null
         val copy = first
         if (entry != null) {
-            accept(password)
+            accept(password, false)
         } else if (copy == null) {
+            rememberSites = false
             if (password.isBlank() || password.codePointCount(0, password.length) < 15)
                 issue = "Choose a password of 15 to 256 characters."
             else first = password.toCharArray()
@@ -69,8 +74,11 @@ internal fun PasswordPrompt(
             val matches = password.contentEquals(java.nio.CharBuffer.wrap(copy))
             copy.fill('\u0000')
             first = null
-            if (matches) accept(password)
-            else issue = "The passwords don’t match. Enter a new password."
+            if (matches) accept(password, rememberSites && canKeepSites)
+            else {
+                rememberSites = false
+                issue = "The passwords don’t match. Enter a new password."
+            }
         }
     }
 
@@ -107,11 +115,11 @@ internal fun PasswordPrompt(
                 Text(
                     when {
                         entry != null ->
-                            "Enter this Space’s password. Tabs open in private GeckoView sessions without extensions."
+                            "Enter this Space’s password. Tabs in this Space share site data within each engine."
                         confirm ->
                             "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked."
                         else ->
-                            "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security."
+                            "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Your device protects saved site data."
                     },
                     color = p.sub,
                     fontSize = 14.sp,
@@ -147,9 +155,46 @@ internal fun PasswordPrompt(
                         }
                     },
                 )
+                if (confirm && entry == null && canKeepSites) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(rememberSites, enabled = !busy, role = Role.Checkbox) {
+                                    rememberSites = it
+                                }
+                                .padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                rememberSites,
+                                onCheckedChange = null,
+                                enabled = !busy,
+                                colors =
+                                    CheckboxDefaults.colors(
+                                        checkedColor = p.accent,
+                                        uncheckedColor = p.sub,
+                                        checkmarkColor = p.panel,
+                                    ),
+                            )
+                            Text(
+                                "Keep Chromium site data after locking",
+                                color = p.ink,
+                                fontSize = 15.sp,
+                            )
+                        }
+                        Text(
+                            "Android protects saved cookies and storage on this device. The Space password doesn’t encrypt them. GeckoView site data stays temporary.",
+                            color = p.sub,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                }
                 (issue ?: failure)?.let { Text(it, color = p.error, fontSize = 14.sp) }
                 Text(
-                    "The Space stays unlocked while a page is on screen. Switching away locks it and discards unsaved edits.",
+                    "If no tab from this Space is visible for five minutes, it locks. Leaving Mellow Next can lock it sooner. Locking discards unsaved edits.",
                     color = p.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
