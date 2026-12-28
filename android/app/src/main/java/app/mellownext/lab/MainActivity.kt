@@ -46,6 +46,14 @@ open class LabApplication : Application() {
         Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, settings), cacheDir)
     }
     internal val blocker by engine
+    internal val comparisons by lazy {
+        ComparisonStores(
+            File(noBackupFilesDir, "comparison-stores"),
+            kotlinx.coroutines.MainScope(),
+        ) { sites ->
+            eraseSites(sites, separate = false)
+        }
+    }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)

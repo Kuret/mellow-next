@@ -101,6 +101,7 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) { owner.connect() }
+            LaunchedEffect(Unit) { app.comparisons.reap() }
             LaunchedEffect(state, state?.sites, state?.side?.locked) {
                 state?.removeRetiredSites { old, separate -> app.eraseSites(old, separate) }
             }
