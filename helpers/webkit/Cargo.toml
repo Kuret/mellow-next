@@ -14,5 +14,9 @@ mellow-blocking = { path = "../../crates/blocking", features = ["webkit"] }
 mellow-surface = { path = "../../crates/surface" }
 webkit6 = { version = "=0.6.1", features = ["v2_52", "gtk_v4_18"] }
 
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"
+
 [profile.dev]
 debug = 0
