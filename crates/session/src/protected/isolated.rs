@@ -7,6 +7,14 @@ use std::sync::Arc;
 
 #[uniffi::export]
 impl Session {
+    /// Local shell identity of either kind of isolated Space. This opaque
+    /// value alone conveys no access to the Space behind it.
+    pub fn partition_id(&self) -> Option<String> {
+        self.is_isolated()
+            .then(|| self.files.binding.stream.scope.to_string())
+    }
+
+    /// Passwordless destinations only, for operations that cannot prompt.
     pub fn isolated_id(&self) -> Option<String> {
         matches!(self.access, Access::Isolated).then(|| self.files.binding.stream.scope.to_string())
     }

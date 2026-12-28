@@ -305,6 +305,17 @@ impl Session {
         Ok(self.begin_child()?.to_string())
     }
 
+    /// Dismiss a single prompt without disturbing another open Space or a
+    /// newer request. A completed handoff must be closed by its own owner.
+    pub fn cancel_protected(&self, ticket: String) -> Result<(), LabError> {
+        let id = ticket.parse().map_err(|_| LabError::Locked)?;
+        let mut dir = self.directory()?;
+        if dir.pending == Some(id) {
+            dir.pending = None;
+        }
+        Ok(())
+    }
+
     pub fn lock_protected_spaces(&self) -> Result<(), LabError> {
         self.revoke_access(false)
     }

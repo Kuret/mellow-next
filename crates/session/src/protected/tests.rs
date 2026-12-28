@@ -249,6 +249,17 @@ fn isolated_spaces_keep_history_essentials_and_closed_tabs_in_their_own_partitio
     assert!(protected.is_isolated() && protected.is_protected());
     assert_eq!(local.protected_spaces()[0].label, "Protected Space 1");
     assert_eq!(local.isolated_spaces().len(), 2);
+    assert_eq!(local.partition_id(), None);
+    assert_eq!(work.partition_id(), Some(id.clone()));
+    assert_eq!(protected.partition_id(), Some(secure.clone()));
+    assert_eq!(protected.isolated_id(), None);
+    let expired = local.begin_protected().unwrap();
+    let pending = local.begin_protected().unwrap();
+    local.cancel_protected(expired).unwrap();
+    assert!(local.check_attempt(&pending).is_ok());
+    local.cancel_protected(pending.clone()).unwrap();
+    assert!(local.check_attempt(&pending).is_err());
+    assert!(protected.protected_active());
     assert!(matches!(local.open_isolated(secure), Err(LabError::Space)));
     let v = work.open_url(String::new(), LINK.into()).unwrap();
     work.remember_visit(v.id.clone(), v.navigation_id).unwrap();
