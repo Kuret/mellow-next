@@ -22,6 +22,7 @@ from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
 
+from typing_test import CHANGED, PRACTICE
 from wayland_test import (
     BIN,
     ROOT,
@@ -357,6 +358,8 @@ def site(*, leave_page=None, finish_download=None):
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
                 }});
                 </script>""",
+                "/practice": PRACTICE,
+                "/another": CHANGED,
                 "/call": CALL,
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
@@ -2340,6 +2343,96 @@ def exercise_uploads(root, mixed):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
+def exercise_login(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/practice")
+        left.pixel(color)
+        left.title("Field notebook · Mellow Next")
+        right.title(EMPTY)
+
+        def capture(name):
+            if output := os.environ.get("MELLOW_LOGIN_SCREENS"):
+                folder = Path(output)
+                folder.mkdir(parents=True, exist_ok=True)
+                pos = left.get()["rect"]["x"]
+                checked("grim", "-g", f"{pos},0 {WIDTH}x760", folder / f"{name}.png")
+
+        time.sleep(0.35)
+        key("p", shift=True)
+        time.sleep(0.22)
+        capture("site")
+        checked("wtype", "-k", "Down", "-s", "90", "-k", "Return", "-s", "240")
+        capture("typing")
+        # An identical URL and origin aren't enough after a reload.
+        key("r")
+        wait("same-address reload", lambda: visits["/practice"] == 2)
+        time.sleep(0.35)
+        left.pixel(color)
+        checked("wtype", "-d", "12", "moorhen", "-s", "200")
+        left.pixel(color)
+        checked("wtype", "-k", "Escape", "-s", "150")
+        key("p", shift=True)
+        checked(
+            "wtype", "-s", "120", "-k", "Down", "-s", "90", "-k", "Return", "-s", "240"
+        )
+        # Simulate leaving for a local password manager and returning. No
+        # test contacts a vault, writes to the clipboard or submits a form.
+        right.focus()
+        time.sleep(0.24)
+        left.focus()
+        checked("wtype", "-s", "180", "-d", "12", "moorhen")
+        left.pixel("9162c3")
+        checked("wtype", "-k", "Tab", "-s", "95", "-d", "14", "river5")
+        left.pixel(GREEN)
+        capture("filled")
+        assert visits == {"/practice": 2}, visits
+        right.focus()
+        key("1")
+        right.title("Field notebook · Mellow Next")
+        right.pixel(color)
+        # A change made elsewhere must still load on the original device.
+        # It is never the target of an outstanding sign-in.
+        key("l", value=base + "/another")
+        right.pixel(PLUM)
+        left.pixel(PLUM)
+        left.focus()
+        checked("wtype", "-s", "200", "-d", "12", "turnstone", "-s", "230")
+        left.pixel(PLUM)
+        capture("paused")
+        checked("wtype", "-k", "Escape", "-s", "160", "-d", "12", "notes")
+        left.pixel(GREEN)
+        assert not any(
+            word in route
+            for word in ("moorhen", "river5", "turnstone")
+            for route in requests
+        ), requests
+        assert visits == {"/practice": 3, "/another": 2}, visits
+        print(
+            "Typing resumed after a focus change and paused on reload or peer navigation."
+        )
+
+
 def exercise_capture(root, mixed):
     binary = helper_binary(mixed)
     child_env = {"MELLOW_CEF_OSR": os.environ["MELLOW_CEF_OSR"]}
@@ -4303,6 +4396,11 @@ if __name__ == "__main__":
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
+        "--login",
+        action="store_true",
+        help="check sign-in focus during a remote navigation",
+    )
+    mode.add_argument(
         "--capture",
         action="store_true",
         help="exercise one-time camera and microphone permission using synthetic devices in bubblewrap",
@@ -4396,6 +4494,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_uploads
             if args.uploads
+            else exercise_login
+            if args.login
             else exercise_capture
             if args.capture
             else exercise_dialogs
