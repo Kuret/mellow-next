@@ -37,7 +37,11 @@ helpers/cef/experimental/check.sh
 
 Reduce `--jobs` if memory is tight. Add `--prepare-only` to stop after preparing the source and checking the build graph. Repeat the build command to resume an interrupted compile. For a different work directory, pass the same `--work` path to both Python scripts. The [staging script](../helpers/cef/experimental/bundle.py) accepts `--archive` for a local copy of the official ZIP and `--destination` for a new bundle directory. It verifies the ZIP before extracting it. If you change the destination, set `MELLOW_CEF_UBO` to the absolute path of the new helper before running the checks.
 
-The [nine offline tests](../crates/host/tests/web/chromium_ubo.rs) exercise first load, the per-site switch, popup, logger, dashboard, element picker, saved filters and a one-byte modification to the extension. To try the shield in the sidebar, run a separate demo with synthetic data.
+The [13 offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first page, site exceptions, the popup, logger, dashboard, element picker, a saved picker rule and a modified extension. They also check that linked input starts in a fresh profile and rejects settings for an existing profile, inspector or probe.
+
+For three more checks, set `MELLOW_GECKO` to the absolute path of Mellow’s Gecko helper before running `check.sh`. Chromium and Gecko replay the same actions and pause on a mismatch. Each engine also applies a [dynamic rule](https://github.com/gorhill/uBlock/wiki/Dashboard:-My-rules). The test enables advanced mode in the dashboard and commits a block on one site. A second site can still load the script. The rule survives a restart and has no effect in a separate profile.
+
+To try the shield in the sidebar, run a separate demo with synthetic data.
 
 ```sh
 export MELLOW_CEF_UBO="$PWD/target/cef-ubo/bundle/mellowcef"
@@ -49,4 +53,4 @@ Only Chromium tabs in ordinary Spaces use this helper. Those Spaces share site d
 
 ## Remaining checks
 
-Exercise dynamic rules, focus changes in mixed splits, concurrent profiles, extension restarts and a signed update on each platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We have no Windows or macOS build of this patch yet. Use test accounts only.
+Test extension restarts during a page load and rehearse a signed update on each platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We have no Windows or macOS build of this patch yet. Use test accounts only.
