@@ -2,10 +2,7 @@
 //! receiving browser generates its keys and confirms activation.
 use super::{Connection, Id, Log, OptionalExtension, Stream, TransactionBehavior, params};
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use mellow_wire::link::LinkCode;
-use rand::{RngCore, rngs::OsRng};
-use zeroize::Zeroizing;
+use mellow_wire::link::{LinkCode, Transport};
 
 pub(super) fn personal(db: &Connection, server: Id) -> Result<Option<Stream>> {
     let ids = db
@@ -26,16 +23,35 @@ pub(super) fn personal(db: &Connection, server: Id) -> Result<Option<Stream>> {
     .transpose()
 }
 
+fn transport(db: &Connection) -> Result<Transport> {
+    let pin: Option<[u8; 32]> = db.query_row(
+        "SELECT direct_pin FROM server WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(pin != Some([0; 32]), "The relay identity is missing.");
+    Ok(pin.map_or(Transport::Proxy, Transport::Direct))
+}
+
 impl Log {
+    pub fn transport(&self) -> Result<Transport> {
+        transport(&self.db)
+    }
+
     pub fn is_personal(&self) -> bool {
         matches!(personal(&self.db, self.server), Ok(Some(_)))
     }
 
     pub fn first_device(&mut self, endpoint: &str, reissue: bool) -> Result<LinkCode> {
+        let mode = Transport::parse(endpoint).context("Invalid relay address.")?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let stream = if reissue {
+            ensure!(
+                transport(&tx)? == mode,
+                "Use the original relay identity to reissue a setup code."
+            );
             let stream = personal(&tx, self.server)?.context("No personal relay to set up.")?;
             ensure!(tx.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM admissions) AND NOT EXISTS(SELECT 1 FROM devices)
@@ -49,6 +65,15 @@ impl Log {
             ensure!(tx.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM streams) AND NOT EXISTS(SELECT 1 FROM devices)",
                 [], |r|r.get::<_,bool>(0))?, "Set up a new relay in an empty database.");
+            if let Transport::Direct(pin) = mode {
+                ensure!(
+                    tx.execute(
+                        "UPDATE server SET direct_pin=? WHERE singleton=1 AND direct_pin IS NULL",
+                        [pin]
+                    )? == 1,
+                    "The relay already has an identity."
+                );
+            }
             let stream = Stream {
                 server: self.server,
                 scope: Id::new_v4(),
@@ -59,9 +84,7 @@ impl Log {
             tx.execute("INSERT INTO personal_sync VALUES(1,?,?)", args)?;
             stream
         };
-        let mut random = Zeroizing::new([0u8; 32]);
-        OsRng.fill_bytes(random.as_mut());
-        let permit = Zeroizing::new(B64.encode(random.as_ref()));
+        let permit = mode.issue();
         let code = LinkCode::new(endpoint, stream, &permit, None)
             .context("Check the relay address. Use wss://host/v1/live.")?;
         tx.execute(
@@ -76,6 +99,29 @@ impl Log {
 mod tests {
     use super::*;
     const SITE: &str = "wss://sync.example/v1/live";
+
+    #[test]
+    fn setup_binds_the_original_relay_key() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("relay.sqlite");
+        let endpoint = Transport::direct_endpoint("localhost:8443", [5; 32]).unwrap();
+        let other = Transport::direct_endpoint("localhost:8443", [6; 32]).unwrap();
+        let mut db = Log::create(&path)?;
+        let first = db.first_device(&endpoint, false)?;
+        assert_eq!(db.transport()?, Transport::Direct([5; 32]));
+        assert!(db.first_device(SITE, true).is_err());
+        assert!(db.first_device(&other, true).is_err());
+        assert!(db.recognizes_link(&first.ticket().permit)?);
+        drop(db);
+        let mut db = Log::open(&path)?;
+        assert_eq!(db.transport()?, Transport::Direct([5; 32]));
+        db.first_device(&endpoint, true)?;
+        assert!(!db.recognizes_link(&first.ticket().permit)?);
+        let backup = dir.path().join("backup");
+        db.backup(&backup)?;
+        Log::verify_backup(&backup)?;
+        Ok(())
+    }
 
     #[test]
     fn only_a_new_relay_can_issue_a_first_device_code() -> Result<()> {

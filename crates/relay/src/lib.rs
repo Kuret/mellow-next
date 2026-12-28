@@ -1,4 +1,6 @@
+mod admission;
 mod log;
+use admission::Peer;
 mod presence;
 mod register;
 pub use log::{Admission, Commit, Log, Snapshot, credential_digest};
@@ -13,7 +15,7 @@ use axum::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::StatusCode,
     response::Response,
     routing::get,
 };
@@ -27,6 +29,7 @@ use tokio::{
 
 #[derive(Clone)]
 struct Relay {
+    transport: Option<mellow_wire::link::Transport>,
     db: Arc<Mutex<Log>>,
     events: broadcast::Sender<Arc<Entry>>,
     changes: tokio::sync::watch::Sender<mellow_wire::devices::Revision>,
@@ -54,6 +57,7 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
             .route("/v1/recovery", get(register::upgrade));
     }
     routes.with_state(Relay {
+        transport: db.transport().ok(),
         db: Arc::new(Mutex::new(db)),
         events,
         changes: tokio::sync::watch::channel(Default::default()).0,
@@ -118,20 +122,10 @@ async fn append(
 
 async fn upgrade(
     State(relay): State<Relay>,
-    headers: HeaderMap,
+    Peer { digest, lease }: Peer,
     observer: Option<axum::Extension<Presence>>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
-    if headers.contains_key(header::ORIGIN) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 43)
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    let digest = credential_digest(token);
     let device = relay
         .with_log(move |db| db.authenticate(&digest))
         .await
@@ -142,6 +136,7 @@ async fn upgrade(
         .max_frame_size(MAX_FRAME)
         .write_buffer_size(0)
         .on_upgrade(move |mut ws| async move {
+            let _lease = lease;
             let _ = session(&relay, device, &mut ws, observer.map(|e| e.0)).await;
         }))
 }
@@ -348,6 +343,7 @@ mod tests {
         let (device, _) = db.enroll(stream).unwrap();
         let (events, mut live) = broadcast::channel(16);
         let relay = Relay {
+            transport: db.transport().ok(),
             db: Arc::new(Mutex::new(db)),
             events,
             changes: tokio::sync::watch::channel(Default::default()).0,

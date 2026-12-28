@@ -3,6 +3,16 @@ mod setup;
 use anyhow::{Result, bail, ensure};
 use axum::serve::ListenerExt;
 use mellow_relay::{Log, router};
+use mellow_wire::link::Transport;
+
+fn proxy_relay(path: &Path) -> Result<Log> {
+    let log = Log::open(path)?;
+    ensure!(
+        log.transport()? == Transport::Proxy,
+        "This relay requires direct TLS."
+    );
+    Ok(log)
+}
 use std::{env, net::SocketAddr, path::Path};
 use tokio::net::TcpListener;
 
@@ -11,6 +21,10 @@ async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd, db, endpoint, output] if matches!(cmd.as_str(), "init" | "reissue") => {
+            ensure!(
+                Transport::parse(endpoint) == Some(Transport::Proxy),
+                "Use a private relay address."
+            );
             setup::write_code(Path::new(db), endpoint, Path::new(output), cmd == "reissue")?;
             println!(
                 "The setup code is in the file you chose. Use it within one hour, then delete the file."
@@ -26,7 +40,7 @@ async fn main() -> Result<()> {
                 address.ip().is_loopback(),
                 "Bind the relay to loopback behind a private TLS proxy."
             );
-            let log = Log::open(Path::new(db))?;
+            let log = proxy_relay(Path::new(db))?;
             let listener = TcpListener::bind(address).await?;
             println!("Mellow relay listening on {}", listener.local_addr()?);
             let listener = listener.tap_io(|tcp| {
@@ -91,7 +105,7 @@ async fn serve_socket(db: &Path, path: &Path) -> Result<()> {
     // foreground proxy gets a fresh directory that it cleans up on exit.
     let socket = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    let log = Log::open(db)?;
+    let log = proxy_relay(db)?;
     println!("Mellow relay listening on a private socket.");
     axum::serve(socket, router(log)).await?;
     Ok(())

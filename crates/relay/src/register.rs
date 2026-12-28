@@ -1,12 +1,12 @@
 //! One authenticated request per connection. No account discovery or
 //! request codes in URLs. This route is absent on test relays.
-use super::{IO, Relay, credential_digest};
+use super::{IO, Peer, Relay};
 use axum::{
     extract::{
         State,
         ws::{Message, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode, Uri, header},
+    http::{StatusCode, Uri},
     response::Response,
 };
 use futures_util::StreamExt;
@@ -16,27 +16,9 @@ use tokio::time::timeout;
 pub(super) async fn upgrade(
     State(relay): State<Relay>,
     uri: Uri,
-    headers: HeaderMap,
+    Peer { digest, lease }: Peer,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
-    if headers.contains_key(header::ORIGIN) || uri.query().is_some() {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let mut headers = headers.get_all(header::AUTHORIZATION).iter();
-    let secret = headers
-        .next()
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|s| {
-            s.len() == 43
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        })
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if headers.next().is_some() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    let digest = credential_digest(secret);
     let manage = uri.path() == "/v1/devices";
     let recover = uri.path() == "/v1/recovery";
     let bound = if manage || recover {
@@ -64,6 +46,7 @@ pub(super) async fn upgrade(
         .max_frame_size(bound)
         .write_buffer_size(0)
         .on_upgrade(move |mut ws| async move {
+            let _lease = lease;
             let Ok(Some(Ok(Message::Text(data)))) = timeout(IO, ws.next()).await else {
                 return;
             };
