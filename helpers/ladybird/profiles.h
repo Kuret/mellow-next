@@ -17,7 +17,7 @@ bool profile_fixture(URL::URL const& url)
         return false;
     auto path = url.serialize_path();
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
-        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv;
+        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv;
 }
 
 Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
@@ -99,6 +99,16 @@ struct ProfileTest {
         page.on_load_finish = [this, id, &page, expected = *url](auto const& loaded) {
             if (loaded != expected)
                 return;
+            // Report the renderer that actually painted this page. The
+            // zygote has the same executable name, so matching by name
+            // alone would check the wrong process.
+            if (expected.serialize_path() == "/observe"sv) {
+                auto fd = ::open("profile-observer", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+                if (fd < 0 || dprintf(fd, "%d %d", getpid(), page.web_content_pid()) < 0 || ::close(fd) != 0) {
+                    loop.quit(4);
+                    return;
+                }
+            }
             if (!Comparison::loaded(stream, loaded, id)) {
                 loop.quit(4);
                 return;

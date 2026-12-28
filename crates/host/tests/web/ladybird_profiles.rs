@@ -165,3 +165,5 @@ fn ladybird_permissions() -> Result<()> {
     let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
     permissions::check(host, &url, false)
 }
+#[path = "ladybird_process.rs"]
+mod process;

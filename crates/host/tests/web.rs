@@ -154,6 +154,8 @@ impl Site {
                         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                         "/crash-view" => b"<title>Disposable view</title>".to_vec(),
                         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                        "/observe" => partitions::page(false),
+                        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                         "/read-filter" | "/write-filter" => ladybird_profiles::FILTER_PAGE.to_vec(),
                         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                         "/lighting-sample.js" => {mime="text/javascript"; b"window.promoted=true".to_vec()}
