@@ -8,7 +8,7 @@ namespace {
 
 // Only the offline dashboard fixture installs this verified extension.
 // Authorize the real toolbar popup of that add-on, never a renderer URL.
-class ToolbarProbe {
+class ToolbarProbe : public Weakable<ToolbarProbe> {
     using Application = WebView::Application;
     static constexpr auto ublock = "uBlock0@raymondhill.net"sv;
 
@@ -101,6 +101,24 @@ public:
     }
 
 private:
+    // The extension closes its own popup when its picker takes over.
+    // Wait again if the reported change only resized the popup.
+    void watch_popup()
+    {
+        auto& app = Application::the();
+        auto state = app.extension_popup_state_for_testing(m_page);
+        app.when_extension_popup_state_changes_for_testing(m_page, move(state), [weak = make_weak_ptr()](String next) {
+            if (!weak || !weak->m_open)
+                return;
+            if (next != "null"sv) {
+                weak->watch_popup();
+                return;
+            }
+            if (!weak->dismiss())
+                weak->m_loop.quit(4);
+        });
+    }
+
     void close()
     {
         m_open = false;
@@ -139,6 +157,7 @@ public:
         auto& view = popup->view();
         m_open = true;
         m_url = url.value();
+        watch_popup();
         view.set_presents_from_cpu_memory(true);
         view.set_device_pixel_ratio_for_testing(view.page(), m_page.device_pixel_ratio());
         view.on_ready_to_paint = [this] {

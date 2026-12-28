@@ -31,7 +31,7 @@ bool profile_fixture(URL::URL const& url)
         return false;
     return path == "/editor"sv || path == "/corner"sv
         || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
-        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
+        || path == "/picker"sv || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv
         || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv;
 }
@@ -186,7 +186,7 @@ struct ProfileTest {
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
         if (pane->form)
             pane->composition.watch(stream, id);
-        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv)
+        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv)
             pane->history.emplace(page, loop, stream, id, *url);
         if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
             pane->toolbar.emplace(page, loop, stream, id);

@@ -400,6 +400,23 @@ fn ladybird_toolbar_switch() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_picker() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let url = format!("{}/picker", site.origin);
+    let mut profile = SiteData::saved(store.clone());
+    let host = launch(&mut profile, url.clone(), Size::new(720, 900))?;
+    host.web(A::Focus(true));
+    apply_picker(Tab { host, seen: vec![] }, &url)?;
+    drop(profile.retire());
+    profile = SiteData::saved(store);
+    history_page(&mut profile, &url)?.title("Target hidden")?;
+    Ok(())
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]

@@ -5,8 +5,8 @@
 
 namespace {
 
-// The two history fixtures have different entry points and routes. Only the
-// address-bar test accepts a new URL from the shell. Both use local HTTP.
+// Only the address-bar test accepts a new URL from the shell. The editor
+// can submit its form, while the picker must stay on the original page.
 class HistoryProbe {
 public:
     using Page = WebView::HeadlessWebView;
@@ -15,8 +15,7 @@ public:
         , m_loop(loop)
         , m_stream(stream)
         , m_id(id)
-        , m_editor(start.serialize_path() == "/editor"sv)
-        , m_port(start.port().value())
+        , m_start(start)
     {
         m_page.on_top_level_navigation_commit = [this] { report(); };
         m_page.on_browser_history_traversal_complete = [this] { report(); };
@@ -43,19 +42,19 @@ public:
     bool load(StringView address)
     {
         auto url = URL::Parser::basic_parse(address);
-        if (!m_editor && url.has_value() && allowed(*url) && url->serialize() == address) {
+        if (allows_browser_traversal() && url.has_value() && allowed(*url) && url->serialize() == address) {
             m_page.load_from_browser_ui(*url);
             return true;
         }
         return Comparison::emit(m_stream, "Refused"sv, JsonValue {}, m_id);
     }
 
-    bool allows_browser_traversal() const { return !m_editor; }
+    bool allows_browser_traversal() const { return m_start.serialize_path() == "/corner"sv; }
 
     bool reload(JsonObject const& request)
     {
         auto fresh = request.get_bool("fresh"sv);
-        if (!fresh.has_value() || !allows_browser_traversal() || !m_share || !m_url.has_value() || m_page.url() != *m_url)
+        if (!fresh.has_value() || m_start.serialize_path() == "/editor"sv || !m_share || !m_url.has_value() || m_page.url() != *m_url)
             return Comparison::emit(m_stream, "Refused"sv, JsonValue {}, m_id);
         m_page.reload(*fresh ? WebView::BypassCache::Yes : WebView::BypassCache::No);
         return true;
@@ -68,14 +67,16 @@ private:
             || !url.username().is_empty() || !url.password().is_empty() || !url.port().value_or(0))
             return false;
         auto path = url.serialize_path();
-        if (m_editor && url.port().value() == m_port) {
+        if (m_start.serialize_path() == "/picker"sv)
+            return url == m_start;
+        if (m_start.serialize_path() == "/editor"sv && url.port() == m_start.port()) {
             if (path == "/draft"sv)
                 return (url.query() == "step=2"sv && !url.fragment().has_value())
                     || (url.fragment() == "review"sv && !url.query().has_value());
             return !url.query().has_value() && !url.fragment().has_value()
                 && (path == "/editor"sv || path == "/compose"sv || path == "/private-form"sv || path == "/private-path"sv);
         }
-        return !m_editor && !url.query().has_value() && !url.fragment().has_value()
+        return allows_browser_traversal() && !url.query().has_value() && !url.fragment().has_value()
             && (path == "/corner"sv || path == "/second"sv || path == "/stream-page"sv);
     }
 
@@ -118,8 +119,7 @@ private:
     Core::EventLoop& m_loop;
     FILE* m_stream;
     u32 m_id;
-    bool m_editor;
-    u16 m_port;
+    URL::URL m_start;
     Optional<URL::URL> m_url;
     Optional<Web::HTML::CrossProcessId> m_document;
     bool m_share { false };
