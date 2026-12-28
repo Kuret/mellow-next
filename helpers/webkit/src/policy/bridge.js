@@ -22,10 +22,16 @@
             }
         } catch { /* History and fullscreen still work without cosmetic rules. */ }
 
+        let result = "";
         while (ticket === active) {
             const uri = location.href;
-            const cmd = await channel.postMessage(generation + "\n" + (uri.length <= 8192 ? uri : ""));
+            const cmd = await channel.postMessage(generation + "\n" + (uri.length <= 8192 ? uri : "") + "\n" + result);
             if (typeof cmd !== "string" || ticket !== active) return;
+            result = "";
+            if (cmd.startsWith("compare ")) {
+                try { result = JSON.stringify(mellowTarget(document, JSON.parse(cmd.slice(8)))); }
+                catch { /* An empty reply pauses linked input. */ }
+            }
             if (cmd === "exit" && document.fullscreenElement)
                 document.exitFullscreen().catch(() => {});
             // An address request just asks for the next current location.

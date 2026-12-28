@@ -28,6 +28,15 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub fn query(&mut self, command: String, callback: impl FnOnce(Option<String>) + 'static) {
+        let (send, receive) = async_channel::bounded(1);
+        if !self.pending && !self.address.is_empty() {
+            self.bridge.query(command, send);
+        }
+        // Replacing the document drops the sender and cancels the request.
+        webkit6::glib::spawn_future_local(async move { callback(receive.recv().await.ok()) });
+    }
+
     pub fn exit_fullscreen(&mut self) {
         self.bridge.exit();
     }

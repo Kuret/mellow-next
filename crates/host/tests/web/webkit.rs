@@ -667,13 +667,17 @@ theater.onclick = () => {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_pulse_preserves_the_held_click() -> Result<()> {
-    held_click("watch-click", false)
+    held_click("watch-click", false, |tab| {
+        let id = std::num::NonZeroU32::MIN;
+        tab.host.pulse(id, true);
+        tab.wait(|e| *e == E::Pulse(id))
+    })
 }
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_history_preserves_the_held_click() -> Result<()> {
-    held_click("watch-history", false)
+    held_click("watch-history", false, |_| Ok(()))
 }
 
 #[test]
@@ -687,10 +691,26 @@ fn webkit_load_is_not_a_user_gesture() -> Result<()> {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_restored_page_can_report_history() -> Result<()> {
-    held_click("watch-history", true)
+    held_click("watch-history", true, |_| Ok(()))
 }
 
-fn held_click(path: &str, restore: bool) -> Result<()> {
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_comparison_keeps_the_held_click() -> Result<()> {
+    use mellow_host::compare::{Point, Probe, Purpose};
+    held_click("watch-click", false, |tab| {
+        let id = std::num::NonZeroU32::MIN;
+        tab.host.web(A::Compare(Probe {
+            id,
+            purpose: Purpose::Release,
+            at: Point::from_ratio(30. / 720., 30. / 460.).unwrap(),
+            expected: None,
+        }));
+        tab.wait(|e| matches!(e, E::Compared(r) if r.id == id && r.result.is_ok()))
+    })
+}
+
+fn held_click(path: &str, restore: bool, test: impl FnOnce(&mut Tab) -> Result<()>) -> Result<()> {
     let a = Site::new(String::new())?;
     let url = format!("{}/{path}", a.origin);
     let mut tab = private(&url)?;
@@ -715,11 +735,8 @@ fn held_click(path: &str, restore: bool) -> Result<()> {
     tab.title("Held")?;
     if path == "watch-history" {
         tab.address(&format!("{url}#movie"), true)?;
-    } else {
-        let id = std::num::NonZeroU32::MIN;
-        tab.host.pulse(id, true);
-        tab.wait(|e| *e == E::Pulse(id))?;
     }
+    test(&mut tab)?;
     tab.host.web(button(false));
     tab.title("Playing")?;
     tab.wait(|e| *e == E::Fullscreen(true))?;

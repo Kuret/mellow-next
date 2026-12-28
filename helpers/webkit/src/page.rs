@@ -487,16 +487,12 @@ impl Page {
             }
             Action::Compare(probe) => {
                 let id = probe.id;
-                web.evaluate_javascript(
-                    &probe.expression(),
-                    Some(WORLD),
-                    None,
-                    gio::Cancellable::NONE,
+                self.navigation.borrow_mut().query(
+                    format!("compare {}", probe.json()),
                     move |result| {
                         let reply = result
-                            .ok()
-                            .filter(|v| v.is_string())
-                            .and_then(|v| compare::Reply::parse(&v.to_str()))
+                            .as_deref()
+                            .and_then(compare::Reply::parse)
                             .filter(|reply| reply.id == id)
                             .unwrap_or_else(|| compare::Reply::stopped(id, compare::Reason::Page));
                         out.send(Event::Compared(reply));

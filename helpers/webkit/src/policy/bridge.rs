@@ -20,6 +20,8 @@ pub(super) struct Bridge {
     ready: Option<(ScriptMessageReply, Context)>,
     address: bool,
     exit: bool,
+    queued: Option<(String, async_channel::Sender<String>)>,
+    awaiting: Option<async_channel::Sender<String>>,
 }
 
 impl Bridge {
@@ -33,19 +35,31 @@ impl Bridge {
         self.send();
     }
 
+    // Never build up a queue of input addressed to an obsolete DOM. A
+    // tab can have a single comparison probe or file-input check pending.
+    pub(super) fn query(&mut self, command: String, send: async_channel::Sender<String>) {
+        if self.queued.is_none() && self.awaiting.is_none() {
+            self.queued = Some((command, send));
+            self.send();
+        }
+    }
+
     fn send(&mut self) {
         if self.ready.is_none() {
             return;
         }
         let command = if std::mem::take(&mut self.exit) {
-            "exit"
+            "exit".to_owned()
+        } else if let Some((command, sender)) = self.queued.take() {
+            self.awaiting = Some(sender);
+            command
         } else if std::mem::take(&mut self.address) {
-            "address"
+            "address".to_owned()
         } else {
             return;
         };
         if let Some((reply, context)) = self.ready.take() {
-            reply.return_value(&Value::new_string(&context, Some(command)));
+            reply.return_value(&Value::new_string(&context, Some(&command)));
         }
     }
 }
@@ -58,7 +72,11 @@ pub(super) fn install(
     out: Output,
 ) -> Result<()> {
     manager.add_script(&UserScript::for_world(
-        include_str!("bridge.js"),
+        &format!(
+            "(() => {{\n{}\n{}\n}})();",
+            mellow_surface::compare::TARGET_SCRIPT,
+            include_str!("bridge.js")
+        ),
         UserContentInjectedFrames::TopFrame,
         UserScriptInjectionTime::Start,
         WORLD,
@@ -88,7 +106,15 @@ pub(super) fn install(
                 }
             } else if let Ok(generation) = tag.parse::<u64>()
                 && generation == nav.generation
+                && let Some((body, result)) = body.split_once('\n')
             {
+                if let Some(sender) = nav.bridge.awaiting.take()
+                    && !nav.pending
+                    && web.uri().as_deref() == Some(body)
+                    && result.len() <= 1024
+                {
+                    let _ = sender.try_send(result.to_owned());
+                }
                 if web.uri().as_deref() == Some(body)
                     && let Some(event) = nav.same(generation, body)
                 {
