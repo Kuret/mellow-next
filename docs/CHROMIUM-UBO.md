@@ -1,6 +1,6 @@
 # Full uBlock Origin on Chromium
 
-**28 December 2026 · Optional Linux x64 build**
+**29 December 2026 · Optional Linux x64 build**
 
 A small Chromium patch let Mellow Next run the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2) in the same off-screen panes used by the desktop app. The stock Chromium helper still uses the built-in blocker. The [stock CEF check](BUILD.md#check-full-ublock-origin-on-chromium) rejected the extension.
 
@@ -42,7 +42,7 @@ helpers/cef/experimental/check.sh
 
 Reduce `--jobs` if memory is tight. Add `--prepare-only` to stop after preparing the source and checking the build graph. Repeat the build command to resume an interrupted compile. For a different work directory, pass the same `--work` path to both Python scripts. The [staging script](../helpers/cef/experimental/bundle.py) accepts `--archive` for a local copy of the official ZIP and `--destination` for a new bundle directory. It verifies the ZIP before extracting it. If you change the destination, set `MELLOW_CEF_UBO` to the absolute path of the new helper before running the checks.
 
-The [14 offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first page, site exceptions, the popup, logger, dashboard, element picker, a saved picker rule and a modified extension. They also check that linked input starts in a fresh profile and rejects settings for an existing profile, inspector or probe.
+The [15 offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first page, site exceptions, the popup, logger, dashboard, element picker, a saved picker rule and a modified extension. The [editor test](../crates/host/tests/web/partitions.rs) types a cosmetic rule in **My filters** and applies it. After restarting, the element stays hidden in that profile and visible in a fresh one. The tests also check that linked input starts in a fresh profile and rejects settings for an existing profile, inspector or probe.
 
 For three more checks, set `MELLOW_GECKO` to the absolute path of Mellow’s Gecko helper before running `check.sh`. Chromium and Gecko replay the same actions and pause on a mismatch. Each engine also applies a [dynamic rule](https://github.com/gorhill/uBlock/wiki/Dashboard:-My-rules). The test enables advanced mode in the dashboard and commits a block on one site. A second site can still load the script. The rule survives a restart and has no effect in a separate profile.
 

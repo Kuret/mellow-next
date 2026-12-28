@@ -1,6 +1,6 @@
 # Ladybird in Mellow Next
 
-**28 December 2026 · Linux experiment**
+**29 December 2026 · Linux experiment**
 
 Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Linux. A separate lab build runs Ladybird only on local test pages. The Linux preview offers Chromium, Gecko and optional WebKit. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
 
@@ -78,6 +78,9 @@ The alpha logged an exception involving `self.wrappedJSObject` despite passing t
 The snapshot runs the extension’s own [toolbar popup](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/ExtensionPopup.cpp#L307-L336). Ladybird initially treated each tab as the active tab of a separate window. Mellow [reports one window per profile](../helpers/ladybird/profiles.h) with one active tab. The [popup test](../helpers/ladybird/ublock.h) checked the tabs visible to the extension and the site its popup controlled. It repeated the check after switching tabs, closing a tab and closing the ordinary profile. The isolated profile saw only its own tab.
 
 - **Site exceptions.** Clicking the power button disabled filtering on the test site. After restarting, the script loaded, the ad appeared and the scriptlet marker was absent. The same site stayed filtered in an isolated Space. At 150% display scale, a second click on the power button restored filtering. Clicking outside the popup dismissed it without sending that click to the page.
+- **Dashboard and logger.** In ten consecutive runs, the popup opened both tools. Ladybird received a tab request for the dashboard and a [popup request for the logger](https://github.com/gorhill/uBlock/blob/1.78.2/src/js/utils.js#L53-L75). Mellow [reports the logger popup separately](../helpers/ladybird/extension_page.h) and shows either tool over the original page. Reloading that page added a blocked script to the logger. Typing in the filter field hid the entry. Deleting the text brought it back.
+- **My filters.** A [keyboard test](../crates/host/tests/web/partitions.rs) replaced a set of network rules, cosmetic filters and a scriptlet with one cosmetic rule. After restarting, the script loaded and the scriptlet marker was gone. The rule still hid the ad. While checking the rendered editor, we found that Fontconfig could select a symbol font, so punctuation did not appear. The lab now supplies [Fontconfig aliases for text fonts](../helpers/ladybird/fonts.conf).
+- **My rules.** The first keystrokes in the dashboard could arrive before the editor had focus. Mellow now waits up to 250 ms for the editor after a click. In eight consecutive runs, the [test](../crates/host/tests/web/dynamic.rs) enabled advanced mode, entered a temporary block, saved it and committed it. The block survived a restart. The script still ran under a different hostname and in a separate profile.
 - **Element picker.** In 12 consecutive runs, the [same test used for Gecko and Chromium](../crates/host/tests/web.rs) opened the picker, highlighted the target element and clicked **Create**. The rule hid that element after reloading the page and after restarting Ladybird.
 - **Extension upgrade.** Changing the path of the XPI made Ladybird reject the new package. [Ladybird binds an extension ID to its first installation path](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Rust/src/web_extensions/extension_uuids.rs#L11-L19). The [upgrade test](../scripts/ladybird-lab.sh) now mounts each verified version at the same read-only path in a fresh test environment. Only the saved profile and its owner and store IDs carry over. All 10 upgrades from 1.78.0 to 1.78.2 kept the sign-in, site storage, picker rule, network rule, cosmetic rule and scriptlet. A new isolated profile started empty.
 
@@ -130,6 +133,6 @@ The first run failed because the saved site-data path exceeded the [Unix socket 
 ## Before offering it in the engine menu
 
 1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
-2. Check browsing history, extension permissions and list updates on real sites. Test the uBlock Origin logger and dashboard with keyboard input.
+2. Check browsing history, extension permissions and filter list updates on real sites. Test hardware keyboard layouts and input methods in extension pages.
 3. Exercise certificate errors on public sites, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test signed updates to the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.
