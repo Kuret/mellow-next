@@ -2,7 +2,7 @@
 
 **28 December 2026 · Linux experiment**
 
-Ladybird can paint a page and accept input through Mellow's existing engine interface. The Linux lab runs one page at a time against a local test site. The desktop preview downloads still use Chromium and Gecko. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
+Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Linux. Ladybird is available only in a separate lab build and only on a local test page. The Linux preview offers Chromium, Gecko and optional WebKit. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
 
 ## Where it can run
 
@@ -28,6 +28,14 @@ JOBS=8 scripts/ladybird-lab.sh --snapshot
 
 The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins [a later source snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55). The script checks the SHA-256 of both the source archive and the unmodified [uBlock Origin 1.78.2 package from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/). It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
 
+To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the [Linux WebKit setup](BUILD.md#webkitgtk-on-linux) and the [private display tools](BUILD.md#time-the-original-sync-lab). Set `MELLOW_BIN` to the extracted Linux `Mellow-Next` directory with all three packaged engines.
+
+```sh
+scripts/ladybird-window.sh
+```
+
+The [window test](../scripts/ladybird-window.sh) builds the experimental desktop app in `target/ladybird/desktop`. The two clients, the test site and the relay run in a private network namespace on a headless Wayland display. The app can offer Ladybird only for the test site's `/case/compare` address. The Ladybird pane supports pointer input and navigation keys. It rejects text entry. The helper also checks the address and refuses to start if a network interface other than loopback is present. It receives no personal profile or sync credentials. No Ladybird preference is stored or sent to other devices.
+
 ## What passed
 
 On both revisions, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
@@ -38,9 +46,17 @@ In a separate run, Ladybird's native blocker was off. The signed Firefox extensi
 
 The alpha logged an exception involving `self.wrappedJSObject` despite passing the page tests. The snapshot includes [support for that property](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWeb/Bindings/Rust/src/web_extensions/page_access.rs#L92-L108). All ten repeated snapshot runs passed without that exception. One optional list from `pgl.yoyo.org` was unavailable offline. These results cover the test rules only. They leave list updates, extension upgrades, the popup, the picker and per-site exceptions open.
 
+## Four engines in one window
+
+With the snapshot, Ladybird led a hover and a click. The same button appeared on opposite sides in different panes. All four engines followed the click to the same address. Chromium then led a drag and a nested scroll in both directions. The lists had different lengths. In one run all four scroll positions were within 0.1 percentage points of each other.
+
+When two buttons said **Remove** and two said **Keep**, Mellow paused without clicking any of them. A second comparison opened just WebKit and Ladybird. It repeated the click and stopped on the same disagreement. The second client received only the original WebKit tab.
+
+The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercised zoom and rejected a password field, a form submission and navigation away from the test page. The lab uses the [same hit test](../crates/compare/src/target.js) as the other engines. The helper runs it through a fixed script in the test document. The helper has no remote debugging port. Use this setup only with controlled test content.
+
 ## Before offering it in the engine menu
 
-1. Start with a disposable comparison pane. Verify focus, scrolling, click alignment, text input, zoom, video and object lifetimes with other engines in the same window. Measure first paint, frame cost and memory.
+1. Test keyboard focus, text composition, video, display scaling and process cleanup alongside other engines. Measure first paint, frame cost and memory.
 2. Prove that ordinary Spaces share a session while each isolated Space has its own. Test cookies, storage, workers, caches, history, clearing, locking, process crashes and recovery. Confirm that extensions cannot see other partitions.
 3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.

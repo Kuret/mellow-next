@@ -186,7 +186,7 @@ The optional package contains the helper and its compiled filters. Install WebKi
 
 ### Ladybird on Linux
 
-The [Ladybird lab](LADYBIRD.md) builds a separate engine helper. Run it on an x86-64 Linux host with unprivileged user namespaces. The lab tests only local pages and leaves saved browser profiles untouched.
+The [Ladybird lab](LADYBIRD.md) builds a separate engine helper. Run it on an x86-64 Linux host with unprivileged user namespaces. The lab tests only local pages and leaves saved browser profiles untouched. The later source snapshot also supports an [offline comparison with four engines](LADYBIRD.md#four-engines-in-one-window).
 
 ### Windows and macOS
 
