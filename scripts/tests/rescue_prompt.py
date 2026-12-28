@@ -6,12 +6,15 @@ from pathlib import Path
 import pexpect
 
 
-def verify(program, backup, target, endpoint, code_path):
+def verify(program, backup, target, endpoint, code_path, mode=None):
     code = Path(code_path).read_bytes().strip()
     password = b"Evening at the test station"
     if not code.startswith(b"mellow-recovery-v1:"):
         raise ValueError("Missing recovery code.")
-    child = pexpect.spawn(program, [backup, target, endpoint], timeout=30)
+    args = [backup, target]
+    if mode == "--direct":
+        args.append(mode)
+    child = pexpect.spawn(program, [*args, endpoint], timeout=30)
     observed = b""
     try:
         for prompt, secret in (

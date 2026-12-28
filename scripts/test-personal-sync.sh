@@ -75,8 +75,19 @@ wait "$server" || [[ $? == 143 ]]
 server=
 
 if [[ -n ${MELLOW_DRILL_RESCUE:-} ]]; then
+    mode=()
+    if $direct; then
+        endpoint="$MELLOW_LISTEN"
+        mode=(--direct)
+    fi
     python3 -B scripts/tests/rescue_prompt.py "$MELLOW_DRILL_RESCUE" "$work/backup.sqlite" \
-        "$work/new" "$endpoint" "$MELLOW_DRILL_SNAPSHOT"
+        "$work/new" "$endpoint" "$MELLOW_DRILL_SNAPSHOT" "${mode[@]}"
+    if $direct; then
+        if cmp -s "$work/new/relay/relay.key" "$MELLOW_RELAY_HOME/relay.key"; then
+            echo "The restored relay reused its old identity." >&2
+            exit 1
+        fi
+    fi
     export MELLOW_RELAY_HOME="$work/new/relay"
     "$program" verify "$MELLOW_RELAY_HOME/relay.sqlite"
     start_relay

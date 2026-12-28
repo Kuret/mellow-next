@@ -1,4 +1,4 @@
-//! Tailscale drill for the packaged relay. Called only by the explicit
+//! HTTPS and direct TLS drill for the packaged relay. Called only by the explicit
 //! disposable test in scripts/test-personal-sync.sh.
 use super::{Connection, Peer, Stream, page, tempdir, until};
 use mellow_model::Command;
@@ -49,8 +49,22 @@ async fn join_rebuilt_relay() {
     let mut spent = Recovering::review(&old).unwrap();
     let mut fresh = Recovering::review(&new).unwrap();
     assert!(fresh.endpoint().unwrap().starts_with("wss://"));
-    assert_eq!(spent.endpoint().unwrap(), fresh.endpoint().unwrap());
-    assert_eq!(spent.advance().await, Err(DeviceError::RecoveryClosed));
+    let previous = spent.endpoint().unwrap();
+    let next = fresh.endpoint().unwrap();
+    use mellow_wire::link::Transport;
+    match (Transport::parse(&previous), Transport::parse(&next)) {
+        (Some(Transport::Direct(old)), Some(Transport::Direct(new))) => {
+            assert_ne!(old, new);
+            assert_eq!(previous.split("/v1/").next(), next.split("/v1/").next());
+            // The old pin prevents even the first authenticated request.
+            assert_eq!(spent.advance().await, Err(DeviceError::Offline));
+        }
+        (Some(Transport::Proxy), Some(Transport::Proxy)) => {
+            assert_eq!(previous, next);
+            assert_eq!(spent.advance().await, Err(DeviceError::RecoveryClosed));
+        }
+        _ => panic!("Recovery must preserve the test transport."),
+    }
     fresh.advance().await.unwrap();
     fresh.advance().await.unwrap();
     let (profile, keys) = fresh.finish().unwrap();
