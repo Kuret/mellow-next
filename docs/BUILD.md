@@ -207,7 +207,7 @@ cargo fmt --all --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="$PWD/target/cef/sdk" cargo test --locked --manifest-path helpers/cef/Cargo.toml
-node --test scripts/tests/navigation.test.js
+node --test scripts/tests/navigation.test.js scripts/tests/comparison.test.js
 python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --lib chromium_temporary_components -- --ignored
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
@@ -219,6 +219,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 cargo build --locked -p mellow-wayland --example smoke-pointer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --links
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
@@ -231,6 +233,8 @@ for mode in history offline switcher organize groups fullscreen links cleanup up
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
+
+The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
 
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. The `--fullscreen` runs play a muted video from a local canvas in a split. They check the compositor’s full-screen flag and the pixels at the edges of the screen, then leave full screen and check that both panes return.
 

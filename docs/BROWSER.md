@@ -109,6 +109,20 @@ Android installs the pinned extension on request and manages it in GeckoView. Ch
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
+### Compare with linked input
+
+Use this to test a site you control. **A click can make a real change twice.** Start with a test account or a page that needs no sign-in. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
+
+1. Open a tab in an ordinary Space and load a test page. On desktop press **Ctrl+E**. On Android, press and hold the tab and choose **Tab engine**.
+2. Choose **Compare with linked input…**, then **Lead with Chromium** or **Lead with Gecko**. Each engine opens the address in a fresh profile on this device. The test pages stay on this device and leave history and the saved split unchanged.
+3. Use the leading pane. Try a click or tap, a drag, scrolling inside a list and hovering with a mouse. Both engines check the page, the focused element and the target control before either pane acts. A button can sit in different places in the two layouts. After a scroll, the other pane can adjust to the same percentage.
+4. To change the leading engine, select it in the comparison sidebar or tap its header on Android. Choose **Pause linked input** on desktop or **Use separately** on Android before typing. Text, clipboard contents and browser shortcuts stay local to the pane you use.
+5. If input pauses, check the page in each engine. Choose **Use separately** to work in just one pane. Once the pages agree again, choose **Link input** on desktop or **Link** on Android. **Restart both** reloads the starting address in fresh profiles. Closing the comparison discards both test pages.
+
+A match can’t predict what a site’s code will do. Mellow pauses at known sensitive controls, including password fields and submit buttons. It also pauses at embedded frames and some custom controls. Choose **Compare with Gecko** or **Compare with Chromium** for two independent tabs you want to keep.
+
+Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
+
 ## Check the site and control sound
 
 Open **Page protections** from the shield in the sidebar. On a loaded page, check the engine and the full origin, including the protocol and any non-default port. **Copy origin** leaves out the path, query and fragment. For example, `https://dev.test:9000/app?step=3` becomes `https://dev.test:9000`.

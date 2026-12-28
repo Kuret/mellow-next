@@ -19,6 +19,12 @@ The private page shows connections and the latest edit committed in the ordinary
 
 The first PC and first phone to join keep their slots for the rest of the test. The browser keeps each trial in a separate directory under `%USERPROFILE%\.mellow-next\trials`. Each Android test build gets its own application ID. If joining fails, open the private page on that device and retry from the same installation. Clearing app data, reinstalling or changing devices can leave a slot tied to the previous installation. Use a fresh test in that case.
 
+## Try linked input
+
+Open **Lake trail** from the download page in an ordinary Space. On the PC press **Ctrl+E**, choose **Compare with linked input…** and select **Lead with Gecko**. On Android, press and hold the tab, choose **Tab engine**, then **Compare with linked input…** and **Lead with Gecko**. The [comparison controls](BROWSER.md#compare-with-linked-input) operate on this device only.
+
+Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll inside the trail list and compare the two percentages. Select Chromium to lead and try again. Finally, try the ferry or bridge button. The labels differ between engines. The browser should pause before either page records a choice. The other device should still have only the original tab.
+
 ## Prepare a new test over SSH
 
 Skip this section if you already have a link. Use a private, untagged Tailscale host with HTTPS enabled, `jq` and the [Android and Windows cross-build tools](BUILD.md). Check `tailscale serve status` and pick an unused port. Run these commands from the repository root on Linux. Use a fresh directory for each test. Keep older builds on their own streams.
