@@ -31,7 +31,22 @@ impl Https {
                 && base.path().bytes().all(|c| c == b'/' || path_char(c)),
             "Use an HTTPS release directory ending in a slash."
         );
-        let client = Client::builder()
+        let builder = Client::builder();
+        // This library runs in its own JNA module without a Java trust
+        // manager. Use the same Mozilla trust anchors as relay connections.
+        #[cfg(target_os = "android")]
+        let builder = {
+            let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_root_certificates(rustls::RootCertStore::from_iter(
+                webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+            ))
+            .with_no_client_auth();
+            builder.tls_backend_preconfigured(config)
+        };
+        let client = builder
             .https_only(true)
             .tls_version_min(Version::TLS_1_3)
             .redirect(redirect::Policy::none())

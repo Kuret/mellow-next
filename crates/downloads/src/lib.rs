@@ -139,6 +139,8 @@ fn finish(
 ) -> Result<tempfile::TempPath> {
     #[cfg(target_os = "linux")]
     linux_origin(temporary.as_file(), origin)?;
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let _ = origin;
     temporary.as_file().sync_all()?;
     let path = temporary.into_temp_path();
     #[cfg(target_os = "windows")]

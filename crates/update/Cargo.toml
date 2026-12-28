@@ -31,3 +31,6 @@ url.workspace = true
 [build-dependencies]
 serde_json.workspace = true
 url.workspace = true
+[target.'cfg(target_os = "android")'.dependencies]
+rustls.workspace = true
+webpki-roots = "1"
