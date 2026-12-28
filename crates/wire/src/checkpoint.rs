@@ -1,9 +1,12 @@
-//! Hints for a new personal client. A separate connection carries the
+//! Hints for a personal client. A separate connection carries the
 //! ciphertext. It must never hold the live edit socket behind a large frame.
 use super::{Envelope, Id, Seq, Stream, devices::Revision};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u16 = 1;
+/// Handshake capability only. The published point and its seal stay v1.
+/// A peer requesting v2 must also receive its exact last journal entry.
+pub const RESUME: u16 = 2;
 pub const PATH: &str = "/v1/checkpoint";
 pub const INTERVAL: Seq = 512;
 pub const CHUNK: usize = 64 * 1024;
@@ -56,6 +59,12 @@ pub enum Request {
         stream: Stream,
         revision: Revision,
     },
+    Resume {
+        version: u16,
+        stream: Stream,
+        revision: Revision,
+        after: Seq,
+    },
     Publish {
         point: Point,
         bytes: u32,
@@ -67,6 +76,9 @@ pub enum Request {
 pub enum Reply {
     /// Continue with normal replay. The full log remains authoritative.
     Replay,
+    /// A v2 transfer starts with a separate frame for the overlap so that
+    /// two maximum-sized envelopes never have to fit in one message.
+    Overlap(Box<super::Entry>),
     /// The next frames are exactly `bytes` binary bytes in chunks.
     Found {
         point: Point,

@@ -137,14 +137,14 @@ fn anchor_is_durable_and_an_existing_author_must_replay() -> Result<()> {
     let backup = dir.path().join("copy");
     log.backup(&backup)?;
     assert_eq!(Log::verify_backup(&backup)?.entries, next.seq);
-    let saved = log.load_checkpoint(reader, stream, revision)?.unwrap();
+    let saved = log.load_checkpoint(reader, stream, revision, 0)?.unwrap();
     assert_eq!(saved.point, next);
     assert!(next.matches(&saved.tip));
     assert_eq!(saved.sealed, vec![b'c'; 200]);
-    assert!(log.load_checkpoint(author, stream, revision)?.is_none());
-    assert!(log.load_checkpoint(bogus, stream, revision)?.is_none());
+    assert!(log.load_checkpoint(author, stream, revision, 0)?.is_none());
+    assert!(log.load_checkpoint(bogus, stream, revision, 0)?.is_none());
     fill(&mut log, stream, reader, 1, 1)?;
-    assert!(log.load_checkpoint(reader, stream, revision)?.is_none());
+    assert!(log.load_checkpoint(reader, stream, revision, 0)?.is_none());
     assert_eq!(log.follow(reader, stream, 0)?, Ok(INTERVAL * 2 + 1));
     Ok(())
 }
@@ -166,14 +166,14 @@ fn child_access_follows_parent_including_during_transfers() -> Result<()> {
     assert!(!log.checkpoint_access(outsider, other, revision)?);
     assert!(!log.checkpoint_access(outsider, stream, revision)?);
     assert!(log.save_checkpoint(author, first, vec![b'a'; 100])?);
-    assert!(log.load_checkpoint(reader, parent, revision)?.is_none());
-    assert!(log.load_checkpoint(reader, stream, revision)?.is_some());
+    assert!(log.load_checkpoint(reader, parent, revision, 0)?.is_none());
+    assert!(log.load_checkpoint(reader, stream, revision, 0)?.is_some());
     assert!(log.checkpoint_access(reader, stream, revision)?);
     let second = fill(&mut log, stream, author, INTERVAL + 1, INTERVAL * 2)?;
     assert!(log.offers_checkpoint(author, second, 100)?);
     log.revoke(author)?;
     assert!(!log.save_checkpoint(author, second, vec![b'b'; 100])?);
-    assert!(log.load_checkpoint(reader, stream, revision)?.is_none());
+    assert!(log.load_checkpoint(reader, stream, revision, 0)?.is_none());
     log.revoke(reader)?;
     assert!(!log.checkpoint_access(reader, stream, revision)?);
     Ok(())
@@ -186,12 +186,41 @@ fn a_cached_copy_cannot_conceal_a_missing_prefix() -> Result<()> {
     assert!(log.save_checkpoint(author, point, vec![b'a'; 100])?);
     log.db.execute("DELETE FROM log WHERE seq=10", [])?;
     assert!(
-        log.load_checkpoint(reader, stream, point.revision)?
+        log.load_checkpoint(reader, stream, point.revision, 0)?
             .is_none()
     );
     assert!(matches!(
         log.read(reader, stream, 0, INTERVAL)?,
         Err(mellow_wire::Stop::Expired)
     ));
+    Ok(())
+}
+#[test]
+fn returning_author_receives_the_exact_overlap_only_for_an_uncontested_gap() -> Result<()> {
+    let (_dir, mut log, stream, author, reader) = linked()?;
+    let revision = Revision::default();
+    let local = fill(&mut log, stream, reader, 1, 1)?;
+    let mut point = fill(&mut log, stream, author, 1, INTERVAL)?;
+    point.seq += 1;
+    assert!(log.save_checkpoint(author, point, vec![b'x'; 200])?);
+    assert!(!log.has_checkpoint(reader, stream, revision, 0)?);
+    assert!(log.has_checkpoint(reader, stream, revision, 1)?);
+    assert!(!log.has_checkpoint(reader, stream, revision, 2)?);
+    assert!(log.load_checkpoint(reader, stream, revision, 2)?.is_none());
+    let saved = log.load_checkpoint(reader, stream, revision, 1)?.unwrap();
+    let overlap = saved.overlap.unwrap();
+    assert_eq!(overlap.seq, 1);
+    assert_eq!(overlap.envelope.header.op, local.op);
+    assert_eq!(
+        overlap.envelope,
+        log.read(reader, stream, 0, 1)?.unwrap()[0].envelope
+    );
+    assert!(point.matches(&saved.tip));
+
+    // The device did not see its own commit. Even if the relay accepted
+    // it after the checkpoint offer, only full replay can settle that ID.
+    fill(&mut log, stream, reader, 2, 2)?;
+    assert!(!log.has_checkpoint(reader, stream, revision, 1)?);
+    assert!(log.load_checkpoint(reader, stream, revision, 1)?.is_none());
     Ok(())
 }

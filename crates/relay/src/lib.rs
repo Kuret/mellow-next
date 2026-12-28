@@ -310,24 +310,25 @@ async fn session(
     } else {
         None
     };
-    // A new client pays for a second connection only if there is actually
-    // a cached snapshot. Old clients proceed directly to normal replay.
-    if cursor == 0
-        && cached.is_some_and(|seq| seq > 0)
-        && checkpoint == Some(mellow_wire::checkpoint::VERSION)
+    // A returning client requests one entry of overlap. Older clients
+    // receive only normal replay unless they explicitly opt in at zero.
+    let offer = match checkpoint {
+        Some(mellow_wire::checkpoint::VERSION) if cursor == 0 => {
+            Some((0, mellow_wire::checkpoint::VERSION))
+        }
+        Some(mellow_wire::checkpoint::RESUME) => {
+            Some((cursor.saturating_add(1), mellow_wire::checkpoint::RESUME))
+        }
+        _ => None,
+    };
+    if let Some((after, version)) = offer
+        && cached.is_some_and(|seq| seq >= after.saturating_add(mellow_wire::checkpoint::INTERVAL))
         && relay
-            .with_log(move |db| db.has_checkpoint(device, stream, known))
+            .with_log(move |db| db.has_checkpoint(device, stream, known, after))
             .await
             .unwrap_or(false)
     {
-        send(
-            ws,
-            &Reply::Checkpoint {
-                stream,
-                version: mellow_wire::checkpoint::VERSION,
-            },
-        )
-        .await?;
+        send(ws, &Reply::Checkpoint { stream, version }).await?;
         let Some(Ok(Message::Text(resume))) = timeout(Duration::from_secs(40), ws.recv()).await?
         else {
             return Ok(());

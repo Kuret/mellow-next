@@ -3,7 +3,7 @@ use super::{
     Duration, IO, Id, MAX_FRAME, Message, Peer, Relay, Response, Result, State, StatusCode,
     WebSocket, WebSocketUpgrade, timeout,
 };
-use mellow_wire::checkpoint::{CHUNK, Reply, Request, VERSION};
+use mellow_wire::checkpoint::{CHUNK, RESUME, Reply, Request, VERSION};
 
 pub(super) async fn upgrade(
     State(relay): State<Relay>,
@@ -46,17 +46,30 @@ async fn transfer(relay: &Relay, device: Id, ws: &mut WebSocket) -> Result<()> {
         return Ok(());
     }
     match serde_json::from_slice(text.as_bytes())? {
-        Request::Load {
-            version,
-            stream,
-            revision,
-        } if version == VERSION => {
+        load @ (Request::Load { .. } | Request::Resume { .. }) => {
+            let (stream, revision, after) = match load {
+                Request::Load {
+                    version: VERSION,
+                    stream,
+                    revision,
+                } => (stream, revision, 0),
+                Request::Resume {
+                    version: RESUME,
+                    stream,
+                    revision,
+                    after,
+                } if after > 0 => (stream, revision, after),
+                _ => return send(ws, Reply::Replay).await,
+            };
             let Some(saved) = relay
-                .with_log(move |db| db.load_checkpoint(device, stream, revision))
+                .with_log(move |db| db.load_checkpoint(device, stream, revision, after))
                 .await?
             else {
                 return send(ws, Reply::Replay).await;
             };
+            if let Some(entry) = saved.overlap {
+                send(ws, Reply::Overlap(Box::new(entry))).await?;
+            }
             send(
                 ws,
                 Reply::Found {

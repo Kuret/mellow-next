@@ -1,5 +1,5 @@
-//! A cache miss always leaves the ordered log intact. A new client can use
-//! a checkpoint only before it has ever been an author in this stream.
+//! A cache miss always leaves the ordered log intact. Never skip an edit
+//! authored by the recipient, even when the acknowledgement was lost.
 use super::{
     Connection, Envelope, Id, Log, OptionalExtension, Result, Revision, Seq, Stream,
     TransactionBehavior, devices, params, setup,
@@ -11,6 +11,7 @@ const TOTAL: usize = 32 * 1024 * 1024;
 pub(crate) struct Saved {
     pub point: Point,
     pub tip: Envelope,
+    pub overlap: Option<super::Entry>,
     pub sealed: Vec<u8>,
 }
 
@@ -147,14 +148,20 @@ impl Log {
         device: Id,
         stream: Stream,
         revision: Revision,
+        after: Seq,
     ) -> Result<bool> {
         // Existence only. The separate transfer rechecks the anchor, prefix,
         // sender, recipient and key revision in one SQLite snapshot.
         let scope = stream.scope.to_string();
         let found: bool = self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM join_checkpoint WHERE scope=?1)
-            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?2)",
-            params![scope, device.to_string()],
+            "SELECT EXISTS(SELECT 1 FROM join_checkpoint WHERE scope=?1 AND seq>=?3)
+            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?2 AND seq>?4)",
+            params![
+                scope,
+                device.to_string(),
+                after.saturating_add(INTERVAL),
+                after
+            ],
             |r| r.get(0),
         )?;
         Ok(found && self.checkpoint_access(device, stream, revision)?)
@@ -165,6 +172,7 @@ impl Log {
         device: Id,
         stream: Stream,
         revision: Revision,
+        after: Seq,
     ) -> Result<Option<Saved>> {
         let tx = self.db.unchecked_transaction()?;
         if !eligible(&tx, self.server, device, stream, revision)? {
@@ -181,6 +189,8 @@ impl Log {
         if !point.valid()
             || point.stream != stream
             || point.seq != seq
+            || seq < after.saturating_add(INTERVAL)
+            || point.author == device
             || point.revision != revision
             || !valid_length(bytes)
             || !eligible(&tx, self.server, point.author, stream, revision)?
@@ -191,8 +201,8 @@ impl Log {
         // or use a cached point to conceal a missing prefix.
         let complete: bool = tx.query_row(
             "SELECT (SELECT count(*) FROM log WHERE scope=?1 AND seq BETWEEN 1 AND ?2)=?2
-            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?3)",
-            params![scope, seq, device.to_string()],
+            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?3 AND seq>?4)",
+            params![scope, seq, device.to_string(), after],
             |r| r.get(0),
         )?;
         if !complete {
@@ -201,12 +211,36 @@ impl Log {
         let Some(tip) = tip(&tx, point)? else {
             return Ok(None);
         };
+        let overlap = if after == 0 {
+            None
+        } else {
+            // The overlap and the snapshot must come from the same
+            // transaction, even if a replacement is published concurrently.
+            let (op, bytes): (String, Vec<u8>) = tx.query_row(
+                "SELECT op,envelope FROM log WHERE scope=? AND seq=? AND length(envelope)<=?",
+                params![scope, after, mellow_wire::MAX_FRAME],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let envelope: Envelope = serde_json::from_slice(&bytes)?;
+            if envelope.header.stream != stream || envelope.header.op.to_string() != op {
+                return Ok(None);
+            }
+            Some(super::Entry {
+                seq: after,
+                envelope,
+            })
+        };
         let sealed = tx.query_row(
             "SELECT sealed FROM join_checkpoint WHERE scope=?",
             [&scope],
             |r| r.get(0),
         )?;
-        Ok(Some(Saved { point, tip, sealed }))
+        Ok(Some(Saved {
+            point,
+            tip,
+            sealed,
+            overlap,
+        }))
     }
 }
 #[cfg(test)]
