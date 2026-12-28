@@ -225,6 +225,10 @@ struct ProfileTest {
                 page.traverse_the_history_by_delta(*simple == "Back"sv ? -1 : 1);
                 return true;
             }
+            if (*simple == "Stop"sv && pane.history.has_value()) {
+                page.stop_loading();
+                return true;
+            }
             if (*simple == "CancelComposition"sv)
                 pane.composition.cancel();
             else if (*simple == "FinishComposition"sv)
@@ -240,6 +244,8 @@ struct ProfileTest {
         if (auto event = command->get_object("Web"sv); event.has_value()) {
             if (auto load = event->get_string("Load"sv); pane.history.has_value() && load.has_value())
                 return pane.history->load(*load);
+            if (auto reload = event->get_object("Reload"sv); pane.history.has_value() && reload.has_value())
+                return pane.history->reload(*reload);
             if (auto key = event->get_object("Key"sv); key.has_value()) {
                 // A release can arrive after focus switches to this view.
                 auto accepted = pane.form ? FormInput::keyboard(page, *key) : Comparison::navigate(page, *key);

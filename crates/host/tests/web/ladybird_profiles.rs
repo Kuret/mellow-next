@@ -235,6 +235,65 @@ fn ladybird_history_streaming() -> Result<()> {
     history::while_loading(|url| history_page(&mut profile, url))
 }
 
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_history_keeps_load_and_reload_on_the_test_site() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let at = |path: &str| format!("{}{path}", site.origin);
+    let mut profile = SiteData::default();
+    let mut tab = history_page(&mut profile, &at("/corner"))?;
+    tab.title("Corner")?;
+    tab.address(&at("/corner"), true)?;
+    for destination in [
+        "https://example.test/corner".to_owned(),
+        at("/editor"),
+        at("/second?other"),
+        at("/read-state"),
+        at("/private-form"),
+        at("/second#x"),
+    ] {
+        tab.host.web(A::Load(destination));
+        tab.wait(|e| *e == E::Refused)?;
+    }
+    for fresh in [true, false] {
+        tab.seen.clear();
+        tab.host.web(A::Reload { fresh });
+        tab.wait(|event| matches!(event, E::Address {url, share:true, same_document:false} if url == &at("/corner")))?;
+        tab.title("Corner")?;
+    }
+
+    let mut form = history_page(&mut profile, &at("/editor"))?;
+    form.title("Editor")?;
+    form.painted([208, 112, 20, 255])?;
+    form.click(125.);
+    form.address(&at("/private-form"), false)?;
+    form.title("Posted")?;
+    for action in [A::Load(at("/corner")), A::Reload { fresh: true }] {
+        form.host.web(action);
+        form.wait(|e| *e == E::Refused)?;
+    }
+    tab.host.web(A::Load(at("/second")));
+    tab.title("Cliffs")?;
+    tab.host.web(A::Load(at("/stream-page")));
+    tab.title("Streaming")?;
+    tab.seen.clear();
+    tab.host.web(A::Stop);
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Loading {
+                running: false,
+                back: true,
+                ..
+            }
+        )
+    })?;
+    tab.seen.clear();
+    tab.host.web(A::Back);
+    tab.address(&at("/second"), true)?;
+    Ok(())
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]

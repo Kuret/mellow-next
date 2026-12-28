@@ -52,6 +52,15 @@ public:
 
     bool allows_browser_traversal() const { return !m_editor; }
 
+    bool reload(JsonObject const& request)
+    {
+        auto fresh = request.get_bool("fresh"sv);
+        if (!fresh.has_value() || !allows_browser_traversal() || !m_share || !m_url.has_value() || m_page.url() != *m_url)
+            return Comparison::emit(m_stream, "Refused"sv, JsonValue {}, m_id);
+        m_page.reload(*fresh ? WebView::BypassCache::Yes : WebView::BypassCache::No);
+        return true;
+    }
+
 private:
     bool allowed(URL::URL const& url) const
     {
