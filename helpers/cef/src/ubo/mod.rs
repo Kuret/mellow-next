@@ -94,7 +94,7 @@ pub(super) fn activate() -> Result<()> {
         "The extension path can’t contain a comma."
     );
     package::check(&root)?;
-    API.set(status::Api::load(path)?)
+    API.set(status::Api::load()?)
         .map_err(|_| anyhow::anyhow!("The Chromium tab API is already loaded."))?;
     PATH.set(path.to_owned())
         .map_err(|_| anyhow::anyhow!("The extension is already loaded."))

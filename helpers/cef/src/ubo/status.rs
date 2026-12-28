@@ -29,14 +29,14 @@ pub(super) struct Api {
 }
 
 impl Api {
-    pub fn load(path: &str) -> Result<Self> {
+    pub fn load() -> Result<Self> {
         let process = libloading::os::unix::Library::this();
         // SAFETY: libcef is already linked for the lifetime of the process.
         // Our pinned build exports this symbol with the signature above.
-        let read = unsafe { *process.get::<ReadStatus>(b"cef_mellow_blocker_status_v1\0")? };
-        // Manifest without a key: Chromium uses the first 128 bits of
-        // SHA-256 over the absolute path and maps each nibble to a..p.
-        let id = Sha256::digest(path)[..16]
+        let read = unsafe { *process.get::<ReadStatus>(b"cef_mellow_blocker_status_v2\0")? };
+        // The verified unpacked copy has its own stable ID even after an
+        // upgrade to a new directory. Match Chromium's GenerateId encoding.
+        let id = Sha256::digest(b"app.mellownext.experimental.chromium/ublock-origin")[..16]
             .iter()
             .flat_map(|&byte| {
                 [

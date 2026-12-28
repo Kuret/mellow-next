@@ -61,7 +61,55 @@
 +#include "extensions/browser/manifest_v2_util.h"
  #include "extensions/browser/extension_registrar.h"
  #include "extensions/browser/extension_registry.h"
-@@ -400,5 +401,10 @@
+@@ -64,4 +65,11 @@
+
+ namespace {
++
++// This is our private installation, not an ID from an extension store.
++// Moving the application directory must not reset the user's filters.
++std::string MellowBlockerId() {
++  return crx_file::id_util::GenerateId(
++      "app.mellownext.experimental.chromium/ublock-origin");
++}
+
+ const char16_t kUnpackedExtensionsBlocklistedError[] =
+@@ -274,9 +282,15 @@
+ int UnpackedInstaller::GetFlags() {
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+-  std::string id = crx_file::id_util::GenerateIdForPath(extension_path_);
++  const bool mellow = manifest_v2_util::IsMellowUblockPath(extension_path_);
++  const auto id = mellow ? MellowBlockerId()
++                         : crx_file::id_util::GenerateIdForPath(extension_path_);
+   bool allow_file_access =
+       Manifest::ShouldAlwaysAllowFileAccess(mojom::ManifestLocation::kUnpacked);
+   ExtensionPrefs* prefs = ExtensionPrefs::Get(browser_context_);
+-  if (allow_file_access_.has_value()) {
++  if (mellow) {
++    // Mellow does not grant the unpacked-extension file access default.
++    prefs->SetAllowFileAccess(id, false);
++    allow_file_access = false;
++  } else if (allow_file_access_.has_value()) {
+     allow_file_access = *allow_file_access_;
+   } else if (prefs->HasAllowFileAccessSetting(id)) {
+@@ -284,5 +298,5 @@
+   }
+
+-  int result = Extension::FOLLOW_SYMLINKS_ANYWHERE;
++  int result = mellow ? 0 : Extension::FOLLOW_SYMLINKS_ANYWHERE;
+   if (allow_file_access) {
+     result |= Extension::ALLOW_FILE_ACCESS;
+@@ -315,6 +329,9 @@
+   }
+
++  const auto id = manifest_v2_util::IsMellowUblockPath(extension_path_)
++                      ? MellowBlockerId()
++                      : std::string();
+   extension_ =
+-      file_util::LoadExtension(extension_path_, location, flags, error);
++      file_util::LoadExtension(extension_path_, id, location, flags, error);
+
+   return extension_ &&
+@@ -400,5 +417,10 @@
  void UnpackedInstaller::LoadWithFileAccessOnFileThread(int flags) {
    std::u16string error;
 -  if (!LoadExtension(mojom::ManifestLocation::kUnpacked, flags, &error)) {
@@ -73,6 +121,14 @@
 +  if (!LoadExtension(location, flags, &error)) {
      // Set priority explicitly to avoid unwanted task priority inheritance.
      content::GetUIThreadTaskRunner({base::TaskPriority::USER_BLOCKING})
+@@ -439,5 +461,6 @@
+   // requested.
+   ExtensionPrefs* prefs = ExtensionPrefs::Get(browser_context_);
+-  if (allow_file_access_.has_value()) {
++  if (allow_file_access_.has_value() &&
++      !manifest_v2_util::IsMellowUblockPath(extension_path_)) {
+     prefs->SetAllowFileAccess(extension()->id(), *allow_file_access_);
+   }
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
 @@ -24,4 +24,5 @@
@@ -140,9 +196,10 @@
      // WebUIContentsPreloadManager creates non-tab contents for Chrome UI
 --- a/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
 +++ b/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
-@@ -5,4 +5,22 @@
- #include "cef/libcef/browser/chrome/extensions/chrome_extension_util.h"
+@@ -4,4 +4,22 @@
 
+ #include "cef/libcef/browser/chrome/extensions/chrome_extension_util.h"
++
 +#include <algorithm>
 +#include <array>
 +#include <atomic>
@@ -160,10 +217,9 @@
 +#include "extensions/browser/manifest_v2_util.h"
 +#include "extensions/browser/process_manager.h"
 +#include "extensions/common/extension.h"
-+
+
  #include "cef/libcef/browser/browser_host_base.h"
- #include "chrome/browser/profiles/profile.h"
-@@ -73,2 +91,107 @@
+@@ -73,2 +91,110 @@
 
  }  // namespace cef
 +
@@ -218,7 +274,7 @@
 +  std::array<char, 12> badge = {};
 +};
 +
-+extern "C" CEF_EXPORT int cef_mellow_blocker_status_v1(
++extern "C" CEF_EXPORT int cef_mellow_blocker_status_v2(
 +    int browser_id,
 +    MellowBlockerStatus* out,
 +    size_t size) {
@@ -241,6 +297,9 @@
 +  }
 +  for (const auto& extension : registry->enabled_extensions()) {
 +    if (!extensions::manifest_v2_util::IsMellowUblockPath(extension->path()) ||
++        (extension->creation_flags() &
++         (extensions::Extension::ALLOW_FILE_ACCESS |
++          extensions::Extension::FOLLOW_SYMLINKS_ANYWHERE)) ||
 +        extension->id().size() != out->id.size()) {
 +      continue;
 +    }

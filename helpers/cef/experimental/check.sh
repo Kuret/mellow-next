@@ -13,7 +13,9 @@ testbin=$(
         | jq -er 'select(.target.name=="web" and .executable!=null)|.executable'
 )
 test -x "$testbin"
-fixtures=()
+# The second mount simulates extracting the next release in a new directory.
+fixtures=(--ro-bind "$bundle" /tmp/new-engine
+    --setenv MELLOW_CEF_REPLACEMENT /tmp/new-engine/mellowcef)
 suites=(chromium_ubo)
 if [[ -n ${MELLOW_GECKO:-} ]]; then
     gecko=$(realpath -e "$MELLOW_GECKO")

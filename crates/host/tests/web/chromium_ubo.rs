@@ -66,6 +66,19 @@ fn saved_filter() -> Result<()> {
     partitions::saved_filter(launch)
 }
 #[test]
+#[ignore = "requires two staged locations for the verified Chromium helper"]
+fn saved_filter_after_update() -> Result<()> {
+    let old = env::var("MELLOW_CEF_UBO")?;
+    let new = env::var("MELLOW_CEF_REPLACEMENT")?;
+    ensure!(old != new);
+    let initial = std::cell::Cell::new(true);
+    partitions::saved_filter(|owner, url, size| {
+        let path = if initial.replace(false) { &old } else { &new };
+        owner.chromium_ubo(path.into(), url, size)
+    })
+}
+
+#[test]
 #[ignore = "requires a separate Linux CEF with uBlock Origin"]
 fn modified_extension_cannot_load_a_tab() -> Result<()> {
     use std::{
