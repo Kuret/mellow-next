@@ -6,6 +6,7 @@ mod download;
 mod health;
 pub use download::{Download, Publication};
 mod inspector;
+mod reader;
 mod switching;
 mod text;
 pub use text::TextFocus;
@@ -95,6 +96,7 @@ pub struct Page {
     size: Size,
     host: Option<Box<dyn Host>>,
     inspector: inspector::Inspector,
+    reader: reader::Reader,
     health: health::Health,
     started: Instant,
     replacement: Option<switching::Switch>,
@@ -347,6 +349,7 @@ impl Page {
             bounds,
             host,
             inspector: Default::default(),
+            reader: Default::default(),
             visible: true,
             fullscreen: None,
             focused: true,
@@ -508,6 +511,7 @@ impl Page {
 
     pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
         if !visible {
+            self.read_page(false);
             self.leave_fullscreen();
         }
         if let Some(replacement) = self.replacement.as_mut() {
@@ -660,6 +664,7 @@ impl Page {
         self.texture.take();
     }
     pub fn retire(&mut self, cx: &mut App) {
+        self.reader = reader::Reader::default();
         self.capture = None;
         self.cancel_switch(cx);
         self.cancel_upload();
@@ -778,6 +783,7 @@ impl Page {
                             self.document.loaded(core, self.failure.is_none());
                         }
                     } else {
+                        self.read_page(false);
                         self.leave_fullscreen();
                         self.pending_input = PendingInput::default();
                         self.text_focus.reset();
@@ -856,6 +862,7 @@ impl Page {
                     selection,
                 }),
                 WebEvent::Selection(text) => self.selection = text,
+                WebEvent::Accessibility(doc) => self.reader.receive(doc),
                 WebEvent::CompositionBounds { x, y, height } if self.text_focus().is_some() => {
                     self.text_focus.place(x, y, height)
                 }
