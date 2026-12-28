@@ -96,6 +96,23 @@ fn accepts(db: &Connection, server: Id, device: Id, point: Point, bytes: u32) ->
     Ok(used.saturating_add(bytes as usize) <= TOTAL)
 }
 
+// A large standing tab library can dwarf a few hundred small edits.
+// The overlap and the tip travel on both paths. Compare the encrypted
+// snapshot against the actual edits strictly between them. The 256-byte
+// lower bound avoids scanning long gaps and bounds the scan to 32K rows
+// even for the largest allowable snapshot.
+fn worthwhile(db: &Connection, scope: &str, after: Seq, seq: Seq, bytes: u64) -> Result<bool> {
+    if after == 0 || bytes <= (seq - after - 1).saturating_mul(256) {
+        return Ok(true);
+    }
+    let range: u64 = db.query_row(
+        "SELECT COALESCE(SUM(length(envelope)),0) FROM log WHERE scope=? AND seq>? AND seq<?",
+        params![scope, after, seq],
+        |r| r.get(0),
+    )?;
+    Ok(bytes < range)
+}
+
 impl Log {
     pub(crate) fn checkpoint_access(
         &self,
@@ -150,21 +167,28 @@ impl Log {
         revision: Revision,
         after: Seq,
     ) -> Result<bool> {
-        // Existence only. The separate transfer rechecks the anchor, prefix,
-        // sender, recipient and key revision in one SQLite snapshot.
+        // The transfer rechecks the anchor, prefix, sender, recipient and
+        // key revision in one SQLite snapshot.
         let scope = stream.scope.to_string();
-        let found: bool = self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM join_checkpoint WHERE scope=?1 AND seq>=?3)
-            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?2 AND seq>?4)",
-            params![
-                scope,
-                device.to_string(),
-                after.saturating_add(INTERVAL),
-                after
-            ],
-            |r| r.get(0),
-        )?;
-        Ok(found && self.checkpoint_access(device, stream, revision)?)
+        let found: Option<(Seq, u64)> = self
+            .db
+            .query_row(
+                "SELECT seq,length(sealed) FROM join_checkpoint WHERE scope=?1 AND seq>=?3
+             AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?2 AND seq>?4)",
+                params![
+                    scope,
+                    device.to_string(),
+                    after.saturating_add(INTERVAL),
+                    after
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((seq, bytes)) = found else {
+            return Ok(false);
+        };
+        Ok(self.checkpoint_access(device, stream, revision)?
+            && worthwhile(&self.db, &scope, after, seq, bytes)?)
     }
 
     pub(crate) fn load_checkpoint(
@@ -190,6 +214,7 @@ impl Log {
             || point.stream != stream
             || point.seq != seq
             || seq < after.saturating_add(INTERVAL)
+            || !worthwhile(&tx, &scope, after, seq, bytes.into())?
             || point.author == device
             || point.revision != revision
             || !valid_length(bytes)

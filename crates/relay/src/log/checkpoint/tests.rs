@@ -224,3 +224,14 @@ fn returning_author_receives_the_exact_overlap_only_for_an_uncontested_gap() -> 
     assert!(log.load_checkpoint(reader, stream, revision, 1)?.is_none());
     Ok(())
 }
+#[test]
+fn returning_reader_prefers_a_short_replay_to_a_large_checkpoint() -> Result<()> {
+    let (_dir, mut log, stream, author, reader) = linked()?;
+    let revision = Revision::default();
+    let point = fill(&mut log, stream, author, 1, INTERVAL + 1)?;
+    assert!(log.save_checkpoint(author, point, vec![b'a'; 1024 * 1024])?);
+    assert!(!log.has_checkpoint(reader, stream, revision, 1)?);
+    assert!(log.load_checkpoint(reader, stream, revision, 1)?.is_none());
+    assert_eq!(log.follow(reader, stream, 1)?, Ok(point.seq));
+    Ok(())
+}
