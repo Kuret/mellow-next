@@ -92,6 +92,12 @@ Press Enter to hide the QR code. It disappears after a minute. You can show it a
 
 Your local tabs stay in their own profile. Use **Switch to local tabs** or **Switch to synced tabs** in Sync. Finish downloads and save any drafts or recovered pages before switching. A browser with a test profile or an existing sync connection can’t link a second profile in the same data directory.
 
+### Check a device’s sync status
+
+Open **Sync** to see how many changes are pending on this device. **Server responded** shows how long ago this device heard from the relay. **Last upload** is how long the relay took to confirm one change. Another device may still need to receive and display it.
+
+After five seconds, **Changes pending for** shows how long changes have been waiting. All three times start over when you reopen the profile. An unlocked isolated Space has its own status. If sync pauses, leave the profile intact and check the reason in **Sync** before reconnecting.
+
 ### Copy local tabs into sync
 
 Linking a device leaves its existing tabs in the local profile. To copy an ordinary Space or Essentials, switch to synced tabs and open **Sync → Copy local tabs**. Choose one ordinary Space or **Essentials**. Check the names and full addresses, including any private information in the links. Choose **Copy to sync** to confirm.

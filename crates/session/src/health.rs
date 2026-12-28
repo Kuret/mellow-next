@@ -37,7 +37,7 @@ fn describe(connection: Connection, health: Health) -> String {
             Stop::Access => "The server denied access to this device.",
             Stop::WrongStream => "The server or sync profile has changed.",
             Stop::Rollback => "The server’s history no longer matches this device.",
-            Stop::Unsupported => "This version can’t read the server’s reply.",
+            Stop::Unsupported => "This version can’t read the server’s response.",
             Stop::Invalid => "Mellow Next couldn’t verify or save a change.",
             Stop::Expired => "The server is missing part of the sync history.",
             Stop::Rekey => "This device needs new sync keys.",
@@ -54,7 +54,7 @@ fn describe(connection: Connection, health: Health) -> String {
         lines.push(reason.into());
     }
     let mut contact = match health.contact_age {
-        None => "No server contact this session".into(),
+        None => "No server response this session".into(),
         Some(age) if age.as_secs() < 5 => "Server responded just now".into(),
         Some(age) => format!("Server responded {} ago", duration(age)),
     };
