@@ -879,44 +879,7 @@ fn check_ubo_logger(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> 
         tab.click_at(x, y, Button::Left);
         tab.wait(|e| matches!(e,E::Protection { panel, .. } if *panel==expected))?;
         if expected == Logger {
-            // The pinned logger shows a blue filter icon over its table.
-            tab.paint(|f| {
-                f.pixels
-                    .as_chunks::<4>()
-                    .0
-                    .as_chunks::<720>()
-                    .0
-                    .iter()
-                    .skip(48)
-                    .take(40)
-                    .flat_map(|row| &row[150..192])
-                    .filter(|pixel| pixel[0] > 170 && pixel[1] > 75 && pixel[2] < 80)
-                    .count()
-                    > 70
-            })?;
-            tab.host.web(A::Reload { fresh: true });
-            tab.title("blocked hidden")?;
-            // Its red request row confirms the logger stayed open, rather
-            // than simply loading the page in place of the logger tab.
-            tab.paint(|f| {
-                f.pixels
-                    .as_chunks::<4>()
-                    .0
-                    .as_chunks::<720>()
-                    .0
-                    .iter()
-                    .skip(90)
-                    .any(|row| {
-                        row.iter()
-                            .filter(|pixel| {
-                                pixel[2] >= 215
-                                    && pixel[2].saturating_sub(pixel[1]) > 17
-                                    && pixel[0].abs_diff(pixel[1]) < 8
-                            })
-                            .count()
-                            > 415
-                    })
-            })?;
+            inspect_logger(&mut tab, "blocked hidden")?;
         }
         tab.host.web(A::Blocker(Closed));
         tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
@@ -928,6 +891,48 @@ fn check_ubo_logger(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> 
         E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
         _ => true,
     }));
+    Ok(())
+}
+
+fn inspect_logger(tab: &mut Tab, title: &str) -> Result<()> {
+    // The pinned logger shows a blue filter icon over its table.
+    tab.paint(|f| {
+        f.pixels
+            .as_chunks::<4>()
+            .0
+            .as_chunks::<720>()
+            .0
+            .iter()
+            .skip(48)
+            .take(40)
+            .flat_map(|row| &row[150..192])
+            .filter(|pixel| pixel[0] > 170 && pixel[1] > 75 && pixel[2] < 80)
+            .count()
+            > 70
+    })?;
+    tab.host.web(A::Reload { fresh: true });
+    tab.title(title)?;
+    // Its red request row confirms the logger stayed open, rather
+    // than simply loading the page in place of the logger tab.
+    tab.paint(|f| {
+        f.pixels
+            .as_chunks::<4>()
+            .0
+            .as_chunks::<720>()
+            .0
+            .iter()
+            .skip(90)
+            .any(|row| {
+                row.iter()
+                    .filter(|pixel| {
+                        pixel[2] >= 215
+                            && pixel[2].saturating_sub(pixel[1]) > 17
+                            && pixel[0].abs_diff(pixel[1]) < 8
+                    })
+                    .count()
+                    > 415
+            })
+    })?;
     Ok(())
 }
 
