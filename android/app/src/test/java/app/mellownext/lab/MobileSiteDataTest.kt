@@ -11,6 +11,67 @@ class MobileSiteDataTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun automaticClearAppliesToOneStoreAtReopenWithoutInterruptingThePage() = runBlocking {
+        val home = folder.newFolder()
+        lateinit var shared: String
+        lateinit var isolated: String
+        Session.open(home.path, null).use { core ->
+            val root = BrowserState(core, profiles = true)
+            val spaces = BrowserPartitions(root)
+            try {
+                root.createSpace("Another")
+                root.drain()
+                root.open("https://lake.test")
+                root.drain()
+                val tab = requireNotNull(root.current)
+                val before = requireNotNull(root.sites)
+                val pending = root.side.pending
+                root.chooseSiteInterval(7)
+                root.drain()
+                assertEquals(7, root.siteDays)
+                assertEquals(pending, root.side.pending)
+                assertSame(tab, root.current)
+                assertSame(before, root.sites)
+                assertTrue(tab.alive)
+                root.clearSites()
+                root.drain()
+                assertEquals(7, root.siteDays)
+                shared = requireNotNull(root.sites).key
+                assertNotEquals(before.key, shared)
+                spaces.open(null, "Office", true)
+                val child = spaces.current
+                isolated = requireNotNull(child.sitePartition).id
+                child.chooseSiteInterval(1)
+                child.drain()
+                assertEquals(1, child.siteDays)
+                assertEquals(7, root.siteDays)
+                spaces.lock(child)
+                spaces.open(isolated, "", true)
+                assertEquals(1, spaces.current.siteDays)
+            } finally {
+                spaces.close()
+            }
+        }
+        Session.open(home.path, null).use { core ->
+            val root = BrowserState(core, profiles = true)
+            val spaces = BrowserPartitions(root)
+            try {
+                assertEquals(shared, root.sites?.key)
+                assertEquals(7, root.siteDays)
+                spaces.open(isolated, "", true)
+                assertEquals(1, spaces.current.siteDays)
+                spaces.current.chooseSiteInterval(0)
+                spaces.current.drain()
+                assertEquals(0, spaces.current.siteDays)
+                assertEquals(7, root.siteDays)
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun ordinarySpacesShareOneStoreWhileAnIsolatedResetLeavesThemAndItsSiblingsAlone() =
         runBlocking {
             Session.open(folder.newFolder().path, null).use { core ->
@@ -99,6 +160,7 @@ class MobileSiteDataTest {
                 root.createProtected(root.beginProtected(), phrase).use { child ->
                     val state = BrowserState(child, profiles = true)
                     assertTrue(state.canChoosePersistence)
+                    assertFalse(state.canScheduleClear)
                     assertFalse(state.canUseChromium)
                     tab = child.openUrl("", "https://lake.test/").id
                     child.perform(Action.TAB_ENGINE, tab, "Chromium")
@@ -111,6 +173,9 @@ class MobileSiteDataTest {
                     state.drain()
                     assertFalse(before.alive)
                     assertTrue(state.canUseChromium)
+                    assertTrue(state.canScheduleClear)
+                    state.chooseSiteInterval(30)
+                    state.drain()
                     saved = requireNotNull(state.sites)
                     assertNotEquals(regular, saved.key)
                     state.select(tab)
@@ -135,6 +200,7 @@ class MobileSiteDataTest {
                 root.openProtected(root.beginProtected(), id, phrase).use { child ->
                     val state = BrowserState(child, profiles = true)
                     assertEquals(saved.webView, state.sites?.webView)
+                    assertEquals(30, state.siteDays)
                     state.select(tab)
                     assertEquals(Engine.Chromium, state.current?.engine)
                     state.clearSites()
@@ -149,6 +215,7 @@ class MobileSiteDataTest {
                     // never open an ordinary WebView in its place.
                     val state = BrowserState(child, profiles = false)
                     assertTrue(state.canChoosePersistence)
+                    assertFalse(state.canScheduleClear)
                     assertFalse(state.canUseChromium)
                     state.select(tab)
                     assertEquals(Engine.Gecko, state.current?.engine)

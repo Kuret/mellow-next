@@ -44,6 +44,7 @@ internal enum class Card {
     Hide,
     Clear,
     ClearSites,
+    SiteInterval,
     KeepSites,
 }
 
@@ -101,8 +102,23 @@ internal class BrowserState(
 ) {
     var window: BrowserPartitions? = null
     val protectedSpace = core.isProtected()
-    var sites by mutableStateOf(core.androidSiteStorage(profiles)?.let { MobileSites(it) })
+    private val openedSites =
+        try {
+            core.prepareMobileSites(profiles)
+        } catch (_: LabException.Save) {
+            // Keep the sidebar available for cleanup. Never hand a renderer
+            // an expired store or silently switch to a shared default.
+            null
+        }
+    var sites by mutableStateOf(openedSites?.key?.let { MobileSites(it) })
         private set
+
+    var siteDays by mutableIntStateOf(openedSites?.clearAfterDays?.toInt() ?: 0)
+        private set
+
+    private var siteError by mutableStateOf(openedSites == null)
+    val canScheduleClear
+        get() = sites != null && (!separate || canUseChromium)
 
     var sitePartition =
         core.partitionId()?.let { MobilePartition(it, sites?.webView, protectedSpace) }
@@ -116,7 +132,7 @@ internal class BrowserState(
         get() = profiles && sites != null
 
     val canChoosePersistence
-        get() = protectedSpace && (profiles || sites != null)
+        get() = !siteError && protectedSpace && (profiles || sites != null)
 
     // WebView always writes a named profile. It is unavailable to a
     // protected Space until this device opts in to persistent storage.
@@ -226,6 +242,10 @@ internal class BrowserState(
 
     init {
         if (!side.locked) {
+            if (siteError)
+                message = "Couldn’t open site data on this device. Reopen the app to retry."
+            else if (openedSites?.cleared == true)
+                message = "Site data cleared as scheduled. Tabs and history stay."
             restoreIcons()
             transfers.refresh()
         }
@@ -257,6 +277,17 @@ internal class BrowserState(
 
     // Change the key before releasing the pages. A crash, a service worker
     // or a late cookie write can then only reach the retired store.
+    fun chooseSiteInterval(days: Int) {
+        val prior = sites ?: return
+        if (!canScheduleClear || !active || side.locked || days !in listOf(0, 1, 7, 30)) return
+        queue {
+            if (!active || side.locked || sites !== prior || siteDays == days) return@queue
+            withContext(io) { core.setMobileSiteInterval(prior.key, days.toUShort()) }
+            if (active && !side.locked && sites === prior) siteDays = days
+        }
+        show(Card.Settings)
+    }
+
     fun clearSites() = replaceSites(remember = sites != null)
 
     fun keepSitesAfterLock(keep: Boolean) {
@@ -265,6 +296,7 @@ internal class BrowserState(
     }
 
     private fun replaceSites(remember: Boolean) {
+        if (siteError) return
         val prior = sites
         val scope = sitePartition
         dismiss()
@@ -284,6 +316,7 @@ internal class BrowserState(
             choices.clear()
             sitePartition = scope?.let { MobilePartition(it.id, next?.webView, protectedSpace) }
             sites = next
+            if (next == null) siteDays = 0
             save()
             message =
                 when {
@@ -307,6 +340,19 @@ internal class BrowserState(
                     if (!active) return
                     withContext(io) { core.finishMobileReset(key) }
                 } else pending = true
+            }
+            if (active && !side.locked && siteError && !pending) {
+                val restored = withContext(io) { core.prepareMobileSites(profiles) }
+                if (!active || side.locked) return
+                val next = restored.key?.let { MobileSites(it) }
+                sitePartition?.let {
+                    sitePartition = MobilePartition(it.id, next?.webView, protectedSpace)
+                }
+                sites = next
+                siteDays = restored.clearAfterDays.toInt()
+                siteError = false
+                message = "Site data is ready. Select a tab to load the page."
+                return
             }
             if (active && sites === current)
                 message =
@@ -596,6 +642,10 @@ internal class BrowserState(
             }
 
     private fun stage(id: String) {
+        if (siteError) {
+            message = "Couldn’t open site data on this device. Reopen the app to retry."
+            return
+        }
         if (id in recovered) return
         val row = side.item(id)?.takeUnless { it.folder } ?: return
         if (id !in tabs) tabs[id] = newPage(row)

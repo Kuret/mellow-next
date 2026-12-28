@@ -922,6 +922,33 @@ class MobileWindowTest {
         }
 
     @Test
+    fun automaticClearingNamesTheAffectedSpacesBeforeSavingADayLimit() = window {
+        val original = compose.runOnIdle {
+            show(Card.Settings)
+            tabs.toMap()
+        }
+        val interval = "Clear site data automatically"
+        compose.onNodeWithText(interval).performScrollTo().performClick()
+        compose.onNodeWithText("all ordinary Spaces", substring = true).assertIsDisplayed()
+        compose.onRoot().saveScreen("site-interval")
+        compose.onNodeWithText("7 days").performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(7, siteDays)
+            assertEquals(Card.Settings, sheet?.card)
+            assertEquals(original, tabs.toMap())
+            assertTrue(tabs.values.all { it.alive })
+        }
+        compose.onNodeWithText("7 days").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(interval).performClick()
+        compose.onNodeWithText("Off").performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(0, siteDays)
+        }
+    }
+
+    @Test
     fun oneHandedSidebarAndFinder() = window {
         compose.onRoot().saveScreen("locked-edge")
         compose.onNodeWithContentDescription("Show sidebar").performTouchInput {

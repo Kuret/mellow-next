@@ -119,6 +119,14 @@ private fun engineLabel(value: String, fallback: String) =
 
 private fun status(enabled: Boolean) = if (enabled) "On" else "Off"
 
+private fun interval(days: Int) =
+    when (days) {
+        1 -> "1 day"
+        7 -> "7 days"
+        30 -> "30 days"
+        else -> "Off"
+    }
+
 private fun BrowserState.title(sheet: Sheet): String =
     when (sheet.card) {
         Card.Settings -> "Settings"
@@ -144,6 +152,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.ClearSites -> "Clear site data?"
+        Card.SiteInterval -> "Clear site data automatically"
         Card.KeepSites ->
             if (sites == null) "Keep Chromium site data?" else "Clear saved site data?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
@@ -591,6 +600,25 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         state.keepSitesAfterLock(enable)
                     }
                 }
+                Card.SiteInterval -> {
+                    Note(
+                        if (state.separate)
+                            "The next time you open this isolated Space after the interval, Chromium signs you out of its sites. GeckoView data stays temporary."
+                        else
+                            "The next time you open this profile after the interval, both engines sign you out of sites in all ordinary Spaces on this device."
+                    )
+                    Note("Tabs and history stay. Open pages won’t be interrupted.")
+                    for (days in listOf(0, 1, 7, 30)) {
+                        Option(
+                            R.drawable.ic_history,
+                            interval(days),
+                            checked = state.siteDays == days,
+                        ) {
+                            state.chooseSiteInterval(days)
+                        }
+                    }
+                    Option(R.drawable.ic_corner_left_up, "Settings") { state.show(Card.Settings) }
+                }
                 Card.ClearSites -> {
                     Note(
                         if (state.separate)
@@ -687,6 +715,11 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
         ) {
             state.show(Card.KeepSites)
         }
+    if (state.canScheduleClear) {
+        Option(R.drawable.ic_history, "Clear site data automatically", interval(state.siteDays)) {
+            state.show(Card.SiteInterval)
+        }
+    }
     Option(R.drawable.ic_trash_2, "Clear site data") { state.show(Card.ClearSites) }
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
