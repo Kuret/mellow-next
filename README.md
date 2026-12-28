@@ -8,7 +8,7 @@ Open a page on one device. The tab appears in the other sidebars without taking 
 
 ## Try personal sync
 
-Start the [personal relay](docs/PERSONAL-SYNC.md) on Linux. In the regular browser, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
+Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Start with Tailscale, or use [direct TLS](docs/PERSONAL-SYNC.md#direct-tls) on a private network. The [Docker image](docs/PERSONAL-SYNC.md#docker) also uses direct TLS. In the regular browser, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
 
 ## Start a disposable two-window test
 

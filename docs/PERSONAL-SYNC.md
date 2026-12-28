@@ -6,9 +6,27 @@ Use a fresh relay for one person. Your first browser creates the keys. Each devi
 
 ## Start the relay on Linux
 
-You need an always-on x64 Linux host with Bash 5, jq, flock, GNU coreutils and a working Tailscale connection. Sign your devices into the same tailnet. Enable MagicDNS and HTTPS for [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve). Allow only your devices to reach the host on that port. Pick an unused port between 1024 and 65535. The default is 9445.
+You need an always-on x64 or ARM64 Linux host. Pick one setup.
 
-Extract `Mellow-Next-Relay-Linux-x64.tar.gz`. In the extracted directory, run the following commands as your normal user.
+| Setup | When to use it |
+|---|---|
+| [Tailscale](#tailscale) | All your devices can join the same tailnet. Start here if you can. |
+| [Direct TLS](#direct-tls) | A device cannot join Tailscale or you want a private connection without it. |
+| [Docker](#docker) | You prefer a container. The image runs the direct TLS listener. |
+
+**Keep the preview off the public internet.** The direct connection works without Tailscale and has been tested on one host. Public deployment, independent security review and key replacement on a running relay still need testing.
+
+### Install the Linux tools
+
+On the private downloads page, choose **Personal builds → Install a relay on Linux or Docker**. Review the installer and run the command shown there as your normal user. It detects the CPU, checks the archive against the SHA-256 digest in the installer and installs the tools in `~/.local/bin`. This check depends on trusting the installer. To choose another directory, export `MELLOW_INSTALL_DIR` with an absolute path first.
+
+If the host can’t reach the downloads page, copy `install.sh` and the matching `Mellow-Next-Relay-Linux-x64.tar.gz` or `Mellow-Next-Relay-Linux-arm64.tar.gz` into the same folder and run `sh install.sh --from .`. You can also extract the archive manually.
+
+The examples below run from `~/.local/bin` or the extracted `Mellow-Next-Relay` directory. The installer leaves your settings and data alone. To upgrade, take a [backup](#keep-a-backup), run the updated installer and restart the relay. Run `init` or `init-direct` only for a new relay.
+
+### Tailscale
+
+Install Bash 5, jq, flock, GNU coreutils and Tailscale. Sign your devices into the same tailnet. Enable MagicDNS and HTTPS for [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve). Allow only your devices to reach the host on that port. Pick an unused port between 1024 and 65535. The default is 9445.
 
 ```sh
 tailscale serve status
@@ -16,18 +34,61 @@ tailscale serve status
 ./mellow-sync serve
 ```
 
-Run `init` only once. It creates a private directory at `$XDG_DATA_HOME/mellow-next/relay` or `~/.local/share/mellow-next/relay` and prints the path to `setup-code.txt`. To choose another directory, set `MELLOW_RELAY_HOME` to an absolute path for every command. Use an empty directory on local storage.
+Running `init` creates a private directory at `$XDG_DATA_HOME/mellow-next/relay` or `~/.local/share/mellow-next/relay` and prints the path to `setup-code.txt`. To choose another directory, set `MELLOW_RELAY_HOME` to an absolute path for every command. Use an empty directory on local storage.
 
 Keep `serve` running. Over SSH you can use a dedicated tmux session and detach it. Press Ctrl+C in that session to stop the relay. To restart it, run only `./mellow-sync serve`. The launcher checks the saved hostname and port, starts a private Unix socket, then maps it with [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve). It leaves other mappings in place. Keep the hostname and port stable after connecting the first device.
+
+### Direct TLS
+
+The `mellow-relay` executable works without Bash, Tailscale or a separate TLS proxy. Replace the sample IP with a stable private address on the relay host that your devices can reach. Restrict access to your devices. Use a new directory.
+
+```sh
+RELAY_IP=192.168.1.8
+./mellow-relay init-direct "$HOME/mellow-data" "$RELAY_IP:8443"
+./mellow-relay serve-direct "$HOME/mellow-data" "$RELAY_IP:8443"
+```
+
+The address for `init-direct` goes into the setup code. It can be a DNS name or IP address with a port. The last argument to `serve-direct` is the IP and port to listen on. If you omit it, the relay listens on all IPv4 interfaces on port 8443. To restart, set the same IP and run only `serve-direct`. Protect `relay.key` and keep it with the original database.
+
+For a new relay on a host with Bash and GNU coreutils, you can instead use `./mellow-sync init-direct HOST:PORT`. Set `MELLOW_LISTEN` to the local IP and port before each `./mellow-sync serve`. The default data directory is the same as for Tailscale. To manage the standalone example above with `mellow-sync`, run `export MELLOW_RELAY_HOME="$HOME/mellow-data"` first.
+
+The direct listener uses TLS 1.3. Linking pins the full server key fingerprint. Compare the shorter **Server ID** on the host and in the browser before approving. Both sides authenticate with [raw public keys](https://www.rfc-editor.org/rfc/rfc7250.html). The direct connection requires [X25519MLKEM768](https://www.rfc-editor.org/rfc/rfc10024.html) for key exchange and ML-DSA-65 for signatures. [ML-DSA in TLS](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/) is still a draft. Use matching builds. A proxy must pass TCP through unchanged. The Tailscale setup uses HTTPS through Tailscale Serve.
+
+### Docker
+
+[Load](https://docs.docker.com/reference/cli/docker/image/load/) the image archive on the host. Change `amd64` to `arm64` on ARM64. Replace the sample address with the private IP your devices will use. Check [Docker’s port publishing rules](https://docs.docker.com/engine/network/port-publishing/) and the host firewall before starting the container.
+
+```sh
+ARCH=amd64
+RELAY_IP=192.168.1.8
+IMAGE="mellow-next-relay:preview-$ARCH"
+docker load -i "Mellow-Next-Relay-Docker-$ARCH.tar.gz"
+docker volume create mellow-data
+docker run --rm --network none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges -v mellow-data:/data \
+  "$IMAGE" init-direct /data/relay "$RELAY_IP:8443"
+docker run -d --name mellow-relay --restart unless-stopped \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  -v mellow-data:/data -p "$RELAY_IP:8443:8443" "$IMAGE"
+```
+
+Keep the [named volume](https://docs.docker.com/engine/storage/volumes/). The relay runs as user 65532 and stores the identity, database and first setup file in `/data/relay`. Use `docker stop mellow-relay` to stop and `docker start mellow-relay` to resume. To upgrade, back up the database, load the replacement image, stop and remove only the old container, then repeat the last `docker run -d` command with the same volume, address and updated image. Skip `init-direct`.
 
 ## Connect the first browser
 
 1. Launch the regular app. On Windows, extract the whole ZIP and start `mellow-desktop.exe`. On Linux, run `./Mellow-Next` with your keyring unlocked. On Android, install the regular APK. Skip the demo launchers.
 2. Open **Sync** in the sidebar of an ordinary Space. Choose **Link this device**. On desktop you can also press **Ctrl+L** and enter `> link this device`.
-3. Read the setup file privately on the host or over SSH. Paste the entire code into the browser and choose **Review code**. Verify that the relay address matches the host and port. Choose **Start sync**.
-4. Delete the setup file after linking. Clear any clipboard history that might contain the code. Keep codes out of shell arguments, screenshots, logs and chat.
+3. In a second private terminal, run the matching command in the table and scan the QR code with a supported phone. You can also paste the whole code from `setup-code.txt` and choose **Review code**. On Docker, [copy the file](https://docs.docker.com/reference/cli/docker/container/cp/) from `mellow-relay:/data/relay/setup-code.txt` into a private directory if you need to paste it.
+4. Check the relay address. For direct TLS, also match the server ID with the one on the host. Choose **Start sync**.
+5. Delete the setup file after linking, including any copies. With Docker, run `docker exec mellow-relay /mellow-relay finish-direct /data/relay`. Clear clipboard history that might contain the code. Keep codes out of shell arguments, screenshots, logs and chat.
 
-The setup code expires after one hour. If it expires before the first device joins, run `./mellow-sync reissue`. This writes a new file and invalidates the previous code. Once a device joins, only a linked browser can add more devices.
+| Setup | Show the QR code | Replace an expired code |
+|---|---|---|
+| Tailscale or `mellow-sync` | `./mellow-sync qr` | `./mellow-sync reissue` |
+| Direct TLS | `./mellow-relay qr "$HOME/mellow-data"` | `./mellow-relay reissue-direct "$HOME/mellow-data"` |
+| Docker | `docker exec -it mellow-relay /mellow-relay qr /data/relay` | `docker exec mellow-relay /mellow-relay reissue-direct /data/relay` |
+
+Press Enter to hide the QR code. It disappears after a minute. You can show it again while the setup code is valid. The code expires after one hour. Reissuing it invalidates the previous code. Once a device joins, only a linked browser can add more devices.
 
 Your local tabs stay in their own profile. Use **Switch to local tabs** or **Switch to synced tabs** in Sync. Finish downloads and save any drafts or recovered pages before switching. A browser with a test profile or an existing sync connection can’t link a second profile in the same data directory.
 
@@ -44,7 +105,7 @@ The originals, history, sign-ins, drafts and local engine default stay on the de
 ## Add a phone or computer
 
 1. On a linked device, choose **Sync → Add a device → Create link code**. Keep the screen private. The code lasts ten minutes.
-2. On the new device, choose **Sync → Link this device**. Scan the QR code on a supported phone or paste the code. Check the relay address and choose **Request access**.
+2. On the new device, choose **Sync → Link this device**. Scan the QR code on a supported phone or paste the code. Match the address and the server ID, if shown, with the linked device, then choose **Request access**.
 3. On the linked device, choose **Check for request**. Enter the eight digits shown on the new device. Approve only a request you just started.
 4. Choose **Finish linking** on the new device. If interrupted, open **Sync** again and choose **Resume**. Open a test tab on one device. The other sidebar should show it without loading the page until you select it.
 
@@ -69,7 +130,23 @@ From another terminal you can save a consistent snapshot while the relay runs. U
 ./mellow-sync verify "$HOME/mellow-relay-01.sqlite"
 ```
 
-The launcher uses SQLite’s [online backup API](https://www.sqlite.org/backup.html). Before publishing the file, the relay checks [database integrity](https://www.sqlite.org/pragma.html#pragma_integrity_check), references, stream positions and entry headers. Only a client with the keys can verify the encrypted contents. A recovery code cannot replace a missing database. A database backup alone cannot unlock your tabs.
+For the standalone direct TLS example, use the relay executable in place of the launcher.
+
+```sh
+./mellow-relay backup "$HOME/mellow-data/relay.sqlite" "$HOME/mellow-relay-01.sqlite"
+./mellow-relay verify "$HOME/mellow-relay-01.sqlite"
+```
+
+For Docker, pick a new filename in the volume and a new destination on the host. Keep a copy outside the volume.
+
+```sh
+umask 077
+docker exec mellow-relay /mellow-relay backup /data/relay/relay.sqlite /data/backup-01.sqlite
+docker exec mellow-relay /mellow-relay verify /data/backup-01.sqlite
+docker cp mellow-relay:/data/backup-01.sqlite "$HOME/mellow-relay-01.sqlite"
+```
+
+The relay uses SQLite’s [online backup API](https://www.sqlite.org/backup.html). Before publishing the file, the relay checks [database integrity](https://www.sqlite.org/pragma.html#pragma_integrity_check), references, stream positions and entry headers. Only a client with the keys can verify the encrypted contents. A recovery code cannot replace a missing database. A database backup alone cannot unlock your tabs.
 
 ## Restore to a new relay
 
@@ -77,20 +154,26 @@ The launcher uses SQLite’s [online backup API](https://www.sqlite.org/backup.h
 
 You need a trusted standalone backup, the recovery code that was active when you made the backup and the password for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
 
-1. Choose a free port and find the new host’s Tailscale DNS name. Run `tailscale status --json | jq -r .Self.DNSName` on that host. Omit the final dot when you enter the address below.
-2. On a **trusted x64 Linux computer**, extract the relay package. Replace the example hostname and port with the new host’s address. Choose an output directory that does not exist.
+1. Choose a new address or free port. For Tailscale, run `tailscale status --json | jq -r .Self.DNSName` on the new host. Omit the final dot when you enter the address below.
+2. On a **trusted x64 or ARM64 Linux computer**, run one command from the relay package. Replace the example address. Choose an output directory that does not exist.
 
    ```sh
+   # Tailscale
    ./mellow-rescue "$HOME/mellow-relay-01.sqlite" "$HOME/mellow-restored" \
        wss://relay.example.ts.net:9445/v1/live
+
+   # Direct TLS
+   ./mellow-rescue "$HOME/mellow-relay-01.sqlite" "$HOME/mellow-restored" \
+       --direct 192.168.1.8:8443
    ```
 
 3. Enter the recovery code and each requested Space password at the hidden prompts. The tool works offline. It reads the backup without changing it, creates a new relay identity and keys, then checks the restored contents by replaying them. A missing Space, incorrect password or failed check stops the restore.
 4. **Keep `mellow-restored/recovery-code.txt` on the trusted computer.** Transfer only the `relay` subdirectory to the new host. Keep it private with mode `700` on the directory and `600` on the files. If the host is the same trusted computer, use the directory in place.
-5. On the new host, adjust the path below and run the launcher from the extracted package. Use the same `MELLOW_RELAY_HOME` for future commands.
+5. On the new host, use the restored directory. Adjust the path and IP below. For Tailscale, omit the `MELLOW_LISTEN` line. Use the same settings for future commands. You can restore a Docker backup on Linux with the direct TLS commands. Docker is optional for that restore.
 
    ```sh
    export MELLOW_RELAY_HOME="$HOME/mellow-restored/relay"
+   export MELLOW_LISTEN=192.168.1.8:8443
    ./mellow-sync serve
    ```
 

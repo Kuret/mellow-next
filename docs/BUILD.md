@@ -23,6 +23,26 @@ The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 
 
 On x64 Linux, run `scripts/relay-package.sh`. The archive includes the relay, the `mellow-sync` launcher, the `mellow-rescue` offline client and the [setup guide](PERSONAL-SYNC.md). The regular Linux browser archive includes the same tools. You can also use `scripts/mellow-sync` from the repository after building the release relay.
 
+For the static releases, install the two Rust musl targets, Zig, `llvm-ar`, `readelf` and Python 3.11+. Building a container image also needs a running Docker engine with Buildx. The [image](../crates/relay/Dockerfile) uses a `scratch` base. Only the static relay executable and a private empty directory go into the image. Keep the rescue tool on a trusted Linux computer.
+
+```sh
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+export MELLOW_DIST="$PWD/target/dist/relay"
+for cpu in x86_64 aarch64
+do
+    scripts/relay-package.sh --static "$cpu"
+    scripts/relay-image.sh "$cpu"
+done
+```
+
+To build the one-line installer, substitute the HTTPS URL of the directory that will serve both Linux archives. The [builder](../scripts/relay-installer.py) embeds the two SHA-256 digests and the download URL. Run it again for every release.
+
+```sh
+scripts/relay-installer.py "$MELLOW_DIST" https://downloads.example.org/relay
+```
+
+To add the two archives, two images, installer and checksums to a [private preview](TWO-DEVICE.md), run `scripts/prepare-server.py TRIAL_ROOT "$MELLOW_DIST"` after `scripts/prepare-personal.sh`. It checks each release against the local binaries and creates the installer with the host’s configured HTTPS address. Restart the preview once to enable the new routes. Later updates replace the files together. Nothing is uploaded to a public host.
+
 Use `scripts/test-personal-sync.sh 19455` for a disposable integration test. It starts a temporary private Tailscale Serve mapping on the requested port, links five Rust clients, measures 101 edits, removes a device, redeems a recovery code and verifies a backup of the running relay. The test removes its private directory and mapping on exit. All clients run on the same host. The timings end when the models agree.
 
 To test a [restore](PERSONAL-SYNC.md#restore-to-a-new-relay), install Python’s `pexpect` module and run the following commands. The last one tests both hidden prompts with disposable data. It stops the original relay, restores the backup and checks that a second client can link over HTTPS. The test removes the temporary files and Serve mapping on exit.
@@ -33,7 +53,9 @@ cargo build --locked --release -p mellow-sync --features restore --bin mellow-re
 MELLOW_DRILL_RESCUE="$PWD/target/release/mellow-rescue" scripts/test-personal-sync.sh 19455
 ```
 
-The relay also accepts `mellow-relay serve DB 127.0.0.1:9127` or, on Unix, `mellow-relay serve DB unix:/absolute/private/path.sock`. A private HTTPS proxy must support WebSocket upgrades and forward authorization headers at `/v1/live`, `/v1/link`, `/v1/devices` and `/v1/recovery`. Do not log bearer credentials. Public hosting has not been tested.
+To run the same drill over direct TLS on loopback, use `scripts/test-personal-sync.sh --direct 19456`. Set `MELLOW_DRILL_RESCUE` as above to include the restore. The [direct listener](../crates/relay/src/direct.rs) limits pending handshakes, connection attempts per source and total connections. [Both sides](../crates/wire/src/direct.rs) use [rustls](https://docs.rs/rustls/latest/rustls/crypto/aws_lc_rs/index.html) with the AWS-LC provider. They require TLS 1.3, X25519MLKEM768, ML-DSA-65 and either AES-256-GCM or ChaCha20-Poly1305. The client verifies the full server key fingerprint from the setup code. The relay checks the device key against its roster. A direct relay rejects ordinary bearer credentials. The [setup guide](PERSONAL-SYNC.md#direct-tls) describes the experimental protocol and how to bind it to a private interface.
+
+For the private proxy transport, the relay also accepts `mellow-relay serve DB 127.0.0.1:9127` or, on Unix, `mellow-relay serve DB unix:/absolute/private/path.sock`. A private HTTPS proxy must support WebSocket upgrades and forward authorization headers at `/v1/live`, `/v1/link`, `/v1/devices` and `/v1/recovery`. Do not log bearer credentials. Public hosting has not been tested.
 
 ## Desktop
 
