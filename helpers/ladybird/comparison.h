@@ -4,63 +4,64 @@
 #include <LibWebCommon/WebView/Debugger.h>
 #include <mellow_target.h>
 
-// Narrow event channel for the linked-input test. The executable is only
-// built against the pinned snapshot. No debugging socket, arbitrary script
-// input, history, file picker, permission grant or stored profile.
+// Events for the pinned snapshot. The linked-input test uses unprefixed
+// packets. The separate storage fixture prefixes each packet with a view ID.
 namespace Comparison {
 
-inline bool emit(FILE* output, StringView name, JsonValue data)
+inline bool emit(FILE* output, StringView name, JsonValue data, u32 view_id = 0)
 {
     JsonObject event;
     event.set(name, move(data));
     auto packet = event.serialized();
     if (packet.bytes().size() > 4096)
         return false;
+    if (view_id && fwrite(&view_id, sizeof(view_id), 1, output) != 1)
+        return false;
     auto length = static_cast<u32>(packet.bytes().size());
     return fwrite("MLE1", 1, 4, output) == 4 && fwrite(&length, sizeof(length), 1, output) == 1
         && fwrite(packet.bytes().data(), 1, length, output) == length && fflush(output) == 0;
 }
 
-inline bool address(FILE* output, URL::URL const& url, bool same_document)
+inline bool address(FILE* output, URL::URL const& url, bool same_document, u32 view_id = 0)
 {
     JsonObject address;
     address.set("url"sv, url.serialize());
     address.set("share"sv, true);
     address.set("same_document"sv, same_document);
-    return emit(output, "Address"sv, move(address));
+    return emit(output, "Address"sv, move(address), view_id);
 }
 
-inline bool title(FILE* output, URL::URL const& source, Utf16String const& value)
+inline bool title(FILE* output, URL::URL const& source, Utf16String const& value, u32 view_id = 0)
 {
     if (value.length_in_code_units() > 256)
         return false;
     JsonObject details;
     details.set("url"sv, source.serialize());
     details.set("title"sv, value.to_well_formed_utf8());
-    return emit(output, "Title"sv, move(details));
+    return emit(output, "Title"sv, move(details), view_id);
 }
 
-inline bool loaded(FILE* output, URL::URL const& url)
+inline bool loaded(FILE* output, URL::URL const& url, u32 view_id = 0)
 {
     JsonObject finished;
     finished.set("running"sv, false);
     finished.set("back"sv, false);
     finished.set("forward"sv, false);
-    return emit(output, "Version"sv, BROWSER_VERSION ""sv)
-        && address(output, url, false)
-        && emit(output, "Loading"sv, move(finished));
+    return emit(output, "Version"sv, BROWSER_VERSION ""sv, view_id)
+        && address(output, url, false, view_id)
+        && emit(output, "Loading"sv, move(finished), view_id);
 }
 
-inline bool pulse(WebView::HeadlessWebView& view, FILE* output, JsonObject const& command)
+inline bool pulse(WebView::HeadlessWebView& view, FILE* output, JsonObject const& command, u32 view_id = 0)
 {
     auto id = command.get_u32("id"sv).value_or(0);
     if (!id)
         return false;
     if (!command.get_bool("document"sv).value_or(false))
-        return emit(output, "Pulse"sv, id);
-    view.js_console_input("1"_string, [id, output](ErrorOr<WebView::DebuggerValue> result) {
+        return emit(output, "Pulse"sv, id, view_id);
+    view.js_console_input("1"_string, [id, output, view_id](ErrorOr<WebView::DebuggerValue> result) {
         if (!result.is_error() && result.value().type == WebView::DebuggerValueType::Number)
-            emit(output, "Pulse"sv, id);
+            emit(output, "Pulse"sv, id, view_id);
     });
     return true;
 }

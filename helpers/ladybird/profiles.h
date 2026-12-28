@@ -1,0 +1,196 @@
+#pragma once
+
+#include <AK/HashMap.h>
+#include <LibWebView/BrowsingSession.h>
+#include <LibWebView/CookieJar.h>
+
+// A separate executable mode for the offline profile tests. It accepts a
+// subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
+// The lab gives each process an empty home and mounts no user directories.
+namespace {
+
+bool profile_fixture(URL::URL const& url)
+{
+    if (url.scheme() != "http"sv || url.serialized_host() != "127.0.0.1"sv
+        || !url.username().is_empty() || !url.password().is_empty() || !url.port().value_or(0)
+        || url.query().has_value() || url.fragment().has_value())
+        return false;
+    auto path = url.serialize_path();
+    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/screen"sv;
+}
+
+Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
+{
+    auto width = size.get_i32("width"sv).value_or(0);
+    auto height = size.get_i32("height"sv).value_or(0);
+    if (width < 160 || width > 4096 || height < 120 || height > 2560 || size.get_i32("scale"sv) != 1024)
+        return {};
+    return Web::DevicePixelSize { width, height };
+}
+
+struct ProfileTest {
+    Core::EventLoop& loop;
+    FILE* stream;
+    HashMap<u32, NonnullOwnPtr<WebView::HeadlessWebView>> panes;
+    u32 last_id { 0 };
+
+    bool open(JsonObject const& message)
+    {
+        u32 id = message.get_u32("id"sv).value_or(0);
+        auto size = message.get_object("size"sv);
+        auto address = message.get_string("url"sv);
+        if (!size.has_value() || !address.has_value() || id <= last_id || panes.size() >= 32)
+            return false;
+        auto viewport = profile_size(*size);
+        auto url = URL::Parser::basic_parse(*address);
+        if (!viewport.has_value() || !url.has_value() || !profile_fixture(*url) || url->serialize() != *address)
+            return false;
+        auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+        auto theme = Gfx::load_system_theme(theme_path.string());
+        if (theme.is_error())
+            return false;
+        auto created = WebView::HeadlessWebView::try_create(theme.release_value(), *viewport);
+        if (created.is_error())
+            return false;
+        auto view = created.release_value();
+        auto& page = *view;
+        page.set_presents_from_cpu_memory(true);
+        page.set_page_mute_state(Web::HTML::MuteState::Muted);
+        page.on_new_web_view = nullptr;
+        page.on_web_content_crashed = [this](auto) { loop.quit(3); };
+        page.on_ready_to_paint = [this, &page, id] {
+            if (!paint(page, stream, id))
+                loop.quit(4);
+        };
+        page.on_load_finish = [this, id, expected = *url](auto const& loaded) {
+            if (loaded == expected && !Comparison::loaded(stream, loaded, id))
+                loop.quit(4);
+        };
+        page.on_title_change = [this, id, &page, expected = *url](auto const& title) {
+            if (page.url() == expected && !Comparison::title(stream, expected, title, id))
+                loop.quit(4);
+        };
+        page.on_url_change = [this, expected = *url](auto const& next) {
+            if (next != expected && next.serialize() != "about:blank"sv)
+                loop.quit(8);
+        };
+        panes.set(id, move(view));
+        last_id = id;
+        page.load_from_browser_ui(*url);
+        return true;
+    }
+
+    bool send(JsonObject const& message)
+    {
+        auto id = message.get_u32("id"sv).value_or(0);
+        auto found = panes.find(id);
+        if (found == panes.end())
+            return false;
+        if (message.get_string("command"sv) == "Close"sv) {
+            panes.remove(id);
+            u32 closed[] { 0, id };
+            return fwrite(closed, sizeof(u32), 2, stream) == 2 && fflush(stream) == 0;
+        }
+        auto& page = *found->value;
+        auto command = message.get_object("command"sv);
+        if (!command.has_value())
+            return false;
+        if (auto pulse = command->get_object("Pulse"sv); pulse.has_value())
+            return Comparison::pulse(page, stream, *pulse, id);
+        if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
+            using Visibility = Web::HTML::VisibilityState;
+            page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
+            return true;
+        }
+        if (auto input = command->get_object("Input"sv); input.has_value()) {
+            if (auto resize = input->get_object("Resize"sv); resize.has_value()) {
+                auto bounds = profile_size(*resize);
+                if (!bounds.has_value())
+                    return false;
+                page.reset_viewport_size(*bounds);
+                return true;
+            }
+        }
+        if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
+                page.set_has_system_focus(*focus);
+                return true;
+            }
+            if (auto text = event->get_string("Text"sv); text.has_value() && text->bytes().size() <= 256) {
+                page.commit_text_from_input_method(Utf16String::from_utf8(*text));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool handle(StringView line)
+    {
+        if (line == "\"Shutdown\""sv) {
+            loop.quit(0);
+            return true;
+        }
+        auto data = JsonValue::from_string(line);
+        if (data.is_error() || !data.value().is_object())
+            return false;
+        auto const& command = data.value().as_object();
+        if (auto message = command.get_object("Open"sv); message.has_value())
+            return open(*message);
+        if (auto message = command.get_object("Send"sv); message.has_value())
+            return send(*message);
+        return false;
+    }
+};
+
+ErrorOr<int> run_profile_probe()
+{
+    auto saved = Core::Environment::get("MELLOW_SITES"sv);
+    auto home = Core::Environment::get("HOME"sv);
+    if (!loopback_only() || !home.has_value() || !home->starts_with("/tmp/"sv)
+        || access("/mellow-fixture/ublock.xpi", R_OK) != 0)
+        return 2;
+    if (saved.has_value() && (!saved->starts_with("/tmp/"sv) || !saved->ends_with("/ladybird-lab"sv)
+            || LexicalPath { *saved }.string() != *saved))
+        return 2;
+    auto input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+    auto output = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+    if (input < 0 || output < 0 || !freopen("/dev/null", "r", stdin) || dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
+        return 2;
+    auto* stream = fdopen(output, "w");
+    if (!stream)
+        return 2;
+    Core::EventLoop loop;
+    StringView temporary[] = { "mellow-ladybird"sv, "--temporary-profile"sv };
+    StringView owned[] = { "mellow-ladybird"sv, "--profile-path"sv, saved.value_or(""sv) };
+    auto app = TRY(ProbeApp::create({ .strings = saved.has_value() ? Span<StringView> { owned } : Span<StringView> { temporary } }));
+    if (app->should_exit_after_profile_coordination())
+        return 2;
+    auto const& profile = app->profile();
+    if (saved.has_value() ? profile.paths().identity != *saved : !profile.is_temporary())
+        return 2;
+    auto& settings = app->settings();
+    settings.set_background_networking_enabled(false);
+    if (settings.automatic_filter_list_updates_allowed())
+        return 7;
+    ProfileTest test { loop, stream, {} };
+    auto beat = [&] {
+        u32 bytes[] { 0, 0 };
+        if (fwrite(bytes, sizeof(u32), 2, stream) != 2 || fflush(stream) != 0)
+            loop.quit(4);
+    };
+    beat();
+    auto heartbeat = Core::Timer::create_repeating(AK::Duration::from_seconds(1), move(beat));
+    heartbeat->start();
+    auto status = run_commands(loop, input, [&](StringView command) { return test.handle(command); });
+    heartbeat->stop();
+    test.panes.clear();
+    if (saved.has_value()) {
+        // The last session reference can belong to a pending callback
+        // after the loop stops. Flush the jar here, while we still own
+        // the database, without waiting for its 30-second timer.
+        app->default_session().cookie_jar = WebView::CookieJar::create();
+    }
+    return status;
+}
+
+}

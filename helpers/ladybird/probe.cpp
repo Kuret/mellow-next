@@ -35,11 +35,27 @@ class ProbeApp final : public WebView::Application {
 
     void create_platform_options(WebView::BrowserOptions& options, WebView::RequestServerOptions&, WebView::WebContentOptions&) override
     {
+        // A saved store has an exclusive writer lease. LibWebView keeps
+        // IndexedDB and service workers in RAM in potentially shared
+        // headless profiles, even when backing cookies with SQLite.
+        if (owns_profile()) {
+            options.disable_sql_database = WebView::DisableSQLDatabase::No;
+            return;
+        }
         options.headless_mode = WebView::HeadlessMode::Manual;
         options.disable_sql_database = WebView::DisableSQLDatabase::Yes;
     }
     Core::EventLoop& create_platform_event_loop() override { return Core::EventLoop::current(); }
-    bool should_coordinate_browser_process() const override { return false; }
+    static bool owns_profile()
+    {
+#ifdef MELLOW_LADYBIRD_LINKED
+        return Core::Environment::get("MELLOW_MODE"sv) == "ladybird-profile-1"sv
+            && Core::Environment::get("MELLOW_SITES"sv).has_value();
+#else
+        return false;
+#endif
+    }
+    bool should_coordinate_browser_process() const override { return owns_profile(); }
 };
 
 // The alpha still has individual setters. The newer settings service
@@ -142,7 +158,7 @@ bool loopback_only()
 
 // The protocol always carries opaque BGRA rows, even when the compositor
 // supplies a larger backing allocation or a stride with padding.
-bool paint(WebView::HeadlessWebView const& view, FILE* output)
+bool paint(WebView::HeadlessWebView const& view, FILE* output, u32 view_id = 0)
 {
     auto frame = view.backing_stores().displayed_frame();
     if (!frame.has_value() || !frame->shared_image_buffer)
@@ -151,6 +167,8 @@ bool paint(WebView::HeadlessWebView const& view, FILE* output)
     int width = frame->size.width();
     int height = frame->size.height();
     if (!image || image->format() != Gfx::BitmapFormat::BGRA8888 || width < 160 || width > 4096 || height < 120 || height > 2560 || width > image->width() || height > image->height())
+        return false;
+    if (view_id && fwrite(&view_id, sizeof(view_id), 1, output) != 1)
         return false;
     u32 dimensions[] = { static_cast<u32>(width), static_cast<u32>(height) };
     if (fwrite("MLW1", 1, 4, output) != 4 || fwrite(dimensions, sizeof(u32), 2, output) != 2)
@@ -328,12 +346,18 @@ int run_commands(Core::EventLoop& loop, int input, auto dispatch)
 
 }
 
+#ifdef MELLOW_LADYBIRD_LINKED
+#include "profiles.h"
+#endif
+
 ErrorOr<int> ladybird_main(Main::Arguments)
 {
     auto address = Core::Environment::get("MELLOW_PROBE"sv);
     auto mode = Core::Environment::get("MELLOW_MODE"sv);
     bool linked = false;
 #ifdef MELLOW_LADYBIRD_LINKED
+    if (mode == "ladybird-profile-1"sv)
+        return run_profile_probe();
     linked = mode == "ladybird-compare-1"sv;
 #endif
     if (!address.has_value() || (mode != "ladybird-probe-1"sv && !linked) || !loopback_only())
