@@ -458,7 +458,7 @@ impl Browser {
         scene.resize(self.content, w.scale_factor());
         let scene = self.linked.as_deref().unwrap();
         for (i, pane) in scene.panes.iter().enumerate() {
-            let interactive = !scene.waiting() && (!scene.linked() || scene.leader() == i);
+            let interactive = scene.interactive(i);
             let radius = px(if self.full { 0. } else { 10. });
             let mut card = place(pane.bounds)
                 .id(("test-view", i))

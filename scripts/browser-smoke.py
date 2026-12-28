@@ -308,6 +308,15 @@ def site(*, leave_page=None, finish_download=None, webkit=False):
                   const lane=agent.includes("Ladybird/")?3:CSS.supports("-moz-appearance","none")?1:webkit?2:0;
                   const signal=name=>fetch("/observe/"+lane+"/"+name);
                   signal("ready");
+                  let wide=false;
+                  addEventListener("resize", () => {
+                    if (innerWidth > 750) {
+                      wide = true;
+                      signal("wide");
+                    } else if (wide && innerWidth < 400) {
+                      signal("narrow");
+                    }
+                  });
                   document.getElementById("secret").oninput=()=>signal("typed");
                   next.addEventListener("mouseenter",()=>signal("hover"));
                   next.addEventListener("click",()=>signal("click"));
@@ -1736,6 +1745,15 @@ def exercise_linked(left, right, send, base, visits, mixed):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.6)
         capture("open")
+        # Both views must paint the new viewport and return to the original
+        # size before the normal hover and click sequence can resume.
+        checked("wtype", "-k", "F11")
+        both("wide")
+        left.pixel("1470d0", x=WIDTH + 180, y=50)
+        checked("wtype", "-k", "F11")
+        both("narrow")
+        wait("comparison width", lambda: left.get()["rect"]["width"] == WIDTH)
+        time.sleep(0.25)
         assert visits["/compare"] == 3, visits
         button = 805 if mixed else 299
         x = 590 if mixed else 232

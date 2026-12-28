@@ -27,7 +27,7 @@ pub struct Pane {
     text_focus: TextFocus,
     port: ComparisonPort,
     health: Health,
-    started: Instant,
+    awaiting_frame: Option<Instant>,
     shared: bool,
 }
 
@@ -113,7 +113,7 @@ impl Pane {
             text_focus: TextFocus::default(),
             port: ComparisonPort::default(),
             health: Health::default(),
-            started: Instant::now(),
+            awaiting_frame: Some(Instant::now()),
             shared: false,
         }
     }
@@ -155,12 +155,24 @@ impl Pane {
         }
     }
 
+    fn resize(&mut self, size: Size) {
+        if self.size != size {
+            // Display the previous image during resize, but never let a
+            // click on it authorize a hit against the new layout.
+            self.awaiting_frame = Some(Instant::now());
+            self.size = size;
+            if let Some(host) = self.host.as_mut() {
+                host.send(Input::Resize(size));
+            }
+        }
+    }
+
+    fn presented(&self) -> bool {
+        !self.failed && self.image.is_some() && self.awaiting_frame.is_none() && !self.stalled()
+    }
+
     pub fn ready(&self) -> bool {
-        !self.failed
-            && !self.loading
-            && self.shared
-            && self.image.is_some()
-            && self.health.stalled().is_none()
+        self.presented() && self.shared && !self.loading
     }
     pub fn stalled(&self) -> bool {
         self.health.stalled().is_some()
@@ -171,7 +183,9 @@ impl Pane {
             return false;
         };
         if host.error().is_some()
-            || self.image.is_none() && self.started.elapsed() > Duration::from_secs(30)
+            || self
+                .awaiting_frame
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(30))
         {
             self.close(cx);
             self.failed = true;
@@ -193,6 +207,9 @@ impl Pane {
         if let Some(frame) = next {
             self.clear(cx);
             self.image = image(frame.size.width(), frame.size.height(), frame.pixels);
+            if self.image.is_some() {
+                self.awaiting_frame = None;
+            }
             true
         } else {
             stalled != self.stalled()
@@ -275,6 +292,14 @@ impl Comparison {
     pub fn can_link(&self) -> bool {
         self.panes.iter().all(Pane::ready) && self.diverged().is_none()
     }
+    pub fn interactive(&self, pane: usize) -> bool {
+        if self.linked() {
+            pane == self.leader() && self.can_link()
+        } else {
+            !self.waiting() && self.panes[pane].presented()
+        }
+    }
+
     fn diverged(&self) -> Option<usize> {
         let leader = &self.panes[self.leader()].url;
         self.panes.iter().position(|pane| pane.url != *leader)
@@ -342,11 +367,8 @@ impl Comparison {
                 self.invalidate(n, Reason::Layout);
                 let pane = &mut self.panes[n];
                 pane.bounds = b;
-                pane.size = size;
                 pane.port.reset();
-                if let Some(host) = pane.host.as_mut() {
-                    host.send(Input::Resize(size));
-                }
+                pane.resize(size);
             }
         }
     }
@@ -514,7 +536,7 @@ impl Comparison {
             return;
         }
         let next = self.panes.iter().position(|p| p.bounds.contains(&pos));
-        let target = next.filter(|i| !self.linked() || *i == self.leader());
+        let target = next.filter(|i| self.interactive(*i));
         if let Some(pressed) = self.pressed
             && target != Some(pressed)
         {
@@ -545,7 +567,7 @@ impl Comparison {
     }
 
     pub fn press(&mut self, pane: usize, pos: Pos) {
-        if self.waiting() || (self.linked() && pane != self.leader()) {
+        if !self.interactive(pane) {
             return;
         }
         if let Some(at) = self.panes[pane].point(pos) {
@@ -570,7 +592,7 @@ impl Comparison {
     }
 
     pub fn scroll(&mut self, pane: usize, pos: Pos, dx: i16, dy: i16) {
-        if self.waiting() || (self.linked() && pane != self.leader()) {
+        if !self.interactive(pane) {
             return;
         }
         if (dx != 0 || dy != 0)
@@ -584,6 +606,29 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resize_requires_a_fresh_frame_before_a_hit_can_be_replayed() {
+        let bounds = rect(11., 7., 320., 460.);
+        let mut pane = Pane::new("Test", "", bounds, 1.);
+        pane.shared = true;
+        pane.loading = false;
+        pane.failed = false;
+        pane.image = image(1, 1, vec![0; 4]);
+        pane.awaiting_frame = None;
+        let size = pane.viewport_size();
+        pane.resize(size);
+        assert!(pane.ready());
+        pane.resize(size.scaled(2.));
+        assert!(pane.image.is_some());
+        assert!(!pane.ready());
+        // Moving back before either resize was painted still requires
+        // another frame, even when the displayed dimensions match.
+        pane.resize(size);
+        assert!(!pane.ready());
+        pane.awaiting_frame = None;
+        assert!(pane.ready());
+    }
+
     #[test]
     fn label_is_never_an_input_target_for_the_page() {
         for h in 119..=780 {
