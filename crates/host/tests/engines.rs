@@ -268,3 +268,49 @@ async fn ladybird_probe() -> Result<()> {
     ensure!(mellow_host::wait_for_renderers(Duration::from_secs(5)));
     Ok(())
 }
+#[cfg(target_os = "linux")]
+async fn ladybird_filter_trial(filter: mellow_host::LadybirdFilter) -> Result<()> {
+    use mellow_host::LadybirdFilter;
+    let probe = Probe::start().await?;
+    let (id, url) = probe.open(false);
+    let host = launch(
+        Mode::LadybirdProbe(filter),
+        env::var("MELLOW_LADYBIRD")?.into(),
+        url,
+        Size::new(480, 760),
+    )?;
+    let counts = || probe.counters(id).unwrap();
+    let result = wait_for(&*host, || {
+        counts().worker_result > 0 && counts().ready > 0 && counts().video > 0
+    })
+    .await;
+    eprintln!("Ladybird {filter:?} {:?}", counts());
+    result?;
+    let current = counts();
+    let filtered = filter != LadybirdFilter::Off;
+    ensure!(
+        current.leaks == 0 && current.stored == 1 && current.control == 1 && current.redirect > 0
+    );
+    ensure!((current.direct == 0) == filtered && (current.redirected == 0) == filtered);
+    check_worker(current, 1, filtered)?;
+    if filtered {
+        wait_for(&*host, || counts().cosmetic > 0).await?;
+    } else {
+        ensure!(current.cosmetic == 0);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires the Ladybird lab build in a private loopback namespace"]
+async fn ladybird_native() -> Result<()> {
+    ladybird_filter_trial(mellow_host::LadybirdFilter::Native).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires the Ladybird lab build in a private loopback namespace"]
+async fn ladybird_unfiltered() -> Result<()> {
+    ladybird_filter_trial(mellow_host::LadybirdFilter::Off).await
+}

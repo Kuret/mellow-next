@@ -172,9 +172,16 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     auto& settings = WebView::Application::settings();
     settings.set_background_networking_enabled(false);
     settings.set_filter_list_updates_enabled(false);
-    if (Core::Environment::get("MELLOW_FILTER"sv) != "off"sv)
+    auto filter = Core::Environment::get("MELLOW_FILTER"sv);
+    bool filtering = filter == "native"sv;
+    if (!filtering && filter != "off"sv)
         return 7;
-    settings.set_content_blocker_enabled(false);
+    settings.set_content_blocker_enabled(filtering);
+    if (filtering) {
+        settings.set_custom_content_blocker_filters("/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n"_string);
+        if (!app->content_blocking_enabled())
+            return 7;
+    }
     auto theme = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
     auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, WebView::IsPrivate::Yes));
     page->set_presents_from_cpu_memory(true);
