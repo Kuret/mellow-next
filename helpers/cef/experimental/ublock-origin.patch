@@ -140,11 +140,16 @@
      // WebUIContentsPreloadManager creates non-tab contents for Chrome UI
 --- a/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
 +++ b/cef/libcef/browser/chrome/extensions/chrome_extension_util.cc
-@@ -5,4 +5,17 @@
+@@ -5,4 +5,22 @@
  #include "cef/libcef/browser/chrome/extensions/chrome_extension_util.h"
 
 +#include <algorithm>
 +#include <array>
++#include <atomic>
++
++#include "base/no_destructor.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/web_contents_observer.h"
 +
 +#include "cef/include/internal/cef_export.h"
 +#include "content/public/browser/browser_thread.h"
@@ -158,9 +163,50 @@
 +
  #include "cef/libcef/browser/browser_host_base.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -73,2 +86,60 @@
+@@ -73,2 +91,107 @@
 
  }  // namespace cef
++
++namespace {
++
++// One profile and one verified uBO installation per helper. Bind once,
++// after the startup fixture passes. Never re-arm against a replacement
++// document. It has not yet passed the fixture.
++std::atomic<int> g_mellow_background{0};
++
++class MellowBackground final : public content::WebContentsObserver {
++ public:
++  explicit MellowBackground(content::WebContents* contents)
++      : content::WebContentsObserver(contents) {
++    auto& process = contents->GetPrimaryMainFrame()->GetProcess()->GetProcess();
++    if (process.IsValid()) {
++      g_mellow_background.store(process.Pid(), std::memory_order_release);
++    }
++  }
++
++  void DidStartNavigation(content::NavigationHandle* navigation) override {
++    if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument()) {
++      Stop();
++    }
++  }
++  void PrimaryPageChanged(content::Page&) override { Stop(); }
++  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
++    Stop();
++  }
++  void WebContentsDestroyed() override { Stop(); }
++
++ private:
++  void Stop() {
++    g_mellow_background.store(0, std::memory_order_release);
++  }
++};
++
++}  // namespace
++
++// Called from both the UI and CEF IO threads. No WebContents access.
++extern "C" CEF_EXPORT int cef_mellow_background_v1() {
++  return g_mellow_background.load(std::memory_order_acquire);
++}
 +
 +// A read-only native bridge for the verified package in this process.
 +// Chrome's tab ID can differ from both a CEF browser ID and a Mellow view
@@ -203,6 +249,12 @@
 +    auto* action = actions->GetExtensionAction(*extension);
 +    if (!action || !background || !background->has_loaded_once() ||
 +        !background->host_contents()->GetPrimaryMainFrame()->IsRenderFrameLive()) {
++      return 0;
++    }
++    static base::NoDestructor<MellowBackground> verified(
++        background->host_contents());
++    if (verified->web_contents() != background->host_contents() ||
++        cef_mellow_background_v1() <= 0) {
 +      return 0;
 +    }
 +    *out = {};

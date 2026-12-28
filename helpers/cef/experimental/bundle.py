@@ -41,7 +41,8 @@ def bundle(work, archive, destination):
     symbols = sp.check_output(
         ["nm", "-D", "--defined-only", runtime / "libcef.so"], text=True
     )
-    if "cef_mellow_blocker_status_v1" not in symbols.split():
+    required = {"cef_mellow_blocker_status_v1", "cef_mellow_background_v1"}
+    if not required.issubset(symbols.split()):
         raise ValueError("Build the experimental CEF first.")
     if archive is None:
         archive = download(work / "cache", EXTENSION)
