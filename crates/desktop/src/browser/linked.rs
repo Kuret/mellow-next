@@ -20,10 +20,10 @@ fn status(scene: &Comparison) -> String {
         match stop.reason {
             Reason::Page => "The pages went to different addresses.".into(),
             Reason::Focus => format!("{engine} focused a different control."),
-            Reason::Layout => format!("The target moved or is covered in {engine}."),
-            Reason::Control => format!("The controls don’t match in {engine}."),
+            Reason::Layout => format!("The control moved or is covered in {engine}."),
+            Reason::Control => format!("The controls in {engine} don’t match."),
             Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
-            Reason::Prompt => format!("{engine} requested a separate window or prompt."),
+            Reason::Prompt => format!("{engine} requested a dialog, file or new window."),
             Reason::Interrupted => format!("Input stopped in {engine}."),
             Reason::Timeout => format!("{engine} took too long to respond."),
             Reason::Paused => "Each pane works independently.".into(),
@@ -230,9 +230,9 @@ impl Browser {
             p.accent
         };
         let mut action = if paused {
-            self.comparison_button("link-2", "Link actions", Control::Resume, cx)
+            self.comparison_button("link-2", "Link input", Control::Resume, cx)
         } else {
-            self.comparison_button("square", "Pause linking", Control::Pause, cx)
+            self.comparison_button("square", "Pause linked input", Control::Pause, cx)
         };
         if paused && !scene.can_link() {
             action = action.opacity(0.5).cursor_default();
@@ -323,7 +323,7 @@ impl Browser {
                     .child(if paused {
                         "Choose an engine to lead when both addresses match."
                     } else {
-                        "Clicks run twice. Pause to type in just one pane."
+                        "Pointer actions run twice. Pause to type in one pane."
                     }),
             );
         }

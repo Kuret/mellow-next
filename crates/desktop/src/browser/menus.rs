@@ -1062,7 +1062,7 @@ impl Browser {
             }
             LinkedSetup(..) => (
                 "Compare Chromium with Gecko",
-                "Open two temporary copies on this device. Clicks run in both engines and can make real changes twice. Use a test site. Pause to type in one pane.",
+                "Open two test pages on this device. Pointer actions run in both engines and can make real changes twice. Use a test site. Pause to type in one pane.",
             ),
             DiscardComparison(reset) => (
                 if *reset {
@@ -1074,7 +1074,7 @@ impl Browser {
             ),
             ComparisonUnavailable => (
                 "Two engines required",
-                "Install both Chromium and Gecko to link actions on this device.",
+                "Install both Chromium and Gecko to use linked input on this device.",
             ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
