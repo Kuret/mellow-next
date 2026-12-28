@@ -173,7 +173,7 @@ fn existing_rosters_survive_an_atomic_upgrade_from_the_original_schema() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
             .unwrap(),
-        8
+        9
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM recovery", [], |r| r.get::<_, u32>(0))
@@ -462,7 +462,7 @@ fn existing_backups_remain_readable_across_the_transport_migration() -> anyhow::
     log.first_device("wss://private.test/v1/live", false)?;
     drop(log);
     let old = rusqlite::Connection::open(&db)?;
-    old.execute_batch("DROP TABLE join_checkpoint; ALTER TABLE server DROP COLUMN direct_pin; PRAGMA user_version=6; PRAGMA journal_mode=DELETE;")?;
+    old.execute_batch("DROP TABLE retired_relay_keys; DROP TABLE join_checkpoint; ALTER TABLE server DROP COLUMN direct_pin; PRAGMA user_version=6; PRAGMA journal_mode=DELETE;")?;
     drop(old);
     assert_eq!(Log::verify_backup(&db)?.server, server);
     assert_eq!(Log::open(&db)?.server, server);
@@ -485,7 +485,7 @@ fn adding_a_checkpoint_cache_preserves_existing_backups_and_receipts() -> anyhow
     drop(relay);
     let old = rusqlite::Connection::open(&path)?;
     old.execute_batch(
-        "DROP TABLE join_checkpoint; PRAGMA user_version=7; PRAGMA journal_mode=DELETE;",
+        "DROP TABLE retired_relay_keys; DROP TABLE join_checkpoint; PRAGMA user_version=7; PRAGMA journal_mode=DELETE;",
     )?;
     drop(old);
     assert_eq!(Log::verify_backup(&path)?.entries, 1);
@@ -501,8 +501,34 @@ fn adding_a_checkpoint_cache_preserves_existing_backups_and_receipts() -> anyhow
             .get::<_, usize>(0))?,
         0
     );
-    let next = dir.path().join("v8.sqlite");
+    let next = dir.path().join("current.sqlite");
     upgraded.backup(&next)?;
     assert_eq!(Log::verify_backup(&next)?.entries, 1);
+    Ok(())
+}
+#[test]
+fn old_direct_installations_start_with_no_retired_keys() -> anyhow::Result<()> {
+    use mellow_wire::link::Transport;
+    let dir = tempdir()?;
+    let path = dir.path().join("live.sqlite");
+    let endpoint = Transport::direct_endpoint("localhost:8443", [7; 32]).unwrap();
+    let mut relay = Log::create(&path)?;
+    let server = relay.server;
+    relay.first_device(&endpoint, false)?;
+    drop(relay);
+    rusqlite::Connection::open(&path)?.execute_batch(
+        "DROP TABLE retired_relay_keys; PRAGMA user_version=8; PRAGMA journal_mode=DELETE;",
+    )?;
+    assert_eq!(Log::verify_backup(&path)?.server, server);
+    for _ in 0..2 {
+        let relay = Log::open(&path)?;
+        assert_eq!(relay.transport()?, Transport::Direct([7; 32]));
+        let db = rusqlite::Connection::open(&path)?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM retired_relay_keys", [], |r| r
+                .get::<_, usize>(0))?,
+            0
+        );
+    }
     Ok(())
 }

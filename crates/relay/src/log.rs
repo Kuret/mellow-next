@@ -23,7 +23,7 @@ use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 
-const SCHEMA: u32 = 8;
+const SCHEMA: u32 = 9;
 
 pub struct Log {
     db: Connection,
@@ -71,6 +71,7 @@ impl Log {
         tx.execute_batch(include_str!("recovery.sql"))?;
         tx.execute_batch(include_str!("direct.sql"))?;
         tx.execute_batch(include_str!("checkpoint.sql"))?;
+        tx.execute_batch(include_str!("direct_history.sql"))?;
         let server = Id::new_v4();
         tx.execute(
             "INSERT INTO server(singleton,id) VALUES(1, ?)",
@@ -113,6 +114,9 @@ impl Log {
             }
             if version < 8 {
                 tx.execute_batch(include_str!("checkpoint.sql"))?;
+            }
+            if version < 9 {
+                tx.execute_batch(include_str!("direct_history.sql"))?;
             }
             tx.commit()?;
         }
