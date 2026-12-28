@@ -1,0 +1,209 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const evaluate = new Function(
+  "document",
+  "probe",
+  "return JSON.stringify((" +
+    fs.readFileSync(
+      path.resolve(__dirname, "../../crates/compare/src/target.js"),
+      "utf8",
+    ) +
+    ")(document,probe));",
+);
+
+function page() {
+  const view = {
+    innerWidth: 1000,
+    innerHeight: 1000,
+    getComputedStyle: () => ({ overflowY: "auto", overflowX: "auto" }),
+  };
+  view.top = view;
+  const elements = [];
+  function make(localName, id, offset = 0, attrs = {}) {
+    const element = {
+      localName,
+      id,
+      attrs,
+      parentElement: elements[0] ?? null,
+      previousElementSibling: null,
+      textContent: id,
+      scrollHeight: 100,
+      clientHeight: 100,
+      scrollTop: 0,
+      scrollWidth: 100,
+      clientWidth: 100,
+      scrollLeft: 0,
+      querySelector: () => null,
+      getBoundingClientRect: () => ({
+        left: offset,
+        width: 200,
+        top: 200,
+        height: 200,
+      }),
+      matches(selector) {
+        return selector.split(",").includes(this.localName);
+      },
+      closest(selector) {
+        return this.matches(selector)
+          ? this
+          : this.parentElement?.closest(selector);
+      },
+      hasAttribute(name) {
+        return name in this.attrs;
+      },
+      getAttribute(name) {
+        return this.attrs[name] ?? null;
+      },
+      scrollTo(pos) {
+        if ("top" in pos) this.scrollTop = pos.top;
+        if ("left" in pos) this.scrollLeft = pos.left;
+      },
+    };
+    elements.push(element);
+    return element;
+  }
+  const body = make("body", "root");
+  const doc = {
+    URL: "https://preview.test/catalog?q=localonly",
+    defaultView: view,
+    readyState: "complete",
+    activeElement: body,
+    body,
+    documentElement: body,
+    scrollingElement: body,
+    getElementById: (id) => elements.find((el) => el.id === id),
+    querySelectorAll: () => elements.slice(1),
+    elementFromPoint(x, y) {
+      return (
+        elements.findLast((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            x >= r.left &&
+            x < r.left + r.width &&
+            y >= r.top &&
+            y < r.top + r.height
+          );
+        }) ?? body
+      );
+    },
+  };
+  function sample(purpose, expected = null, x = 0.1, y = 0.3) {
+    return JSON.parse(
+      evaluate(doc, {
+        id: 4,
+        at: { x: Math.round(65535 * x), y: Math.round(65535 * y) },
+        expected,
+        purpose,
+      }),
+    ).result;
+  }
+  return { make, doc, sample };
+}
+
+test("a translated button keeps its local hit point with no URL or label in the reply", () => {
+  const a = page(),
+    b = page();
+  a.make("button", "cart").textContent = "Open shopping basket";
+  b.make("button", "cart", 400).textContent = "Open shopping basket";
+  const first = a.sample("Press").Ok;
+  const second = b.sample("Press", first.target).Ok;
+  assert.equal(first.at.x, 6554);
+  assert.ok(Math.abs(second.at.x - 32768) <= 1);
+  assert.deepEqual(first.target.node, second.target.node);
+  assert.doesNotMatch(
+    JSON.stringify(second),
+    /catalog|localonly|preview|Open|cart|basket/,
+  );
+  b.make("div", "overlay", 400);
+  assert.equal(b.sample("Press", first.target).Err, "Layout");
+});
+
+test("differing controls, pages and focus stop replay", () => {
+  const a = page(),
+    b = page();
+  a.make("button", "ok");
+  const other = b.make("button", "ok");
+  const expected = a.sample("Press").Ok.target;
+  other.textContent = "A different action";
+  assert.equal(b.sample("Press", expected).Err, "Control");
+  b.doc.activeElement = other;
+  assert.equal(b.sample("Press", expected).Err, "Focus");
+  b.doc.URL += "#elsewhere";
+  assert.equal(b.sample("Press", expected).Err, "Page");
+});
+
+test("neither side can direct mirrored clicks into sensitive controls", () => {
+  const safe = page();
+  safe.make("button", "ok");
+  const expected = safe.sample("Press").Ok.target;
+  for (const [tag, props] of [
+    ["input", { type: "password" }],
+    ["input", { type: "file" }],
+    ["input", { type: "text" }],
+    ["textarea", {}],
+    ["frame", {}],
+    ["button", { form: {}, type: "submit" }],
+    ["select", {}],
+    ["label", {}],
+    ["div", { isContentEditable: true }],
+    ["iframe", {}],
+    ["a", { href: "file:///home/private", attrs: { href: "private" } }],
+    ["a", { attrs: { download: "" } }],
+    ["a", { target: "_blank" }],
+  ]) {
+    const app = page();
+    const el = Object.assign(app.make(tag, "ok"), props);
+    Object.defineProperty(el, "value", {
+      get() {
+        throw Error("field read");
+      },
+    });
+    for (const purpose of ["Press", "Drag", "Release"]) {
+      assert.equal(app.sample(purpose).Err, "Sensitive", tag);
+      assert.equal(app.sample(purpose, expected).Err, "Sensitive", tag);
+    }
+    app.doc.activeElement = el;
+    assert.equal(app.sample("Keyboard").Err, "Sensitive", tag);
+  }
+});
+
+test("only the matched nested scroller aligns, in either direction", () => {
+  const a = page(),
+    b = page();
+  const left = a.make("div", "feed"),
+    right = b.make("div", "feed", 400);
+  left.scrollHeight = 500;
+  right.scrollHeight = 900;
+  left.scrollTop = 100;
+  const first = a.sample("ScrollY").Ok;
+  assert.equal(b.sample("ScrollY", first.target).Ok.target.offset, 0);
+  assert.equal(right.scrollTop, 0);
+  for (const px of [350, 50, 0]) {
+    left.scrollTop = px;
+    const howFar = a.sample("AlignY").Ok.target;
+    assert.ok(b.sample("AlignY", howFar).Ok);
+    assert.ok(Math.abs(right.scrollTop - 2 * px) < 1);
+    assert.equal(b.doc.body.scrollTop, 0);
+  }
+  left.scrollWidth = 500;
+  right.scrollWidth = 900;
+  left.scrollLeft = -150;
+  assert.ok(b.sample("AlignX", a.sample("AlignX").Ok.target).Ok);
+  assert.ok(Math.abs(right.scrollLeft + 300) < 1);
+  right.id = "other";
+  assert.equal(b.sample("AlignX", a.sample("AlignX").Ok.target).Err, "Control");
+});
+
+test("refuse a stale document, internal page or subframe", () => {
+  const a = page();
+  a.doc.readyState = "loading";
+  assert.equal(a.sample("Hover").Err, "Page");
+  a.doc.readyState = "complete";
+  a.doc.defaultView.top = {};
+  assert.equal(a.sample("Hover").Err, "Page");
+  a.doc.defaultView.top = a.doc.defaultView;
+  a.doc.URL = "about:blank";
+  assert.equal(a.sample("Hover").Err, "Page");
+});

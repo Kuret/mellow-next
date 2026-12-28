@@ -128,7 +128,19 @@ impl Reply {
     }
 }
 
+/// The same fixed DOM routine runs in Chromium, Gecko and the mobile adapters.
+pub const TARGET_SCRIPT: &str = include_str!("target.js");
+
 impl Probe {
+    /// This expression is built locally from typed data. No script, URL,
+    /// selector or text from a caller is inserted into JavaScript.
+    pub fn expression(self) -> String {
+        format!(
+            "JSON.stringify(({TARGET_SCRIPT})(document,{}))",
+            self.json()
+        )
+    }
+
     pub fn json(self) -> String {
         // Only fixed enums and bounded numbers can reach the renderer.
         serde_json::to_string(&self).expect("serializable comparison query")
