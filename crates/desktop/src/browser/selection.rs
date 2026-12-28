@@ -197,8 +197,36 @@ impl Browser {
                     .gap()
                     .hint("Esc"),
             );
+            items.push(
+                Entry::new("x", "Close selected tabs…", Op::ReviewClose(set.clone())).danger(),
+            );
         }
         items
+    }
+
+    pub(super) fn review_close(&mut self, set: &Batch, at: Pos) {
+        if !set.here(self) {
+            return;
+        }
+        match self.core.review_close(set.space.clone(), set.picks.clone()) {
+            Ok(review) => self.popup(Panel::ConfirmClose(Arc::new(review)), at),
+            Err(e) => self.tell(e.to_string()),
+        }
+    }
+
+    pub(super) fn close_selected(&mut self, review: mellow_session::CloseReview, cx: &mut Cx) {
+        if review.space != self.sidebar.space_id {
+            return;
+        }
+        match self.core.close_selected(review) {
+            Ok(()) => {
+                self.selection.clear();
+                // Use normal reconciliation so any edits stay in Recovered.
+                self.update_side(cx);
+                self.saved();
+            }
+            Err(e) => self.tell(e.to_string()),
+        }
     }
 
     pub(super) fn group_folder(

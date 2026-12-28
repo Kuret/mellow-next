@@ -1530,6 +1530,48 @@ def exercise_groups(left, right, send, base, visits, mixed):
     print(
         "The lower edge split only the hovered pane. The peer loaded all three panes on selection."
     )
+    left.focus()
+    tap(2)
+    checked("wtype", "-s", "150", "-d", "20", DRAFT)
+    left.pixel(GREEN, x=380)
+    tap(4, "shift")
+    menu(4, 5)
+    checked("wtype", "-k", "Return", "-s", "250")
+    left.title("Lake journal · Mellow Next")
+    right.title("Lake journal · Mellow Next")
+    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+    menu(4, 5)
+    checked("wtype", "-k", "Down", "-s", "75", "-k", "Return", "-s", "220")
+    left.title(EMPTY)
+    left.pixel(GREEN)
+    right.title(EMPTY)
+    assert visits == {"/lake": 2, "/ridge": 2, "/detour": 2}, visits
+    key("t", shift=True)
+    left.title("Marble Ridge · Mellow Next")
+    left.pixel(PLUM)
+
+    # A peer does not fetch icons for restored tabs. Wait for the New tab
+    # row to move down by exactly three slots on the otherwise empty rail.
+    def restored():
+        origin = right.get()["rect"]["x"]
+        ppm = checked("grim", "-g", f"{origin + 14},345 95x21", "-t", "ppm", "-")
+        red = ppm[-95 * 21 * 3 :: 3]
+        return max(red) - min(red) > 60
+
+    wait("peer received restored rows", restored)
+    right.title(EMPTY)
+    assert visits == {"/lake": 2, "/ridge": 3, "/detour": 2}, visits
+    right.focus()
+    key("1")
+    right.title("Lake journal · Mellow Next")
+    right.pixel(color)
+    key("2")
+    right.title("Later address · Mellow Next")
+    key("3")
+    right.title("Marble Ridge · Mellow Next")
+    print(
+        "Cancel left the split intact. Closing three tabs kept the draft. One undo restored all three in order and loaded only the focused page."
+    )
 
 
 def check_nested_scroll(visits):

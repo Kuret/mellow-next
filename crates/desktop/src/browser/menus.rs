@@ -359,6 +359,10 @@ impl Browser {
                     );
                 }
             }
+            ConfirmClose(review) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc"));
+                v.push(Item::new("x", "Close tabs", Op::CloseSelected(review.clone())).danger());
+            }
             Selected(set) => return self.selected_items(set, false),
             Folders(set) => return self.selected_items(set, true),
             Tab(id) => {
@@ -1145,6 +1149,7 @@ impl Browser {
                 "This clears recent pages, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
             ),
             Selected(set) => return (format!("{} tabs selected", set.picks.len()), String::new()),
+            ConfirmClose(review) => return (review.title.clone(), review.detail.clone()),
             Folders(_) => ("Add to folder", ""),
             Move(_) => ("Move to", ""),
             Interrupted => (
@@ -1252,7 +1257,7 @@ impl Browser {
             SavedTabs(_) | Devices(_) => 396.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
-            ConfirmMove(_) => 370.,
+            ConfirmMove(_) | ConfirmClose(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedSetup(..) | DiscardComparison(_) => 336.,
             Media(_) | Passwords(_) => 370.,

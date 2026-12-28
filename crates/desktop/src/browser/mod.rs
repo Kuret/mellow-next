@@ -360,7 +360,7 @@ impl Browser {
                 if let Some(preview) = self.preview.as_mut().filter(|p| p.previous == id) {
                     preview.previous = kept;
                 }
-                self.tell("This tab changed elsewhere. Your edits are still open here.");
+                self.tell("Your edits are in Recovered on this device.");
             }
         }
         if !self.active.is_empty()

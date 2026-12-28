@@ -34,6 +34,7 @@ pub(super) enum Panel {
     File(u64),
     Tab(String),
     Selected(Arc<selection::Batch>),
+    ConfirmClose(Arc<mellow_session::CloseReview>),
     Folders(Arc<selection::Batch>),
     Move(String),
     ConfirmMove(Box<mellow_session::AddressMove>),
@@ -94,6 +95,8 @@ pub(super) enum Op {
     Keep(Arc<keep::Offer>, String),
     Dock(Arc<drag::PaneDrop>),
     ClearSelection,
+    ReviewClose(Arc<selection::Batch>),
+    CloseSelected(Arc<mellow_session::CloseReview>),
     PlaceSelected(Arc<selection::Batch>, DropTarget, String),
     SplitSelected(Arc<selection::Batch>, bool),
     Move(String, DropTarget, String),
@@ -550,6 +553,8 @@ impl Browser {
             Op::ClearSelection => {
                 self.selection.clear();
             }
+            Op::ReviewClose(set) => self.review_close(&set, at),
+            Op::CloseSelected(review) => self.close_selected(Arc::unwrap_or_clone(review), cx),
             Op::PlaceSelected(set, target, anchor) => self.move_selected(&set, target, anchor, cx),
             Op::SplitSelected(set, stacked) => self.split_selected(&set, stacked, cx),
             Op::Place {
