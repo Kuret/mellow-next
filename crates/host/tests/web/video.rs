@@ -1,0 +1,78 @@
+//! Check actual decoded frames, including a change after an initial still.
+//! The fixture has no sound. The first 18 frames have the same luminance.
+//! Regenerate with
+//! ffmpeg -v error -nostdin -f lavfi -i "color=c=gray:s=64x48:r=12:d=9,geq=lum='if(lt(N,18),64,40+mod((N-18)*17,170))':cb=128:cr=128" -an -filter_threads 1 -c:v libvpx -threads 1 -crf 5 -g 12 -flags +bitexact -fflags +bitexact -map_metadata -1 -f webm luma.webm
+use super::*;
+
+pub(super) const PAGE: &str = r#"<!doctype html>
+<style>*{margin:0}video{display:block;width:100vw;height:100vh;object-fit:fill}</style>
+<video id="movie" autoplay muted playsinline src="/luma.webm"></video>
+<script>
+movie.onplaying=()=>document.title="Playing";
+movie.onerror=()=>document.title="Video error";
+movie.onclick=event=>{event.preventDefault(); movie.requestFullscreen();};
+document.onfullscreenchange=()=>movie.play();
+</script>"#;
+
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_playback() -> Result<()> {
+    playback(true)
+}
+
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_playback() -> Result<()> {
+    playback(false)
+}
+
+fn playback(gecko: bool) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/movie", site.origin);
+    let mut profile = mellow_host::SiteData::default();
+    let size = Size::new(720, 460);
+    let host = if gecko {
+        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
+    } else {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
+    };
+    let mut tab = Tab {
+        host,
+        seen: Vec::new(),
+    };
+    tab.title("Playing")?;
+    let grey = |f: &mellow_host::Frame| {
+        let i = (f.size.height() / 2 * f.size.width() + f.size.width() / 2) as usize * 4;
+        let [b, g, r, a] = f.pixels[i..i + 4].try_into().unwrap();
+        (a == 255 && b.abs_diff(g) < 4 && g.abs_diff(r) < 4 && (12..=229).contains(&g)).then_some(g)
+    };
+    tab.paint(|f| grey(f).is_some())?;
+    tab.click(45.);
+    tab.wait(|e| matches!(e, E::Fullscreen(true)))?;
+    let screen = Size::new(914, 517).scaled(1.25);
+    tab.host.send(Input::Resize(screen));
+    let start = Instant::now();
+    let mut last = None::<u8>;
+    let mut changes = 0;
+    while start.elapsed() < Duration::from_secs(4) {
+        if let Some(reason) = tab.host.error() {
+            bail!("{reason}")
+        };
+        if let Some(frame) = tab.host.take_frame()
+            && screen.accepts(frame.size)
+            && let Some(luma) = grey(&frame)
+            && last.is_none_or(|v| v.abs_diff(luma) > 8)
+        {
+            last = Some(luma);
+            changes += 1;
+        }
+        thread::sleep(Duration::from_millis(6));
+    }
+    eprintln!("{changes} distinct video frames during fullscreen playback");
+    ensure!(changes >= 14, "Video stalled after its first still frame");
+    tab.host.web(A::ExitFullscreen);
+    tab.wait(|e| matches!(e, E::Fullscreen(false)))?;
+    tab.host.send(Input::Resize(size));
+    tab.paint(|f| size.accepts(f.size) && grey(f).is_some())?;
+    Ok(())
+}

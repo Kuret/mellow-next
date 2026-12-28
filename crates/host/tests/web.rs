@@ -46,6 +46,8 @@ mod patch;
 mod permissions;
 #[path = "web/uploads.rs"]
 mod uploads;
+#[path = "web/video.rs"]
+mod video;
 
 struct Site {
     origin: String,
@@ -102,6 +104,11 @@ impl Site {
                             <script>document.title=window.badge?"Badge loaded":"Badge blocked"</script>"#).into_bytes(),
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
                         "/compare" => include_bytes!("web/compare.html").to_vec(),
+                        "/movie" => video::PAGE.as_bytes().to_vec(),
+                        "/luma.webm" => {
+                            mime = "video/webm";
+                            include_bytes!("web/luma.webm").to_vec()
+                        }
                         "/cinema" => br#"<!doctype html><title>Player</title>
                             <style>body{margin:0;background:#1470d0}video{display:block;width:60vw;height:60vh;background:#1470d0}
                             video:fullscreen{background:#de4123}</style>
