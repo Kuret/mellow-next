@@ -156,11 +156,9 @@ impl Session {
     ) -> Result<Self> {
         let b = profile.binding;
         let token_valid = if paired {
-            profile.token.len() == 43
-                && profile
-                    .token
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            mellow_wire::link::Transport::parse(&profile.endpoint)
+                .and_then(|mode| mode.credential(&profile.token))
+                .is_some()
         } else {
             profile.token.is_empty()
         };

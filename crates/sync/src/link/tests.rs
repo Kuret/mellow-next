@@ -1,5 +1,6 @@
 use super::*;
 use mellow_relay::{Log, router};
+use mellow_wire::link::credential_digest;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use tempfile::{TempDir, tempdir};

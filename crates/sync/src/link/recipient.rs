@@ -1,6 +1,5 @@
 use super::{
-    Check, Error, Grant, Platform, Profile, Result, binding, context, credential_digest, remote,
-    transfer_key,
+    Check, Error, Grant, Platform, Profile, Result, binding, context, remote, transfer_key,
 };
 use crate::{Key, devices::KeyHistory};
 use mellow_wire::{
@@ -43,7 +42,7 @@ impl Joining {
         let mut joining = Self {
             raw: raw.trim().to_owned(),
             device: Id::new_v4(),
-            token: Key::generate().encode(),
+            token: code.transport().issue().as_str().to_owned(),
             vault: String::new(),
             history: KeyHistory::default(),
             digits: String::new(),
@@ -57,7 +56,7 @@ impl Joining {
             };
             joining.proof = transfer_key(&code)?
                 .seal(
-                    ("link-request", context(&code, &joining.candidate())),
+                    ("link-request", context(&code, &joining.candidate(&code)?)),
                     &check,
                 )
                 .map_err(|_| Error::Invalid)?;
@@ -73,12 +72,15 @@ impl Joining {
         LinkCode::parse(&self.raw).ok_or(Error::Invalid)
     }
 
-    fn candidate(&self) -> Candidate {
-        Candidate {
+    fn candidate(&self, code: &LinkCode) -> Result<Candidate> {
+        Ok(Candidate {
             device: self.device,
-            credential: credential_digest(&self.token),
+            credential: code
+                .transport()
+                .credential(&self.token)
+                .ok_or(Error::Invalid)?,
             proof: self.proof.clone(),
-        }
+        })
     }
 
     pub fn first(&self) -> Result<bool> {
@@ -96,7 +98,7 @@ impl Joining {
     }
 
     fn receive(&mut self, code: &LinkCode, sealed: &str) -> Result<()> {
-        let candidate = self.candidate();
+        let candidate = self.candidate(code)?;
         let reply: Grant = transfer_key(code)?
             .open(
                 ("link-grant", context(code, &candidate), &candidate.proof),
@@ -125,7 +127,8 @@ impl Joining {
         match self.stage {
             JoinStage::Apply => {
                 let response =
-                    remote::send(&code, code.permit(), Action::Apply(self.candidate())).await?;
+                    remote::send(&code, code.permit(), Action::Apply(self.candidate(&code)?))
+                        .await?;
                 self.stage = match (code.transfer_key(), response) {
                     (None, Reply::Approved) => JoinStage::Activate,
                     (Some(_), Reply::Pending | Reply::Approved) => JoinStage::Waiting,

@@ -31,7 +31,9 @@ pub struct Inviting {
 impl Inviting {
     pub fn new(profile: &Profile) -> Result<Self> {
         Key::decode(&profile.key).map_err(|_| Error::Invalid)?;
-        let permit = Zeroizing::new(Key::generate().encode());
+        let permit = mellow_wire::link::Transport::parse(&profile.endpoint)
+            .ok_or(Error::Invalid)?
+            .issue();
         let transfer = Zeroizing::new(Key::generate().encode());
         let code = LinkCode::new(
             &profile.endpoint,

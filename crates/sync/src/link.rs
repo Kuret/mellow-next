@@ -8,7 +8,7 @@ mod trusted;
 use crate::{Binding, Key, Profile};
 use mellow_wire::{
     Id,
-    link::{Candidate, LinkCode, VERSION, credential_digest},
+    link::{Candidate, LinkCode, VERSION},
 };
 pub use recipient::{JoinStage, Joining};
 use serde::{Deserialize, Serialize};
