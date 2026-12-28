@@ -552,20 +552,60 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             raise
 
 
-def check_window(options, start, env, root):
-    gpu = options.proton is not None
-    scale = options.scale
-    profile = [] if options.registration else ["--data", DATA]
-    log = root / "peer-1"
-    process = start(
-        "peer-1",
+def browser_process(start, env, profile, name):
+    # Under Wine the Unix launcher can die after Win32 has already
+    # reported the app's exit. A batch file waits on the actual window
+    # process. Only fixed test arguments, never a URL, go through cmd.
+    directory = Path(env["WINEPREFIX"]) / "drive_c/Mellow"
+    marker = directory / "result.txt"
+    marker.unlink(missing_ok=True)
+    (directory / "check.cmd").write_text(
+        "@echo off\n"
+        "set ERRORLEVEL=\n"
+        f'"{APP}" %*\n'
+        "set rc=%ERRORLEVEL%\n"
+        ">C:\\Mellow\\result.txt echo %rc%\n"
+        'if not "%rc%"=="0" exit /b 1\n'
+        "exit /b 0\n",
+        encoding="ascii",
+        newline="\r\n",
+    )
+    child = start(
+        name,
         "wine",
-        APP,
+        "cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Mellow\check.cmd",
         *profile,
         "--exit-after",
         "100",
         env=env,
     )
+
+    def wait_closed(seconds):
+        code = child.wait(timeout=seconds)
+        status = (
+            marker.read_text(encoding="ascii").strip() if marker.is_file() else None
+        )
+        if not status:
+            raise RuntimeError(
+                f"Wine exited with code {code} before reporting the browser’s exit code."
+            )
+        if code != 0 or status != "0":
+            raise RuntimeError(
+                f"Mellow Next exited with code {status}. Wine returned {code}."
+            )
+
+    return child, wait_closed
+
+
+def check_window(options, start, env, root):
+    gpu = options.proton is not None
+    scale = options.scale
+    profile = [] if options.registration else ["--data", DATA]
+    log = root / "peer-1"
+    process, wait_closed = browser_process(start, env, profile, "peer-1")
 
     def alive():
         if process.poll() is not None:
@@ -634,13 +674,10 @@ def check_window(options, start, env, root):
     if options.device_sites:
 
         def restart():
-            nonlocal process, window, left, top, width, height
+            nonlocal process, wait_closed, window, left, top, width, height
             key("alt+F4")
-            if process.wait(timeout=18) != 0:
-                raise RuntimeError("The first window closed with an error.")
-            process = start(
-                "peer-restored", "wine", APP, *profile, "--exit-after", "100", env=env
-            )
+            wait_closed(18)
+            process, wait_closed = browser_process(start, env, profile, "peer-restored")
             window, left, top, width, height = locate()
 
         drive = Path(env["WINEPREFIX"]) / "drive_c"
@@ -653,8 +690,7 @@ def check_window(options, start, env, root):
             lambda: set((drive / DATA[3:]).rglob("*.owner")),
         )
         key("alt+F4")
-        if process.wait(timeout=18) != 0:
-            raise RuntimeError("The restored window closed with an error.")
+        wait_closed(18)
         assert not list((drive / "users").glob("*/AppData/Local/Chromium/User Data"))
         return
 
@@ -681,8 +717,7 @@ def check_window(options, start, env, root):
             lambda: checked("xdotool", "getwindowname", window).strip(),
         )
         key("alt+F4")
-        if process.wait(timeout=12) != 0:
-            raise RuntimeError("The window closed with an error.")
+        wait_closed(12)
         return
 
     if options.login:
@@ -737,8 +772,7 @@ def check_window(options, start, env, root):
             key("alt+F4")
             key("Right")
             key("Return")
-            if process.wait(timeout=12) != 0:
-                raise RuntimeError("The window closed with an error.")
+            wait_closed(12)
         return
 
     if options.wheel:
@@ -802,8 +836,7 @@ def check_window(options, start, env, root):
                     f"{engine} scrolled the page and a nested region in both directions."
                 )
             key("alt+F4")
-            if process.wait(timeout=12) != 0:
-                raise RuntimeError("The window closed with an error.")
+            wait_closed(12)
         return
     if options.registration:
         check_registration(root, env, key)
@@ -923,8 +956,7 @@ def check_window(options, start, env, root):
             print(
                 "Checked Alt+F4, Ctrl+Q and the sidebar close button with a live draft."
             )
-        if process.wait(timeout=12) != 0:
-            raise RuntimeError("The window closed with an error.")
+        wait_closed(12)
 
 
 if __name__ == "__main__":
