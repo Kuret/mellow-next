@@ -521,6 +521,7 @@ pub(super) const LAGGED_FIELDS: &str = r#"<!doctype html><meta charset=utf-8><ti
     }
     if (location.pathname === '/lagged-fields') onmousemove = () => busy(85);
     if (location.pathname === '/key-fields') onkeydown = () => busy(85);
+    if (location.pathname === '/slow-keys') addEventListener("keydown", () => busy(1050), {once:true});
     if (location.pathname === '/busy-fields') {
         one.focus();
         two.onpointerdown = () => {
@@ -637,5 +638,26 @@ fn webkit_queued_keys_precede_an_edit() -> Result<()> {
     tab.key(9);
     tab.host.web(A::Paste("two".into()));
     tab.title("onea/two")?;
+    Ok(())
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_cancelled_click_requires_a_new_target() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/slow-keys", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("one".into()));
+    tab.title("one/")?;
+    tab.key(65);
+    tab.click(75.);
+    tab.wait(|e| *e == E::Refused)?;
+    tab.title("onea/")?;
+    tab.host.web(A::Paste("must stay local".into()));
+    tab.key(66);
+    tab.click(75.);
+    tab.host.web(A::Text("safe".into()));
+    tab.title("onea/safe")?;
     Ok(())
 }

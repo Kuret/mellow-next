@@ -5,7 +5,7 @@ use super::{Control, Input, WebAction};
 use anyhow::{Result, ensure};
 use mellow_surface::{Button, ProfileCommand, ViewId};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
@@ -25,6 +25,7 @@ pub(super) struct Seat {
     flushed: Option<SyncSender<()>>,
     focus: Option<ViewId>,
     pending: BTreeMap<ViewId, NativeSource>,
+    needs_click: BTreeSet<ViewId>,
     edit: Option<(ViewId, bool, SyncSender<bool>)>,
 }
 
@@ -116,7 +117,7 @@ impl Seat {
     // WebKit's UI process has independent keyboard and mouse queues.
     // Drain the preceding queue before a change of source could move
     // focus, while the key itself is still on this side of the pipe.
-    pub(super) fn before_native(&self, message: &ProfileCommand) -> Option<ProfileCommand> {
+    pub(super) fn before_native(&mut self, message: &ProfileCommand) -> Option<ProfileCommand> {
         let ProfileCommand::Send { id, command } = message else {
             return None;
         };
@@ -133,7 +134,23 @@ impl Seat {
             | Control::Web(WebAction::Click { down: true, .. }) => NativeSource::Pointer,
             _ => return None,
         };
-        (previous != next).then_some(ProfileCommand::SettleInput(*id))
+        if previous == next {
+            return None;
+        }
+        // If the request times out, the old field still has focus. Arm
+        // this before waiting. Only a delivered primary press releases it.
+        if matches!(
+            command,
+            Control::Input(Input::Button(0x110, true))
+                | Control::Web(WebAction::Click {
+                    button: Button::Left,
+                    down: true,
+                    ..
+                })
+        ) {
+            self.needs_click.insert(*id);
+        }
+        Some(ProfileCommand::SettleInput(*id))
     }
 
     // Keyboard and pointer activity goes through Wayland, while GTK
@@ -195,6 +212,7 @@ impl Seat {
     fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
         match event {
             Input::Button(0x110, true) => {
+                self.needs_click.remove(&id);
                 self.pending.insert(id, NativeSource::Pointer);
             }
             Input::Key(_, true) => {
@@ -236,8 +254,8 @@ impl Seat {
         Ok(())
     }
 
-    /// True if the command went to the display instead of the GTK control
-    /// channel. Resize and focus still update WebKit's own widget state.
+    /// True if this seat consumed the command. Resize and focus still
+    /// update WebKit's own widget state through the GTK control channel.
     pub(super) fn route(&mut self, message: &mut ProfileCommand) -> Result<bool> {
         let (id, command) = match message {
             ProfileCommand::Open { id, size, .. } => {
@@ -251,6 +269,15 @@ impl Seat {
         let Some(&scale) = self.sizes.get(&id) else {
             return Ok(false);
         };
+        if self.needs_click.contains(&id) {
+            match command {
+                Control::Input(Input::Key(_, true))
+                | Control::Web(WebAction::Key { down: true, .. }) => return Ok(true),
+                Control::Web(WebAction::Focus(false) | WebAction::CancelComposition) => {}
+                Control::Web(action) if action.edits_selection() => return Ok(true),
+                _ => {}
+            }
+        }
         match command {
             Control::Close => {
                 if self.focus == Some(id) {
@@ -258,6 +285,7 @@ impl Seat {
                 }
                 self.sizes.remove(&id);
                 self.pending.remove(&id);
+                self.needs_click.remove(&id);
                 self.events.retain(|(view, _)| *view != id);
                 return Ok(false);
             }
@@ -392,6 +420,43 @@ mod tests {
             assert_eq!(done.try_recv()?, ready);
         }
         assert!(seat.before_native(&key(id, true)).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missed_click_does_not_redirect_typing_to_the_old_selection() -> Result<()> {
+        let id = ViewId::MIN;
+        let mut seat = Seat::default();
+        let other = ViewId::new(2).unwrap();
+        for view in [id, other] {
+            seat.sizes.insert(view, 1.);
+        }
+        seat.push(id, Input::Key(30, true))?;
+        let mut click = ProfileCommand::Send {
+            id,
+            command: Control::Input(Input::Button(0x110, true)),
+        };
+        let paste = |id| ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Paste("draft".into())),
+        };
+        let check = seat.before_native(&click).unwrap();
+        let done = seat.wait_for_edit(&check).unwrap();
+        seat.handled(id, false)?;
+        assert!(!done.try_recv()?);
+        assert!(seat.route(&mut paste(id))?);
+        assert!(!seat.route(&mut paste(other))?);
+        assert!(!seat.route(&mut ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Focus(false)),
+        })?);
+        assert!(seat.route(&mut paste(id))?);
+        let check = seat.before_native(&click).unwrap();
+        let done = seat.wait_for_edit(&check).unwrap();
+        seat.handled(id, true)?;
+        assert!(done.try_recv()?);
+        assert!(seat.route(&mut click)?);
+        assert!(!seat.route(&mut paste(id))?);
         Ok(())
     }
 
