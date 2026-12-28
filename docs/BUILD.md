@@ -186,7 +186,9 @@ The last command uses OpenSSL 3 and bubblewrap. It creates a temporary certifica
 
 The optional package contains the helper and its compiled filters. Install WebKitGTK separately. Use `./Mellow-Next --webkit` to enable the helper in the extracted build.
 
-### Ladybird on Linux
+### Ladybird
+
+For a standalone check on Linux, macOS or Windows, follow the [native check](LADYBIRD.md#native-check). The check uses a built-in page. So far it has run only on Linux.
 
 The [Ladybird lab](LADYBIRD.md) builds a separate engine helper. Run it on an x86-64 Linux host with unprivileged user namespaces. The lab tests only local pages and leaves saved browser profiles untouched. The later source snapshot also supports an [offline comparison with four engines](LADYBIRD.md#four-engines-in-one-window).
 

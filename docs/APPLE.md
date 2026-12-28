@@ -17,6 +17,8 @@ The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
 3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
 
+The Mac source archive also includes an optional [Ladybird native check](LADYBIRD.md#native-check) for Xcode 26 or newer. It runs separately from Mellow Next.
+
 ## Check the connection
 
 Use the personal relay setup guide on the download page. The Windows and Android two-device test uses its own relay. To sync a Mac, iPhone or iPad with the other devices, use the personal builds on every device. Open a tab on one, verify the other sidebar changes without fetching the page, then select that tab on the other device. Try closing it, going offline and reconnecting.

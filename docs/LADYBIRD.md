@@ -7,8 +7,8 @@ Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Lin
 ## Where it can run
 
 - **Linux** is the first target. Mellow's tests ran on x86-64 without a desktop session. A separate process owns the Ladybird event loop. Mellow reads frames, sends input and can close the process without linking the engine into the shell.
-- **macOS** also has an [upstream alpha](https://ladybird.org/download/). [Elaris](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/README.md) runs its own UI on Apple Silicon. The next step here is to run the same page tests with native process isolation, signed helper bundles and a Retina display.
-- **Windows** has [native Clang-CL instructions](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md#L174-L203). The Mellow cross-build uses LLVM-MinGW, which Ladybird does not support. Use a separate Visual Studio build for the engine. WSL can run the Linux experiment but tells us little about native input, graphics or process isolation.
+- **macOS** also has an [upstream alpha](https://ladybird.org/download/). [Elaris](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/README.md) runs its own UI on Apple Silicon. Start with the [native check](#native-check). Then test process isolation, signed helper bundles and a Retina display.
+- **Windows** has [native Clang-CL instructions](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md#L174-L203). The Mellow cross-build uses LLVM-MinGW, which Ladybird does not support. Run the [native check](#native-check) in a Visual Studio developer shell. WSL can run the Linux experiment but tells us little about native input, graphics or process isolation.
 - **Android and iOS** have no supported embedding route in the upstream builds we checked. Keep the existing engines on mobile.
 
 ## What Elaris showed
@@ -16,6 +16,26 @@ Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Lin
 The [Elaris bridge](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/bridge/README.md) keeps Ladybird as the top-level CMake project. It exposes a C interface, maps the browser’s tabs to engine views and decides which sessions can access extensions. It can also keep an optional spare renderer.
 
 Mellow adds its own [build target](../helpers/ladybird/project.cmake) to an unmodified source tree. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Only the helper needs to follow Ladybird's changing C++ API. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
+
+## Native check
+
+The [native check](../scripts/ladybird-local.py) builds a separate [test program](../helpers/ladybird/local.cpp). It accepts no address or profile. It loads a built-in page, clicks a button, types a character, switches to a device pixel ratio of 2 and clicks again. It then returns to the original scale without changing the pixel dimensions of the frame. A wheel event must scroll the page. Every step checks the pixels in a new frame.
+
+Use Python 3.12 or later and the [Ladybird build tools](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md). The first build needs internet access to get the pinned source archive and dependencies. On Linux, also install bubblewrap. On macOS, use Xcode 26 or newer. From the Mellow Next source directory, run the following command.
+
+```sh
+python3 scripts/ladybird-local.py --repeat 3
+```
+
+On Windows x64, use a short build path in a Visual Studio developer shell with Clang-CL.
+
+```powershell
+py -3 scripts/ladybird-local.py --root C:\lb --repeat 3
+```
+
+Each successful run prints a JSON line with the revision, operating system, CPU architecture and timings in milliseconds. Use `--alpha` to try the Elaris revision. On macOS, the program uses [the same bundle path as upstream’s tests](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Tests/LibWeb/test-web/CMakeLists.txt#L27-L31). On Linux it runs inside a private network namespace. The native check does not add an engine to the browser.
+
+On x86-64 Linux, 25 runs of each revision passed. With the newer snapshot, the median time from starting the test program to the first frame that showed the button was 356 ms. The median time from the first click until the button changed color was 15 ms. These timings exclude process creation and display presentation. macOS and Windows runs are still pending.
 
 ## Run the experiment
 
