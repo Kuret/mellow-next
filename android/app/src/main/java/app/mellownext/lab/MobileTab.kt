@@ -66,7 +66,7 @@ internal class MobileTab(
     val privateContext: String? = null,
     val partition: MobilePartition? = null,
     val downloads: MobileDownloads? = null,
-    formOwner: (MobileTab) -> Boolean = { false },
+    accessOwner: (MobileTab) -> Boolean = { false },
     private val interaction: () -> Unit = {},
     val comparison: ComparisonChannel? = null,
 ) {
@@ -139,7 +139,8 @@ internal class MobileTab(
     var title by mutableStateOf(row.title)
         private set
 
-    val forms = PageAutofill(this, formOwner)
+    val access = PageAccess(this, accessOwner)
+    val forms = PageAutofill(this)
     val links = SiteLinks(this)
     val questions = SiteQuestions(this)
     val uploads = SiteUploads(this)
@@ -209,7 +210,7 @@ internal class MobileTab(
         if (!alive) return
         comparison?.changed()
         exitFullscreen()
-        forms.invalidate()
+        access.invalidate()
         links.reset()
         hasCommit = false
         uploads.reset()
@@ -229,7 +230,7 @@ internal class MobileTab(
         if (!sameDocument || dest.url != url) links.reset()
         val allowed =
             share && (!sameDocument || (hasCommit && !localResult && sameWebOrigin(url, dest.url)))
-        if (!sameDocument || dest.url != url || !allowed) forms.invalidate()
+        if (!sameDocument || dest.url != url || !allowed) access.invalidate()
         if (dest.url != url) {
             uploads.reset()
             questions.cancel()
@@ -284,7 +285,7 @@ internal class MobileTab(
         loaded = hasCommit && success
         loading = false
         progress = 100
-        if (loaded) forms.ready() else forms.invalidate()
+        if (loaded) access.ready() else access.invalidate()
         send { finish(it, success) }
     }
 
@@ -318,7 +319,7 @@ internal class MobileTab(
         exitFullscreen()
         this.previous = previous
         links.reset()
-        forms.invalidate()
+        access.invalidate()
         uploads.reset()
         questions.cancel()
         downloads?.release(this)
@@ -360,7 +361,7 @@ internal class MobileTab(
     fun destroy() {
         if (!alive) return
         exitFullscreen()
-        forms.invalidate()
+        access.invalidate()
         alive = false
         comparison?.close()
         links.reset()

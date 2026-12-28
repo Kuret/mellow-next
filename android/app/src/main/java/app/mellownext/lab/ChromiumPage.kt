@@ -228,7 +228,7 @@ internal class ChromiumPage(
             if (!request.isForMainFrame)
                 return request.url.scheme !in listOf("https", "http", "about", "data", "blob")
             if (webAddress(url) == null) return true
-            page.forms.invalidate()
+            page.access.invalidate()
             navigation.request(url, request.method == "GET", request.isRedirect)
             return false
         }
@@ -449,7 +449,7 @@ internal class ChromiumPage(
     }
 
     private fun connectForms(view: WebView) {
-        page.forms.attach(view) { address ->
+        page.access.attach(view) { address ->
             !closed &&
                 view === browser &&
                 view.url == committed &&
@@ -484,7 +484,7 @@ internal class ChromiumPage(
 
     override fun release(view: View) {
         if (view !== browser) return
-        page.forms.detach(view)
+        page.access.detach(view)
         page.lifecycle(false, false)
         window?.baseContext = view.context.applicationContext
     }
@@ -502,17 +502,17 @@ internal class ChromiumPage(
     }
 
     override fun reload() {
-        page.forms.invalidate()
+        page.access.invalidate()
         browser?.reload()
     }
 
     override fun back() {
-        page.forms.invalidate()
+        page.access.invalidate()
         browser?.goBack()
     }
 
     override fun forward() {
-        page.forms.invalidate()
+        page.access.invalidate()
         browser?.goForward()
     }
 
@@ -531,7 +531,7 @@ internal class ChromiumPage(
         page.questions.cancel()
         page.uploads.close()
         val old = browser ?: return
-        page.forms.detach(old)
+        page.access.detach(old)
         browser = null
         (old.parent as? android.view.ViewGroup)?.removeView(old)
         old.destroy()

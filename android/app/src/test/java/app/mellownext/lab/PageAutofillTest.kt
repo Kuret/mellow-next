@@ -49,7 +49,7 @@ class PageAutofillTest {
             { tab, action -> tab.document.action(core) },
             { _, _ -> fail() },
             MobileSites(core.mobileSiteId()),
-            formOwner = owner,
+            accessOwner = owner,
         )
     }
 
@@ -142,7 +142,7 @@ class PageAutofillTest {
                 val native = ChromiumSurface(activity, forms)
                 activity.setContentView(native)
                 window.windowFocusChanged(true)
-                forms.attach(native) { it == engineAddress }
+                tab.access.attach(native) { it == engineAddress }
                 tab.lifecycle(true, true)
                 tab.started()
                 tab.committed(address, true)
@@ -179,8 +179,8 @@ class PageAutofillTest {
                 assertFalse(forms.approved)
                 assertFalse(forms.accept(native))
 
-                forms.detach(native)
-                forms.attach(sibling) { true }
+                tab.access.detach(native)
+                tab.access.attach(sibling) { true }
                 assertFalse(forms.approve(second))
                 checkPrivateForm(native)
                 checkPrivateForm(sibling)
@@ -201,7 +201,7 @@ class PageAutofillTest {
             Session.open(folder.newFolder().path, null).use { core ->
                 val tab = create(core)
                 val surface = View(window.get())
-                tab.forms.attach(surface) { true }
+                tab.access.attach(surface) { true }
                 tab.lifecycle(true, true)
                 fun tryPage(url: String, share: Boolean, success: Boolean) {
                     tab.started()
@@ -231,9 +231,9 @@ class PageAutofillTest {
                             if (partition == null) null else store,
                             privateContext = context,
                             partition = partition,
-                            formOwner = { true },
+                            accessOwner = { true },
                         )
-                    separate.forms.attach(surface) { true }
+                    separate.access.attach(surface) { true }
                     separate.lifecycle(true, true)
                     separate.started()
                     separate.committed(address, true)
@@ -255,7 +255,7 @@ class PageAutofillTest {
             Session.open(folder.newFolder().path, null).use { core ->
                 val tab = create(core, Engine.Gecko)
                 val view = GeckoSurface(window.get(), tab.forms)
-                tab.forms.attach(view) { it == address }
+                tab.access.attach(view) { it == address }
                 tab.lifecycle(true, true)
                 tab.started()
                 tab.committed(address, true)

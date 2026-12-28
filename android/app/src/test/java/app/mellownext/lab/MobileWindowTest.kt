@@ -73,13 +73,13 @@ class MobileWindowTest {
                     val manager =
                         context.getSystemService(android.view.autofill.AutofillManager::class.java)
                     org.robolectric.Shadows.shadowOf(manager).setEnabled(form)
-                    tab?.forms?.attach(it) { true }
+                    tab?.access?.attach(it) { true }
                 }
             }
 
         override fun release(view: View) {
             releases++
-            tab?.forms?.detach(view)
+            tab?.access?.detach(view)
             tab?.lifecycle(false, false)
         }
 

@@ -626,7 +626,7 @@ internal class BrowserState(
                 privateContext =
                     if (localEngine(row.requested) == Engine.Gecko) sitePartition?.context
                     else null,
-                formOwner = {
+                accessOwner = {
                     active &&
                         foreground &&
                         !side.locked &&
