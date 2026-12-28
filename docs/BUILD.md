@@ -238,7 +238,9 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
-cargo build --locked -p mellow-wayland --example smoke-pointer
+cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
@@ -272,6 +274,8 @@ The Android checks exercise the [WebView navigation callbacks](https://developer
 The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
+
+The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
