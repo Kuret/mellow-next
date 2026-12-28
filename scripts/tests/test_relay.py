@@ -74,6 +74,94 @@ class PersonalRelay(unittest.TestCase):
         self.assertEqual(result.returncode == 0, not fail, result.stderr)
         return result.stdout
 
+    def check_service(self, content):
+        # The real unit parser runs against private directories. Do not
+        # reload the user manager or install anything on the test host.
+        self.assertIn(b"Restart=always\n", content)
+        self.assertIn(b"UMask=0077\n", content)
+        self.assertIn(b"NoNewPrivileges=yes\n", content)
+        self.assertIn(b"WantedBy=default.target", content)
+        self.assertNotIn(b"setup-code", content)
+        self.assertNotIn(b"relay.key", content)
+        self.assertNotIn(b"wss://", content)
+        self.assertEqual(content.count(b"ExecStart="), 1)
+        if shutil.which("systemd-analyze"):
+            unit = self.root / "mellow-test.service"
+            unit.write_bytes(content)
+            sp.run(
+                ["systemd-analyze", "--user", "verify", unit],
+                env=self.env
+                | {
+                    "SYSTEMD_UNIT_PATH": f"{self.root}:/usr/lib/systemd/user:/lib/systemd/user",
+                    "XDG_RUNTIME_DIR": str(self.root),
+                    "XDG_CONFIG_HOME": str(self.root / ".config"),
+                },
+                check=True,
+                capture_output=True,
+                timeout=8,
+            )
+
+    def test_tailscale_service_uses_the_installer_link_after_an_upgrade(self):
+        self.invoke("init", "17455")
+        self.invoke("service-unit", "127.0.0.1:17455", fail=True)
+        self.assertFalse(self.invoke("service-unit", "x", "y", fail=True))
+        alias = self.root / 'install %h $HOME "bin"'
+        alias.mkdir()
+        (alias / "mellow-sync").symlink_to(self.program)
+        (alias / "mellow-relay").symlink_to(self.root / "mellow-relay")
+        self.program = alias / "mellow-sync"
+        unit = self.invoke("service-unit", DNS="different", STATUS="bad")
+        self.check_service(unit)
+        self.assertIn(f'Environment="MELLOW_RELAY_HOME={self.state}"\n'.encode(), unit)
+        self.assertIn(
+            rb'install %%h $HOME \"bin\"/mellow-sync" serve --tailscale', unit
+        )
+        self.assertNotIn(b"/target/debug", unit)
+        self.assertFalse(self.path.exists())
+
+    def test_direct_service_pins_the_listener_and_never_uses_an_ambient_address(self):
+        self.invoke("init-direct", "sync.example")
+        state = self.root / 'saved %h and $HOME "data"'
+        self.state.rename(state)
+        self.env.update(MELLOW_RELAY_HOME=str(state), MELLOW_LISTEN="0.0.0.0:8443")
+        self.invoke("serve", "--tailscale", fail=True)
+        before = {p.name: p.read_bytes() for p in state.iterdir()}
+        self.assertFalse(self.invoke("service-unit", fail=True))
+        for bad in [
+            "127.0.0.1:0",
+            "bogus",
+            "[::1]:65536",
+            "127.0.0.1:1\nExecStart=/bin/true",
+        ]:
+            self.assertFalse(self.invoke("service-unit", bad, fail=True))
+        unit = self.invoke("service-unit", "[::1]:18312")
+        self.check_service(unit)
+        self.assertIn(rb'mellow-relay" serve-direct "', unit)
+        self.assertIn(rb'saved %%h and $HOME \"data\"" [::1]:18312', unit)
+        self.assertNotIn(b"0.0.0.0", unit)
+        self.assertNotIn(b"mellow-sync", unit)
+        self.assertTrue(before == {p.name: p.read_bytes() for p in state.iterdir()})
+        bad = self.root / "private\nExecStart=foo"
+        state.rename(bad)
+        self.assertFalse(
+            self.invoke(
+                "service-unit", "127.0.0.1:18312", fail=True, MELLOW_RELAY_HOME=bad
+            )
+        )
+
+    def test_bare_service_command_can_find_the_stable_direct_relay_in_path(self):
+        self.invoke("init-direct", "sync.example:18443")
+        command = ["mellow-relay", "service-unit", self.state, "127.0.0.1:18443"]
+        result = sp.run(
+            command, env=self.env, check=True, capture_output=True, timeout=5
+        )
+        self.assertEqual(result.stdout, self.invoke("service-unit", "127.0.0.1:18443"))
+        self.assertIn(str(self.root / "mellow-relay").encode(), result.stdout)
+        key = self.state / "relay.key"
+        key.rename(self.root / "old-key")
+        key.symlink_to(self.root / "old-key")
+        self.assertFalse(self.invoke("service-unit", "127.0.0.1:18443", fail=True))
+
     def test_explicit_setup_and_port_checks(self):
         self.invoke("devices", fail=True)
         for port in ["443", "1023", "-22", "65536", "1234/"]:

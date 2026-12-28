@@ -12,6 +12,8 @@ Usage
   mellow-sync init-direct HOST[:PORT]
                                   Create a direct TLS relay. The default port is 8443.
   mellow-sync serve               Run the configured relay until you press Ctrl+C.
+  mellow-sync service-unit [IP:PORT]
+                                  Print a systemd user unit. Include the IP and port for direct TLS.
   mellow-sync qr                  Show a QR code for the first device in a private terminal.
   mellow-sync reissue             Replace the setup code before the first device joins.
   mellow-sync devices             List devices and recovery codes by ID.
@@ -25,7 +27,9 @@ case "${1:-}" in
     help|-h|--help) usage; exit 0 ;;
     init-direct) (( $# == 2 )) || fail "Pass the hostname or IP address your devices will use, optionally followed by a port." ;;
     init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
-    serve|reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
+    serve) [[ $# == 1 || ( $# == 2 && $2 == --tailscale ) ]] || fail "Run mellow-sync serve without a listener address." ;;
+    service-unit) (( $# <= 2 )) || fail "Pass just the IP address and port for a direct TLS service." ;;
+    reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
     revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -90,6 +94,12 @@ fi
 private "$state" 700
 private "$db" 600
 case $1 in
+    service-unit)
+        # Preserve the installer symlink across upgrades.
+        stable=$(dirname -- "$(realpath -ms -- "$0")")/mellow-relay
+        if [[ $stable -ef $relay ]]; then relay=$stable; fi
+        exec "$relay" service-unit "$state" "${@:2}"
+        ;;
     qr) exec "$relay" qr "$state" ;;
     devices) exec "$relay" devices "$db" ;;
     revoke) exec "$relay" revoke "$db" "$2" ;;
@@ -102,6 +112,7 @@ esac
 
 private "$location" 600
 if [[ -f $state/relay.key || -L $state/relay.key ]]; then
+    [[ ${2:-} != --tailscale ]] || fail "The Tailscale service cannot start a direct TLS relay."
     if [[ $1 == reissue ]]; then
         exec "$relay" reissue-direct "$state"
     fi
