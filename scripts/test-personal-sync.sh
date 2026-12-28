@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Explicit integration test on your own tailnet, with a new relay and
-# no real profiles. Run from a Linux host with Serve already available.
+# Fresh accounts only. --direct uses a dedicated loopback listener without
+# Tailscale. The default runs on your tailnet with Serve already available.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+direct=false
+if [[ ${1:-} == --direct ]]; then direct=true; shift; fi
 port=${1:-19455}
+[[ $port =~ ^[0-9]{4,5}$ && $port -ge 1024 && $port -le 65535 ]]
 if [[ -n ${MELLOW_SYNC_LAUNCHER:-} ]]; then
     program=$MELLOW_SYNC_LAUNCHER
 else
@@ -25,7 +28,18 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-"$program" init "$port"
+if $direct; then
+    export MELLOW_LISTEN="127.0.0.1:$port"
+    "$program" init-direct "$MELLOW_LISTEN"
+    cp "$MELLOW_RELAY_HOME/setup-code.txt" "$work/old"
+    "$program" reissue
+    if cmp -s "$work/old" "$MELLOW_RELAY_HOME/setup-code.txt"; then
+        echo "Reissuing the test code left the original code in place." >&2
+        exit 1
+    fi
+else
+    "$program" init "$port"
+fi
 start_relay() {
     "$program" serve &
     server=$!
@@ -33,7 +47,9 @@ start_relay() {
     url="https://${endpoint#wss://}"
     for ((i = 0; i < 80; ++i)); do
         kill -0 "$server"
-        if [[ $(curl -s -o /dev/null --max-time 2 -w '%{http_code}' "${url%/v1/live}/") == 404 ]]; then
+        if $direct; then
+            if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then break; fi
+        elif [[ $(curl -s -o /dev/null --max-time 2 -w '%{http_code}' "${url%/v1/live}/") == 404 ]]; then
             break
         fi
         sleep 0.25
@@ -55,7 +71,7 @@ fi
 "$program" backup "$work/backup.sqlite"
 "$program" verify "$work/backup.sqlite"
 kill "$server"
-wait "$server"
+wait "$server" || [[ $? == 143 ]]
 server=
 
 if [[ -n ${MELLOW_DRILL_RESCUE:-} ]]; then

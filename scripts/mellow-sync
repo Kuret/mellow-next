@@ -9,7 +9,9 @@ usage() {
     cat <<'END'
 Usage
   mellow-sync init [PORT]         Create a personal relay. The default port is 9445.
-  mellow-sync serve               Run on Tailscale until you press Ctrl+C.
+  mellow-sync init-direct HOST[:PORT]
+                                  Create a relay with mutual TLS. The default port is 8443.
+  mellow-sync serve               Run the configured relay until you press Ctrl+C.
   mellow-sync reissue             Replace the setup code before the first device joins.
   mellow-sync devices             List devices and recovery codes by ID.
   mellow-sync revoke DEVICE_ID    Block a credential on the relay.
@@ -20,6 +22,7 @@ END
 
 case "${1:-}" in
     help|-h|--help) usage; exit 0 ;;
+    init-direct) (( $# == 2 )) || fail "Pass the hostname or IP address your devices will use." ;;
     init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
     serve|reissue|devices) (( $# == 1 )) || fail "This command takes no arguments." ;;
     revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
@@ -62,6 +65,10 @@ write_code() {
     printf 'Private setup file at %s\n' "$2"
 }
 
+if [[ $1 == init-direct ]]; then
+    exec "$relay" init-direct "$state" "$2"
+fi
+
 if [[ $1 == init ]]; then
     port=${2:-9445}
     free_port "$port"
@@ -92,6 +99,12 @@ case $1 in
 esac
 
 private "$location" 600
+if [[ -f $state/relay.key || -L $state/relay.key ]]; then
+    if [[ $1 == reissue ]]; then
+        exec "$relay" reissue-direct "$state"
+    fi
+    exec "$relay" serve-direct "$state" "${MELLOW_LISTEN:-0.0.0.0:8443}"
+fi
 endpoint=$(<"$location")
 [[ $endpoint =~ ^wss://[A-Za-z0-9.-]+:([0-9]{4,5})/v1/live$ ]] ||
     fail "Check the saved relay address in $location."
