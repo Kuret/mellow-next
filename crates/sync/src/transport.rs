@@ -3,7 +3,11 @@ use anyhow::{Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use mellow_wire::{Id, MAX_FRAME, Reply, Request, Stop, VERSION};
 use rand::Rng;
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     net::TcpStream,
     sync::watch,
@@ -72,7 +76,8 @@ async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                     return;
                 }
             }
-            Err(_) => {
+            Err(error) => {
+                shared.monitor.interrupted(&error);
                 if shared.view.borrow().connection == Connection::Connected {
                     wait = 100;
                 }
@@ -99,7 +104,7 @@ async fn pump(
     socket: &mut Socket,
     shared: &Shared,
     sent: &mut u64,
-    in_flight: &mut BTreeSet<Id>,
+    in_flight: &mut BTreeMap<Id, Instant>,
 ) -> Result<()> {
     if in_flight.len() >= 32 {
         return Ok(());
@@ -116,7 +121,7 @@ async fn pump(
     };
     for envelope in pending {
         *sent = envelope.header.counter;
-        in_flight.insert(envelope.header.op);
+        in_flight.insert(envelope.header.op, Instant::now());
         send(socket, Request::Push(envelope)).await?;
     }
     Ok(())
@@ -260,7 +265,7 @@ async fn connected(
     send(&mut socket, follow).await?;
     let mut ready = false;
     let mut sent = 0;
-    let mut in_flight = BTreeSet::new();
+    let mut in_flight = BTreeMap::new();
     let deadline = sleep(IO);
     tokio::pin!(deadline);
     // ready_chunks returns a single frame immediately on an idle connection.
@@ -268,7 +273,7 @@ async fn connected(
     let mut socket = socket.ready_chunks(64);
     loop {
         let messages = tokio::select! {
-            _ = &mut deadline => bail!("No heartbeat."),
+            _ = &mut deadline => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
             _ = outgoing.changed(), if ready => {
                 pump(socket.get_mut(), shared, &mut sent, &mut in_flight).await?;
                 continue;
@@ -334,6 +339,7 @@ async fn connected(
                     }
                     refill |= !ready;
                     ready = true;
+                    shared.monitor.response(None);
                     shared.status(Connection::Connected);
                 }
                 Reply::Entry(entry) => {
@@ -367,19 +373,25 @@ async fn connected(
                         return Ok(reason);
                     }
                     // A missing receipt must not stall the rest of the outbox.
+                    let mut uploaded = None;
                     for entry in group {
                         let header = entry.envelope.header;
-                        if header.author == profile.binding.device {
-                            refill |= in_flight.remove(&header.op);
+                        if header.author == profile.binding.device
+                            && let Some(sent) = in_flight.remove(&header.op)
+                        {
+                            uploaded = Some(sent);
+                            refill = true;
                         }
                     }
+                    shared.monitor.response(uploaded);
                 }
                 Reply::Receipt { op, seq } => {
                     let db = shared.db.lock().unwrap();
-                    if in_flight.remove(&op) {
+                    if let Some(sent) = in_flight.remove(&op) {
                         if db.receipt(op, seq).is_err() {
                             return Ok(Stop::Invalid);
                         }
+                        shared.monitor.response(Some(sent));
                         refill = true;
                     } else if !db.matches_receipt(op, seq)? {
                         return Ok(Stop::Invalid);

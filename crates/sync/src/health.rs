@@ -1,0 +1,157 @@
+//! Per-stream, in-memory observations. A heartbeat must not write a profile,
+//! rebuild the sidebar, wake a locked Space or restart its idle timer.
+use crate::client::Client;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
+};
+use tokio_tungstenite::tungstenite::Error;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Interruption {
+    Timeout,
+    SecureConnection,
+    Interrupted,
+}
+
+impl From<&anyhow::Error> for Interruption {
+    fn from(error: &anyhow::Error) -> Self {
+        // Never stringify an error. It may contain a request, a credential
+        // or a response chosen by the other end.
+        for cause in error.chain() {
+            if cause.is::<tokio::time::error::Elapsed>()
+                || cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+            {
+                return Self::Timeout;
+            }
+            if cause.is::<rustls::Error>()
+                || matches!(cause.downcast_ref::<Error>(), Some(Error::Tls(_)))
+                || cause
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(|e| e.get_ref())
+                    .is_some_and(|e| e.is::<rustls::Error>())
+            {
+                return Self::SecureConnection;
+            }
+        }
+        Self::Interrupted
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Health {
+    /// Time since the last validated server response during this session.
+    pub contact_age: Option<Duration>,
+    /// From the start of sending one edit until its first valid receipt or echo.
+    /// This does not measure paint on another device or time spent offline.
+    pub upload: Option<Duration>,
+    /// How long the queue has remained nonempty during this session.
+    pub busy_for: Option<Duration>,
+    pub interruption: Option<Interruption>,
+}
+
+#[derive(Default)]
+struct Observations {
+    contact: Option<SystemTime>,
+    upload: Option<Duration>,
+    busy_since: Option<SystemTime>,
+    interruption: Option<Interruption>,
+}
+
+#[derive(Default)]
+pub(crate) struct Monitor(Mutex<Observations>);
+
+impl Monitor {
+    pub fn new(queued: usize) -> Self {
+        let monitor = Self::default();
+        monitor.queued(queued);
+        monitor
+    }
+
+    pub fn queued(&self, count: usize) {
+        let mut data = self.0.lock().unwrap();
+        if count == 0 {
+            data.busy_since = None;
+        } else {
+            data.busy_since.get_or_insert_with(SystemTime::now);
+        }
+    }
+
+    pub fn interrupted(&self, error: &anyhow::Error) {
+        self.0.lock().unwrap().interruption = Some(error.into());
+    }
+
+    pub fn response(&self, sent: Option<Instant>) {
+        let mut data = self.0.lock().unwrap();
+        data.contact = Some(SystemTime::now());
+        data.interruption = None;
+        if let Some(sent) = sent {
+            data.upload = Some(sent.elapsed());
+        }
+    }
+
+    fn sample(&self, now: SystemTime) -> Health {
+        let data = self.0.lock().unwrap();
+        let age = |then| now.duration_since(then).ok();
+        Health {
+            contact_age: data.contact.and_then(age),
+            upload: data.upload,
+            busy_for: data.busy_since.and_then(age),
+            interruption: data.interruption,
+        }
+    }
+}
+
+impl Client {
+    pub fn health(&self) -> Health {
+        self.shared.monitor.sample(SystemTime::now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error as Io, ErrorKind};
+    #[test]
+    fn response_times_are_session_local_and_survive_idle_heartbeats() {
+        let data = Monitor::new(1);
+        let sample = || data.sample(SystemTime::now());
+        assert!(sample().busy_for.is_some() && sample().contact_age.is_none());
+        let started = Instant::now();
+        data.response(Some(started));
+        let upload = sample().upload.unwrap();
+        data.queued(83);
+        data.response(None);
+        assert!(sample().contact_age.is_some() && sample().busy_for.is_some());
+        assert_eq!(upload, sample().upload.unwrap());
+        data.queued(0);
+        assert!(sample().busy_for.is_none());
+        assert!(data.sample(SystemTime::UNIX_EPOCH).contact_age.is_none());
+        assert!(
+            Monitor::default()
+                .sample(SystemTime::now())
+                .upload
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reconnect_status_never_carries_remote_diagnostics() {
+        let data = Monitor::default();
+        let status = || data.sample(SystemTime::now()).interruption;
+        let io = Io::new(
+            ErrorKind::InvalidData,
+            rustls::Error::General("private".into()),
+        );
+        data.interrupted(&Error::Io(io).into());
+        assert_eq!(status(), Some(Interruption::SecureConnection));
+        data.interrupted(&Io::new(ErrorKind::TimedOut, "private").into());
+        assert_eq!(status(), Some(Interruption::Timeout));
+        data.interrupted(&anyhow::anyhow!("private"));
+        assert_eq!(status(), Some(Interruption::Interrupted));
+        data.response(None);
+        assert_eq!(status(), None);
+    }
+}

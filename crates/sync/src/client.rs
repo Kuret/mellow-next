@@ -76,6 +76,7 @@ impl Snapshot {
 }
 
 pub(crate) struct Shared {
+    pub monitor: crate::health::Monitor,
     pub parent: Option<Stream>,
     pub account: OnceLock<Arc<crate::devices::Account>>,
     pub db: Mutex<Replica>,
@@ -99,6 +100,7 @@ impl Shared {
 
     pub(crate) fn publish(&self, db: &Replica) -> Result<()> {
         let mut next = Snapshot::new(db, Connection::Offline)?;
+        self.monitor.queued(next.pending);
         self.view.send_modify(move |snap| {
             next.connection = snap.connection;
             *snap = Arc::new(next);
@@ -216,6 +218,7 @@ impl Client {
             },
         )?);
         let shared = Arc::new(Shared {
+            monitor: crate::health::Monitor::new(initial.pending),
             parent,
             account: OnceLock::new(),
             db: Mutex::new(db),

@@ -82,10 +82,17 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
         p.set_online(false);
         until(p, |s| s.connection == Connection::Offline).await;
     }
+    for peer in &peers {
+        let health = peer.health();
+        assert!(health.contact_age.is_some());
+        assert!(health.upload.is_none() && health.busy_for.is_none());
+    }
     peers[3].lock().unwrap();
     for _ in 0..72 {
         peers[0].edit(page()).unwrap();
     }
+    assert!(peers[0].health().busy_for.is_some());
+    assert!(peers[0].health().upload.is_none());
     peers[1].edit(page()).unwrap();
     peers[4].edit(page()).unwrap();
     until(&peers[3], |s| s.received == 1).await;
@@ -97,6 +104,9 @@ async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
         until(p, |s| s.received == 74 && s.pending == 0).await;
     }
     assert_eq!(peers[3].snapshot().last_edit, None);
+    assert!(peers[0].health().busy_for.is_none());
+    assert!(peers[0].health().upload.is_some());
+    assert!(peers[3].health().upload.is_none());
     peers[3].unlock(key).unwrap();
     let latest = peers[0].snapshot().last_edit.unwrap();
     for p in &peers {
@@ -211,6 +221,8 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
     assert_eq!(snapshot.connection, Connection::Connected);
     assert_eq!(snapshot.model.as_ref().unwrap().nodes.len(), TOTAL as usize);
     assert_eq!(snapshot.conflicts, 0);
+    assert!(client.health().upload.is_some());
+    assert!(client.health().busy_for.is_none());
     emulator.abort();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
