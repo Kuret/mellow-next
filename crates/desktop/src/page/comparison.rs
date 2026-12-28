@@ -1,6 +1,6 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
-use super::{cursor, health::Health, image, viewport};
+use super::{TextFocus, cursor, health::Health, image, viewport};
 use crate::layout::{GAP, Pos, Rect, rect};
 use gpui::{App, CursorStyle, RenderImage};
 use mellow_host::{
@@ -23,6 +23,7 @@ pub struct Pane {
     pub failed: bool,
     host: Option<Box<dyn Host>>,
     size: Size,
+    text_focus: TextFocus,
     port: ComparisonPort,
     health: Health,
     started: Instant,
@@ -65,6 +66,7 @@ impl Pane {
             failed: host.is_none(),
             host,
             size,
+            text_focus: TextFocus::default(),
             port: ComparisonPort::default(),
             health: Health::default(),
             started: Instant::now(),
@@ -302,10 +304,17 @@ impl Comparison {
                     answers.push((i, reply));
                     continue;
                 }
-                Event::Address { url, share, .. } => {
+                Event::Address {
+                    url,
+                    share,
+                    same_document,
+                } => {
                     self.invalidate(i, Reason::Page);
                     let pane = &mut self.panes[i];
                     pane.port.reset();
+                    if !same_document {
+                        pane.text_focus.reset();
+                    }
                     pane.url = url;
                     pane.shared = share;
                     if !share {
@@ -321,6 +330,9 @@ impl Comparison {
                 Event::Version(v) => self.panes[i].version = v,
                 Event::Cursor(pointer) => self.panes[i].cursor = cursor(pointer),
                 Event::Edited => self.edited = true,
+                Event::CompositionBounds { x, y, height } => {
+                    self.panes[i].text_focus.place(x, y, height)
+                }
                 Event::Failure { .. } => {
                     self.panes[i].failed = true;
                     self.panes[i].close(cx);
@@ -398,6 +410,20 @@ impl Comparison {
         }
     }
 
+    pub fn text_focus(&self) -> Option<&TextFocus> {
+        let pane = &self.panes[self.focus];
+        (!self.linked() && !self.waiting() && !pane.failed && !pane.stalled())
+            .then_some(&pane.text_focus)
+    }
+
+    pub fn cancel_composition(&self, session: &std::sync::Weak<()>) {
+        for pane in &self.panes {
+            if pane.text_focus.session().ptr_eq(session) {
+                pane.web(Web::CancelComposition);
+            }
+        }
+    }
+
     pub fn independent(&self, action: Web) {
         if !self.linked() && !self.waiting() {
             self.panes[self.focus].web(action);
@@ -444,6 +470,7 @@ impl Comparison {
             return;
         }
         if let Some(at) = self.panes[pane].point(pos) {
+            self.panes[pane].text_focus.reset();
             self.focus = pane;
             self.char_key = None;
             self.pressed = Some(pane);

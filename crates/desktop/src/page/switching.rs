@@ -48,6 +48,7 @@ impl FirstPaint {
                 WebEvent::Refused
                 | WebEvent::Context { .. }
                 | WebEvent::Open { .. }
+                | WebEvent::CompositionBounds { .. }
                 | WebEvent::Selection(_)
                 | WebEvent::Edited => continue,
                 _ => {}

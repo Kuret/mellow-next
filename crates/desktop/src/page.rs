@@ -7,6 +7,8 @@ mod health;
 pub use download::{Download, Publication};
 mod inspector;
 mod switching;
+mod text;
+pub use text::TextFocus;
 mod upload;
 use crate::document::{Change, Document};
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
@@ -33,7 +35,10 @@ impl PendingInput {
                 text,
                 ..
             } => matches!(*code, 8 | 46) || text.chars().any(|c| !c.is_control()),
-            WebAction::Text(text) | WebAction::Paste(text) => !text.is_empty(),
+            WebAction::Text(text) | WebAction::Paste(text) | WebAction::CommitComposition(text) => {
+                !text.is_empty()
+            }
+            WebAction::Compose { .. } | WebAction::FinishComposition => true,
             WebAction::Edit(Edit::Cut | Edit::Undo | Edit::Redo) => true,
             _ => false,
         };
@@ -51,6 +56,7 @@ pub struct Page {
     pending_input: PendingInput,
     pub document: Document,
     context: Arc<()>,
+    text_focus: TextFocus,
     capture: Option<Capture>,
     question: Option<dialog::Question>,
     upload: Option<upload::Selection>,
@@ -310,6 +316,7 @@ impl Page {
         };
         Self {
             preview: document.detached(),
+            text_focus: TextFocus::default(),
             pending_input: PendingInput::default(),
             capture: None,
             question: None,
@@ -420,6 +427,26 @@ impl Page {
         }
     }
 
+    pub fn text_focus(&self) -> Option<&TextFocus> {
+        (self.visible
+            && self.focused
+            && self.host.is_some()
+            && self.stalled().is_none()
+            && self.panel == BlockerPanel::Closed
+            && !self.tools_focused()
+            && self.question.is_none()
+            && self.upload.is_none())
+        .then_some(&self.text_focus)
+    }
+
+    pub fn cancel_composition(&self, session: &std::sync::Weak<()>) {
+        if self.text_focus.session().ptr_eq(session)
+            && let Some(host) = &self.host
+        {
+            host.web(WebAction::CancelComposition);
+        }
+    }
+
     pub fn guard_edits(&self) -> bool {
         self.document.dirty
             || self.host.as_ref().is_some_and(|host| {
@@ -515,6 +542,7 @@ impl Page {
             self.visible = visible;
         }
         if self.focused != focused {
+            self.text_focus.reset();
             self.char_key = None;
             host.web(WebAction::Focus(focused));
             self.focused = focused;
@@ -540,6 +568,9 @@ impl Page {
                 WebAction::Click { down: true, .. }
                     | WebAction::Key { down: true, .. }
                     | WebAction::Text(_)
+                    | WebAction::Compose { .. }
+                    | WebAction::CommitComposition(_)
+                    | WebAction::FinishComposition
                     | WebAction::Paste(_)
                     | WebAction::Back
                     | WebAction::Forward
@@ -559,6 +590,17 @@ impl Page {
         ) {
             self.leave_fullscreen();
         }
+        if matches!(
+            action,
+            WebAction::Click { down: true, .. }
+                | WebAction::Blocker(_)
+                | WebAction::Load(_)
+                | WebAction::Back
+                | WebAction::Forward
+                | WebAction::Reload { .. }
+        ) {
+            self.text_focus.reset();
+        }
         if matches!(action, WebAction::Blocker(_)) {
             self.close_inspector();
         }
@@ -566,6 +608,9 @@ impl Page {
             _ if self.panel != BlockerPanel::Closed => {}
             WebAction::Key { .. }
             | WebAction::Text(_)
+            | WebAction::Compose { .. }
+            | WebAction::CommitComposition(_)
+            | WebAction::FinishComposition
             | WebAction::Paste(_)
             | WebAction::Edit(_)
                 if self.tools_focused() => {}
@@ -574,6 +619,9 @@ impl Page {
             WebAction::Find { next: false, .. } => self.matches = (0, 0),
             WebAction::Key { .. }
             | WebAction::Text(_)
+            | WebAction::Compose { .. }
+            | WebAction::CommitComposition(_)
+            | WebAction::FinishComposition
             | WebAction::Paste(_)
             | WebAction::Edit(_) => self.pending_input.send(&action, Instant::now()),
             WebAction::Shield(active) => {
@@ -732,6 +780,7 @@ impl Page {
                     } else {
                         self.leave_fullscreen();
                         self.pending_input = PendingInput::default();
+                        self.text_focus.reset();
                         self.document.committed(core, url, share);
                     }
                     self.attachment = None;
@@ -807,6 +856,9 @@ impl Page {
                     selection,
                 }),
                 WebEvent::Selection(text) => self.selection = text,
+                WebEvent::CompositionBounds { x, y, height } if self.text_focus().is_some() => {
+                    self.text_focus.place(x, y, height)
+                }
                 WebEvent::Edited => {
                     self.pending_input = PendingInput::default();
                     self.keep_current();
