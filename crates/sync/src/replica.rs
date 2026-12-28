@@ -234,8 +234,11 @@ impl Replica {
 
     pub(crate) fn replay_view(&mut self, replaying: bool) {
         if let Some(state) = self.state.as_mut() {
-            state.before_replay =
-                replaying.then(|| recovery::ReplayView::new(state.view().clone()));
+            if !replaying {
+                state.before_replay = None;
+            } else if state.before_replay.is_none() {
+                state.before_replay = Some(recovery::ReplayView::new(state.view().clone()));
+            }
         }
     }
 

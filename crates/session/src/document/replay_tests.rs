@@ -154,12 +154,29 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
         envelope: tip,
     }))
     .unwrap();
-    send.send(Reply::Entry(Entry {
+    let transient = Entry {
         seq: 4,
+        envelope: peer
+            .local(Command::Navigate {
+                id,
+                prior,
+                url: "https://example.test/unseen".into(),
+            })
+            .unwrap(),
+    };
+    send.send(Reply::Entry(transient.clone())).unwrap();
+    wait_for("the replayed navigation", || core.sidebar().sequence == 4);
+    assert_eq!(last.reconcile(&core), Change::Unchanged);
+    disconnect();
+    core.set_online(true);
+    let send = connected();
+    send.send(Reply::Entry(transient)).unwrap();
+    send.send(Reply::Entry(Entry {
+        seq: 5,
         envelope: peer.local(Command::Close { id }).unwrap(),
     }))
     .unwrap();
-    wait_for("the close", || core.sidebar().sequence == 4);
+    wait_for("the close", || core.sidebar().sequence == 5);
     assert_eq!(last.reconcile(&core), Change::Retire);
     assert!(!last.should_follow());
     assert_eq!(

@@ -120,7 +120,10 @@ impl Drop for Attempt {
 
 pub(super) fn capability(shared: &Shared, after: Seq) -> Option<u16> {
     let view = shared.view.borrow();
+    // Continue an interrupted replay from its durable cursor. The
+    // checkpoint path needs the original visible model for undo.
     if view.model.is_none()
+        || view.replaying
         || view.held.is_some()
         || view.received != after
         || view.applied != after

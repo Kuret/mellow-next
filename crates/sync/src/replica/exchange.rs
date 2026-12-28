@@ -335,6 +335,7 @@ impl Replica {
         if recipient.previous.is_none() {
             self.origin = seq;
         }
+        state.before_replay = Some(crate::recovery::ReplayView::new(state.view().clone()));
         state.overlay = overlay;
         self.delivery = delivery;
         state.base = base;
