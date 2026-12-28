@@ -18,7 +18,7 @@ mod protected;
 pub use icons::SiteIcon;
 pub use import::{ZenPin, ZenReport, ZenSource, zen_file_limit};
 mod sites;
-pub use sites::SiteStorage;
+pub use sites::{MobileSiteStorage, SiteStorage};
 mod storage;
 mod upload;
 use profile::private_directory;

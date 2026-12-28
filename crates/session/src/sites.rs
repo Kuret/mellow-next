@@ -4,6 +4,9 @@ use crate::{Id, LabError, Session};
 use mellow_sites::Store;
 use serde::{Deserialize, Serialize};
 
+mod expiry;
+use expiry::{Schedule, now};
+
 const SITES: u32 = 38;
 const MOBILE: u32 = 39;
 const MAX_PENDING: usize = 16;
@@ -16,12 +19,14 @@ struct Record {
     // fresh stores created without named WebView support can opt out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gecko_only: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schedule: Option<Schedule>,
 }
 
 impl Record {
     // All engines rotate the generation in the encrypted record before a
     // helper can touch a fresh store or attempt to remove the previous one.
-    fn replace(&mut self, expected: Option<Id>, next: Option<Id>) -> Result<(), LabError> {
+    fn replace(&mut self, expected: Option<Id>, next: Option<Id>, at: u64) -> Result<(), LabError> {
         if self.active != expected {
             return Err(LabError::Changed);
         }
@@ -32,6 +37,7 @@ impl Record {
             self.retired.push(id);
         }
         self.active = next;
+        self.schedule = next.and(self.schedule).map(|s| Schedule { since: at, ..s });
         Ok(())
     }
 }
@@ -42,10 +48,19 @@ pub struct RetiredAndroidSite {
     pub webview: bool,
 }
 
+#[derive(uniffi::Record)]
+pub struct MobileSiteStorage {
+    pub key: Option<String>,
+    pub clear_after_days: u16,
+    pub cleared: bool,
+}
+
 #[derive(Default)]
 pub struct SiteStorage {
     pub saved: Option<Store>,
     pub needs_cleanup: bool,
+    pub clear_after_days: u16,
+    pub cleared: bool,
 }
 
 #[uniffi::export]
@@ -63,32 +78,25 @@ impl Session {
     }
 
     pub fn android_site_storage(&self, named_profiles: bool) -> Result<Option<String>, LabError> {
-        self.require_site_access()?;
-        let saved = self
-            .client
-            .read_local::<Record>(MOBILE)
-            .map_err(|_| LabError::Save)?;
-        let mut current = saved.active;
-        let create = current.is_none() && !self.is_protected();
-        let upgrade = named_profiles && current.is_some_and(|id| saved.gecko_only.contains(&id));
-        if create || upgrade {
-            self.client
-                .update_local(MOBILE, |record: &mut Record| {
-                    if create && record.active.is_none() {
-                        let new = Id::new_v4();
-                        record.active = Some(new);
-                        if !named_profiles {
-                            record.gecko_only.push(new);
-                        }
-                    }
-                    current = record.active;
-                    if named_profiles {
-                        record.gecko_only.retain(|id| Some(*id) != current);
-                    }
-                })
-                .map_err(|_| LabError::Save)?;
-        }
-        Ok(current.map(|id| id.to_string()))
+        Ok(self.prepare_mobile_sites(named_profiles)?.key)
+    }
+
+    /// Call once when opening a local browser profile or unlocking a Space.
+    /// No timer is allowed to close or replace a running web session.
+    pub fn prepare_mobile_sites(
+        &self,
+        named_profiles: bool,
+    ) -> Result<MobileSiteStorage, LabError> {
+        self.prepare_mobile_at(named_profiles, now())
+    }
+
+    pub fn set_mobile_site_interval(&self, expected: String, days: u16) -> Result<(), LabError> {
+        self.schedule_site_clear(
+            MOBILE,
+            expected.parse().map_err(|_| LabError::Changed)?,
+            days,
+            now(),
+        )
     }
 
     pub fn reset_mobile_sites(&self, expected: String) -> Result<String, LabError> {
@@ -123,10 +131,11 @@ impl Session {
             .map(|s| s.parse::<Id>().map_err(|_| LabError::Changed))
             .transpose()?;
         let next = remember.then(Id::new_v4);
+        let at = now();
         let mut applied = Err(LabError::Changed);
         self.client
             .update_local(MOBILE, |record: &mut Record| {
-                applied = record.replace(expected, next);
+                applied = record.replace(expected, next, at);
                 if applied.is_ok()
                     && !named_profiles
                     && let Some(id) = next
@@ -200,10 +209,21 @@ impl Session {
     }
 
     pub fn site_storage(&self) -> Result<SiteStorage, LabError> {
-        let state = self.site_record()?;
+        self.open_sites_at(now())
+    }
+
+    fn open_sites_at(&self, at: u64) -> Result<SiteStorage, LabError> {
+        let mut state = self.site_record()?;
+        let cleared = state.due(at);
+        if cleared {
+            self.replace_site_storage(state.active, true, at, true)?;
+            state = self.site_record()?;
+        }
         Ok(SiteStorage {
             saved: state.active.map(|id| self.sites(id)).transpose()?,
             needs_cleanup: !state.retired.is_empty(),
+            clear_after_days: state.interval(),
+            cleared,
         })
     }
 
@@ -215,9 +235,16 @@ impl Session {
         expected: Option<Id>,
         remember: bool,
     ) -> Result<(), LabError> {
-        if self.client.snapshot().model.is_none() {
-            return Err(LabError::Locked);
-        }
+        self.replace_site_storage(expected, remember, now(), false)
+    }
+
+    fn replace_site_storage(
+        &self,
+        expected: Option<Id>,
+        remember: bool,
+        at: u64,
+        automatic: bool,
+    ) -> Result<(), LabError> {
         if self.site_record()?.active != expected {
             return Err(LabError::Changed);
         }
@@ -231,7 +258,9 @@ impl Session {
         };
         let mut applied = Err(LabError::Changed);
         let write = self.client.update_local(SITES, |record: &mut Record| {
-            applied = record.replace(expected, next.as_ref().map(Store::id));
+            if !automatic || record.due(at) {
+                applied = record.replace(expected, next.as_ref().map(Store::id), at);
+            }
         });
         if (applied.is_err() || write.is_err())
             && let Some(unused) = next
