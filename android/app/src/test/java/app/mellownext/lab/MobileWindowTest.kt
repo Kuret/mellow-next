@@ -385,7 +385,7 @@ class MobileWindowTest {
                     compose.onNodeWithText("Camera and microphone…").performClick()
                     compose.onNodeWithText("Review both").performScrollTo().performClick()
                     compose.onRoot().saveScreen("waiting-capture")
-                    compose.onNodeWithText("Waiting for site · Cancel").assertIsDisplayed()
+                    compose.onNodeWithText("Waiting for the site · Cancel").assertIsDisplayed()
                     compose.runOnIdle {
                         media.gesture(tab)
                         assertTrue(
@@ -502,7 +502,7 @@ class MobileWindowTest {
                 compose.onNodeWithText("Camera and microphone…").performClick()
                 answer()
                 if (allow && !reload) {
-                    compose.onNodeWithText("Waiting for site · Cancel").performClick()
+                    compose.onNodeWithText("Waiting for the site · Cancel").performClick()
                 }
                 compose.runOnIdle {
                     assertNull(state.media.listening)

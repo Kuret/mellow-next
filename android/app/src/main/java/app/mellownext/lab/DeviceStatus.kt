@@ -61,7 +61,7 @@ internal fun DeviceSetup(state: BrowserState, page: MobileTab) {
                         expected.second.available(context)
                 )
                     approved = expected
-                else state.message = "Android didn’t allow access. The site has no permission."
+                else state.message = "Android didn’t allow access. The site stays blocked."
             }
         }
     LaunchedEffect(approved, state.foreground, page.visible) {
@@ -79,7 +79,7 @@ internal fun DeviceSetup(state: BrowserState, page: MobileTab) {
         return
     }
     Note(
-        "Choose which devices the site can request. You’ll review the request before the site gets access."
+        "Choose which devices to review. You’ll approve or block the request before the site gets access."
     )
     for (devices in DeviceInput.entries) {
         Option(
@@ -231,7 +231,7 @@ internal fun DeviceStatus(state: BrowserState, modifier: Modifier = Modifier) {
             media.endReview(review)
         }
         if (active)
-            DeviceChip(review.devices, "Waiting for site · Cancel", modifier, false) {
+            DeviceChip(review.devices, "Waiting for the site · Cancel", modifier, false) {
                 media.endReview(review)
             }
     }
@@ -246,7 +246,7 @@ internal fun DeviceStatus(state: BrowserState, modifier: Modifier = Modifier) {
                 DeviceDialog(
                     "Allow ${prompt.devices.title.lowercase()} access?",
                     prompt.review.site.origin,
-                    "This permission covers this site in this tab, including frames from the same site. Access can continue when you switch tabs. Tap the device indicator to stop it.",
+                    "This permission covers this origin in this tab, including embedded frames from the same origin. Access can continue when you switch tabs. Tap the device indicator to stop access.",
                     "Block",
                     "Allow for this tab",
                     dismiss,
