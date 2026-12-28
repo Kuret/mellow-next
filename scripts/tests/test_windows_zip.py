@@ -106,7 +106,7 @@ class WindowsZip(unittest.TestCase):
                         "easylist.txt.gz",
                         "easyprivacy.txt.gz",
                         "lucide-license.txt",
-                        "gpui-renderer-d3d11.txt",
+                        "gpui-windows.txt",
                         "adaway.txt",
                     )
                 },
