@@ -101,4 +101,9 @@ internal fun SelectedActions(state: BrowserState, batch: TabBatch) {
         state.selection.clear()
         state.dismiss()
     }
+    if (count > 1) {
+        Option(R.drawable.ic_x, "Close selected tabs…", danger = true) {
+            state.reviewSelection(batch)
+        }
+    }
 }

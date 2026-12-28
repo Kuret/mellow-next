@@ -796,6 +796,52 @@ class MobileWindowTest {
     }
 
     @Test
+    fun closingASelectionKeepsLocalDraftsAndRestoresInSidebarOrder() =
+        window(factory = { Surface(it) }) {
+            val original = side.rows
+            val first = original.takeLast(2).first()
+            val draft = compose.runOnIdle {
+                select(first.id)
+                val page = checkNotNull(current)
+                page.userInput()
+                runBlocking { drain() }
+                revealing = true
+                page
+            }
+            selectRows()
+            fun review() {
+                compose.onNodeWithContentDescription("Selection options").performClick()
+                compose.onNodeWithText("Close selected tabs…").performScrollTo().performClick()
+                compose.runOnIdle { runBlocking { drain() } }
+                compose.onNodeWithText("Close 2 tabs?").assertIsDisplayed()
+            }
+            review()
+            compose.onRoot().saveScreen("multi-close")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle {
+                assertTrue(selection.enabled)
+                assertEquals(original, side.rows)
+            }
+            review()
+            compose.onNodeWithText("Close tabs").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertFalse(selection.enabled)
+                assertEquals(original.dropLast(2), side.rows)
+                assertSame(draft, current)
+                assertEquals(selected, recovered.single())
+                assertEquals(2, core.savedTabs(side.spaceId).size)
+                restore()
+                runBlocking { drain() }
+                assertEquals(original.map { it.url }, side.rows.map { it.url })
+                assertEquals(original.last().url, current?.url)
+                assertNotEquals(original.last().id, selected)
+                assertTrue(tabs[recovered.single()] === draft && draft.edited)
+                assertTrue(core.savedTabs(side.spaceId).isEmpty())
+            }
+        }
+
+    @Test
     fun selectionMakesAStackWithoutFetchingHiddenPanes() =
         window(factory = { Surface(it) }) {
             compose.runOnIdle { revealing = true }

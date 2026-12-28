@@ -18,6 +18,7 @@ internal enum class Card {
     App,
     Tab,
     Selected,
+    ConfirmClose,
     Space,
     Settings,
     Updates,
@@ -57,6 +58,7 @@ internal data class Sheet(
     val move: AddressMove? = null,
     val batch: TabBatch? = null,
     val placement: DropTarget? = null,
+    val close: CloseReview? = null,
 )
 
 internal data class EngineRequest(
@@ -493,7 +495,7 @@ internal class BrowserState(
             if (choices[origin] == id) choices[origin] = key
         }
         if (selected == id) selected = key
-        message = "This tab changed elsewhere. Your edits are in Recovered on this device."
+        message = "Your edits are in Recovered on this device."
     }
 
     private fun discard(id: String) {
@@ -976,6 +978,33 @@ internal class BrowserState(
                 }
             update()
             if (side.spaceId == space) select(visit.id)
+        }
+    }
+
+    fun reviewSelection(batch: TabBatch) {
+        val origin = sheet ?: return
+        if (origin.card != Card.Selected || origin.batch != batch) return
+        queue {
+            if (sheet !== origin) return@queue
+            val review = withContext(io) { core.reviewClose(batch.space, batch.tabs) }
+            if (sheet === origin && foreground && batch.current(side)) {
+                sheet = Sheet(Card.ConfirmClose, close = review)
+            }
+        }
+    }
+
+    fun closeSelection(review: CloseReview) {
+        if (sheet?.close != review || side.locked || review.space != side.spaceId) return
+        dismiss()
+        queue {
+            if (side.locked || review.space != side.spaceId) return@queue
+            withContext(io) { core.closeSelected(review) }
+            // Reconcile before dropping the selected ID so a draft stays on screen.
+            observe()
+            if (!side.locked && review.space == side.spaceId) {
+                selection.clear()
+                save()
+            }
         }
     }
 

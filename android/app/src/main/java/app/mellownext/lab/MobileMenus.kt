@@ -137,6 +137,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Space -> "Spaces"
         Card.Tab -> side.item(sheet.id)?.title ?: tabs[sheet.id]?.title ?: "Tab"
         Card.Selected -> "${sheet.batch?.tabs?.size ?: 0} selected"
+        Card.ConfirmClose -> sheet.close?.title.orEmpty()
         Card.Move -> "Move to"
         Card.ConfirmMove ->
             if (sheet.move?.receipt != null) "Finish this move?" else "Move only the address?"
@@ -376,6 +377,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     )
                 }
                 Card.Selected -> sheet.batch?.let { SelectedActions(state, it) }
+                Card.ConfirmClose ->
+                    sheet.close?.let { review ->
+                        Note(review.detail)
+                        Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                        Option(R.drawable.ic_x, "Close tabs", danger = true) {
+                            state.closeSelection(review)
+                        }
+                    }
                 Card.Tab -> TabActions(state, id)
                 Card.Space -> {
                     val visible = state.visibleSpaces()
@@ -540,7 +549,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     val address =
                         item?.takeIf { it.navigationId == sheet.hint && state.canLink(id) }?.url
                     if (address == null || stores == null)
-                        Note("Reopen a loaded tab in a ordinary Space to compare engines.")
+                        Note("Reopen a loaded tab in an ordinary Space to compare engines.")
                     else {
                         Note(
                             "Open $address in two fresh profiles on this device. Taps, swipes and pointer actions in the leading pane can change the site twice. Use a test site. Text stays in the pane where you type it."
