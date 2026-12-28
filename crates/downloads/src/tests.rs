@@ -108,3 +108,21 @@ fn parallel_receipts_skip_a_symlink_and_keep_every_copy() -> Result<()> {
     assert_eq!(fs::read_dir(root.path())?.count(), 8);
     Ok(())
 }
+#[test]
+fn quarantine_never_hands_a_path_or_a_non_web_url_to_the_os() -> Result<()> {
+    for (url, name) in [
+        (URL, "../update.zip"),
+        (URL, "file.zip:stream"),
+        (URL, ".hidden"),
+        ("file:///share", "update.zip"),
+    ] {
+        let staged = tempfile::NamedTempFile::new()?;
+        let path = staged.path().to_owned();
+        assert!(matches!(
+            quarantine(staged, url, name),
+            Err(SaveError::Changed)
+        ));
+        assert!(!path.exists());
+    }
+    Ok(())
+}

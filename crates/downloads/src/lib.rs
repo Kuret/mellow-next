@@ -47,9 +47,7 @@ pub fn save(
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
     check(cancel)?;
-    let address = parse_web(url).ok_or(SaveError::Changed)?;
-    // Origin metadata must not contain a query, fragment or private path.
-    let origin = address.origin().ascii_serialization();
+    let origin = web_origin(url)?;
     let meta = source.metadata()?;
     if !meta.is_file() || meta.len() != bytes || bytes > DOWNLOAD_LIMIT {
         return Err(SaveError::Changed);
@@ -99,19 +97,55 @@ pub fn save(
         return Err(SaveError::Changed);
     }
     check(cancel)?;
-    #[cfg(target_os = "linux")]
-    linux_origin(temporary.as_file(), &origin)?;
-    temporary.as_file().sync_all()?;
-    let path = temporary.into_temp_path();
-    #[cfg(target_os = "windows")]
-    windows::attach(&path, &origin, &name)?;
-    #[cfg(target_os = "macos")]
-    macos::quarantine(&path, &origin)?;
+    let path = finish(temporary, &origin, &name)?;
     let meta = fs::symlink_metadata(&path)?;
     if !meta.is_file() || meta.len() != bytes {
         return Err(SaveError::Changed);
     }
     publish(path, &folder, &name, cancel)
+}
+
+fn web_origin(url: &str) -> Result<String> {
+    // Origin metadata must not contain a query, fragment or private path.
+    Ok(parse_web(url)
+        .ok_or(SaveError::Changed)?
+        .origin()
+        .ascii_serialization())
+}
+
+/// Apply the same system policy to a verified update as to a user download.
+/// The caller still owns the temporary file and must recheck it before publication.
+pub fn quarantine(
+    staged: tempfile::NamedTempFile,
+    url: &str,
+    name: &str,
+) -> Result<tempfile::TempPath> {
+    if name.is_empty()
+        || name.len() > 200
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        || name.starts_with('.')
+    {
+        return Err(SaveError::Changed);
+    }
+    finish(staged, &web_origin(url)?, name)
+}
+
+fn finish(
+    temporary: tempfile::NamedTempFile,
+    origin: &str,
+    _name: &str,
+) -> Result<tempfile::TempPath> {
+    #[cfg(target_os = "linux")]
+    linux_origin(temporary.as_file(), origin)?;
+    temporary.as_file().sync_all()?;
+    let path = temporary.into_temp_path();
+    #[cfg(target_os = "windows")]
+    windows::attach(&path, origin, _name)?;
+    #[cfg(target_os = "macos")]
+    macos::quarantine(&path, origin)?;
+    Ok(path)
 }
 
 fn check(cancel: &AtomicBool) -> Result<()> {
