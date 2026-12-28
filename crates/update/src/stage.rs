@@ -93,13 +93,18 @@ fn validate(
     };
     // Attachment services may quarantine, delete or rewrite a file. Verify
     // the actual file left by the OS before its atomic, no-clobber rename.
-    let meta = fs::symlink_metadata(&path)?;
+    verify(&path, approved)?;
+    Ok(path)
+}
+
+fn verify(path: &Path, approved: &Release) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && meta.len() == approved.bytes,
         "The downloaded update changed."
     );
     let mut sha = Sha256::new();
-    let mut file = File::open(&path)?;
+    let mut file = File::open(path)?;
     let mut buffer = vec![0; 128 * 1024];
     let mut bytes = 0;
     while bytes <= approved.bytes {
@@ -114,5 +119,61 @@ fn validate(
         bytes == approved.bytes && hex::encode(sha.finalize()) == approved.sha256,
         "The downloaded update changed."
     );
-    Ok(path)
+    Ok(())
+}
+
+impl Release {
+    /// Match a download from an earlier session against newly verified
+    /// metadata. A name collision is never permission to replace a file.
+    pub fn existing(&self, folder: &Path) -> Result<Option<PathBuf>> {
+        let path = folder.join(format!(
+            "{}-{}-{}",
+            self.channel,
+            self.build,
+            self.product.filename()
+        ));
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+            Ok(_) => {
+                verify(&path, self)?;
+                Ok(Some(path))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Channel, Product};
+    #[test]
+    fn recognize_a_verified_copy_but_never_replace_a_changed_archive() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let expected = Release {
+            channel: Channel::Preview,
+            build: 23,
+            bytes: 4,
+            product: Product::from_id("linux-x64")?,
+            sha256: hex::encode(Sha256::digest(b"lake")),
+        };
+        let path = folder
+            .path()
+            .join("preview-23-Mellow-Next-Linux-x64.tar.gz");
+        assert!(expected.existing(folder.path())?.is_none());
+        fs::write(&path, b"lake")?;
+        assert_eq!(expected.existing(folder.path())?.as_ref(), Some(&path));
+        fs::write(&path, b"hill")?;
+        assert!(expected.existing(folder.path()).is_err());
+        assert_eq!(fs::read(&path)?, b"hill");
+        #[cfg(unix)]
+        {
+            let other = folder.path().join("other");
+            fs::write(&other, b"lake")?;
+            fs::remove_file(&path)?;
+            std::os::unix::fs::symlink(&other, &path)?;
+            assert!(expected.existing(folder.path()).is_err());
+        }
+        Ok(())
+    }
 }
