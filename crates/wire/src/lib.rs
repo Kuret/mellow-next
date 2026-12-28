@@ -1,5 +1,6 @@
-//! Wire types only. The relay has no dependency on the browser model or its keys.
+//! Wire protocol and transport identities. The relay has no dependency on the browser model or its keys.
 pub mod devices;
+pub mod direct;
 pub mod link;
 pub mod recovery;
 use serde::{Deserialize, Serialize};
