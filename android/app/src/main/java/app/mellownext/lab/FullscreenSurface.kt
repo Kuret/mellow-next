@@ -87,7 +87,7 @@ internal fun FullscreenSurface(video: Fullscreen, exit: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text("Back to exit", color = Color.White, fontSize = 13.sp)
+                Text("Use Back to exit full screen", color = Color.White, fontSize = 13.sp)
             }
         }
     }
