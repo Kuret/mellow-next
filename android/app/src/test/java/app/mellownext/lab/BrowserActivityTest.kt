@@ -470,6 +470,50 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun leavingHomeWithUnsavedEditsBackgroundsTheTask() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val holder = activity.owner
+            waitForCore { holder.partitions != null }
+            val state = checkNotNull(holder.partitions).root
+            val driver = RetainedSurface()
+            val url = "https://lake.test/notes"
+            val id = state.core.openUrl("", url).id
+            compose.runOnIdle {
+                holder.welcome = false
+                state.observe()
+                state.select(id)
+                requireNotNull(state.current).apply {
+                    this.driver = driver
+                    started()
+                    committed(url, true)
+                    finished(true)
+                    userInput()
+                }
+            }
+            compose.waitForIdle()
+            compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            assertTrue(state.selected.isEmpty())
+            assertFalse(shadow.isTaskMovedToBack)
+            compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            assertTrue(shadow.isTaskMovedToBack)
+            assertFalse(activity.isFinishing)
+            screen.pause().stop()
+            screen.restart().start().resume().visible()
+            compose.runOnIdle { state.select(id) }
+            assertSame(driver, state.current?.driver)
+            assertTrue(state.current?.edited == true)
+            assertFalse(driver.closed)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun replacingTheActivityKeepsLiveAndRecoveredPages() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         fun owner() = screen.get().owner

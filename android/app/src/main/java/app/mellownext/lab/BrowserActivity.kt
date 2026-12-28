@@ -188,6 +188,21 @@ class BrowserActivity : ComponentActivity() {
                                         },
                                     )
                                 }
+                            // The root Back action can finish the Activity, especially
+                            // before Android 12. Leave its live pages in the task when
+                            // the user has unsaved work in this or a parked Space.
+                            BackHandler(
+                                enabled =
+                                    state.partition == null &&
+                                        !busy &&
+                                        (state.hasLocalEdits ||
+                                            partitions?.hasParkedEdits() == true)
+                            ) {
+                                if (!moveTaskToBack(true)) {
+                                    state.message =
+                                        "Use Home to leave Mellow Next open in the background."
+                                }
+                            }
                             BackHandler(enabled = state.partition != null && !busy) {
                                 actions.leave()
                             }
