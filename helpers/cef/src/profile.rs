@@ -56,6 +56,32 @@ pub(super) fn temporary_settings() -> Result<()> {
     Ok(())
 }
 
+pub(super) fn context(saved: bool) -> Result<RequestContext> {
+    let profile = if saved {
+        request_context_get_global_context()
+    } else {
+        request_context_create_context(Some(&RequestContextSettings::default()), None)
+    }
+    .context("CEF could not open this profile.")?;
+    ensure!(
+        CefString::from(&profile.cache_path())
+            .to_string()
+            .is_empty()
+            != saved,
+        "Chromium could not use the requested storage."
+    );
+    if saved {
+        restrict(&profile)?;
+    }
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    let profile = {
+        let mut profile = profile;
+        ubo::check_ready(&mut profile)?;
+        profile
+    };
+    Ok(profile)
+}
+
 pub(super) fn run(saved: bool) -> Result<()> {
     let writer = output::Writer::start();
     #[cfg(target_os = "windows")]
@@ -78,24 +104,7 @@ pub(super) fn run(saved: bool) -> Result<()> {
             }
         }
     });
-    let mut profile = if saved {
-        request_context_get_global_context()
-    } else {
-        request_context_create_context(Some(&RequestContextSettings::default()), None)
-    }
-    .context("CEF could not open this profile.")?;
-    ensure!(
-        CefString::from(&profile.cache_path())
-            .to_string()
-            .is_empty()
-            != saved,
-        "Chromium could not use the requested storage."
-    );
-    if saved {
-        restrict(&profile)?;
-    }
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
-    ubo::check_ready(&mut profile)?;
+    let mut profile = context(saved)?;
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
     loop {
