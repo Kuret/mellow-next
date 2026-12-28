@@ -252,6 +252,7 @@ private struct PreferencesView: View {
   let browser: Browsing
   let lab: () -> Void
   @State private var question = false
+  @State private var clearSites = false
   @State private var confirmHide = false
   @State private var chooseZen = false
 
@@ -280,6 +281,19 @@ private struct PreferencesView: View {
         LabeledContent("On this device", value: "WebKit")
         Label("Tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
+        Button("Clear site data", role: .destructive) { clearSites = true }
+          .confirmationDialog(
+            "Clear site data?", isPresented: $clearSites, titleVisibility: .visible
+          ) {
+            Button("Clear site data", role: .destructive) { browser.resetSites() }
+            Button("Cancel", role: .cancel) {}
+          } message: {
+            Text(
+              browser.separate
+                ? "This signs you out of sites in this isolated Space on this device. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
+                : "This signs you out of sites in all ordinary Spaces on this device. Unsaved edits and recovery copies will be lost. Tabs, history and downloaded files will stay."
+            )
+          }
         Button("Clear history", role: .destructive) { question = true }
           .confirmationDialog(
             "Clear visits, recently closed tabs and offline addresses on this device?",

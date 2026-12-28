@@ -260,6 +260,7 @@ func exerciseBrowser() async throws {
   try await exerciseKeptLinks()
   try await exerciseIsolatedWindow()
   try await exerciseSpaceRow()
+  try await exerciseSiteReset()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
 }
@@ -751,6 +752,52 @@ private func exerciseIsolatedWindow() async throws {
   precondition(ordinary.side.rows.count == 1 && ordinary.dataStore == home)
   ordinary.dispose()
 }
+@MainActor
+private func exerciseSiteReset() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let main = ordinary.dataStore!
+  let other = try root.createSpace(title: "Evening")
+  ordinary.refresh()
+  ordinary.choose(other)
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  let draft = ordinary.active!
+  draft.input()
+  precondition(ordinary.dataStore == main)
+  guard let access = ordinary.access else { fatalError("Missing partition directory") }
+  access.open(nil, title: "Journal", from: ordinary)
+  await ordinary.drain()
+  let work = access.isolated!
+  let original = work.dataStore!
+  work.submit("https://journal.test")
+  await work.drain()
+  let note = work.active!
+  note.input()
+  work.resetSites()
+  await work.drain()
+  precondition(note.closed && work.pages.isEmpty && work.side.rows.count == 1)
+  precondition(!draft.closed && ordinary.dataStore == main)
+  precondition(work.dataStore != original && work.dataStore != main)
+  await work.clearRetiredSites { old in
+    precondition(old == original)
+    throw CocoaError(.fileWriteUnknown)
+  }
+  var removed = [UUID]()
+  await work.clearRetiredSites { removed.append($0) }
+  await work.clearRetiredSites { removed.append($0) }
+  await ordinary.clearRetiredSites { removed.append($0) }
+  precondition(removed == [original])
+  work.hide()
+  ordinary.resetSites()
+  await ordinary.drain()
+  await ordinary.clearRetiredSites { removed.append($0) }
+  precondition(removed == [original, main] && draft.closed && ordinary.dataStore != main)
+  ordinary.dispose()
+}
+
 @MainActor
 private func exerciseSpaceRow() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

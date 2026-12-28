@@ -300,6 +300,7 @@ struct BrowserWindow: View {
       }
       if let preview = browser.preview { IncomingPreview(browser: browser, page: preview) }
     }
+    .task(id: browser.dataStore) { await browser.clearOldWebKitStores() }
     .sheet(item: $browser.sheet) { panel in
       BrowserPanels(browser: browser, panel: panel, pair: pair, connected: connected, lab: lab)
         .trackInput(in: browser)

@@ -151,7 +151,7 @@ final class Browsing {
   let isolatedID: String?
   var separate: Bool { access == nil }
 
-  let dataStore: UUID?
+  private(set) var dataStore: UUID?
   #if os(iOS)
     @ObservationIgnored private var currentStore: WKWebsiteDataStore?
 
@@ -660,6 +660,60 @@ final class Browsing {
       show(visit, in: space)
     }
   }
+
+  func resetSites() {
+    guard live, !side.locked else { return }
+    guard let previous = dataStore else {
+      clear()
+      persist()
+      return
+    }
+    write({ core in
+      try core.resetMobileSites(expected: previous.uuidString)
+    }) { [weak self] key in
+      guard let self, self.dataStore == previous else { return }
+      self.clear()
+      self.dataStore = UUID(uuidString: key)
+      self.persist()
+    }
+  }
+
+  // Destruction of the previous web view may lag behind the new sidebar
+  // frame. The encrypted journal retains failed deletions for next launch.
+  func clearRetiredSites(_ erase: (UUID) async throws -> Void) async {
+    guard live, let active = dataStore, !side.locked else { return }
+    do {
+      for key in try session.retiredMobileSites() {
+        guard live, !Task.isCancelled, dataStore == active, let old = UUID(uuidString: key),
+          old != active
+        else { return }
+        try await erase(old)
+        try session.finishMobileReset(retired: key)
+      }
+    } catch {
+      if live && !Task.isCancelled && !side.locked {
+        message = "Site data is no longer in use. Reopen the app to finish removing it."
+      }
+    }
+  }
+
+  #if os(iOS)
+    func clearOldWebKitStores() async {
+      await clearRetiredSites { old in
+        // Never call a global clear. Even a failed deletion must leave a
+        // sibling Space's cookies, history and service workers alone.
+        for delay in [0, 150, 650] {
+          if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+          do {
+            try await WKWebsiteDataStore.remove(forIdentifier: old)
+            return
+          } catch {
+            if delay == 650 { throw error }
+          }
+        }
+      }
+    }
+  #endif
 
   private func clear() {
     cancelRequests()
