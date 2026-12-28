@@ -283,7 +283,13 @@ def site(*, leave_page=None, finish_download=None):
                   next.addEventListener("mouseenter",()=>signal("hover"));
                   next.addEventListener("click",()=>signal("click"));
                   rail.addEventListener("pointerup",()=>{if(dragging)signal("drag")});
-                  document.getElementById("list").addEventListener("scroll",()=>signal("scroll"));
+                  const list=document.getElementById("list");
+                  let eventId=0;
+                  list.addEventListener("scroll",()=>{
+                    signal("scroll");
+                    const fraction = list.scrollTop / (list.scrollHeight-list.clientHeight);
+                    signal("offset/"+(++eventId)+"/"+Math.round(10000*fraction));
+                  });
                   document.getElementById("other").addEventListener("click",()=>signal("wrong"));
                 </script>""")
                 return
@@ -1498,6 +1504,28 @@ def exercise_groups(left, right, send, base, visits, mixed):
     )
 
 
+def check_nested_scroll(visits):
+    # The lists have different content heights. Compare the final scroll
+    # fractions after both engines have processed the wheel gesture.
+    time.sleep(0.65)
+    results = []
+    observed = list(visits.copy())
+    for pane in (0, 1):
+        prefix = f"/observe/{pane}/offset/"
+        values = [
+            tuple(int(n) for n in path.removeprefix(prefix).split("/"))
+            for path in observed
+            if path.startswith(prefix)
+        ]
+        results.append(max(values)[1])
+    a, b = results
+    print(
+        f"Nested scroll position in Chromium and Gecko: {a / 100:.2f}%, {b / 100:.2f}%."
+    )
+    assert min(a, b) > 0 and max(a, b) < 10000 and abs(a - b) <= 15, results
+    return (a + b) / 2
+
+
 def exercise_linked(left, right, send, base, visits, mixed):
     bounds = left.get()["rect"]
     height = bounds["height"]
@@ -1565,7 +1593,9 @@ def exercise_linked(left, right, send, base, visits, mixed):
         move(x + 160, 499)
         send("wheel 3")
         both("scroll")
-        time.sleep(0.55)
+        down = check_nested_scroll(visits)
+        send("wheel -1")
+        assert check_nested_scroll(visits) < down
         capture("after")
         for lane in (0, 1):
             for kind in ("click", "drag"):
