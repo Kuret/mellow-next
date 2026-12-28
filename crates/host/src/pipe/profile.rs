@@ -232,8 +232,22 @@ impl SiteData {
     }
 }
 
+struct Opening {
+    size: Size,
+    shield: bool,
+    url: String,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Queued,
+    Waiting,
+    Ready,
+}
+
 struct Route {
-    open: Option<ProfileCommand>,
+    open: Option<Opening>,
     state: Arc<State>,
     control: Arc<Pending>,
 }
@@ -448,12 +462,33 @@ impl Hub {
         {
             batch.push(ProfileCommand::Received(number));
         }
+        let mut earlier_pending = false;
         self.routes.lock().unwrap().retain(|&id, route| {
-            if let Some(first) = route.open.take() {
+            if let Some(first) = &mut route.open {
                 if route.state.stop.load(Ordering::Acquire) {
                     return false;
                 }
-                batch.push(first);
+                // A suspended profile could resume after a tab has closed
+                // or restarted in another process. Keep the address here
+                // until this specific view gets a reply from the UI thread.
+                match first.phase {
+                    Phase::Queued => {
+                        batch.push(ProfileCommand::Prepare(id));
+                        first.phase = Phase::Waiting;
+                    }
+                    Phase::Ready if !earlier_pending => {
+                        let first = route.open.take().unwrap();
+                        batch.push(ProfileCommand::Open {
+                            id,
+                            size: first.size,
+                            shield: first.shield,
+                            url: first.url,
+                        });
+                        return true;
+                    }
+                    _ => {}
+                }
+                earlier_pending = true;
                 return true;
             }
             if let Some(command) = route.control.pop() {
@@ -540,6 +575,16 @@ impl Hub {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
+            if matches!(packet, Some(Packet::Prepared)) {
+                if let Some(route) = self.routes.lock().unwrap().get_mut(&id)
+                    && let Some(open) = &mut route.open
+                    && matches!(open.phase, Phase::Waiting)
+                {
+                    open.phase = Phase::Ready;
+                    let _ = wake.try_send(());
+                }
+                continue;
+            }
             #[cfg(target_os = "linux")]
             if let Some(Packet::EditHandled(ready)) = packet {
                 // A tab may have closed while its final edit was queued.
@@ -585,7 +630,7 @@ impl Hub {
                     }
                     continue;
                 }
-                let Some(route) = routes.get(&id) else {
+                let Some(route) = routes.get(&id).filter(|r| r.open.is_none()) else {
                     continue;
                 };
                 // Do not register a request or issue a ticket for any
@@ -814,8 +859,8 @@ impl Pool {
         routes.insert(
             id,
             Route {
-                open: Some(ProfileCommand::Open {
-                    id,
+                open: Some(Opening {
+                    phase: Phase::Queued,
                     size,
                     shield,
                     url,
@@ -1111,8 +1156,8 @@ mod tests {
         hub.routes.lock().unwrap().insert(
             id,
             Route {
-                open: Some(ProfileCommand::Open {
-                    id,
+                open: Some(Opening {
+                    phase: Phase::Queued,
                     size: Size::new(410, 290),
                     url: "https://water.test".into(),
                     shield: true,
@@ -1164,6 +1209,78 @@ mod tests {
         assert!(!hub.capture.releasing());
     }
 
+    fn prepared(hub: &Hub, id: ViewId, wake: bool) {
+        let mut bytes = vec![];
+        ProfileReply {
+            id,
+            packet: Some(Packet::Prepared),
+        }
+        .write(&mut bytes)
+        .unwrap();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        assert!(hub.receive(bytes.as_slice(), sender).is_err()); // EOF
+        assert_eq!(receiver.try_recv().is_ok(), wake);
+    }
+
+    #[test]
+    fn closing_a_tab_while_its_helper_is_suspended_withholds_the_url() {
+        let hub = Hub::default();
+        let first = ViewId::MIN;
+        let second = ViewId::MAX;
+        let (state, input) = insert(&hub, first);
+        input.push(Control::Web(WebAction::Text("draft".into())));
+        prepared(&hub, first, false);
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(first)]);
+        assert!(hub.next().is_empty());
+        insert(&hub, second);
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(second)]);
+        prepared(&hub, second, true);
+        // Even with a reordered reply, open handles stay monotonic.
+        assert!(hub.next().is_empty());
+        state.stop.store(true, Ordering::Release);
+        input.push(Control::Close);
+        assert!(matches!(hub.next().as_slice(),
+            [ProfileCommand::Open { id, .. }] if *id == second));
+        prepared(&hub, first, false);
+        prepared(&hub, second, false);
+        assert!(hub.next().is_empty());
+        assert_eq!(hub.routes.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn cancellation_after_readiness_still_prevents_dispatch() {
+        let hub = Hub::default();
+        let id = ViewId::MIN;
+        let (state, _) = insert(&hub, id);
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(id)]);
+        prepared(&hub, id, true);
+        state.stop.store(true, Ordering::Release);
+        assert!(hub.next().is_empty());
+        assert!(hub.routes.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_slow_new_view_does_not_hold_up_existing_views() {
+        let hub = Hub::default();
+        let a = ViewId::MIN;
+        let b = ViewId::MAX;
+        let (_, control) = insert(&hub, a);
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(a)]);
+        prepared(&hub, a, true);
+        assert!(matches!(hub.next().as_slice(), [ProfileCommand::Open { id, .. }] if *id == a));
+        insert(&hub, b);
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(b)]);
+        control.push(Control::Freeze(true));
+        assert_eq!(
+            hub.next(),
+            [ProfileCommand::Send {
+                id: a,
+                command: Control::Freeze(true)
+            }]
+        );
+        assert!(hub.next().is_empty());
+    }
+
     #[test]
     fn one_input_per_view_keeps_other_tabs_responsive() {
         let hub = Hub::default();
@@ -1175,6 +1292,12 @@ mod tests {
             east.push(Control::Input(Input::Key(n, true)));
         }
         west.push(Control::Freeze(true));
+        assert_eq!(
+            hub.next(),
+            [ProfileCommand::Prepare(a), ProfileCommand::Prepare(b)]
+        );
+        prepared(&hub, a, true);
+        prepared(&hub, b, true);
         assert!(matches!(hub.next().as_slice(),
             [ProfileCommand::Open{id:x,..},ProfileCommand::Open{id:y,..}] if *x==a && *y==b));
         assert_eq!(
@@ -1207,6 +1330,9 @@ mod tests {
         let hub = Hub::default();
         let (one, _) = insert(&hub, ViewId::MIN);
         let (two, _) = insert(&hub, ViewId::MAX);
+        assert_eq!(hub.next().len(), 2);
+        prepared(&hub, ViewId::MIN, true);
+        prepared(&hub, ViewId::MAX, true);
         assert_eq!(hub.next().len(), 2);
         let mut bytes = vec![];
         for _ in 0..600 {

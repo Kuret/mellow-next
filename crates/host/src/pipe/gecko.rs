@@ -56,7 +56,7 @@ type Graphics = std::sync::OnceLock<std::sync::Mutex<mellow_surface::direct3d::I
 fn negotiate_textures(child: &Process, stream: &mut TcpStream, graphics: &Graphics) -> Result<()> {
     use std::{io::Write, sync::Mutex};
 
-    // Only the authenticated v3 profile sends this preamble. There is
+    // Only the authenticated v5 profile sends this preamble. There is
     // no PID or handle exchange with a page, Preview or protected Space.
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut pid = [0; 4];
@@ -136,7 +136,7 @@ pub(super) fn connect(
             if let Some(key) = namespace {
                 command.env("MELLOW_WINDOW_KEY", key);
             }
-            ("v2", namespace.is_some())
+            ("v4", namespace.is_some())
         }
     };
     #[cfg(windows)]
@@ -154,7 +154,7 @@ pub(super) fn connect(
     #[cfg(windows)]
     let version = if graphics.is_some() {
         command.env("MELLOW_HEADLESS_D3D11", "1");
-        "v3"
+        "v5"
     } else {
         version
     };

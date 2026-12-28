@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v19";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v20";
 
 /// WebKit uses an extra handshake for the GTK edit receipts and the
 /// download-enabled network session. Older helpers cannot run this mode.

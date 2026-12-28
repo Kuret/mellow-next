@@ -3988,7 +3988,27 @@ def exercise_stall(root, mixed):
             )
         assert visits == before + Counter({"/lake": 1}), (before, visits)
         print("Restarting the stalled pane reloads only its saved address.")
-        if mixed:
+        if not mixed:
+            (pid,) = renderer_children(first, binary)
+            before = visits.copy()
+            with suspended(first, binary, pid):
+                key("t", value=base + "/ridge")
+                time.sleep(9)
+                assert visits == before
+                key("r")
+                checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+                wait(
+                    "restart before the first frame",
+                    lambda: len(renderer_children(first, binary)) == 2,
+                )
+                assert pid in renderer_children(first, binary)
+                left.pixel(PLUM)
+            key("1")
+            left.title("Lake journal · Mellow Next")
+            left.pixel(BLUE)
+            assert visits == before + Counter({"/ridge": 1}), (before, visits)
+            print("A new tab can wait for its first frame or restart on its own.")
+        else:
             key("t", value=base + "/compare")
             left.pixel("1470d0", x=560, y=50)
             time.sleep(0.35)

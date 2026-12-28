@@ -6,9 +6,9 @@ const { takeView } = ChromeUtils.importESModule(
   "chrome://browser/content/MellowParent.sys.mjs",
 );
 const attached = takeView(window);
-const textureHandshake = env.get("MELLOW_SURFACE").startsWith("v3:");
-const manager = textureHandshake || env.get("MELLOW_SURFACE").startsWith("v2:");
-const session = /^v[123]:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
+const textureHandshake = env.get("MELLOW_SURFACE").startsWith("v5:");
+const manager = textureHandshake || env.get("MELLOW_SURFACE").startsWith("v4:");
+const session = /^v[145]:([1-9]\d{0,4}):([a-zA-Z0-9]{48})$/.exec(
   env.get("MELLOW_SURFACE"),
 );
 env.set("MELLOW_SURFACE", "");
