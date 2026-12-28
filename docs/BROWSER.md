@@ -150,7 +150,7 @@ Choose **Clear site data** to start over, or turn the setting off to return to t
 
 **Engine files rely on your operating system for protection.** A Space password protects the records Mellow Next stores and syncs. It does not encrypt the engine’s cookies or cache. Use disposable accounts only. If old files are still in use, Mellow Next starts with empty site data and retries removal the next time you open that profile.
 
-On Android and iOS, **Clear site data** signs you out of sites in the current isolated Space or in all ordinary Spaces together. It closes the affected pages. Tabs, history and downloaded files stay. Local and paired profiles have separate stores. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
+**On Android and iOS**, **Clear site data** signs you out of sites in the current isolated Space or in all ordinary Spaces together. It closes the affected pages. Tabs, history and downloaded files stay. Local and paired profiles have separate stores. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
 
 ## Save a file
 
@@ -236,7 +236,10 @@ From an ordinary Space, choose the Space name in the sidebar, then **New isolate
 **Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
 
 - Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
-- On desktop, [Keep site data after quitting](#site-data-on-this-device) also keeps that Space’s saved sign-ins when you lock it. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. On iOS, tabs in the same protected Space share a temporary WebKit store until you lock it.
+- On desktop, [Keep site data after quitting](#site-data-on-this-device) also keeps that Space’s saved sign-ins when you lock it.
+- On Android, GeckoView tabs share temporary site data in this Space. Tracking protection stays on and uBlock Origin stays out. If WebView supports [separate profiles](https://developer.android.com/reference/androidx/webkit/Profile), choose **Settings → Keep Chromium site data after locking** to enable Chromium for this Space. Choose Chromium as the Space or tab engine to use the saved profile. [Service workers cannot use the network](https://developer.android.com/reference/android/webkit/ServiceWorkerWebSettings#setBlockNetworkLoads%28boolean%29) in a protected Space. This may affect sites that rely on them.
+- On iOS, tabs share a temporary WebKit store in this Space. Turn on **Settings → Keep site data after locking** to give the Space a [named WebKit store](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init%28foridentifier%3A%29).
+- Each setting applies only to this Space on this device. Changing it closes pages and starts with empty site data. Turn it on before signing in. Turning it off signs you out and schedules removal of the old store.
 - The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
 
 ## Connect your own devices
