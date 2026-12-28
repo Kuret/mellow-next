@@ -179,6 +179,11 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                 drag.batch =
                     if (id in state.selection.ids) state.selection.snapshot(state.side) else null
                 drag.pointer = held.position
+                if (!row.folder)
+                    state.paneDrag.start(
+                        state,
+                        drag.batch ?: TabBatch(drag.space, listOf(row.pick())),
+                    )
                 try {
                     while (true) {
                         // Handle up before the child click handler or the Space pager.
@@ -197,20 +202,35 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                                 viewConfiguration.touchSlop
                         )
                             drag.moving = true
-                        if (drag.moving) drag.hover(point.position, state.side, density, rtl)
+                        if (drag.moving) {
+                            val frame = drag.frame?.takeIf { it.isAttached } ?: break
+                            val margin = if (state.docked) 0f else 10f * density
+                            val edge =
+                                if (state.prefs.rightSide != rtl) point.position.x < -margin
+                                else point.position.x > frame.size.width + margin
+                            if (
+                                state.paneDrag.hover(state, frame.localToRoot(point.position), edge)
+                            )
+                                drag.target = null
+                            else drag.hover(point.position, state.side, density, rtl)
+                        }
                         point.consume()
                         if (!point.pressed) {
                             if (drag.moving) {
-                                drag.target?.let {
-                                    val group = drag.batch
-                                    if (group != null) state.place(group, it.placement, it.anchor)
-                                    else state.place(row, drag.space, it.placement, it.anchor)
-                                }
+                                if (state.paneDrag.engaged) state.paneDrag.release(state)
+                                else
+                                    drag.target?.let {
+                                        val group = drag.batch
+                                        if (group != null)
+                                            state.place(group, it.placement, it.anchor)
+                                        else state.place(row, drag.space, it.placement, it.anchor)
+                                    }
                             } else if (state.side.item(id) != null) state.show(Card.Tab, id)
                             break
                         }
                     }
                 } finally {
+                    state.paneDrag.end()
                     drag.end()
                 }
             }
@@ -220,7 +240,7 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
 @Composable
 internal fun BoxScope.DragGuide(drag: TabDrag, state: BrowserState) {
     val held = drag.picked ?: return
-    if (!drag.moving) return
+    if (!drag.moving || state.paneDrag.engaged) return
     val p = LocalShades.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current.density

@@ -671,6 +671,90 @@ class MobileWindowTest {
     }
 
     @Test
+    fun draggingPastThePhoneSheetCanChooseAnyEdgeBeforeReleasing() =
+        window(factory = { Surface(it) }) {
+            val first = side.rows.single { it.title == "The Paris Review" }.id
+            val second = side.rows.single { it.title == "Firefox Source Docs" }.id
+            compose.runOnIdle {
+                select(first)
+                revealing = true
+            }
+            drag(row("Firefox Source Docs"), Offset(398f, 350f), false)
+            compose.runOnIdle {
+                assertTrue(paneDrag.engaged)
+                assertEquals(SplitEdge.RIGHT, paneDrag.target?.edge)
+                assertNull(core.layout(first))
+            }
+            compose.onRoot().performTouchInput { moveTo(Offset(210f, 78f), 100) }
+            compose.runOnIdle { assertEquals(SplitEdge.TOP, paneDrag.target?.edge) }
+            compose.onRoot().performTouchInput { moveTo(Offset(45f, 396f), 100) }
+            compose.runOnIdle { assertEquals(SplitEdge.LEFT, paneDrag.target?.edge) }
+            compose.onRoot().performTouchInput { moveTo(Offset(185f, 757f), 100) }
+            compose.runOnIdle { assertEquals(SplitEdge.BOTTOM, paneDrag.target?.edge) }
+            compose.onRoot().saveScreen("split-edge")
+            compose.onRoot().performTouchInput { up() }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                val saved = requireNotNull(core.layout(first))
+                assertEquals(listOf(first, second), saved.panes.map { it.tab })
+                assertTrue(saved.dividers.single().vertical)
+                assertEquals(second, selected)
+                assertFalse(paneDrag.engaged || revealing)
+            }
+        }
+
+    @Test
+    fun aPeerResizingTheTargetCancelsAPaneDropOnRelease() =
+        window(right = true, factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            compose.runOnIdle {
+                select(mdn)
+                revealing = true
+            }
+            drag(row("Firefox Source Docs"), Offset(18f, 438f), false)
+            compose.runOnIdle {
+                assertEquals(SplitEdge.LEFT, paneDrag.target?.edge)
+                val grid = requireNotNull(layout)
+                core.setDivider(grid.gridId, grid.revision, grid.dividers.single().id, 60u, false)
+                observe()
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals(2, core.layout(mdn)?.panes?.size)
+                assertTrue(revealing && !paneDrag.engaged)
+            }
+        }
+
+    @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun aDockedDragSubdividesOnlyTheTouchedPane() =
+        window(factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            val new = side.rows.single { it.title == "Firefox Source Docs" }.id
+            compose.runOnIdle { select(mdn) }
+            compose.runOnIdle { assertTrue(docked) }
+            val previous = checkNotNull(layout)
+            drag(row("Firefox Source Docs"), Offset(750f, 120f), false)
+            compose.runOnIdle {
+                assertEquals(mdn, paneDrag.target?.tab?.id)
+                assertEquals(SplitEdge.TOP, paneDrag.target?.edge)
+                assertEquals(2, core.layout(mdn)?.panes?.size)
+            }
+            compose.onRoot().saveScreen("split-fold")
+            compose.onRoot().performTouchInput { up() }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                val saved = checkNotNull(layout)
+                assertEquals(3, saved.panes.size)
+                assertEquals(previous.panes.first(), saved.panes.first())
+                assertEquals(new, saved.panes[1].tab)
+                assertEquals(mdn, saved.panes[2].tab)
+                assertEquals(0.5f, saved.panes[2].top)
+            }
+        }
+
+    @Test
     fun holdingALinkAndDraggingItIntoAFolderCommitsOnRelease() = window {
         compose.runOnIdle { revealing = true }
         val from = row("The Paris Review")

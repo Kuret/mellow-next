@@ -129,6 +129,7 @@ internal class BrowserState(
         private set
 
     val selection = TabSelection()
+    val paneDrag = PaneDrag()
     var sheet by mutableStateOf<Sheet?>(null)
     var revealing by mutableStateOf(false)
     var foreground by mutableStateOf(true)
@@ -434,6 +435,7 @@ internal class BrowserState(
     }
 
     private fun clearPages() {
+        paneDrag.end()
         selection.clear()
         cancelSwitch()
         tabs.values.toList().forEach { it.destroy() }
@@ -494,6 +496,7 @@ internal class BrowserState(
     }
 
     private fun unobstruct() {
+        paneDrag.end()
         selection.clear()
         current?.exitFullscreen()
         cancelSwitch()

@@ -135,7 +135,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
     val split = state.fullscreen == null && state.panes.size > 1
     val rounded = state.docked || split
     val shape = RoundedCornerShape(if (rounded) 13.dp else 0.dp)
-    Box(modifier.clip(shape).background(p.panel)) {
+    Box(modifier.splitRegion(state, id).clip(shape).background(p.panel)) {
         if (page == null || page.failure != null) {
             if (state.replacement?.id == id) LaunchedEffect(id) { state.cancelSwitch() }
             Column(
@@ -220,6 +220,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
         }
         if (split && state.selected == id)
             Box(Modifier.matchParentSize().border(2.dp, p.accent, shape))
+        SplitGuide(state, id)
     }
 }
 
