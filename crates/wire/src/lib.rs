@@ -1,4 +1,5 @@
 //! Wire protocol and transport identities. The relay has no dependency on the browser model or its keys.
+pub mod checkpoint;
 pub mod devices;
 pub mod direct;
 pub mod link;
