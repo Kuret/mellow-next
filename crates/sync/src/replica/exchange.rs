@@ -1,6 +1,8 @@
-//! Client-authored snapshots only contain committed browser structure.
+//! Client-authored snapshots contain committed browser structure plus
+//! the positions needed to check a returning device's journal.
 //! The journal retains the real edit at the anchor so regular reconnections
 //! can check the overlapping edit, including a cold start while locked.
+use super::trail::Trail;
 use super::{
     Base, Binding, Command, Envelope, Key, Model, Replica, Revision, Stream, bootstrap,
     check_header, transit,
@@ -38,11 +40,22 @@ fn context(
     ("join-checkpoint", account, point, delivery, tip)
 }
 
+// Keep the model fields at the top level. Older readers ignore the
+// optional trail and still use the same verified first-sync snapshot.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    #[serde(flatten)]
+    model: Arc<Model>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trail: Option<Arc<Trail>>,
+}
+
 struct Source {
     point: Point,
     delivery: Revision,
     tip: Envelope,
     model: Arc<Model>,
+    trail: Arc<Trail>,
     key: Arc<Key>,
 }
 
@@ -74,6 +87,7 @@ impl Replica {
             delivery: self.delivery,
             tip,
             model: state.base.model.clone(),
+            trail: state.base.trail.clone(),
             key: state.key.clone(),
         })
     }
@@ -86,6 +100,7 @@ impl Source {
             delivery,
             tip,
             model,
+            trail,
             key,
         } = self;
         let _ = key.open::<Command>(("command", tip.header), &tip.sealed)?;
@@ -95,12 +110,19 @@ impl Source {
         } else {
             (allowance - 2) * 3 / 4 - 40
         };
-        serde_json::to_writer(Budget(max), &model)?;
+        let snapshot = Snapshot {
+            trail: trail.covers(point.seq, tip.header, &model).then_some(trail),
+            model,
+        };
+        serde_json::to_writer(Budget(max), &snapshot)?;
         let context = context(account, point, delivery, &tip);
-        let sealed = key.seal(&context, &model)?;
-        let verified = key.open::<Model>(&context, &sealed)?;
-        verified.validate()?;
-        ensure!(verified == *model, "Checkpoint verification failed.");
+        let sealed = key.seal(&context, &snapshot)?;
+        let verified = key.open::<Snapshot>(&context, &sealed)?;
+        verified.model.validate()?;
+        ensure!(
+            verified.model == snapshot.model && verified.trail == snapshot.trail,
+            "Checkpoint verification failed."
+        );
         let body = keys.wrap_checkpoint(account, point, sealed)?;
         ensure!(valid_length(u32::try_from(body.len())?));
         Ok((point, body))
@@ -165,12 +187,16 @@ impl Recipient {
             .key
             .open::<Command>(("command", tip.header), &tip.sealed)?;
         let inner = keys.open_checkpoint(account, point, body)?;
-        let model = self
+        let Snapshot { model, trail } = self
             .key
-            .open::<Model>(context(account, point, delivery, &tip), &inner)?;
+            .open::<Snapshot>(context(account, point, delivery, &tip), &inner)?;
         model.validate()?;
+        if let Some(trail) = &trail {
+            ensure!(trail.covers(point.seq, tip.header, &model));
+        }
         let base = Base {
-            model: Arc::new(model),
+            model,
+            trail: trail.unwrap_or_default(),
             lost: Arc::default(),
             last_edit: Some(point.op),
         };

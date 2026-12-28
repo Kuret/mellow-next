@@ -1,6 +1,7 @@
 mod bootstrap;
 mod exchange;
 mod progress;
+mod trail;
 mod transit;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
@@ -34,6 +35,8 @@ struct Base {
     lost: Arc<Vec<LostEdit>>,
     #[serde(default)]
     last_edit: Option<Id>,
+    #[serde(default)]
+    trail: Arc<trail::Trail>,
 }
 
 struct Unlocked {
@@ -52,7 +55,8 @@ impl Base {
         ensure!(
             verified.model == self.model
                 && verified.lost == self.lost
-                && verified.last_edit == self.last_edit,
+                && verified.last_edit == self.last_edit
+                && verified.trail == self.trail,
             "Checkpoint verification failed."
         );
         Ok(sealed)
@@ -60,7 +64,13 @@ impl Base {
 
     fn apply(&mut self, h: Header, command: Command, me: Id) {
         self.last_edit = Some(h.op);
-        if let Err(reason) = Arc::make_mut(&mut self.model).apply(h.op, &command)
+        let closed = match &command {
+            Command::Close { id } if self.model.tab(*id).is_some() => Some(*id),
+            _ => None,
+        };
+        let result = Arc::make_mut(&mut self.model).apply(h.op, &command);
+        Arc::make_mut(&mut self.trail).observe(h, closed.filter(|_| result.is_ok()));
+        if let Err(reason) = result
             && h.author == me
         {
             Arc::make_mut(&mut self.lost).push(LostEdit {

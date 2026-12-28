@@ -68,13 +68,23 @@ fn sealed_data_matches_only_the_committed_model_and_the_exact_cut() -> Result<()
     let source = owner.source(&zero)?;
     let tip = source.tip.clone();
     let (point, body) = source.seal(stream, &zero)?;
-    let payload: serde_json::Value = owner
+    let mut payload: serde_json::Value = owner
         .state
         .as_ref()
         .unwrap()
         .key
         .open(context(stream, point, Revision::default(), &tip), &body)?;
+    let trail = payload.as_object_mut().unwrap().remove("trail").unwrap();
+    let trail: Trail = serde_json::from_value(trail)?;
+    assert!(trail.covers(point.seq, tip.header, owner.view().unwrap()));
     assert_eq!(payload, serde_json::to_value(owner.view().unwrap())?);
+    let read_by_older_client: Model = owner
+        .state
+        .as_ref()
+        .unwrap()
+        .key
+        .open(context(stream, point, Revision::default(), &tip), &body)?;
+    assert_eq!(owner.view(), Some(&read_by_older_client));
     let verify = |account, keys: &KeyHistory, p, t| {
         fresh
             .new_recipient()?
@@ -196,5 +206,34 @@ fn disk_full_rolls_back_the_origin_cursor_and_cached_state() -> Result<()> {
         [],
         |r| r.get::<_, bool>(0)
     )?);
+    Ok(())
+}
+#[test]
+fn old_payloads_still_bootstrap_but_incomplete_author_counts_are_rejected() -> Result<()> {
+    let (owner, mut fresh) = pair()?;
+    let stream = owner.binding.stream;
+    let keys = KeyHistory::default();
+    let source = owner.source(&keys)?;
+    let point = source.point;
+    let tip = source.tip;
+    let context = context(stream, point, source.delivery, &tip);
+    let invalid = Snapshot {
+        model: source.model,
+        trail: Some(Arc::new(Trail::default())),
+    };
+    let body = source.key.seal(&context, &invalid)?;
+    assert!(
+        fresh
+            .new_recipient()?
+            .verify(stream, &keys, point, tip.clone(), body)
+            .is_err()
+    );
+    let body = source.key.seal(&context, &invalid.model)?;
+    let legacy = fresh
+        .new_recipient()?
+        .verify(stream, &keys, point, tip.clone(), body)?;
+    assert_eq!(*legacy.base.trail, Trail::default());
+    fresh.install(legacy)?;
+    assert_eq!(owner.view(), fresh.view());
     Ok(())
 }
