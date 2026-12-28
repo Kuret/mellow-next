@@ -256,3 +256,53 @@ async fn unknown_close_order_uses_replay_instead_of_guessing_undo() {
     assert_eq!(closed.len(), 3);
     assert!(closed[0].url.ends_with("/live"));
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changed_old_tip_still_pauses_before_installing_a_good_checkpoint() {
+    let (dir, desktop) = setup().await;
+    let phone = desktop.add(&dir).await;
+    let me = &phone.client;
+    let peer = &desktop.client;
+    peer.edit(page()).unwrap();
+    settled(me, 1).await;
+    offline(me).await;
+    let local = me.edit(page()).unwrap();
+    let before = me.snapshot().model.clone();
+    peer.edit_batch(|_, add| {
+        filler(add);
+        Ok(())
+    })
+    .unwrap();
+    let end = 1 + INTERVAL;
+    settled(peer, end).await;
+    stored(
+        &dir,
+        desktop.profile.binding.stream,
+        end,
+        Revision::default(),
+    )
+    .await;
+    let db = Db::open(dir.path().join("relay.sqlite")).unwrap();
+    let raw: Vec<u8> = db
+        .query_row("SELECT envelope FROM log WHERE seq=1", [], |row| row.get(0))
+        .unwrap();
+    let mut previous: mellow_wire::Envelope = serde_json::from_slice(&raw).unwrap();
+    previous.sealed.push('a');
+    db.execute(
+        "UPDATE log SET envelope=? WHERE seq=1",
+        [serde_json::to_vec(&previous).unwrap()],
+    )
+    .unwrap();
+    me.set_online(true);
+    until(me, |s| s.connection == Connection::Paused(Stop::Rollback)).await;
+    assert_eq!(me.snapshot().model, before);
+    assert_eq!(me.snapshot().received, 1);
+    assert_eq!(me.snapshot().pending, 1);
+    let writes: usize = db
+        .query_row(
+            "SELECT count(*) FROM log WHERE op=?",
+            [local.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(writes, 0);
+}
