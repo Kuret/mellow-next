@@ -46,7 +46,9 @@ The [14 offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first
 
 For three more checks, set `MELLOW_GECKO` to the absolute path of Mellow’s Gecko helper before running `check.sh`. Chromium and Gecko replay the same actions and pause on a mismatch. Each engine also applies a [dynamic rule](https://github.com/gorhill/uBlock/wiki/Dashboard:-My-rules). The test enables advanced mode in the dashboard and commits a block on one site. A second site can still load the script. The rule survives a restart and has no effect in a separate profile.
 
-Two [failure tests](../crates/host/tests/web/blocker_exit.rs) run in private PID and network namespaces. A test fixture identifies the extension process. The test stops it during a page load and checks that no further script request reaches the server. It then retries in the same profile. The archive excludes the test fixture.
+Four [failure tests](../crates/host/tests/web/blocker_exit.rs) cover a renderer crash and a reload from the extension dashboard. Each runs in a temporary profile and a saved profile, with two pages open. Both pages must stop, no further script request may reach the server and a retry must pass the startup check. The tests use private PID and network namespaces. The archive excludes the test helper.
+
+An interrupted reload can leave a saved profile waiting for Chromium to finish reloading the extension. At the next launch, Mellow asks Chromium to finish only if the verified package has `DISABLE_RELOAD` as its sole reason for being disabled. Chromium still decides whether to enable it.
 
 To include the optional helper in the Linux desktop archive, run the following after building CEF. The package includes the standard helper too.
 
@@ -68,4 +70,4 @@ Only Chromium tabs in ordinary Spaces use this helper. Those Spaces share this h
 
 ## Remaining checks
 
-Test an in-place extension reload and a signed upgrade to a newer extension version on each platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We have no Windows or macOS build of this patch yet. Use test accounts only.
+Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We have no Windows or macOS build of this patch yet. Use test accounts only.

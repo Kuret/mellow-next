@@ -67,9 +67,21 @@ python3 -B scripts/test-browser-update.py \
   --prior-cef "$PWD/target/upgrade-fixture/cef-158.0.6.tar.bz2" --prior-gecko
 ```
 
-This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. A second profile starts clean and keeps its data when the first is erased. Gecko must also retain an element picker rule created in uBlock Origin. Update the version pairs with each new engine pin.
+This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. A second profile starts clean and keeps its data when the first is erased. The Gecko upgrade also replaces the [Mozilla-signed uBlock Origin 1.78.0 package](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) with 1.78.2. The browser verifies the replacement before launching Gecko. A missing, damaged or older replacement must leave the saved copy intact. An element picker rule must survive the upgrade. Update the version pairs with each new engine or extension pin.
 
 For a package with the optional [Chromium uBlock Origin helper](CHROMIUM-UBO.md), add `--chromium-ubo` to the last command. The signing tool checks the extension contents. After the desktop saves the verified archive, the offline tests run against the extracted helper. One check opens the helper from a different directory and verifies that the profile still applies a saved filter.
+
+To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [experimental build](CHROMIUM-UBO.md#reproduce-the-experiment). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test.
+
+```sh
+python3 -B helpers/cef/experimental/prior.py --work "$PWD/target/cef-ubo"
+python3 -B scripts/test-browser-update.py \
+  --package "$PWD/target/dist/Mellow-Next-Linux-x64.tar.gz" \
+  --prior-cef "$PWD/target/upgrade-fixture/cef-158.0.6.tar.bz2" --prior-gecko \
+  --prior-ubo "$PWD/target/upgrade-fixture/ubo-1.78.0"
+```
+
+`--prior-ubo` includes the `--chromium-ubo` checks. Chromium stays at 158.0.8127.108 for this part. Both helpers must block requests on the first page. The new helper must keep saved site data and a custom filter while a fresh profile starts without them.
 
 ## Prepare a channel
 
