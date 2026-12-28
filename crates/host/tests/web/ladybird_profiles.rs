@@ -167,3 +167,43 @@ fn ladybird_permissions() -> Result<()> {
 }
 #[path = "ladybird_process.rs"]
 mod process;
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_sibling_scale() -> Result<()> {
+    partitions::sibling_scale(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_display_scale() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut tab = Tab {
+        host: launch(
+            &mut profile,
+            format!("{}/screen", a.origin),
+            Size::new(720, 460),
+        )?,
+        seen: vec![],
+    };
+    let neighbors = [(721, 461, 1.25), (720, 460, 1.25)];
+    for (width, height, scale) in [(720, 460, 1.), (810, 500, 1.5)]
+        .into_iter()
+        .chain(neighbors.into_iter().cycle().take(24))
+        // Same physical pixels, different logical viewport.
+        .chain([
+            (720, 460, 2.),
+            (960, 613, 1.5),
+            (1440, 920, 1.),
+            (720, 460, 1.),
+        ])
+    {
+        let size = Size::new(width, height).scaled(scale);
+        tab.host.send(Input::Resize(size));
+        let frame = tab.paint(|p| p.pixels.ends_with(&[0xd0, 0x70, 0x14, 0xff]))?;
+        ensure!(size.accepts(frame.size));
+        tab.click(128.);
+        tab.title(&format!("click {scale} {width} {height}"))?;
+    }
+    Ok(())
+}

@@ -17,8 +17,14 @@ fn ladybird_linked_input() -> Result<()> {
         ensure!(ladybird_fixture(url).is_none());
     }
     let site = Site::new(String::new())?;
+    for scale in [1., 1.25, 1.5, 2.] {
+        linked_at_scale(&site, Size::new(720, 460).scaled(scale))?;
+    }
+    Ok(())
+}
+
+fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
     let url = format!("{}/case/compare", site.origin);
-    let size = Size::new(720, 460);
     let host = compare_ladybird(url.clone(), size)?;
     ensure!(!host.can_request_capture() && !host.can_inspect());
     let mut tab = Tab { host, seen: vec![] };

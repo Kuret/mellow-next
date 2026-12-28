@@ -163,12 +163,42 @@ bool loopback_only()
     return local;
 }
 
+// The host uses logical pixels and a 10-bit fractional scale. Keep page
+// zoom independent from the display and round the backing extent up.
+struct Viewport {
+    Web::DevicePixelSize pixels;
+    double density;
+
+    static Optional<Viewport> parse(JsonObject const& size)
+    {
+        auto width = size.get_i32("width"sv).value_or(0);
+        auto height = size.get_i32("height"sv).value_or(0);
+        auto scale = size.get_i32("scale"sv).value_or(1024);
+        if (width < 160 || width > 4096 || height < 120 || height > 2560 || scale < 1024 || scale > 4096)
+            return {};
+        auto physical = [scale](int length) { return (length * scale + 1023) / 1024; };
+        if (physical(width) > 4096 || physical(height) > 2560)
+            return {};
+        return Viewport { { physical(width), physical(height) }, scale / 1024. };
+    }
+
+    void apply(WebView::HeadlessWebView& view) const
+    {
+        if (density != view.device_pixel_ratio())
+            view.set_device_pixel_ratio_for_testing(view.page(), density);
+        view.reset_viewport_size(pixels);
+    }
+};
+
 // The protocol always carries opaque BGRA rows, even when the compositor
 // supplies a larger backing allocation or a stride with padding.
 bool paint(WebView::HeadlessWebView const& view, FILE* output, u32 view_id = 0)
 {
     auto frame = view.backing_stores().displayed_frame();
     if (!frame.has_value() || !frame->shared_image_buffer)
+        return true;
+    // A monitor change can leave both physical dimensions unchanged.
+    if (frame->device_pixel_ratio != view.device_pixel_ratio())
         return true;
     auto image = frame->shared_image_buffer->bitmap_if_present();
     int width = frame->size.width();
@@ -269,11 +299,10 @@ struct Controls {
         if (!event.has_value())
             return false;
         if (auto resize = event->get_object("Resize"sv); resize.has_value()) {
-            auto width = resize->get_i32("width"sv).value_or(0);
-            auto height = resize->get_i32("height"sv).value_or(0);
-            if (width < 160 || width > 4096 || height < 120 || height > 2560 || resize->get_i32("scale"sv).value_or(1024) != 1024)
+            auto viewport = Viewport::parse(*resize);
+            if (!viewport.has_value())
                 return false;
-            view.reset_viewport_size({ width, height });
+            viewport->apply(view);
             return true;
         }
         if (auto key = event->get_array("Key"sv); key.has_value()) {
@@ -306,10 +335,12 @@ struct Controls {
             if (!x.has_value() || !y.has_value() || !std::isfinite(*x) || !std::isfinite(*y) || std::abs(*x) > 32768 || std::abs(*y) > 32768)
                 return false;
             if (motion) {
-                position = { static_cast<int>(*x), static_cast<int>(*y) };
+                auto scale = view.device_pixel_ratio();
+                position = { static_cast<int>(std::round(*x * scale)), static_cast<int>(std::round(*y * scale)) };
                 mouse.position = mouse.screen_position = position;
             } else {
                 mouse.type = Mouse::Type::MouseWheel;
+                // Like the Qt front end, supply wheel deltas in logical pixels.
                 mouse.wheel_delta_x = *x;
                 mouse.wheel_delta_y = *y;
             }

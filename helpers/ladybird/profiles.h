@@ -17,16 +17,8 @@ bool profile_fixture(URL::URL const& url)
         return false;
     auto path = url.serialize_path();
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
-        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv;
-}
-
-Optional<Web::DevicePixelSize> profile_size(JsonObject const& size)
-{
-    auto width = size.get_i32("width"sv).value_or(0);
-    auto height = size.get_i32("height"sv).value_or(0);
-    if (width < 160 || width > 4096 || height < 120 || height > 2560 || size.get_i32("scale"sv) != 1024)
-        return {};
-    return Web::DevicePixelSize { width, height };
+        || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
+        || path == "/screen"sv;
 }
 
 struct ProfilePane {
@@ -64,7 +56,7 @@ struct ProfileTest {
         auto address = message.get_string("url"sv);
         if (!size.has_value() || !address.has_value() || id <= last_id || panes.size() >= 32)
             return false;
-        auto viewport = profile_size(*size);
+        auto viewport = Viewport::parse(*size);
         auto url = URL::Parser::basic_parse(*address);
         if (!viewport.has_value() || !url.has_value() || !profile_fixture(*url) || url->serialize() != *address)
             return false;
@@ -72,11 +64,12 @@ struct ProfileTest {
         auto theme = Gfx::load_system_theme(theme_path.string());
         if (theme.is_error())
             return false;
-        auto created = WebView::HeadlessWebView::try_create(theme.release_value(), *viewport);
+        auto created = WebView::HeadlessWebView::try_create(theme.release_value(), viewport->pixels);
         if (created.is_error())
             return false;
         auto view = created.release_value();
         auto& page = *view;
+        viewport->apply(page);
         page.set_presents_from_cpu_memory(true);
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
