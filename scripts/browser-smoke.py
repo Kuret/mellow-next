@@ -382,12 +382,12 @@ class Window:
         ppm = checked("grim", "-g", f"{origin + 598},12 325x115", "-t", "ppm", "-")
         return ppm.count(bytes.fromhex("2d75db")) >= 48
 
-    def pixel(self, shade, x=550, tolerance=2):
+    def pixel(self, shade, x=550, tolerance=2, y=140):
         origin = self.get()["rect"]["x"]
         expected = bytes.fromhex(shade)
 
         def painted():
-            ppm = checked("grim", "-g", f"{origin + x},140 1x1", "-t", "ppm", "-")
+            ppm = checked("grim", "-g", f"{origin + x},{y} 1x1", "-t", "ppm", "-")
             return all(
                 abs(a - b) <= tolerance for a, b in zip(expected, ppm[-3:], strict=True)
             )
@@ -1310,7 +1310,129 @@ def exercise_fullscreen(left, right, send, base, visits):
     )
 
 
-def exercise_pointer(root, mixed, links=False, fullscreen=False):
+def exercise_groups(left, right, send, base, visits, mixed):
+    rect = left.get()["rect"]
+    color = GECKO if mixed else BLUE
+
+    def point(x, y):
+        send(f"move {rect['x'] + x} {y} {2 * WIDTH} {rect['height']}")
+
+    def move_to(n):
+        point(94, 139 + 36 * n)
+
+    def tap(n, modifier=None):
+        move_to(n)
+        if modifier:
+            held = sp.Popen(["wtype", "-M", modifier, "-s", "470", "-m", modifier])
+            time.sleep(0.16)
+        send("press")
+        send("release")
+        if modifier:
+            assert held.wait(3) == 0
+        time.sleep(0.22)
+
+    def menu(n, index, value=None):
+        move_to(n)
+        send("right")
+        time.sleep(0.2)
+        checked(
+            "wtype", *(["-k", "Down", "-s", "50"] * index), "-k", "Return", "-s", "175"
+        )
+        if value:
+            checked("wtype", "-d", "20", value, "-s", "50", "-k", "Return", "-s", "250")
+
+    def drag(n, x, y, cancel=False):
+        move_to(n)
+        send("press")
+        origin = 139 + 36 * n
+        for i in range(1, 11):
+            point(94 + (x - 94) * i // 10, origin + (y - origin) * i // 10)
+        time.sleep(0.18)
+        if cancel:
+            checked("wtype", "-k", "Escape", "-s", "140")
+        send("release")
+        time.sleep(0.32)
+
+    key("n", value="Trails")
+    for path, title, shade in [
+        ("/lake", "Lake journal", color),
+        ("/ridge", "Marble Ridge", PLUM),
+        ("/detour", "Later address", GREEN),
+    ]:
+        key("t", value=base + path)
+        left.title(title + " · Mellow Next")
+        left.pixel(shade)
+    menu(0, 0, "Survey")
+    wait("nested folder before the journal", lambda: left.has_site_icon(198, 26))
+    tap(2, "ctrl")
+    left.title("Later address · Mellow Next")
+    drag(2, 94, 175)
+    tap(1)
+    wait("two selected tabs folded together", lambda: not left.has_site_icon(198, 26))
+    tap(2)
+    left.title("Marble Ridge · Mellow Next")
+    tap(1)
+    wait("nested tabs expanded", lambda: left.has_site_icon(198, 26))
+    print(
+        "A context-created subfolder accepted a noncontiguous selection in sidebar order."
+    )
+    tap(2, "shift")
+    menu(2, 2, "Weekend")
+    wait("all three tabs grouped", lambda: left.has_site_icon(234, 26))
+    tap(0)
+    wait("new folder at root", lambda: left.has_site_icon(198, 26))
+    tap(2, "shift")
+    menu(2, 3)
+    checked(
+        "wtype",
+        "-k",
+        "Down",
+        "-s",
+        "65",
+        "-k",
+        "Down",
+        "-s",
+        "65",
+        "-k",
+        "Return",
+        "-s",
+        "230",
+    )
+    wait("existing folder expanded", lambda: left.has_site_icon(198, 26))
+    tap(0)
+    wait(
+        "all three tabs in the existing folder", lambda: not left.has_site_icon(198, 26)
+    )
+    tap(0)
+    tap(2)
+    left.title("Lake journal · Mellow Next")
+    tap(3, "shift")
+    menu(3, 0)
+    left.pixel(color, x=380)
+    left.pixel(GREEN, x=790)
+    print(
+        "A Shift range across folders made a new folder. Two selected siblings opened side by side."
+    )
+    drag(4, 845, 150, cancel=True)
+    left.pixel(GREEN, x=790)
+    drag(4, 395, rect["height"] - 65)
+    left.pixel(color, x=380)
+    left.pixel(GREEN, x=790)
+    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+    right.title(EMPTY)
+    assert visits == {"/lake": 1, "/ridge": 1, "/detour": 1}, visits
+    right.focus()
+    key("1")
+    right.title("Lake journal · Mellow Next")
+    right.pixel(color, x=380)
+    right.pixel(GREEN, x=790)
+    right.pixel(PLUM, x=380, y=rect["height"] - 70)
+    print(
+        "The lower edge split only the hovered pane. The peer loaded all three panes on selection."
+    )
+
+
+def exercise_pointer(root, mixed, links=False, fullscreen=False, groups=False):
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -1369,6 +1491,8 @@ def exercise_pointer(root, mixed, links=False, fullscreen=False):
         left.focus()
         if mixed:
             default_engine(True)
+        if groups:
+            return exercise_groups(left, right, send, base, visits, mixed)
         if fullscreen:
             return exercise_fullscreen(left, right, send, base, visits)
         if links:
@@ -3869,6 +3993,11 @@ if __name__ == "__main__":
         "--isolated", action="store_true", help="exercise isolated Spaces"
     )
     mode.add_argument(
+        "--groups",
+        action="store_true",
+        help="select multiple tabs and split panes by dragging",
+    )
+    mode.add_argument(
         "--fullscreen",
         action="store_true",
         help="check full-screen video inside a split",
@@ -3902,8 +4031,13 @@ if __name__ == "__main__":
             if args.quit
             else exercise_link
             if args.link
-            else partial(exercise_pointer, links=args.links, fullscreen=args.fullscreen)
-            if args.organize or args.links or args.fullscreen
+            else partial(
+                exercise_pointer,
+                links=args.links,
+                fullscreen=args.fullscreen,
+                groups=args.groups,
+            )
+            if args.organize or args.links or args.fullscreen or args.groups
             else exercise_offline
             if args.offline
             else exercise_history
