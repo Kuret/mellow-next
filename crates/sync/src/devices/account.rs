@@ -9,6 +9,7 @@ const HISTORY: u32 = 43;
 
 pub(crate) struct Account {
     pub(super) auth: Profile,
+    pub(super) location: RwLock<super::location::Location>,
     pub(super) key: Key,
     pub(super) installation: Installation,
     owner: Weak<Shared>,
@@ -103,6 +104,7 @@ impl Client {
         }
         let account = Account {
             auth: profile.credential(),
+            location: RwLock::new(super::location::Location::load(&db, profile)?),
             key,
             installation,
             owner: Arc::downgrade(&self.shared),

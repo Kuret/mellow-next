@@ -134,7 +134,7 @@ impl Session {
 
     pub(super) fn device_profile(&self) -> Result<Profile> {
         ensure!(!self.is_isolated(), "Choose an ordinary profile.");
-        let profile = self
+        let mut profile = self
             .files
             .storage
             .load(&self.files.source, self.paired, false)?
@@ -143,6 +143,7 @@ impl Session {
             profile.binding == self.files.binding,
             "The device profile changed."
         );
+        self.client.resolve_device_profile(&mut profile)?;
         Ok(profile)
     }
 

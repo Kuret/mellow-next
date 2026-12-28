@@ -16,7 +16,6 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const PENDING: u32 = 40;
-const PERSONAL: u32 = 41;
 
 type Result<T> = std::result::Result<T, LabError>;
 
@@ -80,21 +79,14 @@ impl Session {
         profile: &mellow_sync::Profile,
         grant: Option<&KeyHistory>,
     ) -> anyhow::Result<()> {
-        let saved: Option<String> = self.client.read_local(PERSONAL)?;
-        if saved.is_none() && grant.is_none() {
+        if grant.is_none() && !self.client.has_personal_binding()? {
             return Ok(());
         }
         anyhow::ensure!(
-            matches!(self.files.storage, Storage::Device(_))
-                && saved.as_ref().is_none_or(|s| s == &profile.endpoint),
+            matches!(self.files.storage, Storage::Device(_)),
             "The personal relay changed."
         );
-        self.client.enable_personal(profile, grant)?;
-        if saved.is_none() {
-            self.client
-                .replace_local(PERSONAL, &Some(&profile.endpoint))?;
-        }
-        Ok(())
+        self.client.enable_personal(profile, grant)
     }
 
     fn eligibility(&self) -> Result<Option<String>> {
@@ -105,7 +97,7 @@ impl Session {
             return Ok(None);
         }
         if self.paired {
-            return self.client.read_local(PERSONAL).map_err(|_| LabError::Save);
+            return Ok(self.client.personal_endpoint());
         }
         if self
             .files

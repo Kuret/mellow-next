@@ -45,7 +45,7 @@ impl Account {
             action,
         };
         match link::remote::exchange(
-            &self.auth.endpoint,
+            &self.endpoint(),
             "/v1/devices",
             &self.auth.token,
             &request,

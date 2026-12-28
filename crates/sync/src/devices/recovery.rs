@@ -103,7 +103,7 @@ pub struct Backup {
 impl Backup {
     pub fn new(client: &Client) -> Result<Self> {
         let account = client.manage()?;
-        Self::prepare(account.auth.binding, &account.auth.endpoint, &account.key)
+        Self::prepare(account.auth.binding, &account.endpoint(), &account.key)
     }
 
     fn prepare(owner: Binding, endpoint: &str, management: &Key) -> Result<Self> {

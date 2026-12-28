@@ -4,6 +4,7 @@
 mod account;
 mod envelope;
 mod handoff;
+mod location;
 mod management;
 mod recovery;
 pub(crate) use account::Account;
