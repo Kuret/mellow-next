@@ -1,9 +1,11 @@
 //! Files for a direct TLS relay. A backup can rebuild the encrypted log,
 //! but never contains the TLS identity of this installation.
+mod renew;
 use crate::Log;
 use anyhow::{Context, Result, ensure};
 use mellow_wire::{direct::Identity, link::Transport};
 use rand::{RngCore, rngs::OsRng};
+pub use renew::{DirectService, renew};
 use rustix::{fs::OFlags, process::geteuid};
 use std::{
     fs::{self, File},
@@ -94,6 +96,14 @@ pub struct DirectRelay {
 impl DirectRelay {
     pub fn open(dir: &Path) -> Result<Self> {
         directory(dir)?;
+        ensure!(
+            !renew::pending(dir)?,
+            "A server key change is pending. Start the relay to finish it."
+        );
+        Self::read(dir)
+    }
+
+    fn read(dir: &Path) -> Result<Self> {
         let mut key = private_file(&dir.join(KEY))?;
         ensure!(key.metadata()?.len() == 32, "Invalid relay identity.");
         let mut seed = Zeroizing::new([0u8; 32]);
