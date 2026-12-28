@@ -47,6 +47,7 @@ pub(super) enum Panel {
     Updates,
     ClearHistory,
     Sites,
+    SiteInterval,
     ConfirmSites(site_data::Change),
     Hide,
     Discard(String),
@@ -112,6 +113,7 @@ pub(super) enum Op {
     Remember,
     Clear,
     ChangeSites(site_data::Change),
+    SetSiteInterval(mellow_model::Id, u16),
     Download(downloads::Action),
     Space(SpaceChoice),
     DeleteSpace(String),
@@ -590,6 +592,7 @@ impl Browser {
                 self.saved();
             }
             Op::ChangeSites(change) => self.change_sites(change, cx),
+            Op::SetSiteInterval(id, days) => self.set_site_interval(id, days, at, cx),
             Op::Remember => {
                 self.prefs.remember_history = !self.prefs.remember_history;
                 self.saved();

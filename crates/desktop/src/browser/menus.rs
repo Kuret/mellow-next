@@ -790,6 +790,7 @@ impl Browser {
                 }
             }
             Sites => return self.site_options(),
+            SiteInterval => return self.site_intervals(),
             ConfirmSites(change) => return change.confirmation(),
             ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
             Keep(url) => return self.keep_spaces(url),
@@ -1001,6 +1002,7 @@ impl Browser {
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
             Sites => return self.site_header(),
+            SiteInterval => return self.interval_header(),
             ConfirmSites(change) => return change.header(&self.core),
             Sync if self.importing => ("Connecting…", ""),
             Sync if self.core.is_isolated() => {
@@ -1232,8 +1234,8 @@ impl Browser {
             None
         };
         let width = match panel {
-            History | About | Updates | Interrupted | Downloads | Sites | ConfirmSites(_)
-            | SwitchProfile => 346.,
+            History | About | Updates | Interrupted | Downloads | Sites | SiteInterval
+            | ConfirmSites(_) | SwitchProfile => 346.,
             SavedTabs(_) | Devices(_) => 396.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,

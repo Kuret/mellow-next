@@ -15,6 +15,7 @@ pub(super) struct Partition {
     recents: mellow_desktop::switcher::Recents,
     pub(super) pages: HashMap<String, Page>,
     pub(super) storage: mellow_host::SiteData,
+    pub(super) site_days: u16,
     pub(super) files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
 }
@@ -44,6 +45,7 @@ impl Partition {
             recents: Default::default(),
             pages: Default::default(),
             storage: Default::default(),
+            site_days: 0,
             files: Default::default(),
             icons: Default::default(),
         }
@@ -213,6 +215,7 @@ impl Browser {
         swap(&mut self.prefs, &mut other.prefs);
         swap(&mut self.pages, &mut other.pages);
         swap(&mut self.storage, &mut other.storage);
+        swap(&mut self.site_days, &mut other.site_days);
         swap(&mut self.files, &mut other.files);
         swap(&mut self.icons, &mut other.icons);
         swap(&mut self.history, &mut other.history);

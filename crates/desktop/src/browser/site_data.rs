@@ -75,6 +75,15 @@ impl Change {
     }
 }
 
+fn interval_name(days: u16) -> &'static str {
+    match days {
+        1 => "1 day",
+        7 => "7 days",
+        30 => "30 days",
+        _ => "Off",
+    }
+}
+
 impl Browser {
     pub(super) fn site_options(&self) -> Vec<Entry> {
         let previous = self.storage.generation();
@@ -86,7 +95,7 @@ impl Browser {
             }))
         };
         let saved = previous.is_some();
-        vec![
+        let mut options = vec![
             Entry::new(
                 if saved { "check" } else { "hard-drive" },
                 "Keep site data after quitting",
@@ -94,8 +103,98 @@ impl Browser {
             )
             .hint(if saved { "On" } else { "Off" }),
             Entry::new("trash-2", "Clear site data…", change(saved)).danger(),
-            Entry::new("arrow-left", "Settings", Op::Menu(Panel::Settings)).gap(),
-        ]
+        ];
+        if saved {
+            options.push(
+                Entry::new(
+                    "clock-3",
+                    "Clear automatically",
+                    Op::Menu(Panel::SiteInterval),
+                )
+                .hint(interval_name(self.site_days)),
+            );
+        }
+        options.push(Entry::new("arrow-left", "Settings", Op::Menu(Panel::Settings)).gap());
+        options
+    }
+
+    pub(super) fn interval_header(&self) -> (String, String) {
+        let when = if self.core.is_isolated() {
+            "The next time you open this isolated Space after the interval, both engines will sign you out here and reset uBlock Origin."
+        } else {
+            "The next time you open this profile after the interval, both engines will sign you out in all ordinary Spaces and reset uBlock Origin."
+        };
+        (
+            "Clear site data automatically".into(),
+            format!("{when} Tabs and history stay. Open pages won’t be interrupted."),
+        )
+    }
+
+    pub(super) fn site_intervals(&self) -> Vec<Entry> {
+        let mut options = vec![Entry::new(
+            "arrow-left",
+            "Site data",
+            Op::Menu(Panel::Sites),
+        )];
+        if let Some(id) = self.storage.generation() {
+            for days in [0, 1, 7, 30] {
+                options.push(Entry::new(
+                    if self.site_days == days {
+                        "check"
+                    } else {
+                        "clock-3"
+                    },
+                    interval_name(days),
+                    Op::SetSiteInterval(id, days),
+                ));
+            }
+        }
+        options
+    }
+
+    pub(super) fn set_site_interval(&mut self, id: Id, days: u16, at: Pos, cx: &mut Cx) {
+        if self.importing
+            || self.sidebar.locked
+            || self.preview.is_some()
+            || self.storage.generation() != Some(id)
+        {
+            return;
+        }
+        self.popup(Panel::Sites, at);
+        if days == self.site_days {
+            return;
+        }
+        let core = self.core.clone();
+        let worker = cx.background_executor().clone();
+        self.importing = true;
+        cx.spawn(async move |entity, cx| {
+            let owner = core.clone();
+            let result = worker
+                .spawn(async move { owner.set_site_interval(id, days) })
+                .await;
+            let _ = entity.update(cx, |this, cx| {
+                this.importing = false;
+                if Arc::ptr_eq(&core, &this.core)
+                    && this.storage.generation() == Some(id)
+                    && !this.sidebar.locked
+                {
+                    if result.is_ok() {
+                        this.site_days = days;
+                    } else {
+                        this.tell("Couldn’t save when to clear site data. Try again.");
+                    }
+                } else if result.is_ok()
+                    && let Some(parked) = this
+                        .parked
+                        .values_mut()
+                        .find(|p| p.storage.generation() == Some(id))
+                {
+                    parked.site_days = days;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn site_header(&self) -> (String, String) {
@@ -124,9 +223,23 @@ impl Browser {
             return true;
         }
         let Ok(state) = self.core.site_storage() else {
+            // Expired stores must never reopen on a cleanup failure. Let
+            // the next user action retry after freeing any retired slots.
+            if let Some(cx) = retry {
+                let owner = self.core.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = owner.clear_retired_sites();
+                    })
+                    .detach();
+            }
             self.tell("Couldn’t open site data on this device.");
             return false;
         };
+        self.site_days = state.clear_after_days;
+        if state.cleared {
+            self.tell("Scheduled site data clear finished. Tabs and history are still here.");
+        }
         if self.core.is_protected() {
             self.storage = mellow_host::SiteData::restricted(state.saved);
         } else if let Some(store) = state.saved {
