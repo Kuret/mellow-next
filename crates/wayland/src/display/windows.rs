@@ -119,12 +119,17 @@ impl Scene {
         });
     }
 
-    pub(crate) fn arrange(&mut self, channels: &Channels, time: u32) {
+    pub(crate) fn arrange(
+        &mut self,
+        channels: &Channels,
+        time: u32,
+    ) -> Option<std::sync::mpsc::SyncSender<()>> {
         let pending = std::mem::take(&mut *channels.pending.lock().unwrap());
         self.layout(pending.layout, time);
         for (id, event) in pending.events {
             self.send_view(id, event, time);
         }
+        pending.flushed
     }
 
     fn layout(&mut self, layout: Option<Layout>, time: u32) {

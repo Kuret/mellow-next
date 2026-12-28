@@ -4,12 +4,19 @@
 use super::{Control, Input, WebAction};
 use anyhow::{Result, ensure};
 use mellow_surface::{Button, ProfileCommand, ViewId};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::mpsc::{self, Receiver, SyncSender},
+};
+
+type Batch = (Vec<(ViewId, Input)>, Option<SyncSender<()>>);
 
 #[derive(Default)]
 pub(super) struct Seat {
     sizes: BTreeMap<ViewId, f64>,
     events: Vec<(ViewId, Input)>,
+    unflushed: bool,
+    flushed: Option<SyncSender<()>>,
 }
 
 fn evdev(code: u16) -> Option<u32> {
@@ -89,11 +96,34 @@ fn key(code: u16, modifiers: u32, text: &str) -> Option<(u32, u32)> {
 }
 
 impl Seat {
-    pub(super) fn take(&mut self) -> Vec<(ViewId, Input)> {
-        std::mem::take(&mut self.events)
+    pub(super) fn take(&mut self) -> Batch {
+        (std::mem::take(&mut self.events), self.flushed.take())
+    }
+
+    // Keyboard and pointer activity goes through Wayland, while GTK
+    // executes edit commands from a separate pipe. A click that focuses
+    // a field must precede text intended for it, even when the previous
+    // batch is already in transit to the compositor.
+    pub(super) fn before_control(&mut self, command: &ProfileCommand) -> Option<Receiver<()>> {
+        if !self.unflushed
+            || !matches!(
+                command,
+                ProfileCommand::Send {
+                    command: Control::Web(_),
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        let (send, receive) = mpsc::sync_channel(1);
+        self.flushed = Some(send);
+        self.unflushed = false;
+        Some(receive)
     }
 
     fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
+        self.unflushed = true;
         if let Some((view, prior @ Input::Motion(..))) = self.events.last_mut()
             && *view == id
             && matches!(event, Input::Motion(..))
@@ -223,6 +253,25 @@ mod tests {
     }
 
     #[test]
+    fn text_waits_for_a_preceding_native_click_once() -> Result<()> {
+        let id = ViewId::MIN;
+        let command = ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Text("É".into())),
+        };
+        let mut seat = Seat::default();
+        assert!(seat.before_control(&command).is_none());
+        seat.push(id, Input::Button(0x110, true))?;
+        assert_eq!(seat.take().0.len(), 1);
+        let done = seat.before_control(&command).unwrap();
+        assert!(done.try_recv().is_err());
+        seat.take().1.unwrap().try_send(())?;
+        done.try_recv()?;
+        assert!(seat.before_control(&command).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn scroll_scales_with_the_target_not_the_active_view() -> Result<()> {
         let mut seat = Seat::default();
         for (key, factor) in [(1, 1.), (2, 1.5)] {
@@ -250,7 +299,7 @@ mod tests {
         let first = ViewId::MIN;
         let second = ViewId::new(2).unwrap();
         assert_eq!(
-            seat.take(),
+            seat.take().0,
             [
                 (second, Input::Motion(3., 3.)),
                 (second, Input::Scroll(6., -15.)),

@@ -23,6 +23,7 @@ pub(crate) struct Channels {
 pub(crate) struct Updates {
     pub layout: Option<Layout>,
     pub events: Vec<(ViewId, Input)>,
+    pub flushed: Option<SyncSender<()>>,
 }
 
 pub struct Profile {
@@ -69,21 +70,24 @@ impl Profile {
         &mut self,
         layout: BTreeMap<ViewId, Viewport>,
     ) -> Result<BTreeMap<ViewId, Frame>> {
-        self.dispatch(layout, Vec::new())
+        self.dispatch(layout, Vec::new(), None)
     }
 
     /// The compositor resolves each event against the latest trusted
     /// viewport. A discarded or hidden target must never donate an event
     /// to another page, even if it is now at exactly the same coordinates.
+    /// A single producer can request a signal after these events have
+    /// reached the Wayland socket, before switching to a second channel.
     pub fn dispatch(
         &mut self,
         layout: BTreeMap<ViewId, Viewport>,
         events: Vec<(ViewId, Input)>,
+        flushed: Option<SyncSender<()>>,
     ) -> Result<BTreeMap<ViewId, Frame>> {
         if let Some(reason) = self.display.error() {
             bail!(reason);
         }
-        if layout != self.last || !events.is_empty() {
+        if layout != self.last || !events.is_empty() || flushed.is_some() {
             let mut pending = self.channels.pending.lock().unwrap();
             ensure!(
                 pending.events.len().saturating_add(events.len()) <= 2048,
@@ -97,6 +101,10 @@ impl Profile {
                 });
                 pending.layout = Some(layout.clone());
                 self.last = layout;
+            }
+            if let Some(signal) = flushed {
+                ensure!(pending.flushed.is_none(), "Pending display flush.");
+                pending.flushed = Some(signal);
             }
             pending.events.extend(events);
             drop(pending);
@@ -120,8 +128,20 @@ mod tests {
         let home = tempfile::tempdir()?;
         let mut profile = Profile::attach(home.path(), "x".repeat(48))?;
         let events = vec![(ViewId::MIN, Input::Key(14, true)); 2049];
-        assert!(profile.dispatch(Layout::new(), events).is_err());
+        assert!(profile.dispatch(Layout::new(), events, None).is_err());
         assert!(profile.update(Layout::new())?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn flush_after_an_already_drained_batch_still_wakes_the_display() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut profile = Profile::attach(home.path(), "x".repeat(48))?;
+        for _ in 0..3 {
+            let (send, receive) = mpsc::sync_channel(1);
+            profile.dispatch(Layout::new(), Vec::new(), Some(send))?;
+            receive.recv_timeout(Duration::from_secs(2))?;
+        }
         Ok(())
     }
 

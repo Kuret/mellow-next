@@ -298,7 +298,7 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn paint(&self, display: &mut mellow_wayland::Profile) -> Result<()> {
-        let events = self
+        let (events, flushed) = self
             .seat
             .as_ref()
             .map(|seat| seat.lock().unwrap().take())
@@ -331,7 +331,7 @@ impl Hub {
         }
         // The compositor thread owns GTK buffers and does the expensive
         // composition asynchronously. Exchange only the latest frames.
-        let frames = display.dispatch(layout, events)?;
+        let frames = display.dispatch(layout, events, flushed)?;
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
                 *route.state.frame.lock().unwrap() = Some(Surface::Pixels(frame));
@@ -415,6 +415,13 @@ impl Hub {
                         if seat.lock().unwrap().route(&mut command)? {
                             self.notify();
                             continue;
+                        }
+                        let flushed = seat.lock().unwrap().before_control(&command);
+                        if let Some(flushed) = flushed {
+                            self.notify();
+                            flushed
+                                .recv_timeout(Duration::from_secs(2))
+                                .context("The display stopped accepting input.")?;
                         }
                         command
                     } else {

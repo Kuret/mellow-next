@@ -220,8 +220,11 @@ fn run(
         }
         display.dispatch_clients(&mut scene)?;
         let time = start.elapsed().as_millis() as u32;
-        if let Some((_, channels)) = &profile {
-            scene.arrange(channels, time);
+        if let Some((_, channels)) = &profile
+            && let Some(signal) = scene.arrange(channels, time)
+        {
+            display.flush_clients()?;
+            let _ = signal.try_send(());
         }
         for input in events.try_iter().take(256) {
             scene.input(input, time)
