@@ -1,6 +1,7 @@
 mod bootstrap;
 mod exchange;
 mod progress;
+mod spans;
 mod trail;
 mod transit;
 use crate::{Key, records::LocalRecords, recovery};
@@ -192,9 +193,10 @@ impl Replica {
         );
         // A missing unconfirmed operation may leave MAX(local_counter)
         // unchanged. Both unique sequences must be complete, including the
-        // part of the journal covered by a checkpoint. Only a journal that
-        // began from a sealed join record can omit the preceding entries.
+        // part covered by a checkpoint. Only a sealed first sync or a
+        // verified interval of peer edits may omit committed entries.
         let origin = bootstrap::origin(&db)?;
+        let skipped = spans::skipped(&db, origin, applied)?;
         let (entries, last, locals, counter_end, invalid): (Seq, Seq, u64, u64, u64) = db
             .query_row(
                 "SELECT count(seq),COALESCE(MAX(seq),0),count(local_counter),
@@ -208,7 +210,7 @@ impl Replica {
         ensure!(
             invalid == 0
                 && origin <= applied
-                && received == entries + origin.saturating_sub(1)
+                && received == entries + origin.saturating_sub(1) + skipped
                 && last == received
                 && locals == counter
                 && counter_end == counter
@@ -266,6 +268,7 @@ impl Replica {
             None => (0, Base::default()),
         };
         self.verify_origin(&key, cursor, base.last_edit)?;
+        self.verify_spans(&key, cursor, base.last_edit)?;
         let mut pending = VecDeque::new();
         let mut catch_up = recovery::CatchUp::default();
         let mut read_through = cursor;

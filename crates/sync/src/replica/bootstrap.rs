@@ -1,6 +1,6 @@
-//! A new device can start with one authenticated anchor. The remainder
-//! of the committed journal and all local counters must be gap-free. No
-//! other journal can start later than sequence one.
+//! A new device can start with one authenticated anchor. No other journal
+//! can start later than sequence one. Any subsequent checkpoint jumps
+//! must separately prove their boundaries in the local journal.
 use super::{
     Binding, Connection, Envelope, Id, Key, Replica, Result, Revision, Seq, check_header, ensure,
 };
