@@ -179,7 +179,7 @@ impl Backend {
     fn web_channel(self) -> bool {
         match self {
             #[cfg(target_os = "linux")]
-            Self::LadybirdProbe { linked, .. } => linked,
+            Self::LadybirdProbe { linked, .. } => cfg!(feature = "ladybird-comparison") && linked,
             _ => !self.probe(),
         }
     }
@@ -236,7 +236,7 @@ impl Backend {
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(target_os = "linux")]
-            Self::LadybirdProbe { filter, linked } => {
+            Self::LadybirdProbe { filter, .. } => {
                 let address = probe.context("Ladybird requires a local test page.")?;
                 validate(address)?;
                 let mut child = isolated(binary, home);
@@ -245,7 +245,7 @@ impl Backend {
                     .stdout(Stdio::piped())
                     .env(
                         "MELLOW_MODE",
-                        if linked {
+                        if self.web_channel() {
                             "ladybird-compare-1"
                         } else {
                             "ladybird-probe-1"
