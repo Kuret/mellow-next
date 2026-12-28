@@ -53,6 +53,12 @@ Use two controlled pages with separate audio controls. Open **Page protections**
 
 Test website permissions only with a [simulated camera and microphone](BUILD.md).
 
+## Check a practice login
+
+Follow [Try a desktop password manager](BROWSER.md#try-a-desktop-password-manager) with a disposable test item. Compare the exact site shown in the manager and in Mellow. Return to the same window and check that each sample value reaches the intended field. Try Chromium and Gecko separately. Reload during sign-in mode, then repeat with a navigation from a second device. After each change, check that Mellow pauses typing before the new page receives any text. End sign-in mode before trying again.
+
+On the Fold, run the [Android Autofill check](BROWSER.md#try-android-autofill). Record the engine, Android version, provider and whether the provider identifies the exact site. Keep real logins, clipboard contents and screen recordings of the manager out of the test.
+
 ## Check file downloads
 
 From an ordinary tab on the private test page, click the **sample snapshot**. Check the displayed origin before saving. Cancel once, then save twice to the same folder and verify that the first copy is unchanged. Check that the peer never opened the file. On Windows, try **Downloads** and a custom folder. Confirm that Windows applies its local attachment policy and refuses an unsafe save. On Android, use Gecko, cancel from the system picker, then try the same file again. On iOS, try **Save to Files…** and cancel during the transfer. Recheck in Preview and in a protected Space, where saving must be unavailable.

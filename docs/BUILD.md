@@ -147,13 +147,15 @@ python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). If the startup probe fails, Chromium sends pixels through the usual pipe. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
 
-On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The last runs the accelerated Chromium check under Proton. Both GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
+On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The fourth checks sign-in mode in both engines. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --wheel --scale 1.5
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --wheel
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --login
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
 ```
@@ -228,6 +230,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --links
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --login
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --login
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --capture
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --capture
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
@@ -250,6 +254,8 @@ The Android checks exercise the [WebView navigation callbacks](https://developer
 The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
+
+The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
 The camera and microphone tests require `bwrap` from bubblewrap. The `--capture` run uses Chromium. Use `--mixed --capture` to run the same check in Gecko. Both runs and the [engine tests](../crates/host/tests/web/permissions.rs) use a simulated camera and microphone in an isolated device namespace. The two-window tests suspend each helper to check the shutdown deadline.
 

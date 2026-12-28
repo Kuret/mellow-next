@@ -140,7 +140,19 @@ Use a made-up login. In the two-device test, open the **practice login** link on
 
 Approval stays on this device. Preview, isolated and protected Spaces, recovered pages and local form results keep Autofill off. A filled form counts as an edit, so closing the tab on another device leaves a local copy. Close that copy after testing.
 
-[1Password’s Android guide](https://support.1password.com/android-autofill/) doesn’t list Mellow Next. Support for this browser still needs a device test. On desktop the 1Password extension is unavailable. You can open [Quick Access](https://support.1password.com/quick-access/) with **Ctrl+Shift+Space** on Windows or Linux to look up a test item. Compare the website with **Page protections** yourself. [1Password verifies the browser](https://support.1password.com/1password-browser-security/) before connecting its extension to the desktop app.
+[1Password’s Android guide](https://support.1password.com/android-autofill/) doesn’t list Mellow Next. Support for this browser still needs a device test.
+
+## Try a desktop password manager
+
+Open the **practice login** from the two-device test in an ordinary Space. Use made-up details only. Sign-in mode works with Chromium and Gecko on HTTPS pages and local test pages on loopback.
+
+1. Choose **Page protections → Password manager** or press **Ctrl+Shift+P** (**⌘⇧P** on Mac). Check the site, including the port, against your test login. Choose **Start sign-in mode**.
+2. Select the username field. If you use 1Password, open [Quick Access](https://support.1password.com/quick-access/) with **Ctrl+Shift+Space** on Windows or Linux. On Windows, [Auto-Type](https://support.1password.com/windows-auto-type/) is optional. Leave automatic submission off for this test.
+3. Check the window and field again before typing or pasting. Mellow checks the top-level page. It can’t check individual fields or embedded frames. Choose **Done** or press **Escape** when you finish.
+
+You can switch to your manager and back. If Mellow detects a reload or a change to the page during sign-in mode, it pauses keyboard input. End sign-in mode and check the new page before continuing. Anything already sent to a page stays with that page. Other browser commands, such as opening Finder, end sign-in mode.
+
+Mellow doesn’t open the manager or read your vault. The preview has no 1Password extension. Leave the preview out of [1Password’s trusted browsers](https://support.1password.com/additional-browsers/).
 
 ## Review a camera or microphone request
 
