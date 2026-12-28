@@ -99,6 +99,11 @@ fn main() -> Result<()> {
     }
     let saved = env::var_os("MELLOW_SITES").map(PathBuf::from);
     gtk::init()?;
+    // Mellow already applies the real output scale to each view. Avoid
+    // deriving another zoom factor from the private Wayland monitor.
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_xft_dpi(96 * 1024);
+    }
     let (send, receive) = async_channel::bounded(256);
     thread::Builder::new()
         .name("webkit-reader".into())
