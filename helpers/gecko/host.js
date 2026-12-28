@@ -164,13 +164,14 @@ async function runBrowser() {
     safeForUntrustedWebProcess: true,
   });
   const owners = new Map();
+  const media = installMedia(owners);
   installPageDialogs(owners);
   installFilePicker(owners);
   const transfers = await installDownloads(owners);
   enforcePolicy(owners);
   listenForCommands(
     manager
-      ? profileController(blocker, owners, transfers)
+      ? profileController(blocker, owners, transfers, media)
       : startView(blocker, owners),
   );
 }
@@ -186,7 +187,18 @@ function startView({ extension, action }, owners) {
   const uploads = attached
     ? fileChooser(view, attached.transfers.directory)
     : null;
-  owners.set(browser, { protection, emit, files, dialogs, uploads });
+  const media = attached?.media?.(
+    browser,
+    emit,
+    () =>
+      !closed &&
+      !hidden &&
+      !loading &&
+      !tools.focused &&
+      view.active === browser &&
+      attached.live(),
+  );
+  owners.set(browser, { protection, emit, files, dialogs, uploads, media });
   guardTabs(protection);
   browser.focus();
   view.wake();
@@ -270,6 +282,7 @@ function startView({ extension, action }, owners) {
   const progress = {
     async onLocationChange(target, prog, request, uri, flags) {
       if (target !== browser || !prog?.isTopLevel || !web(uri?.spec)) return;
+      media?.cancel();
       const observed = ++navigation;
       if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
         emit({ Failure: { url: uri.spec, code: -2 } });
@@ -317,6 +330,7 @@ function startView({ extension, action }, owners) {
       )
         return;
       if (flags & wp.STATE_START) {
+        media?.cancel();
         dialogs?.navigate();
         uploads?.cancel();
         loading = true;
@@ -402,6 +416,8 @@ function startView({ extension, action }, owners) {
       quit();
     } else if (data.Pulse) {
       pulse(data.Pulse);
+    } else if (data.Capture) {
+      media?.command(data.Capture);
     } else if (data.Upload) {
       uploads?.answer(data.Upload);
     } else if (data.Dialog) {
@@ -409,6 +425,7 @@ function startView({ extension, action }, owners) {
     } else if (data.Download) {
       files?.answer(data.Download);
     } else if (data.Inspector) {
+      media?.cancel();
       tools.command(data.Inspector);
     } else if (data.Input) {
       if (data.Input.Resize) view.resize(data.Input.Resize);
@@ -421,7 +438,10 @@ function startView({ extension, action }, owners) {
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;
       hidden = data.Freeze;
-      if (hidden) exitFullscreen();
+      if (hidden) {
+        media?.cancel();
+        exitFullscreen();
+      }
       applySound();
     } else if (data.Web) {
       let action = data.Web;
@@ -446,6 +466,7 @@ function startView({ extension, action }, owners) {
         action = { Text: action.Paste };
       }
       if (action.Blocker) {
+        media?.cancel();
         uploads?.cancel();
         tools.close();
         protection.show(action.Blocker);
@@ -482,6 +503,7 @@ function startView({ extension, action }, owners) {
         action === "Back" ||
         action === "Forward"
       ) {
+        media?.cancel();
         dialogs?.navigate();
         uploads?.cancel();
       }
@@ -489,8 +511,10 @@ function startView({ extension, action }, owners) {
         !tools.focused &&
         ((action.Click?.down && action.Click.button === "Left") ||
           (action.Key?.down && [13, 32].includes(action.Key.code)))
-      )
+      ) {
+        media?.input();
         uploads?.input();
+      }
       if (
         action.Click?.down ||
         action.Key?.down ||

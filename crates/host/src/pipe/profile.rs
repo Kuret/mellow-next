@@ -46,6 +46,7 @@ impl SiteData {
     pub fn releasing_capture(&self) -> bool {
         self.chromium
             .iter()
+            .chain(self.gecko.iter())
             .chain(self.draining.iter())
             .any(|pool| pool.hub.capture.releasing())
     }
@@ -175,6 +176,7 @@ struct Route {
 #[derive(Default)]
 pub(super) struct Hub {
     pub(super) capture: capture::Watch,
+    can_capture: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
@@ -492,7 +494,6 @@ struct Pool {
     wake: SyncSender<()>,
     next: u32,
     inspectable: bool,
-    capture: bool,
 }
 impl Pool {
     fn start(
@@ -509,6 +510,7 @@ impl Pool {
         let (wake, reader) = mpsc::sync_channel(1);
         let hub = Arc::new(Hub {
             native: backend.native(),
+            can_capture: !restricted && cfg!(any(target_os = "linux", target_os = "windows")),
             ..Hub::default()
         });
         let target = hub.clone();
@@ -534,9 +536,6 @@ impl Pool {
             wake,
             next: 0,
             inspectable: backend.inspectable(),
-            capture: !restricted
-                && cfg!(any(target_os = "linux", target_os = "windows"))
-                && matches!(backend, Backend::Chromium { .. }),
         })
     }
 
@@ -594,7 +593,7 @@ impl Pool {
             size,
             web: true,
             inspectable: self.inspectable,
-            capture: self.capture,
+            capture: self.hub.can_capture,
         }))
     }
 }
@@ -656,6 +655,7 @@ fn supervise(
             inspector,
             gecko::Mode::Profile {
                 namespace: namespace.as_deref(),
+                capture: hub.can_capture,
                 saved: lease.as_ref().map(|lease| lease.path()),
             },
         )?,

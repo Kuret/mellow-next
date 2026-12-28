@@ -47,6 +47,7 @@ FILES = {
 
 ACTORS = ("MellowParent.sys.mjs", "MellowChild.sys.mjs")
 SCRIPTS = (
+    "capture.js",
     "dialog.js",
     "download.js",
     "upload.js",

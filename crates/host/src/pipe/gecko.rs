@@ -48,6 +48,7 @@ pub(super) enum Mode<'a> {
         native: bool,
     },
     Profile {
+        capture: bool,
         namespace: Option<&'a str>,
         saved: Option<&'a Path>,
     },
@@ -101,7 +102,12 @@ pub(super) fn connect(
     let mut command = isolated(binary, home);
     let (version, native) = match mode {
         Mode::Dedicated { native } => ("v1", native),
-        Mode::Profile { namespace, .. } => {
+        Mode::Profile {
+            namespace, capture, ..
+        } => {
+            if capture {
+                command.env("MELLOW_MEDIA", "1");
+            }
             if let Some(key) = namespace {
                 command.env("MELLOW_WINDOW_KEY", key);
             }

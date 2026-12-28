@@ -173,12 +173,19 @@ iframe{display:block;border:none;width:250px;height:50px}</style>
     }
 </script>"></iframe>
 <button onclick="location.hash='next';document.title='Changed'">Change</button>
+<button onclick="tracks.find(t=>t.kind==='video').stop();document.title='Only audio'">Stop camera</button>
+<button onclick="start(true,true,true)">Quick stop</button>
 <script>
-async function start(audio,video){
+async function start(audio,video,quick=false){
     document.title='Asked';
     try{
         const stream=await navigator.mediaDevices.getUserMedia({video,audio});
         window.tracks=stream.getTracks();
+        if (quick) {
+            tracks.forEach(t=>t.stop());
+            document.title="Quick stop";
+            return;
+        }
         document.title='Started '+tracks.map(t=>t.kind).sort().join(' ');
     }catch(error){document.title='Denied '+error.name}
 }
@@ -211,11 +218,52 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
 "#,
     )?;
     fs::set_permissions(&launch, fs::Permissions::from_mode(0o700))?;
-    check_capture(|profile, url, size| profile.chromium(launch.clone(), url, size, true))
+    check_capture(false, |profile, url, size| {
+        profile.chromium(launch.clone(), url, size, true)
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "Requires Gecko plus bubblewrap with synthetic input devices"]
+fn gecko_capture_consent() -> Result<()> {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+    };
+    let binary = PathBuf::from(env::var("MELLOW_GECKO")?).canonicalize()?;
+    let folder = tempfile::tempdir()?;
+    symlink(binary, folder.path().join("browser"))?;
+    let launch = folder.path().join("test-gecko");
+    // Only the disposable test profile ever sees these prefs. Keep the
+    // normal consent path even for synthetic tracks. Expose no host
+    // camera, sound device, audio server, or desktop portal to this process.
+    fs::write(
+        &launch,
+        br#"#!/bin/sh
+set -eu
+base=${0%/*}
+prefs="$MELLOW_HOST_HOME/profile/user.js"
+test -f "$prefs" && test ! -L "$prefs" || exit 1
+cat >>"$prefs" <<'PREFS'
+
+user_pref("media.navigator.streams.fake", true);
+user_pref("media.navigator.permission.fake", true);
+PREFS
+exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \
+ --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" "$base/browser" "$@"
+"#,
+    )?;
+    fs::set_permissions(&launch, fs::Permissions::from_mode(0o700))?;
+    check_capture(true, |profile, url, size| {
+        profile.gecko(launch.clone(), url, size)
+    })
 }
 
 #[cfg(target_os = "linux")]
 fn check_capture(
+    individual_tracks: bool,
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
     use mellow_host::{
@@ -306,6 +354,20 @@ fn check_capture(
         // A second tab in the exact same profile still has no grant.
         b.click(y);
         denied(&mut b)?;
+        if devices == Both {
+            a.click(325.);
+            a.title("Only audio")?;
+            // CEF reports the active stream until its final track closes.
+            if individual_tracks {
+                a.wait(|e| {
+                    *e == E::Capture(V::InUse {
+                        id: r.id,
+                        devices: Microphone,
+                    })
+                })?;
+            }
+            ensure!(!a.seen.contains(&E::Capture(V::Ended(r.id))));
+        }
         a.click(175.);
         a.title("Ended")?;
         ended(&mut a, r.id)?;
@@ -329,11 +391,56 @@ fn check_capture(
     denied(&mut a)?;
     let r = request(10, Microphone);
     ask(&mut a, &r, 25.)?;
+    a.seen.clear();
     a.host.web(A::Reload { fresh: false });
     ended(&mut a, r.id)?;
     a.host.capture(C::Allow(r));
+    a.wait(|e| {
+        matches!(
+            e,
+            E::Address {
+                same_document: false,
+                ..
+            }
+        )
+    })?;
+    a.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
     a.title("Call")?;
+    a.seen.clear();
     a.click(25.);
     denied(&mut a)?;
+
+    let r = request(11, Both);
+    ask(&mut a, &r, 375.)?;
+    a.host.capture(C::Allow(r.clone()));
+    a.title("Quick stop")?;
+    ended(&mut a, r.id)?;
+
+    let r = request(12, Microphone);
+    ask(&mut a, &r, 25.)?;
+    a.host.capture(C::Allow(r.clone()));
+    a.title("Started audio")?;
+    drop(a);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while profile.releasing_capture() {
+        ensure!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    b.click(75.);
+    denied(&mut b)?;
+    let mut restricted = SiteData::restricted(None);
+    let host = launch(&mut restricted, url.clone(), Size::new(720, 460))?;
+    ensure!(!host.can_request_capture());
+    ensure!(!host.capture(C::Listen {
+        id: r.id,
+        origin: site.origin.clone()
+    }));
+    let mut tab = Tab { host, seen: vec![] };
+    tab.address(&url, true)?;
+    tab.title("Call")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(125.);
+    tab.wait(|e| matches!(e, E::Title { title, .. } if matches!(title.as_str(), "Denied TypeError" | "Denied NotAllowedError")))?;
+    ensure!(!tab.seen.iter().any(|e| matches!(e, E::Capture(_))));
     Ok(())
 }
