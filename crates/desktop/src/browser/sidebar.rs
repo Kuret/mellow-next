@@ -922,6 +922,11 @@ impl Browser {
         {
             rail = rail.child(indicator);
         }
+        if self.docked()
+            && let Some(indicator) = self.typing_indicator(cx)
+        {
+            rail = rail.child(indicator);
+        }
         if self.preview.is_some() {
             return rail.child(self.address(cx)).child(self.preview_rail(cx));
         }

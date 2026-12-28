@@ -229,6 +229,7 @@ impl Render for Browser {
         #[cfg(windows)]
         self.sync_windows_capture(w, cx);
         self.update_presentation(w);
+        self.review_typing();
         let size = w.viewport_size();
         let title = self.title();
         if self.last_title != title {
@@ -343,6 +344,11 @@ impl Render for Browser {
         }
         if !self.docked()
             && let Some(indicator) = self.media_indicator(cx)
+        {
+            root = root.child(indicator);
+        }
+        if !self.docked()
+            && let Some(indicator) = self.typing_indicator(cx)
         {
             root = root.child(indicator);
         }

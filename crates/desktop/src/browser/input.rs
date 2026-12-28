@@ -296,7 +296,7 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.closing.is_some() {
+        if self.closing.is_some() || !self.accepts_typing(w) {
             return;
         }
         if let Some(scene) = &mut self.linked {
@@ -331,7 +331,10 @@ impl EntityInputHandler for Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.closing.is_some() || self.editing.is_none() && !self.question_input() {
+        if self.closing.is_some()
+            || !self.accepts_typing(w)
+            || self.editing.is_none() && !self.question_input()
+        {
             return;
         }
         let n = s.encode_utf16().count();

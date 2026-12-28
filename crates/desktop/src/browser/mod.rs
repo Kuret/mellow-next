@@ -16,6 +16,7 @@ mod isolated;
 mod keep;
 mod keys;
 mod linked;
+mod login;
 mod menus;
 mod panes;
 mod presentation;
@@ -65,6 +66,7 @@ pub struct Browser {
     #[cfg(windows)]
     shield: vault::Shield,
     releasing_media: bool,
+    typing: Option<login::Typing>,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
     space_swipe: workspaces::Swipe,
@@ -173,6 +175,7 @@ impl Browser {
             #[cfg(windows)]
             shield: Default::default(),
             releasing_media: false,
+            typing: None,
             gate: None,
             parked: isolated::Parked::default(),
             space_swipe: Default::default(),

@@ -42,6 +42,7 @@ pub(super) enum Panel {
     Engine(Edit, String),
     Page(Arc<PageLink>, bool, bool, (u32, u32)),
     Protection,
+    Passwords(mellow_desktop::page::LoginTarget),
     Media(capture::PanelState),
     About,
     Updates,
@@ -64,6 +65,7 @@ pub(super) enum Panel {
 pub(super) enum Op {
     Menu(Panel),
     Update(updates::Action),
+    SignIn(mellow_desktop::page::LoginTarget),
     #[cfg(windows)]
     WindowsLinks(windows_links::Action),
     Sheet(Sheet),
@@ -302,6 +304,25 @@ impl Browser {
     pub(super) fn run(&mut self, op: Op, w: &mut Window, cx: &mut Cx) {
         if self.closing.is_some() {
             return;
+        }
+        if matches!(op, Op::Paste) && !self.accepts_typing(w) {
+            return;
+        }
+        match &op {
+            Op::Paste
+            | Op::Minimize
+            | Op::ZoomWindow
+            | Op::Compact
+            | Op::Zoom(_)
+            | Op::ResetZoom
+            | Op::Select(_)
+            | Op::Reopen
+            | Op::Switch(..)
+            | Op::Visit(..) => {}
+            Op::Web(Web::Reload { .. } | Web::Load(_) | Web::Back | Web::Forward) => {
+                self.typing = self.typing.take().map(|_| login::Typing::Paused);
+            }
+            _ => self.typing = None,
         }
         if let Op::Keep(offer, _) = &op
             && !matches!(&self.menu, Some((Panel::Destination(current), _)) if Arc::ptr_eq(offer, current))
@@ -701,6 +722,7 @@ impl Browser {
                 next: true,
             }),
             Op::Media(action) => self.run_media(action, w, cx),
+            Op::SignIn(target) => self.start_login(target, w),
             Op::Mute(id, muted) => {
                 if self.pages.contains_key(&id) || self.row(&id).is_some_and(|r| !r.folder) {
                     if muted {

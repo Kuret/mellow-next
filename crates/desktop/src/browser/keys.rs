@@ -9,6 +9,10 @@ pub(super) fn shortcut(m: Modifiers, mac: bool) -> bool {
     !m.alt && (m.control || mac && m.platform)
 }
 
+fn quick_access_key(k: &Keystroke) -> bool {
+    k.key == "space" && k.modifiers.shift && shortcut(k.modifiers, cfg!(target_os = "macos"))
+}
+
 fn system_key(k: &Keystroke, windows: bool) -> bool {
     (windows && k.modifiers.platform) || k.modifiers.alt && matches!(k.key.as_str(), "f4" | "space")
 }
@@ -211,6 +215,17 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if self.typing.is_some() && e.keystroke.key == "escape" {
+            self.typing = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if !self.accepts_typing(w) && !system_key(&e.keystroke, cfg!(target_os = "windows")) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.closing.is_some() {
             self.close_key(e, w, cx);
             return;
@@ -231,6 +246,12 @@ impl Browser {
         let cmd = shortcut(k.modifiers, cfg!(target_os = "macos"));
         let shift = k.modifiers.shift;
         let keyname = k.key.as_str();
+        // A system-wide Quick Access shortcut must never reach the page
+        // when no password manager has registered to handle it.
+        if self.typing.is_some() && quick_access_key(k) {
+            cx.stop_propagation();
+            return;
+        }
         if cmd && keyname == "q" {
             cx.stop_propagation();
             if !e.is_held {
@@ -348,7 +369,11 @@ impl Browser {
                 if e.is_held
                     && matches!(
                         panel,
-                        Panel::Media(_) | Panel::Keep(_) | Panel::Destination(_) | Panel::Updates
+                        Panel::Media(_)
+                            | Panel::Passwords(_)
+                            | Panel::Keep(_)
+                            | Panel::Destination(_)
+                            | Panel::Updates
                     )
                 {
                     cx.stop_propagation();
@@ -378,6 +403,7 @@ impl Browser {
                 "l" | "k" => Some(Op::Sheet(Sheet::Go)),
                 "r" => Some(Op::Web(Web::Reload { fresh: shift })),
                 "b" => Some(Op::Compact),
+                "p" if shift && self.editing.is_none() => self.password_menu().map(Op::Menu),
                 "m" if shift && self.editing.is_none() => self
                     .media_panel()
                     .map(|state| Op::Menu(Panel::Media(state))),
@@ -562,8 +588,10 @@ impl Browser {
         cx.stop_propagation();
         cx.notify();
     }
-    pub(super) fn keyup(&mut self, e: &KeyUpEvent, _: &mut Window, _: &mut Cx) {
-        if self.closing.is_none()
+    pub(super) fn keyup(&mut self, e: &KeyUpEvent, w: &mut Window, _: &mut Cx) {
+        if self.accepts_typing(w)
+            && (self.typing.is_none() || !quick_access_key(&e.keystroke))
+            && self.closing.is_none()
             && self.switcher.is_none()
             && !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()

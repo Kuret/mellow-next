@@ -866,6 +866,14 @@ impl Browser {
                 }
             }
             Media(state) => return state.entries(),
+            Passwords(target) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc"));
+                v.push(Item::new(
+                    "key-round",
+                    "Start sign-in mode",
+                    Op::SignIn(target.clone()),
+                ));
+            }
             Protection => {
                 if let Some(page) = self.page().filter(|p| p.ublock) {
                     if page.panel != BlockerPanel::Closed {
@@ -914,6 +922,12 @@ impl Browser {
                     v.push(self.sound_item(&self.active));
                     if let Some(state) = self.media_panel() {
                         v.push(state.entry());
+                    }
+                    if let Some(panel) = self.password_menu() {
+                        v.push(
+                            Item::new("key-round", "Password manager", Menu(panel))
+                                .hint("Ctrl Shift P"),
+                        );
                     }
                 }
                 if !self.core.is_protected()
@@ -1001,6 +1015,7 @@ impl Browser {
             #[cfg(windows)]
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
+            Passwords(target) => ("Password manager", login::help(&target.origin)),
             Sites => return self.site_header(),
             SiteInterval => return self.interval_header(),
             ConfirmSites(change) => return change.header(&self.core),
@@ -1242,7 +1257,7 @@ impl Browser {
             ConfirmMove(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedSetup(..) | DiscardComparison(_) => 336.,
-            Media(_) => 370.,
+            Media(_) | Passwords(_) => 370.,
             #[cfg(windows)]
             WebLinks(_) => 358.,
             _ => 278.,
@@ -1264,10 +1279,10 @@ impl Browser {
             } else {
                 0.
             }
-            + if let Media(state) = panel {
-                origin_height(state.origin())
-            } else {
-                0.
+            + match panel {
+                Media(state) => origin_height(state.origin()),
+                Passwords(target) => origin_height(&target.origin),
+                _ => 0.,
             }
             + origin
                 .as_ref()
@@ -1340,8 +1355,10 @@ impl Browser {
                     ),
             );
         }
-        if let Media(state) = panel {
-            header = header.child(origin_row(state.origin(), p));
+        match panel {
+            Media(state) => header = header.child(origin_row(state.origin(), p)),
+            Passwords(target) => header = header.child(origin_row(&target.origin, p)),
+            _ => {}
         }
         if !detail.is_empty() {
             header = header.child(
