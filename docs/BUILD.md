@@ -21,13 +21,17 @@ The [Zen reader](../crates/zen/src/lib.rs) accepts up to 32 MiB of input and 64 
 
 ### Check first sync
 
-Run the [direct TLS comparison](../crates/sync/tests/devices/join.rs) on a single Linux host with fresh test data. It removes one device, commits 10,000 mixed edits, waits for an encrypted checkpoint and adds another 37 tabs. Two new profiles must reconstruct the same state. The first uses the checkpoint. The test then clears the checkpoint cache and starts the second profile, which uses full replay.
+Run both [direct TLS tests](../crates/sync/tests/devices/join.rs) on a single Linux host with fresh test data. Each test removes a device, commits 10,000 mixed edits, waits for an encrypted checkpoint and adds another 37 tabs. One test links two new devices. In the other, two returning devices have each made a confirmed edit before going offline. In each test, one client uses the checkpoint. The test then clears only the checkpoint cache. The other client must reach the same state by replaying the log.
 
 ```sh
-cargo test --locked --release -p mellow-sync --test devices join::direct_tls_first_sync -- --ignored --exact --nocapture
+cargo test --locked --release -p mellow-sync --test devices join::direct_tls -- --ignored --test-threads=1 --nocapture
 ```
 
-Personal clients advertise checkpoint support on the live socket. Only a new, unlocked device with no edits of its own can use a checkpoint. The [relay](../crates/relay/src/log/checkpoint.rs) keeps one encrypted copy per stream, up to 8 MiB per stream and 32 MiB in total. The [client](../crates/sync/src/replica/exchange.rs) checks the stream, keys, sequence and anchor edit, then saves the verified state and cursor in one transaction. On first sync and each reconnect, the client compares the last saved edit with the copy in the relay’s log. A missing, interrupted or invalid transfer falls back to the full log. Older clients and relays use full replay. Keep the updated client installed on devices that joined from a checkpoint. Older versions require the entire local journal.
+Personal clients advertise checkpoint support on the live socket. The [relay](../crates/relay/src/log/checkpoint.rs) keeps one encrypted copy per stream, up to 8 MiB per stream and 32 MiB in total. The [client](../crates/sync/src/replica/exchange.rs) checks the stream, keys, sequence and anchor edit, then saves the verified state and cursor in one transaction. A new device with any pending edits reads the full log. Locked devices receive only encrypted entries.
+
+A [returning device](../crates/sync/src/replica/exchange/resume.rs) checks the last entry it saved against the original in the log. It can skip at least 512 edits by other devices when the checkpoint is smaller and accounts for every author. The device saves both ends of the interval, proof of the gap, the new state, undo records and the cursor in one transaction. It keeps all local counters and pending edits. On restart it checks every gap before using the saved state. [Socket tests](../crates/sync/tests/devices/resume.rs) cover two successive gaps, a pending conflict, a key change and a close after the checkpoint.
+
+The client replays the missing edits if a transfer fails, a receipt is unresolved, more than 512 local edits are pending or it cannot reconstruct the order of remote closes. An inconsistent log pauses sync. Older relays can still replay the log. After a successful checkpoint transfer, keep the updated client on that device. Earlier builds cannot open a local journal with gaps between entries.
 
 ### Package the personal relay
 

@@ -153,7 +153,9 @@ The originals, history, sign-ins, drafts and local engine default stay on the de
 3. On the linked device, choose **Check for request**. Enter the eight digits shown on the new device. Approve only a request you just started.
 4. Choose **Finish linking** on the new device. If interrupted, open **Sync** again and choose **Resume**. Open a test tab on one device. The other sidebar should show it without loading the page until you select it.
 
-On the first sync, Mellow Next can start from an encrypted copy of your tabs, folders and splits, then catch up on recent changes. If the new device already has edits of its own, it reads the full edit history before sending them. Each isolated Space has its own encrypted copy of its tabs, folders and splits. A protected Space still needs its password. Sign-ins, cookies, browsing history and drafts stay on the original device.
+On the first sync, Mellow Next can start from an encrypted copy of your tabs, folders and splits, then catch up on recent changes. After a long time offline, it checks the last edit this device saved, uses a newer copy when it can verify one and sends your offline edits. If it can’t verify the copy, it reads the missing edits from the relay. The sidebar can update in stages. Open pages wait for sync to catch up before following a changed address.
+
+Each isolated Space has its own encrypted copy. A protected Space still needs its password. Sign-ins, cookies, browsing history and drafts stay on the original device. Keep the updated app installed once a device has used an encrypted copy. Older versions may be unable to reopen that profile.
 
 ## Keep a recovery code
 
