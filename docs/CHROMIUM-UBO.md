@@ -48,7 +48,7 @@ For three more checks, set `MELLOW_GECKO` to the absolute path of Mellow’s Gec
 
 Four [failure tests](../crates/host/tests/web/blocker_exit.rs) cover a renderer crash and a reload from the extension dashboard. Each runs in a temporary profile and a saved profile, with two pages open. Both pages must stop, no further script request may reach the server and a retry must pass the startup check. The tests use private PID and network namespaces. The archive excludes the test helper.
 
-An interrupted reload can leave a saved profile waiting for Chromium to finish reloading the extension. At the next launch, Mellow asks Chromium to finish only if the verified package has `DISABLE_RELOAD` as its sole reason for being disabled. Chromium still decides whether to enable it.
+An interrupted reload can leave a saved profile waiting for Chromium to finish reloading the extension. At the next launch, Mellow asks Chromium to finish the reload only if `DISABLE_RELOAD` is the verified package’s only disable reason. Chromium still decides whether to enable it.
 
 To include the optional helper in the Linux desktop archive, run the following after building CEF. The package includes the standard helper too.
 

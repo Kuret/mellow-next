@@ -58,7 +58,7 @@ def prior_runtime(work, scratch):
     verify(base / "libcef.so", original)
     verify_prepared(work)
     if digest(clone / "libcef.so") == original:
-        raise ValueError("Ninja didn’t rebuild the earlier CEF helper.")
+        raise ValueError("Ninja didn’t rebuild the earlier CEF library.")
     verify_runtime(src, clone)
     return clone
 

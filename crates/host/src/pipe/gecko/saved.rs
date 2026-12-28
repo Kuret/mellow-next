@@ -92,7 +92,7 @@ fn verify(profile: &Path, binary: &Path) -> Result<()> {
 pub(in crate::pipe) struct Saved<'a>(&'a Path);
 impl<'a> Saved<'a> {
     pub(in crate::pipe) fn prepare(path: &'a Path, binary: &Path) -> Result<Self> {
-        verify(path, binary).context("The saved Gecko extensions could not be verified.")?;
+        verify(path, binary).context("Could not verify the saved Gecko extensions.")?;
         remove_session(path).context("Gecko could not clear its previous session.")?;
         Ok(Self(path))
     }

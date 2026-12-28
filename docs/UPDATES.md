@@ -81,7 +81,7 @@ python3 -B scripts/test-browser-update.py \
   --prior-ubo "$PWD/target/upgrade-fixture/ubo-1.78.0"
 ```
 
-`--prior-ubo` includes the `--chromium-ubo` checks. Chromium stays at 158.0.8127.108 for this part. Both helpers must block requests on the first page. The new helper must keep saved site data and a custom filter while a fresh profile starts without them.
+`--prior-ubo` includes the `--chromium-ubo` checks. Chromium stays at 158.0.8127.108 for this part. Both helpers must block requests on the first page. The new helper must keep saved site data and an element picker rule while a fresh profile starts without them.
 
 ## Prepare a channel
 
