@@ -68,6 +68,14 @@ if "$program" reissue >/dev/null 2>&1; then
     exit 1
 fi
 "$program" devices | awk 'NR > 1 { access[$2]++ } END { exit !(access["Active"]==5 && access["Revoked"]==2) }'
+if $direct; then
+    # Keep the original one-time code for the restore. A move changes
+    # the network key without invalidating the saved recovery envelope.
+    "$program" renew-direct
+    "$program" server-code >"$work/current"
+    grep -q '^mellow-server-v1:' "$work/current"
+    kill -0 "$server"
+fi
 "$program" backup "$work/backup.sqlite"
 "$program" verify "$work/backup.sqlite"
 kill "$server"
