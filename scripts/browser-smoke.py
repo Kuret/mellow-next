@@ -2963,6 +2963,108 @@ def exercise_storage(root, mixed):
         second.wait(timeout=8)
 
 
+def exercise_device_sites(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        headless_display(root, WIDTH, keyring=True) as start,
+    ):
+        home = root / "managed"
+
+        def open_browser(name):
+            start("keyboard-" + name, "wtype", "-k", "Escape", "-s", "3600000")
+            time.sleep(0.25)
+            peer = start(name, BIN / "mellow-desktop", "--data", home)
+            window = Window(peer)
+            window.focus()
+            time.sleep(0.4)
+            return peer, window
+
+        def open_store(window):
+            key("t", value=base + "/stay")
+            window.pixel(GECKO if mixed else BLUE)
+            key("t", value=base + "/article")
+            window.pixel(GREEN)
+
+        def open_separate(window):
+            key("t", value="> orchard")
+            window.title("Orchard · Isolated Space · Mellow Next")
+            key("2")
+            window.pixel(GREEN)
+
+        first, window = open_browser("peer-1")
+        if mixed:
+            default_engine(True)
+        open_store(window)
+        key("n", shift=True, value="Camera club")
+        window.title(EMPTY)
+        key("t", value=base + "/article")
+        window.pixel(GREEN)
+        assert requests["cookie"] == 2
+        key("t", value="> new isolated")
+        checked("wtype", "-s", "150", "-d", "10", "Orchard", "-s", "70", "-k", "Return")
+        window.title("Orchard · Isolated Space · Mellow Next")
+        open_store(window)
+        # ENTRY marks the page red if pre-existing data leaked into /stay.
+        # The second engine profile must be new even on the first tab.
+        assert requests["cookie"] == 3
+        key("l", shift=True)
+        window.title("Loose stone · Mellow Next")
+        window.pixel(GREEN)
+        open_separate(window)
+        assert requests["cookie"] == 4
+        key("t", value="> back to spaces")
+        window.pixel(GREEN)
+        key("q")
+        assert first.wait(timeout=12) == 0
+        assert len(list(home.rglob("*.owner"))) == 2
+        before = visits.copy()
+        second, window = open_browser("peer-restored")
+        assert visits == before
+        key("1")
+        window.pixel(GREEN)
+        open_separate(window)
+        assert requests["cookie"] == 6
+        key("t", value="> site data")
+        checked(
+            "wtype",
+            "-s",
+            "160",
+            "-k",
+            "Return",
+            "-s",
+            "140",
+            "-k",
+            "Down",
+            "-s",
+            "110",
+            "-k",
+            "Return",
+        )
+        wait("forget isolated store", lambda: len(list(home.rglob("*.owner"))) == 1)
+        key("2")
+        window.pixel(PLUM)
+        key("l", shift=True)
+        window.pixel(GREEN)
+        key("q")
+        assert second.wait(timeout=12) == 0
+        third, window = open_browser("peer-3")
+        key("1")
+        window.pixel(GREEN)
+        key("t", value="> orchard")
+        window.title("Orchard · Isolated Space · Mellow Next")
+        key("2")
+        window.pixel(PLUM)
+        assert len(list(home.rglob("*.owner"))) == 1
+        key("q")
+        assert third.wait(timeout=12) == 0
+        print(
+            "Two ordinary Spaces shared the saved sign-in. Locking preserved a separate sign-in in Orchard."
+        )
+        print(
+            "Turning off storage for Orchard left the ordinary profile signed in across a restart."
+        )
+
+
 def exercise_persistent(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -4442,6 +4544,9 @@ if __name__ == "__main__":
         "--storage", action="store_true", help="check site data across Spaces"
     )
     mode.add_argument(
+        "--device-sites", action="store_true", help="check default site data in a new desktop profile"
+    )
+    mode.add_argument(
         "--persistent",
         action="store_true",
         help="verify saved sign-ins after a full quit",
@@ -4532,6 +4637,8 @@ if __name__ == "__main__":
             if args.dialogs
             else exercise_downloads
             if args.downloads
+            else exercise_device_sites
+            if args.device_sites
             else exercise_persistent
             if args.persistent
             else exercise_storage
