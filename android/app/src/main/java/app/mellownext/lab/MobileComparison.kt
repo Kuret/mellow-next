@@ -1,0 +1,250 @@
+package app.mellownext.lab
+
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import app.mellownext.core.*
+import kotlinx.coroutines.delay
+
+internal interface ComparisonOutput {
+    fun deliver(step: ComparisonStep): Boolean
+
+    fun cancel()
+}
+
+/** Test pages have no Session, no destination in the sidebar and no writer. */
+internal class MobileComparison(
+    row: Row,
+    lead: Engine,
+    private val sites: MobileSites,
+    private val retire: (MobileSites) -> Unit,
+    private val time: () -> Long = SystemClock::uptimeMillis,
+) {
+    private val input = ComparisonInput(lead == Engine.Gecko)
+    private val outputs = arrayOfNulls<ComparisonOutput>(2)
+    private var generation = 0L
+    var closed = false
+        private set
+
+    var leader by mutableIntStateOf(if (lead == Engine.Gecko) 1 else 0)
+        private set
+
+    var reason by mutableStateOf<ComparisonPause?>(null)
+        private set
+
+    var problem by mutableStateOf<Int?>(null)
+        private set
+
+    var confirming by mutableStateOf(false)
+        private set
+
+    private var until = 0L
+    var ticking by mutableStateOf(false)
+        private set
+
+    private class Alignment(val at: Long, val x: Double, val y: Double, val horizontal: Boolean)
+
+    private var align: Alignment? = null
+
+    val separate
+        get() = reason == ComparisonPause.PAUSED
+
+    val engines = listOf(Engine.Chromium, Engine.Gecko)
+    val pages = engines.mapIndexed { i, engine ->
+        MobileTab(
+                row,
+                engine,
+                { _, _ -> },
+                { _, _ -> },
+                sites,
+                comparison = ComparisonChannel({ invalidate(i, false) }, { interrupt(i, it) }),
+            )
+            .apply { mute(true) }
+    }
+
+    private fun channel(pane: Int) = requireNotNull(pages[pane].comparison)
+
+    val ready
+        get() =
+            !closed &&
+                pages.all {
+                    it.canReplace &&
+                        it.hasCommit &&
+                        it.activeOrigin != null &&
+                        it.comparison?.ready == true
+                } &&
+                pages.first().url == pages.last().url
+
+    fun attach(i: Int, output: ComparisonOutput) {
+        if (closed) return
+        if (outputs[i] !== output) {
+            outputs[i]?.let { detach(i, it) }
+            outputs[i] = output
+        }
+    }
+
+    fun detach(i: Int, output: ComparisonOutput) {
+        if (outputs[i] !== output) return
+        invalidate(i, true)
+        output.cancel()
+        outputs[i] = null
+    }
+
+    fun invalidate(i: Int, layout: Boolean) {
+        if (closed) return
+        reset()
+        apply(input.invalidate(i, layout))
+    }
+
+    fun interrupt(i: Int, why: ComparisonPause = ComparisonPause.INTERRUPTED) {
+        if (closed || reason != null) return
+        reset()
+        apply(input.interrupt(i, why))
+    }
+
+    fun useSeparately() {
+        if (closed) return
+        reset()
+        apply(input.pause())
+    }
+
+    fun link(i: Int) {
+        if (!ready || i !in pages.indices || confirming) return
+        reset()
+        apply(input.resume(i))
+    }
+
+    /** Give a redirect or history update time to arrive in the slower renderer. */
+    fun checkAddresses() {
+        if (closed || pages.any { it.loading && it.failure == null } || ready) return
+        val i =
+            pages
+                .indexOfFirst { it.failure != null || !it.canReplace || it.activeOrigin == null }
+                .takeIf { it >= 0 }
+        when {
+            i != null -> interrupt(i, ComparisonPause.PAGE)
+            pages[0].url != pages[1].url -> interrupt(1 - leader, ComparisonPause.PAGE)
+            else ->
+                interrupt(
+                    pages.indexOfFirst { it.comparison?.ready != true }.coerceAtLeast(0),
+                    ComparisonPause.TIMEOUT,
+                )
+        }
+    }
+
+    private fun reset() {
+        generation++
+        align = null
+        ticking = false
+        pages.forEach { it.comparison?.cancel() }
+    }
+
+    fun gesture(
+        i: Int,
+        action: ComparisonAction,
+        x: Double = 0.5,
+        y: Double = 0.5,
+        dx: Short = 0,
+        dy: Short = 0,
+    ) {
+        if (
+            closed ||
+                confirming ||
+                i != leader ||
+                reason != null ||
+                !ready ||
+                outputs.any { it == null }
+        )
+            return
+        if (action != ComparisonAction.MOVE) align = null
+        pulse()
+        apply(input.gesture(i, action, x, y, dx, dy))
+    }
+
+    fun afterSwipe(i: Int, x: Double, y: Double, horizontal: Boolean) {
+        if (i == leader && !closed && reason == null) {
+            align = Alignment(time() + 680, x, y, horizontal)
+            pulse()
+        }
+    }
+
+    private fun pulse() {
+        until = time() + 1100
+        ticking = true
+    }
+
+    suspend fun runClock() {
+        while (ticking && !closed) {
+            delay(40)
+            tick()
+        }
+    }
+
+    fun tick() {
+        if (closed || reason != null || !ticking) return
+        val now = time()
+        if (now >= until) ticking = false
+        apply(input.tick())
+        val sync = align ?: return
+        if (now >= sync.at) {
+            align = null
+            if (now - sync.at <= 300 && ready) {
+                pulse()
+                apply(input.align(leader, sync.x, sync.y, sync.horizontal))
+            }
+        }
+    }
+
+    private fun apply(batch: ComparisonBatch) {
+        val epoch = generation
+        leader = batch.leader
+        if (batch.reason != null) {
+            reset()
+            reason = batch.reason
+            problem = batch.problem
+            outputs.forEach { it?.cancel() }
+            return
+        }
+        reason = null
+        problem = null
+        for (step in batch.steps) {
+            if (closed || epoch != generation || reason != null) return
+            val i = step.pane
+            when (step.action) {
+                ComparisonAction.CANCEL -> outputs[i]?.cancel()
+                ComparisonAction.INSPECT -> {
+                    val ok =
+                        channel(i).inspect(requireNotNull(step.question)) { answer ->
+                            if (!closed && epoch == generation && reason == null && ready) {
+                                pulse()
+                                apply(input.answer(i, answer))
+                            }
+                        }
+                    if (!ok) interrupt(i)
+                }
+                else -> if (!ready || outputs[i]?.deliver(step) != true) interrupt(i)
+            }
+        }
+    }
+
+    fun requestClose(): Boolean {
+        if (confirming) {
+            confirming = false
+            return false
+        }
+        if (pages.none { it.edited || it.localResult }) return true
+        interrupt(leader)
+        confirming = true
+        return false
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        reset()
+        outputs.forEach { it?.cancel() }
+        outputs.fill(null)
+        pages.forEach { it.destroy() }
+        input.close()
+        retire(sites)
+    }
+}
