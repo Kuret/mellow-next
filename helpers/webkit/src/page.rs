@@ -151,7 +151,9 @@ impl Page {
             .enable_write_console_messages_to_stdout(false)
             .enable_developer_extras(false)
             .enable_fullscreen(true)
-            .enable_media_stream(false)
+            // A canvas can supply a MediaStream without a capture device.
+            // Device requests are still denied in the permission handler.
+            .enable_media_stream(true)
             .enable_webrtc(false)
             .media_playback_requires_user_gesture(true)
             .build();

@@ -43,7 +43,7 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Permi
   }
 </script>"#;
 
-fn check(host: Box<dyn Host>, url: &str, synthetic: bool) -> Result<()> {
+pub(super) fn check(host: Box<dyn Host>, url: &str, synthetic: bool) -> Result<()> {
     let mut tab = Tab { host, seen: vec![] };
     tab.address(url, true)?;
     tab.title("Permissions")?;

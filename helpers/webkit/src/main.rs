@@ -82,6 +82,19 @@ fn main() -> Result<()> {
             && env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none(),
         "Missing private WebKit display."
     );
+    // WebKit bug 331962. In 2.54.6 GStreamer suspends newly created
+    // muted streams before the first frame and never resumes them.
+    // Scope the workaround to that runtime, including the web processes
+    // it spawns. Exec preserves both pipes without modifying the process
+    // environment in place after shared library initialization.
+    const ALLOW_PLAYBACK: &str = "WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS";
+    if (a, b, c) == (2, 54, 6) && env::var(ALLOW_PLAYBACK).as_deref() != Ok("1") {
+        use std::{os::unix::process::CommandExt, process::Command};
+        return Err(Command::new("/proc/self/exe")
+            .env(ALLOW_PLAYBACK, "1")
+            .exec()
+            .into());
+    }
     let saved = env::var_os("MELLOW_SITES").map(PathBuf::from);
     gtk::init()?;
     let (send, receive) = async_channel::bounded(256);

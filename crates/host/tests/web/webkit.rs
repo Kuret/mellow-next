@@ -257,6 +257,16 @@ fn webkit_links() -> Result<()> {
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_permissions() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/permissions", site.origin);
+    let mut profile = SiteData::default();
+    let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+    permissions::check(host, &url, false)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_restrictions() -> Result<()> {
     check_restrictions(private)
 }
