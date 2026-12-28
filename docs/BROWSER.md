@@ -166,6 +166,14 @@ Choose **Clear site data** to start over, or turn the setting off to return to t
 
 **On Android and iOS**, **Clear site data** signs you out of sites in the current isolated Space or in all ordinary Spaces together. It closes the affected pages. Tabs, history and downloaded files stay. Local and paired profiles have separate stores. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
 
+### Clear saved site data on a schedule
+
+On desktop, open **Settings → Site data → Clear automatically**. On Android and iOS, look for **Clear site data automatically** in Settings. The option appears when this profile keeps site data. Choose **1 day**, **7 days**, **30 days** or **Off**. The schedule is off by default. The interval starts when you choose a duration or clear site data.
+
+After the interval, Mellow Next signs you out the next time you open that profile, reopen a passwordless isolated Space or unlock a protected Space on this device. It leaves open pages alone, even if the interval passes while you’re browsing. All ordinary Spaces use one schedule. Each isolated Space has its own. On Android, the schedule for an isolated Space applies to Chromium. Its GeckoView storage is already temporary.
+
+Clearing starts a fresh store and queues the old files for removal. Desktop uBlock Origin settings in the old store are reset too. Tabs, history and downloaded files stay. Turning off saved site data also turns off the schedule.
+
 ## Save a file
 
 On desktop, click the download in the sidebar or press **Ctrl+J**. Check the origin, suggested name and size before choosing **Save to Downloads** or **Choose folder…**. Keep the tab open until the transfer finishes. Mellow Next adds a number if the name is taken. **Show in folder** selects the file without opening it. Clearing the list leaves your files in place. The list is local to this session and separate for each isolated Space.
