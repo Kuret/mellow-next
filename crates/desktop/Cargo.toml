@@ -6,7 +6,7 @@ publish.workspace = true
 
 [features]
 # Offline lab only. Ordinary engine preferences never include this adapter.
-ladybird-lab = ["mellow-host/ladybird-comparison"]
+ladybird-lab = ["mellow-host/ladybird-comparison", "mellow-host/ladybird-profiles"]
 
 [dependencies]
 anyhow.workspace = true

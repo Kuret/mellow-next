@@ -272,6 +272,17 @@ impl Adapters {
     }
 }
 
+// The site-data driver supplies a fresh port inside its private network.
+// Keep this independent of saved, synced and Preview engine choices.
+#[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
+    let origin = format!("http://127.0.0.1:{port}");
+    matches!(
+        url.strip_prefix(&origin),
+        Some("/field-check" | "/field-check?save")
+    )
+}
+
 impl Page {
     pub fn open(
         row: &Row,
@@ -322,6 +333,17 @@ impl Page {
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
+        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        let engine = if storage.is_some()
+            && std::env::var("MELLOW_LADYBIRD_SITE_PORT")
+                .ok()
+                .and_then(|port| port.parse().ok())
+                .is_some_and(|port| ladybird_site(&document.url, port))
+        {
+            "Ladybird"
+        } else {
+            engine
+        };
         // The experiment never changes the engine of an incoming Preview
         // or a restricted Space. It has its own helper and site-data lease.
         let experiment = (engine == "Chromium"
@@ -332,6 +354,8 @@ impl Page {
         let path = match engine {
             "Gecko" => mellow_host::gecko_helper(),
             "WebKit" => mellow_host::webkit_helper(),
+            #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+            "Ladybird" => std::env::var_os("MELLOW_LADYBIRD").map(std::path::PathBuf::from),
             _ => experiment.or_else(mellow_host::cef_helper),
         };
         let result = path
@@ -344,6 +368,8 @@ impl Page {
             .and_then(|path| {
                 let url = document.url.clone();
                 match (engine, storage) {
+                    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+                    ("Ladybird", Some(profile)) => profile.ladybird_probe(path, url, size),
                     ("Gecko", Some(profile)) => profile.gecko(path, url, size),
                     ("Gecko", None) => mellow_host::browse_gecko(path, url, size),
                     #[cfg(target_os = "linux")]
@@ -1038,6 +1064,18 @@ mod tests {
                 assert!(option.available().all(|e| installed.supports(e)));
             }
         }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[test]
+    fn only_the_offline_storage_driver_can_route_its_two_pages_to_ladybird() {
+        let eligible = |url| ladybird_site(url, std::num::NonZeroU16::new(7890).unwrap());
+        assert!(eligible("http://127.0.0.1:7890/field-check"));
+        assert!(eligible("http://127.0.0.1:7890/field-check?save"));
+        assert!(!eligible("http://127.0.0.1:7891/field-check"));
+        assert!(!eligible("http://127.0.0.1:7890@host.invalid/field-check"));
+        assert!(!eligible("http://127.0.0.1:7890/write-filter"));
+        assert!(!eligible("http://127.0.0.1:7890/field-check?save#x"));
     }
 
     #[test]
