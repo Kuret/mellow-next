@@ -4,6 +4,7 @@
 mod idle;
 mod isolated;
 mod transfer;
+pub use isolated::{SpaceChoice, SpaceKind};
 pub use transfer::{AddressMove, AddressTarget};
 #[cfg(test)]
 mod tests;

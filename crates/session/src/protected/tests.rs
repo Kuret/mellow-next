@@ -416,3 +416,40 @@ fn fresh_partitions_inherit_local_history_policy_but_never_the_parent_selection(
     assert_eq!(work.preferences().appearance, "Mist");
     assert!(!work.preferences().remember_history);
 }
+#[test]
+fn the_space_row_lists_only_partitions_entered_in_this_window() {
+    use crate::SpaceKind::*;
+    let dir = tempdir().unwrap();
+    let main = Session::desktop(dir.path(), None).unwrap();
+    let reading = main.create_space("Reading".into()).unwrap();
+    let work = main.create_isolated("Office".into()).unwrap();
+    let unseen = main.create_isolated("Review".into()).unwrap();
+    let private = new_space(&main);
+    private.rename_space(String::new(), NAME.into()).unwrap();
+    assert_eq!(main.open_spaces(vec![]).len(), 2);
+    let mut ids = vec![
+        private.partition_id().unwrap(),
+        work.partition_id().unwrap(),
+    ];
+    ids.push(ids[0].clone());
+    ids.push(reading.clone());
+    let row = main.open_spaces(ids.clone());
+    assert_eq!(
+        row.iter().map(|s| s.kind).collect::<Vec<_>>(),
+        [Ordinary, Ordinary, Isolated, Protected]
+    );
+    assert_eq!(row[1].id, reading);
+    assert_eq!(row[2].label, "Office");
+    assert_eq!(row[3].label, "Protected Space 1");
+    assert!(
+        row.iter()
+            .all(|s| s.label != NAME && Some(&s.id) != unseen.partition_id().as_ref())
+    );
+    assert!(private.open_spaces(ids.clone()).is_empty());
+    private.lock().unwrap();
+    assert_eq!(main.open_spaces(ids.clone()).len(), 3);
+    work.lock().unwrap();
+    assert_eq!(main.open_spaces(ids.clone()).len(), 2);
+    main.lock().unwrap();
+    assert!(main.open_spaces(ids).is_empty());
+}
