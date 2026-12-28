@@ -288,6 +288,23 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
     def point(pane, x, y):
         move(232 + pane * (w + 6) + x * w, 7 + y * h)
 
+    def separate():
+        # Font metrics change the height of the warning. Locate the
+        # highlighted 34 px "Use separately" row underneath it. Sample
+        # inside the sidebar, away from both the labels and window border.
+        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        start = 265
+        shades = [
+            image.getpixel((round(left + 196 * scale), round(top + y * scale)))[0]
+            for y in range(start, 402)
+        ]
+        background = sorted(shades)[len(shades) // 3]
+        run = 0
+        for y, shade in enumerate(shades, start):
+            run = run + 1 if shade - background >= 15 else 0
+            if run == 28:
+                return y - 11
+
     def click():
         checked("xdotool", "click", "1")
         time.sleep(0.12)
@@ -344,7 +361,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             click()
             time.sleep(0.15)
             assert not any("wrong" in path for path in visits)
-            move(95, 335)
+            move(95, wait_for(separate))
             click()
             point(1, 0.52, 0.9)
             click()
