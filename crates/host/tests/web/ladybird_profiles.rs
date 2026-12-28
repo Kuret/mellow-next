@@ -335,3 +335,15 @@ fn ladybird_keeps_sibling_views_alive_after_an_unsupported_shortcut() -> Result<
     editor.title("First field")?;
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_video_fullscreen() -> Result<()> {
+    check_fullscreen(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_video_playback() -> Result<()> {
+    video::playback(launch)
+}

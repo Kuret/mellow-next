@@ -27,7 +27,7 @@ bool profile_fixture(URL::URL const& url)
         return false;
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
-        || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv;
+        || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv || path == "/cinema"sv || path == "/movie"sv;
 }
 
 struct ProfilePane {
@@ -86,6 +86,16 @@ struct ProfileTest {
         page.set_presents_from_cpu_memory(true);
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
+        // The default headless callbacks invent their own screen size.
+        // Keep Mellow's viewport until the shell supplies its new bounds.
+        using Fullscreen = Web::ViewportIsFullscreen;
+        auto fullscreen = [this, &page, id](bool active) {
+            page.set_is_fullscreen(active ? Fullscreen::Yes : Fullscreen::No);
+            if (!Comparison::emit(stream, "Fullscreen"sv, active, id))
+                loop.quit(4);
+        };
+        page.on_fullscreen_window = [fullscreen] { fullscreen(true); };
+        page.on_exit_fullscreen_window = [fullscreen] { fullscreen(false); };
         page.on_request_permission = [](auto const&, auto respond) {
             respond(Web::Permissions::PromptOutcome::Block);
         };
@@ -207,6 +217,8 @@ struct ProfileTest {
                 pane.composition.finish();
             else if (*simple == "Leave"sv)
                 pane.controls.leave();
+            else if (*simple == "ExitFullscreen"sv)
+                page.exit_fullscreen();
             else
                 return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
             return true;
