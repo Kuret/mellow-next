@@ -125,7 +125,7 @@ The experimental helper keeps its site data separate from the standard Chromium 
 
 If the extracted package has a `webkit` folder, install the [WebKitGTK 6.0](https://webkitgtk.org/) runtime, version 2.54.6 or later. Quit Mellow Next, run `./Mellow-Next --webkit` and choose **WebKit** under **Ctrl+E**. You can combine this with `--chromium-ubo`. Launch without `--webkit` to return to the usual engine choices. Other devices keep their requested engine even when this device uses a fallback.
 
-This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. You can save downloads from ordinary and passwordless isolated Spaces. WebKit accepts only HTTP and HTTPS downloads requested with GET. File uploads, site prompts, camera, microphone and developer tools are unavailable in this helper.
+This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. You can save downloads from ordinary and passwordless isolated Spaces. This helper saves only HTTP and HTTPS downloads requested with GET. To share files, choose them on the main page. The helper blocks file requests from embedded frames. Website dialogs, camera, microphone and developer tools are unavailable in this helper.
 
 ### Compare with linked input
 

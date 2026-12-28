@@ -2506,9 +2506,9 @@ def exercise_cleanup(root, mixed):
         print("Clean exits removed all temporary homes without another launch.")
 
 
-def exercise_uploads(root, mixed):
+def exercise_uploads(root, mixed, *, webkit=False):
     with (
-        site() as (base, visits, requests),
+        site(webkit=webkit) as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
         import sys
@@ -2557,8 +2557,8 @@ def exercise_uploads(root, mixed):
         left, right = Window(first), Window(second)
         time.sleep(0.35)
         left.focus()
-        if mixed:
-            default_engine(True)
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
         background = GECKO if mixed else BLUE
         key("t", value=base + "/submit")
         left.title("Upload samples · Mellow Next")
@@ -5087,9 +5087,11 @@ if __name__ == "__main__":
     )
     args = cli.parse_args()
     if args.webkit and (
-        args.mixed or not (args.preedit or args.fullscreen or args.device_sites or args.downloads)
+        args.mixed or not any(
+            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads)
+        )
     ):
-        cli.error("Use --webkit with --preedit, --fullscreen, --downloads or --device-sites.")
+        cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads or --device-sites.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
     if args.four_engines and not os.getenv("MELLOW_LADYBIRD"):
@@ -5136,7 +5138,7 @@ if __name__ == "__main__":
             if args.cleanup
             else exercise_stall
             if args.stall
-            else exercise_uploads
+            else partial(exercise_uploads, webkit=args.webkit)
             if args.uploads
             else exercise_reader
             if args.reader
