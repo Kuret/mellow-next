@@ -33,11 +33,15 @@ To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the 
 ```sh
 scripts/ladybird-window.sh
 scripts/ladybird-window.sh --sites
+scripts/ladybird-window.sh --fullscreen
+scripts/ladybird-window.sh --preedit
 ```
 
 The [window test](../scripts/ladybird-window.sh) builds the experimental desktop app in `target/ladybird/desktop`. The two clients, the test site and the relay run in a private network namespace on a headless Wayland display. The first command runs **Compare with linked input**. The lab build offers Ladybird in this menu only at the test site’s `/case/compare` address. The Ladybird pane supports pointer input and navigation keys. It rejects text entry. The helper also checks the address and refuses to start if a network interface other than loopback is present. It receives no personal profile or sync credentials. No Ladybird preference is stored or sent to other devices.
 
 The second command tests [Space locks](#space-locks-in-the-browser). It starts a private D-Bus session and a temporary GNOME keyring. It routes only `/field-check` and `/field-check?save` on the test server’s port to Ladybird.
+
+The third command plays a video on `/lookout` next to a Chromium pane. The fourth checks Japanese composition with a Wayland input method on `/preedit`. Each run gives Ladybird access only to its own test page.
 
 ## What passed
 
@@ -56,6 +60,12 @@ With the snapshot, Ladybird led a hover and a click. The same button appeared on
 When two buttons said **Remove** and two said **Keep**, Mellow paused without clicking any of them. A second comparison opened just WebKit and Ladybird. It repeated the click and stopped on the same disagreement. The second client received only the original WebKit tab.
 
 The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercised zoom and rejected a password field, a form submission and navigation away from the test page. The lab uses the [same hit test](../crates/compare/src/target.js) as the other engines. The helper runs it through a fixed script in the test document. The helper has no remote debugging port. Use this setup only with controlled test content.
+
+## Video and text input
+
+In the Linux window, video in the Ladybird pane filled the display. Escape and the page’s exit button both restored the split and sidebar. With F11 already on, the window stayed in full screen after the video exited. Neither pane reloaded. In six separate [WebM playback tests](../crates/host/tests/web/video.rs), the host counted 32 distinct frames by brightness in four seconds on each run. The clip has no audio.
+
+The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. Linked comparisons still exclude typing.
 
 ## Site data and crash recovery
 
@@ -83,7 +93,7 @@ The first run failed because the saved site-data path exceeded the [Unix socket 
 
 ## Before offering it in the engine menu
 
-1. Test keyboard focus, text composition, video and process cleanup alongside other engines. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
+1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
 2. Check local browsing history and extension permissions. Verify that extensions cannot see another Space’s tabs.
 3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.
