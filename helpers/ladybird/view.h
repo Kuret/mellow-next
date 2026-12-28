@@ -49,6 +49,13 @@ class ProbeApp final : public WebView::Application {
 #endif
     }
     bool should_coordinate_browser_process() const override { return owns_profile(); }
+#ifdef MELLOW_LADYBIRD_LINKED
+    bool m_place_tabs { false };
+    bool ui_places_tabs_in_windows() const override { return m_place_tabs; }
+
+public:
+    void begin_extension_window() { m_place_tabs = true; }
+#endif
 };
 
 // The host uses logical pixels and a 10-bit fractional scale. Keep page

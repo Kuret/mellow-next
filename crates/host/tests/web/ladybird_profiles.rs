@@ -294,6 +294,42 @@ fn ladybird_history_keeps_load_and_reload_on_the_test_site() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_popup_sees_only_current_profile_tabs() -> Result<()> {
+    use mellow_host::BlockerPanel::{Closed, Controls};
+    let dir = tempfile::tempdir()?;
+    let first = Site::new(String::new())?;
+    let second = Site::new(String::new())?;
+    let store = || mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4());
+    let mut regular = SiteData::saved(store()?);
+    let mut isolated = SiteData::restricted(Some(store()?));
+    let mut a = history_page(&mut regular, &format!("{}/write-filter", first.origin))?;
+    a.title("blocked hidden marked")?;
+    let mut b = history_page(&mut regular, &format!("{}/corner", second.origin))?;
+    b.title("Corner")?;
+    let mut c = history_page(&mut isolated, &format!("{}/read-filter", first.origin))?;
+    c.title("loaded visible unmarked")?;
+    let inspect = |tab: &mut Tab| -> Result<()> {
+        tab.host.web(A::Focus(true));
+        for mode in [Controls, Closed] {
+            tab.host.web(A::Blocker(mode));
+            tab.wait(|e| matches!(e, E::Protection {panel, enabled:true, ..} if *panel==mode))?;
+        }
+        Ok(())
+    };
+    inspect(&mut a)?;
+    b.host.web(A::Blocker(Controls));
+    b.wait(|e| *e == E::Refused)?;
+    inspect(&mut c)?;
+    inspect(&mut b)?;
+    drop(a);
+    inspect(&mut b)?;
+    drop(regular.retire());
+    inspect(&mut c)?;
+    Ok(())
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]
