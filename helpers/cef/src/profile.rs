@@ -214,6 +214,8 @@ pub(super) fn run(saved: bool) -> Result<()> {
             }
             #[cfg(target_os = "windows")]
             Ok(ProfileCommand::Received(_)) => unreachable!("receipt forwarded by frame reader"),
+            #[cfg(target_os = "linux")]
+            Ok(ProfileCommand::SettleInput(_)) => break, // Only valid for WebKitGTK.
             Ok(ProfileCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }

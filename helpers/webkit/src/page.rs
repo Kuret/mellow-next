@@ -320,6 +320,23 @@ impl Page {
             && !self.dropdown.visible()
     }
 
+    pub async fn settle_keyboard(&self) {
+        // The native option menu handles its own keyboard navigation.
+        let ready = if self.frozen {
+            false
+        } else if self.dropdown.visible() {
+            true
+        } else {
+            // The click may itself open a select while we wait.
+            self.settle_input().await || self.dropdown.visible()
+        };
+        if !ready {
+            self.out.send(Event::Refused);
+        }
+        self.out
+            .write(Some(mellow_surface::Packet::EditHandled(ready)));
+    }
+
     pub async fn handle(&mut self, control: Control) {
         let out = self.out;
         let web = &self.web;
@@ -356,16 +373,16 @@ impl Page {
             }
             Control::Web(command) => {
                 let edit = command.edits_selection();
-                if edit
-                    && !matches!(command, Action::Focus(false))
-                    && (self.dropdown.visible() || !self.settle_input().await)
-                {
-                    out.send(Event::Refused);
-                } else {
+                let ready = !edit
+                    || matches!(command, Action::Focus(false))
+                    || (!self.dropdown.visible() && self.settle_input().await);
+                if ready {
                     self.action(command)
+                } else {
+                    out.send(Event::Refused);
                 }
                 if edit {
-                    out.write(Some(mellow_surface::Packet::EditHandled));
+                    out.write(Some(mellow_surface::Packet::EditHandled(ready)));
                 }
             }
             _ => {}

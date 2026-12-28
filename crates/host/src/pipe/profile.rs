@@ -455,6 +455,33 @@ impl Hub {
         batch
     }
 
+    #[cfg(target_os = "linux")]
+    fn send_to_gtk(
+        &self,
+        seat: &Mutex<seat::Seat>,
+        message: &ProfileCommand,
+        writer: &mut impl Write,
+    ) -> Result<bool> {
+        let flushed = seat.lock().unwrap().before_control(message);
+        if let Some(flushed) = flushed {
+            self.notify();
+            flushed
+                .recv_timeout(Duration::from_secs(2))
+                .context("The display stopped accepting input.")?;
+        }
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let edit = seat.lock().unwrap().wait_for_edit(message);
+        message.write(writer)?;
+        if let Some(edit) = edit {
+            return edit
+                .recv_timeout(Duration::from_secs(8))
+                .context("The page stopped accepting input.");
+        }
+        Ok(true)
+    }
+
     fn send(&self, receiver: Receiver<()>, output: impl Write) -> Result<()> {
         let mut writer = BufWriter::new(output);
         for () in receiver {
@@ -467,34 +494,27 @@ impl Hub {
                     break;
                 }
                 for command in batch {
-                    #[cfg(target_os = "linux")]
-                    let (command, edit) = if let Some(seat) = &self.seat {
-                        let mut command = command;
-                        if seat.lock().unwrap().route(&mut command)? {
-                            self.notify();
-                            continue;
-                        }
-                        let flushed = seat.lock().unwrap().before_control(&command);
-                        if let Some(flushed) = flushed {
-                            self.notify();
-                            flushed
-                                .recv_timeout(Duration::from_secs(2))
-                                .context("The display stopped accepting input.")?;
-                        }
-                        let edit = seat.lock().unwrap().wait_for_edit(&command);
-                        (command, edit)
-                    } else {
-                        (command, None)
-                    };
                     if self.stop.load(Ordering::Acquire) {
                         return ProfileCommand::Shutdown.write(&mut writer);
                     }
-                    command.write(&mut writer)?;
                     #[cfg(target_os = "linux")]
-                    if let Some(edit) = edit {
-                        edit.recv_timeout(Duration::from_secs(8))
-                            .context("The page stopped accepting input.")?;
+                    if let Some(seat) = &self.seat {
+                        let check = seat.lock().unwrap().before_native(&command);
+                        if let Some(check) = check
+                            && (!self.send_to_gtk(seat, &check, &mut writer)?
+                                || self.stop.load(Ordering::Acquire))
+                        {
+                            continue;
+                        }
+                        let mut command = command;
+                        if seat.lock().unwrap().route(&mut command)? {
+                            self.notify();
+                        } else {
+                            self.send_to_gtk(seat, &command, &mut writer)?;
+                        }
+                        continue;
                     }
+                    command.write(&mut writer)?;
                 }
             }
         }
@@ -509,14 +529,14 @@ impl Hub {
                 continue;
             };
             #[cfg(target_os = "linux")]
-            if matches!(packet, Some(Packet::EditHandled)) {
+            if let Some(Packet::EditHandled(ready)) = packet {
                 // A tab may have closed while its final edit was queued.
                 self.seat
                     .as_ref()
                     .context("Unexpected edit receipt.")?
                     .lock()
                     .unwrap()
-                    .handled(id)?;
+                    .handled(id, ready)?;
                 self.notify();
                 continue;
             }

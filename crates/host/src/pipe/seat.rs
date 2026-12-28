@@ -5,7 +5,7 @@ use super::{Control, Input, WebAction};
 use anyhow::{Result, ensure};
 use mellow_surface::{Button, ProfileCommand, ViewId};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
@@ -18,7 +18,8 @@ pub(super) struct Seat {
     unflushed: bool,
     flushed: Option<SyncSender<()>>,
     focus: Option<ViewId>,
-    edit: Option<(ViewId, bool, SyncSender<()>)>,
+    clicked: BTreeSet<ViewId>,
+    edit: Option<(ViewId, bool, SyncSender<bool>)>,
 }
 
 fn evdev(code: u16) -> Option<u32> {
@@ -106,6 +107,26 @@ impl Seat {
         )
     }
 
+    // WebKit's UI process has independent keyboard and mouse queues.
+    // Ask before delivering a native key, while it is still possible
+    // to withhold both the keycode and its text.
+    pub(super) fn before_native(&self, message: &ProfileCommand) -> Option<ProfileCommand> {
+        let ProfileCommand::Send { id, command } = message else {
+            return None;
+        };
+        let native_down = match command {
+            Control::Input(Input::Key(_, true)) => true,
+            Control::Web(WebAction::Key {
+                code,
+                modifiers,
+                text,
+                down: true,
+            }) => key(*code, *modifiers, text).is_some(),
+            _ => false,
+        };
+        (native_down && self.clicked.contains(id)).then_some(ProfileCommand::SettleInput(*id))
+    }
+
     // Keyboard and pointer activity goes through Wayland, while GTK
     // executes edit commands from a separate pipe. A click that focuses
     // a field must precede text intended for it, even when the previous
@@ -117,7 +138,7 @@ impl Seat {
                 ProfileCommand::Send {
                     command: Control::Web(_),
                     ..
-                }
+                } | ProfileCommand::SettleInput(_)
             )
         {
             return None;
@@ -130,23 +151,21 @@ impl Seat {
 
     // Do not let a later native click change the target of an edit already
     // sent to GTK. The pipe has only one writer and one outstanding edit.
-    pub(super) fn wait_for_edit(&mut self, message: &ProfileCommand) -> Option<Receiver<()>> {
-        let ProfileCommand::Send {
-            id,
-            command: Control::Web(command),
-        } = message
-        else {
-            return None;
+    pub(super) fn wait_for_edit(&mut self, message: &ProfileCommand) -> Option<Receiver<bool>> {
+        let (id, blur) = match message {
+            ProfileCommand::Send {
+                id,
+                command: Control::Web(command),
+            } if command.edits_selection() => (*id, matches!(command, WebAction::Focus(false))),
+            ProfileCommand::SettleInput(id) => (*id, false),
+            _ => return None,
         };
-        if !command.edits_selection() {
-            return None;
-        }
         let (send, receive) = mpsc::sync_channel(1);
-        self.edit = Some((*id, matches!(command, WebAction::Focus(false)), send));
+        self.edit = Some((id, blur, send));
         Some(receive)
     }
 
-    pub(super) fn handled(&mut self, id: ViewId) -> Result<()> {
+    pub(super) fn handled(&mut self, id: ViewId, ready: bool) -> Result<()> {
         let Some((expected, blur, ack)) = self.edit.take() else {
             anyhow::bail!("Unexpected edit receipt.");
         };
@@ -157,11 +176,17 @@ impl Seat {
         if blur && self.focus == Some(id) {
             self.focus = None;
         }
-        let _ = ack.try_send(());
+        if ready && !blur {
+            self.clicked.remove(&id);
+        }
+        let _ = ack.try_send(ready);
         Ok(())
     }
 
     fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
+        if matches!(event, Input::Button(0x110, _)) {
+            self.clicked.insert(id);
+        }
         self.unflushed = true;
         if let Some((view, prior @ Input::Motion(..))) = self.events.last_mut()
             && *view == id
@@ -206,7 +231,7 @@ impl Seat {
                 return Ok(false);
             }
             ProfileCommand::Send { id, command } => (*id, command),
-            ProfileCommand::Shutdown => return Ok(false),
+            ProfileCommand::SettleInput(_) | ProfileCommand::Shutdown => return Ok(false),
         };
         let Some(&scale) = self.sizes.get(&id) else {
             return Ok(false);
@@ -217,6 +242,7 @@ impl Seat {
                     self.focus = None;
                 }
                 self.sizes.remove(&id);
+                self.clicked.remove(&id);
                 self.events.retain(|(view, _)| *view != id);
                 return Ok(false);
             }
@@ -323,6 +349,38 @@ mod tests {
     }
 
     #[test]
+    fn keys_wait_for_their_own_click_until_delivery_is_confirmed() -> Result<()> {
+        let id = ViewId::MIN;
+        let key = |id, down| ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Key {
+                code: 65,
+                modifiers: 0,
+                text: "a".into(),
+                down,
+            }),
+        };
+        let mut seat = Seat::default();
+        assert!(seat.before_native(&key(id, true)).is_none());
+        seat.push(id, Input::Button(0x110, true))?;
+        seat.push(id, Input::Button(0x110, false))?;
+        assert!(
+            seat.before_native(&key(ViewId::new(2).unwrap(), true))
+                .is_none()
+        );
+        assert!(seat.before_native(&key(id, false)).is_none());
+        for ready in [false, true] {
+            let check = seat.before_native(&key(id, true)).unwrap();
+            assert_eq!(check, ProfileCommand::SettleInput(id));
+            let done = seat.wait_for_edit(&check).unwrap();
+            seat.handled(id, ready)?;
+            assert_eq!(done.try_recv()?, ready);
+        }
+        assert!(seat.before_native(&key(id, true)).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn finishing_a_preedit_precedes_wayland_focus_loss() -> Result<()> {
         let id = ViewId::MIN;
         let mut seat = Seat::default();
@@ -339,7 +397,7 @@ mod tests {
         assert!(!seat.route(&mut blur)?);
         let done = seat.wait_for_edit(&blur).unwrap();
         assert_eq!(seat.take().2, Some(id));
-        seat.handled(id)?;
+        seat.handled(id, true)?;
         done.try_recv()?;
         assert_eq!(seat.take().2, None);
         Ok(())
@@ -354,12 +412,12 @@ mod tests {
             command: Control::Web(WebAction::Paste("雪".into())),
         };
         let done = seat.wait_for_edit(&command).unwrap();
-        assert!(seat.handled(ViewId::new(2).unwrap()).is_err());
+        assert!(seat.handled(ViewId::new(2).unwrap(), true).is_err());
         assert!(done.try_recv().is_err());
         let done = seat.wait_for_edit(&command).unwrap();
-        seat.handled(id)?;
+        seat.handled(id, true)?;
         done.try_recv()?;
-        assert!(seat.handled(id).is_err());
+        assert!(seat.handled(id, true).is_err());
         Ok(())
     }
 

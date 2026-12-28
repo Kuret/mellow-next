@@ -583,3 +583,25 @@ fn webkit_edits_after_a_disabled_field() -> Result<()> {
     tab.title("one/two")?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_queued_clicks_precede_keyboard_input() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/lagged-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("one".into()));
+    tab.title("one/")?;
+    tab.click(75.);
+    for down in [true, false] {
+        tab.host.web(A::Key {
+            code: 65,
+            modifiers: 0,
+            text: "a".into(),
+            down,
+        });
+    }
+    tab.title("one/a")?;
+    Ok(())
+}

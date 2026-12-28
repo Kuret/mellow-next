@@ -13,7 +13,7 @@ pub const WEB_PROTOCOL: &str = "MellowNext-Web-v19";
 /// download-enabled network session. Older helpers cannot run this mode.
 #[cfg(target_os = "linux")]
 pub fn webkit_protocol() -> String {
-    format!("{WEB_PROTOCOL}-webkit-v3")
+    format!("{WEB_PROTOCOL}-webkit-v4")
 }
 
 /// Leave room for Chromium's Default directory, its subdirectories and
@@ -358,9 +358,9 @@ pub enum Packet {
     /// queued on the private command socket. Never sent to a pipe-only host.
     #[cfg(target_os = "linux")]
     Texture,
-    /// A WebKit control edit is queued. A later native click can now change focus.
+    /// A WebKit input request finished. False withholds the next native key.
     #[cfg(target_os = "linux")]
-    EditHandled,
+    EditHandled(bool),
     #[cfg(target_os = "windows")]
     Direct3D(crate::direct3d::Offer),
     Event(WebEvent),
@@ -373,7 +373,9 @@ impl Packet {
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
             #[cfg(target_os = "linux")]
-            b"MLK1" => Ok(Self::EditHandled),
+            b"MLK1" => Ok(Self::EditHandled(true)),
+            #[cfg(target_os = "linux")]
+            b"MLK0" => Ok(Self::EditHandled(false)),
             #[cfg(target_os = "windows")]
             b"MLT1" => Ok(Self::Direct3D(crate::direct3d::Offer::read(reader)?)),
             b"MLW1" => Ok(Self::Pixels(Frame::read(
@@ -405,12 +407,14 @@ impl Packet {
                 Ok(())
             }
             #[cfg(target_os = "linux")]
-            Self::Texture | Self::EditHandled => {
-                out.write_all(if matches!(self, Self::Texture) {
-                    b"MLD1"
-                } else {
-                    b"MLK1"
-                })?;
+            Self::Texture => {
+                out.write_all(b"MLD1")?;
+                out.flush()?;
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Self::EditHandled(ready) => {
+                out.write_all(if *ready { b"MLK1" } else { b"MLK0" })?;
                 out.flush()?;
                 Ok(())
             }

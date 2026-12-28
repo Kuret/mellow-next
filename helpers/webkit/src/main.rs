@@ -188,6 +188,10 @@ fn main() -> Result<()> {
                     let pane = pages.get_mut(&id).context("Unknown WebKit window.")?;
                     pane.handle(command).await;
                 }
+                ProfileCommand::SettleInput(id) => {
+                    let pane = pages.get(&id).context("Unknown WebKit window.")?;
+                    pane.settle_keyboard().await;
+                }
                 ProfileCommand::Shutdown => break,
             }
             // Yield between batches even if the command pipe is always ready.

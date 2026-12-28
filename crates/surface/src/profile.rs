@@ -20,6 +20,9 @@ pub enum ProfileCommand {
         id: ViewId,
         command: Control,
     },
+    /// GTK must confirm focus before a native key follows a click.
+    #[cfg(target_os = "linux")]
+    SettleInput(ViewId),
     #[cfg(target_os = "windows")]
     Received(std::num::NonZeroU64),
     Shutdown,
@@ -32,6 +35,8 @@ impl ProfileCommand {
                 ensure!(size.valid() && web_url(url), "Invalid page request.");
             }
             Self::Send { command, .. } => command.validate()?,
+            #[cfg(target_os = "linux")]
+            Self::SettleInput(_) => {}
             #[cfg(target_os = "windows")]
             Self::Received(_) => {}
             Self::Shutdown => {}
@@ -99,6 +104,28 @@ mod tests {
     use super::*;
     use crate::{Frame, WebEvent};
     use std::io::Cursor;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn input_barriers_preserve_the_target_and_decision() -> Result<()> {
+        let id = ViewId::new(37).unwrap();
+        let request = ProfileCommand::SettleInput(id);
+        let mut bytes = vec![];
+        request.write(&mut bytes)?;
+        assert_eq!(ProfileCommand::read(&mut bytes.as_slice())?, request);
+        for allowed in [true, false] {
+            bytes.clear();
+            ProfileReply {
+                id,
+                packet: Some(Packet::EditHandled(allowed)),
+            }
+            .write(&mut bytes)?;
+            let reply = ProfileReply::read(&mut bytes.as_slice())?.unwrap();
+            assert_eq!(reply.id, id);
+            assert!(matches!(reply.packet, Some(Packet::EditHandled(actual)) if actual == allowed));
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_a_valid_web_request_can_create_a_view() {
