@@ -639,3 +639,47 @@ fn webkit_cancelled_click_requires_a_new_target() -> Result<()> {
     tab.title("onea/safe")?;
     Ok(())
 }
+pub(super) const WATCH_CLICK: &str = r#"<!doctype html><title>Press</title>
+<style>body{margin:0;background:#1470d0}button{width:160px;height:60px}</style>
+<button id=theater>Full screen</button>
+<script>
+theater.onpointerdown = () => document.title = navigator.userActivation.isActive ? "Held" : "No click";
+theater.onclick = () => {
+    if (!navigator.userActivation.isActive) {
+        document.title = "Lost activation";
+        return;
+    }
+    theater.requestFullscreen().then(() => document.title = "Playing", () => document.title = "Error");
+};
+</script>"#;
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_pulse_preserves_the_held_click() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/watch-click", a.origin))?;
+    tab.title("Press")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.host.send(Input::Motion(30., 30.));
+    let button = |down| A::Click {
+        button: Button::Left,
+        down,
+        count: 1,
+        modifiers: 0,
+    };
+    tab.host.web(button(true));
+    tab.title("Held")?;
+    let id = std::num::NonZeroU32::MIN;
+    tab.host.pulse(id, true);
+    tab.wait(|e| *e == E::Pulse(id))?;
+    tab.host.web(button(false));
+    tab.title("Playing")?;
+    tab.wait(|e| *e == E::Fullscreen(true))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_pulse_distinguishes_the_document_from_the_helper() -> Result<()> {
+    check_pulse(private)
+}

@@ -113,6 +113,8 @@ impl Site {
                             <script>document.title=window.badge?"Badge loaded":"Badge blocked"</script>"#).into_bytes(),
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
+                        "/watch-click" => webkit::WATCH_CLICK.as_bytes().to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" => webkit::LAGGED_FIELDS.as_bytes().to_vec(),
