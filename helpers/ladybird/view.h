@@ -103,12 +103,11 @@ bool visit_frame(WebView::HeadlessWebView const& view, auto visit)
     return visit(*image, width, height);
 }
 
-struct Controls {
-    WebView::HeadlessWebView& view;
+struct Pointer {
     Web::DevicePixelPoint position { };
     Web::UIEvents::MouseButton buttons { Web::UIEvents::MouseButton::None };
 
-    bool press(bool down)
+    bool press(WebView::ViewImplementation& view, bool down)
     {
         using Mouse = Web::MouseEvent;
         using Button = Web::UIEvents::MouseButton;
@@ -124,13 +123,52 @@ struct Controls {
         return true;
     }
 
-#ifdef MELLOW_LADYBIRD_LINKED
-    void leave()
+    void leave(WebView::ViewImplementation& view)
     {
         using Mouse = Web::MouseEvent;
         view.enqueue_input_event(Mouse { .type = Mouse::Type::MouseLeave, .position = position, .screen_position = position });
     }
 
+    bool input(WebView::ViewImplementation& view, JsonObject const& event, double scale, int left = 0)
+    {
+        using Mouse = Web::MouseEvent;
+        Mouse mouse { .type = Mouse::Type::MouseMove, .position = position, .screen_position = position };
+        if (auto button = event.get_array("Button"sv); button.has_value()) {
+            if (button->size() != 2 || button->at(0).get_int() != 0x110 || !button->at(1).is_bool())
+                return false;
+            return press(view, button->at(1).as_bool());
+        } else {
+            bool motion = event.has_array("Motion"sv);
+            auto values = event.get_array(motion ? "Motion"sv : "Scroll"sv);
+            if (!values.has_value() || values->size() != 2)
+                return false;
+            auto x = values->at(0).get_double_with_precision_loss();
+            auto y = values->at(1).get_double_with_precision_loss();
+            if (!x.has_value() || !y.has_value() || !std::isfinite(*x) || !std::isfinite(*y) || std::abs(*x) > 32768 || std::abs(*y) > 32768)
+                return false;
+            if (motion) {
+                position = { static_cast<int>(std::round(*x * scale)) - left, static_cast<int>(std::round(*y * scale)) };
+                mouse.position = mouse.screen_position = position;
+            } else {
+                mouse.type = Mouse::Type::MouseWheel;
+                // Like the Qt front end, supply wheel deltas in logical pixels.
+                mouse.wheel_delta_x = *x;
+                mouse.wheel_delta_y = *y;
+            }
+        }
+        mouse.buttons = buttons;
+        view.enqueue_input_event(move(mouse));
+        return true;
+    }
+};
+
+struct Controls {
+    WebView::HeadlessWebView& view;
+    Pointer pointer {};
+
+    bool press(bool down) { return pointer.press(view, down); }
+#ifdef MELLOW_LADYBIRD_LINKED
+    void leave() { pointer.leave(view); }
     FILE* linked_output { nullptr };
 
     bool web(JsonObject const& command)
@@ -210,35 +248,7 @@ struct Controls {
             });
             return true;
         }
-        using Mouse = Web::MouseEvent;
-        Mouse mouse { .type = Mouse::Type::MouseMove, .position = position, .screen_position = position };
-        if (auto button = event->get_array("Button"sv); button.has_value()) {
-            if (button->size() != 2 || button->at(0).get_int() != 0x110 || !button->at(1).is_bool())
-                return false;
-            return press(button->at(1).as_bool());
-        } else {
-            bool motion = event->has_array("Motion"sv);
-            auto values = event->get_array(motion ? "Motion"sv : "Scroll"sv);
-            if (!values.has_value() || values->size() != 2)
-                return false;
-            auto x = values->at(0).get_double_with_precision_loss();
-            auto y = values->at(1).get_double_with_precision_loss();
-            if (!x.has_value() || !y.has_value() || !std::isfinite(*x) || !std::isfinite(*y) || std::abs(*x) > 32768 || std::abs(*y) > 32768)
-                return false;
-            if (motion) {
-                auto scale = view.device_pixel_ratio();
-                position = { static_cast<int>(std::round(*x * scale)), static_cast<int>(std::round(*y * scale)) };
-                mouse.position = mouse.screen_position = position;
-            } else {
-                mouse.type = Mouse::Type::MouseWheel;
-                // Like the Qt front end, supply wheel deltas in logical pixels.
-                mouse.wheel_delta_x = *x;
-                mouse.wheel_delta_y = *y;
-            }
-        }
-        mouse.buttons = buttons;
-        view.enqueue_input_event(move(mouse));
-        return true;
+        return pointer.input(view, *event, view.device_pixel_ratio());
     }
 };
 
