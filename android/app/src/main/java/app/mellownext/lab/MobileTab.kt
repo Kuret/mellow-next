@@ -67,6 +67,7 @@ internal class MobileTab(
     val partition: MobilePartition? = null,
     val downloads: MobileDownloads? = null,
     accessOwner: (MobileTab) -> Boolean = { false },
+    val media: MobileMedia? = null,
     private val interaction: () -> Unit = {},
     val comparison: ComparisonChannel? = null,
 ) {
@@ -337,6 +338,7 @@ internal class MobileTab(
         forms.update()
         syncSound()
         if (!focused) {
+            media?.cancel(this)
             exitFullscreen()
             links.reset()
             questions.cancel()
@@ -368,6 +370,7 @@ internal class MobileTab(
         questions.cancel()
         downloads?.release(this)
         driver?.close()
+        media?.closed(this)
         driver = null
         uploads.close()
         document.close()

@@ -35,7 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * TextureView. Neither change opens a URL.
  */
 private class PageContainer(context: Context) : FrameLayout(context) {
-    var selectPane: () -> Unit = {}
+    var selectPane: (Boolean) -> Unit = {}
     var attached: NativePage? = null
 
     fun connect(driver: NativePage) {
@@ -61,7 +61,12 @@ private class PageContainer(context: Context) : FrameLayout(context) {
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) selectPane()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            var flags = MotionEvent.FLAG_WINDOW_IS_OBSCURED
+            if (android.os.Build.VERSION.SDK_INT >= 29)
+                flags = flags or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
+            selectPane(event.flags and flags == 0)
+        }
         return false
     }
 }
@@ -98,12 +103,13 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
             factory = { context ->
                 PageContainer(context).apply {
                     pending(candidate)
-                    selectPane = {
+                    selectPane = { clear ->
                         if (state.replacement !== page) {
                             page.localAction()
                             page.links.reset()
                             page.questions.userGesture()
                             page.uploads.userGesture()
+                            if (clear) page.media?.gesture(page)
                             state.cancelSwitch()
                             state.focus(id)
                         }

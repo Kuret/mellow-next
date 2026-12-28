@@ -22,6 +22,7 @@ internal class PageAccess(
 
     private fun ordinary() =
         page.sites != null &&
+            page.comparison == null &&
             page.partition == null &&
             page.privateContext == null &&
             !page.recovered &&
@@ -61,6 +62,7 @@ internal class PageAccess(
 
     fun invalidate() {
         ticket = null
+        page.media?.cancel(page)
         page.forms.revoke()
     }
 }

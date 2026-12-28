@@ -151,6 +151,7 @@ internal class BrowserState(
     var layout by mutableStateOf(core.layout(selected))
         private set
 
+    val media = MobileMedia()
     val selection = TabSelection()
     val paneDrag = PaneDrag()
     var comparing by mutableStateOf<MobileComparison?>(null)
@@ -493,12 +494,22 @@ internal class BrowserState(
         tabs.remove(id)?.destroy()
     }
 
+    // The local view may have moved to Recovered while the prompt was
+    // visible. Never close its shared tab or a different page reusing the ID.
+    fun stopDevices(grant: DeviceGrant) {
+        if (media.grant !== grant) return
+        val id = tabs.entries.firstOrNull { it.value === grant.page }?.key ?: return
+        discard(id)
+        if (selected == id && grant.page.recovered) home()
+    }
+
     fun trim(limit: Int = 8, parked: Boolean = false) {
         if (tabs.size <= limit) return
         tabs.entries
             .filter { (id, tab) ->
                 (id !in panes || parked) &&
                     downloads.active?.page !== tab &&
+                    media.grant?.page !== tab &&
                     !tab.edited &&
                     !tab.localResult &&
                     (!tab.recovered || tab.previous) &&
@@ -626,6 +637,7 @@ internal class BrowserState(
                 privateContext =
                     if (localEngine(row.requested) == Engine.Gecko) sitePartition?.context
                     else null,
+                media = media.takeUnless { separate },
                 accessOwner = {
                     active &&
                         foreground &&
