@@ -229,8 +229,18 @@ fn webkit_restrictions() -> Result<()> {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_rapid_input() -> Result<()> {
+    type_between_fields("fields")
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_queued_clicks_precede_edits() -> Result<()> {
+    type_between_fields("lagged-fields")
+}
+
+fn type_between_fields(path: &str) -> Result<()> {
     let a = Site::new(String::new())?;
-    let mut tab = private(&format!("{}/fields", a.origin))?;
+    let mut tab = private(&format!("{}/{path}", a.origin))?;
     tab.title("Fields")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     for _ in 0..5 {
@@ -330,6 +340,9 @@ fn webkit_dropdown_cancel() -> Result<()> {
     tab.key(13);
     tab.title("Chosen Guillemot")?;
     tab.paint(|f| !menu(f))?;
+    tab.click(286.);
+    tab.host.web(A::Text("puffin".into()));
+    tab.title("Typed puffin")?;
     ensure!(
         !tab.seen
             .iter()
@@ -495,5 +508,78 @@ fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {
             .iter()
             .any(|e| matches!(e, E::Edited | E::Upload(_)))
     );
+    Ok(())
+}
+
+pub(super) const LAGGED_FIELDS: &str = r#"<!doctype html><meta charset=utf-8><title>Fields</title>
+<style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
+<input id=one><input id=two><input id=disabled disabled>
+<script>
+    function busy(ms) {
+        const deadline = performance.now() + ms;
+        while (performance.now() < deadline) {}
+    }
+    if (location.pathname === '/lagged-fields') onmousemove = () => busy(85);
+    if (location.pathname === '/key-fields') onkeydown = () => busy(85);
+    if (location.pathname === '/busy-fields') {
+        one.focus();
+        two.onpointerdown = () => {
+            two.dispatchEvent(new PointerEvent("pointerup", {bubbles:true, pointerType:"mouse", button:0}));
+            busy(1050);
+        };
+        two.onclick = () => document.title = 'Settled';
+    }
+    top.document.title = "Fields";
+    oninput = () => top.document.title = one.value + '/' + two.value;
+</script>"#;
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_queued_clicks_inside_a_frame() -> Result<()> {
+    type_between_fields("fields-frame")
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_edits_never_overtake_a_pending_press() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/busy-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(75.);
+    tab.host.web(A::Paste("must stay local".into()));
+    tab.wait(|e| *e == E::Refused)?;
+    tab.title("Settled")?;
+    tab.host.web(A::Text("safe".into()));
+    tab.title("/safe")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_edits_follow_tab_focus() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/key-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("first".into()));
+    tab.key(9);
+    tab.host.web(A::Paste("second".into()));
+    tab.title("first/second")?;
+    Ok(())
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_edits_after_a_disabled_field() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/lagged-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("one".into()));
+    tab.click(125.);
+    tab.click(75.);
+    tab.host.web(A::Paste("two".into()));
+    tab.title("one/two")?;
     Ok(())
 }

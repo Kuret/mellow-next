@@ -21,6 +21,12 @@ const EDITED: &str = r#"
             setTimeout(() => { pending = false; }, 100);
         }
     }
+    function pointer(e) {
+        if (e.isTrusted && e.pointerType === "mouse" && e.button === 0)
+            window.webkit.messageHandlers.pointer.postMessage(e.type === "pointerdown");
+    }
+    addEventListener("pointerdown", pointer, true);
+    addEventListener("pointerup", pointer, true);
     addEventListener("focusout", () => window.webkit.messageHandlers.blur.postMessage(true), true);
     addEventListener("input", edited, true);
     addEventListener("change", edited, true);
@@ -121,6 +127,7 @@ pub struct Page {
     find: Option<crate::find::Find>,
     dropdown: crate::dropdown::Dropdown,
     ime: crate::input::Input,
+    order: crate::input_order::InputOrder,
     window: gtk::Window,
     web: WebView,
     pub transfers: Rc<crate::download::Transfers>,
@@ -221,6 +228,7 @@ impl Page {
             manager.register_script_message_handler("edited", Some(WORLD)),
             "WebKit could not track form edits."
         );
+        let order = crate::input_order::InputOrder::install(&web, &manager)?;
         let ime = crate::input::Input::install(&web, out, scale.clone());
         let stale = ime.clone();
         manager.connect_script_message_received(Some("blur"), move |_, _| stale.abandon());
@@ -248,6 +256,7 @@ impl Page {
             find: crate::find::Find::install(&web, out),
             dropdown,
             ime,
+            order,
             window,
             transfers: crate::download::Transfers::new(&web, out, files),
             picker: crate::upload::Picker::install(&web, &manager, out, files),
@@ -274,6 +283,7 @@ impl Page {
         if self.frozen || !self.web.is_mapped() {
             return false;
         }
+        let document = self.order.document();
         let (send, receive) = async_channel::bounded(1);
         self.web.display().sync();
         // A tick can already be due for the previous frame. Let GDK run
@@ -294,10 +304,11 @@ impl Page {
             callback.remove();
             return false;
         }
-        // GTK may already have handed a pointer move to WebKit while
-        // WebKit waits for the page to acknowledge it before forwarding
-        // the button press. Cross the web process too, without reading
-        // anything from the page.
+        if !self.order.wait(document).await {
+            return false;
+        }
+        // The isolated world observes pointer events in the capture
+        // phase. Wait for the default focus action to run in WebKit.
         matches!(
             future_with_timeout(
                 std::time::Duration::from_millis(250),
@@ -305,7 +316,8 @@ impl Page {
             )
             .await,
             Ok(Ok(()))
-        )
+        ) && self.order.ready(document)
+            && !self.dropdown.visible()
     }
 
     pub async fn handle(&mut self, control: Control) {

@@ -112,6 +112,10 @@ impl Site {
                             <script src="{remote}/badge.js"></script>
                             <script>document.title=window.badge?"Badge loaded":"Badge blocked"</script>"#).into_bytes(),
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
+                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
+                        "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
+                        "/lagged-fields" | "/busy-fields" | "/key-fields" => webkit::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
                             <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
                             <input id=one><input id=two>
@@ -191,7 +195,9 @@ impl Site {
                           <select onchange="document.title='Chosen '+this.value">
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
-                          </select>"#.to_vec(),
+                          </select>
+                          <input style="position:absolute;top:270px;left:8px;width:180px;height:40px"
+                                 oninput="document.title='Typed '+this.value">"#.to_vec(),
                         "/underlay" => br#"<!doctype html>
                           <title>Before opening controls</title>
                           <script>
