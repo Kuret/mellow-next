@@ -4076,12 +4076,15 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "mellow-wire",
  "rand 0.8.8",
  "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "zeroize",
 ]
@@ -4190,7 +4193,10 @@ dependencies = [
 name = "mellow-wire"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
+ "rand 0.8.8",
+ "rustls",
  "serde",
  "sha2 0.10.9",
  "url",
