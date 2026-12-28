@@ -17,25 +17,23 @@ document.onfullscreenchange=()=>movie.play();
 #[test]
 #[ignore = "requires a Gecko build with the Mellow chrome module"]
 fn gecko_playback() -> Result<()> {
-    playback(true)
+    playback(|p, url, size| p.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
 
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_playback() -> Result<()> {
-    playback(false)
+    playback(|p, url, size| p.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true))
 }
 
-fn playback(gecko: bool) -> Result<()> {
+pub(super) fn playback(
+    open: impl FnOnce(&mut mellow_host::SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/movie", site.origin);
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(720, 460);
-    let host = if gecko {
-        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
-    } else {
-        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
-    };
+    let host = open(&mut profile, url, size)?;
     let mut tab = Tab {
         host,
         seen: Vec::new(),

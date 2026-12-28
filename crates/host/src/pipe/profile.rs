@@ -823,7 +823,9 @@ fn supervise(
                 .env("GDK_BACKEND", "wayland")
                 .env("WAYLAND_DISPLAY", "wayland-0")
                 .env("GSK_RENDERER", "cairo")
-                .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+                // The private display accepts shared memory buffers. Turning
+                // compositing off entirely results in black fullscreen video.
+                .env("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
                 .env("GSETTINGS_BACKEND", "memory")
                 .env("GTK_A11Y", "none");
             if let Some(lease) = &lease {

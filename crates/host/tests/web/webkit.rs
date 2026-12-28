@@ -221,3 +221,9 @@ fn webkit_address_bar_history() -> Result<()> {
 fn webkit_mute() -> Result<()> {
     partitions::mute(launch)
 }
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_playback() -> Result<()> {
+    video::playback(launch)
+}
