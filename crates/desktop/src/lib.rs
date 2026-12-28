@@ -9,3 +9,5 @@ pub mod incoming;
 pub mod layout;
 pub mod page;
 pub mod switcher;
+#[cfg(windows)]
+pub mod windows_links;
