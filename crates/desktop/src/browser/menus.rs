@@ -1234,7 +1234,7 @@ impl Browser {
             }
             About => (
                 "Mellow Next",
-                "Experimental browser\nUse synthetic data only. Ordinary Spaces share site data per engine. Desktop sessions are temporary by default. Downloads require confirmation. Permission requests and external apps are blocked. The device key store protects saved sync credentials. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Ordinary Spaces share site data per engine. Each isolated Space keeps its own site data. Check Settings → Site data to see whether it’s kept after you quit or lock a Space. Downloads require confirmation. Camera and microphone access require approval. The device key store protects saved sync credentials. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };
