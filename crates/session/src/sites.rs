@@ -15,6 +15,10 @@ const MAX_PENDING: usize = 16;
 struct Record {
     active: Option<Id>,
     retired: Vec<Id>,
+    // Only IDs created at the shorter location are looked up there.
+    // Missing folders never cause a search in a different partition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    at_root: Vec<Id>,
     // Absent in older records, which may have used both engines. Only
     // fresh stores created without named WebView support can opt out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,9 +211,20 @@ impl Session {
         Ok(self.recorded_sites()?.unwrap_or_default())
     }
 
-    fn sites(&self, id: Id) -> Result<Store, LabError> {
-        Store::recorded(&self.files.directory, self.files.binding.device, id)
-            .map_err(|_| LabError::Save)
+    fn site_location(&self, at_root: bool) -> Result<(&std::path::Path, Id), LabError> {
+        if at_root {
+            // When children use the same parent folder as ordinary Spaces,
+            // bind their markers to the separate stream instead of the device.
+            let root = self.files.site_root.as_deref().ok_or(LabError::Save)?;
+            Ok((root, self.files.binding.stream.scope))
+        } else {
+            Ok((&self.files.directory, self.files.binding.device))
+        }
+    }
+
+    fn sites(&self, state: &Record, id: Id) -> Result<Store, LabError> {
+        let (directory, owner) = self.site_location(state.at_root.contains(&id))?;
+        Store::recorded(directory, owner, id).map_err(|_| LabError::Save)
     }
 
     pub fn site_storage(&self) -> Result<SiteStorage, LabError> {
@@ -234,7 +249,7 @@ impl Session {
             state = self.site_record()?;
         }
         Ok(SiteStorage {
-            saved: state.active.map(|id| self.sites(id)).transpose()?,
+            saved: state.active.map(|id| self.sites(&state, id)).transpose()?,
             needs_cleanup: !state.retired.is_empty(),
             clear_after_days: state.interval(),
             cleared,
@@ -262,11 +277,10 @@ impl Session {
         if self.site_record()?.active != expected {
             return Err(LabError::Changed);
         }
+        let at_root = self.files.site_root.is_some();
         let next = if remember {
-            Some(
-                Store::reserve(&self.files.directory, self.files.binding.device)
-                    .map_err(|_| LabError::Save)?,
-            )
+            let (directory, owner) = self.site_location(at_root)?;
+            Some(Store::reserve(directory, owner).map_err(|_| LabError::Save)?)
         } else {
             None
         };
@@ -274,6 +288,12 @@ impl Session {
         let write = self.client.update_local(SITES, |record: &mut Record| {
             if !automatic || record.due(at) {
                 applied = record.replace(expected, next.as_ref().map(Store::id), at);
+                if applied.is_ok()
+                    && at_root
+                    && let Some(store) = &next
+                {
+                    record.at_root.push(store.id());
+                }
             }
         });
         if (applied.is_err() || write.is_err())
@@ -293,14 +313,15 @@ impl Session {
     pub fn clear_retired_sites(&self) -> Result<(), LabError> {
         let state = self.site_record()?;
         let mut failed = false;
-        for id in state.retired {
-            if state.active == Some(id) || self.sites(id)?.erase().is_err() {
+        for &id in &state.retired {
+            if state.active == Some(id) || self.sites(&state, id)?.erase().is_err() {
                 failed = true;
                 continue;
             }
             self.client
                 .update_local(SITES, |current: &mut Record| {
                     current.retired.retain(|old| *old != id);
+                    current.at_root.retain(|old| *old != id);
                 })
                 .map_err(|_| LabError::Save)?;
         }
@@ -329,6 +350,13 @@ mod tests {
         let work = root.create_isolated("Studio".into()).unwrap();
         let work_id = work.isolated_id().unwrap();
         let private = active(&work).unwrap();
+        #[cfg(windows)]
+        {
+            let at = work.site_storage().unwrap().saved.unwrap();
+            let lease = at.claim(Engine::Chromium).unwrap();
+            assert!(lease.path().starts_with(dir.path().join("sites")));
+            assert!(!lease.path().starts_with(&work.files.directory));
+        }
         let third = root.create_isolated("Hiking".into()).unwrap();
         assert_ne!(ordinary, private);
         assert_ne!(active(&third), Some(private));
@@ -354,6 +382,47 @@ mod tests {
             active(&reopened.open_isolated(work_id).unwrap()),
             Some(private)
         );
+    }
+
+    #[test]
+    fn shorter_paths_apply_only_to_new_stores() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path().join("child");
+        let mut session = Session::desktop(&data, None).unwrap();
+        session.change_site_storage(None, true).unwrap();
+        let prior = session.site_storage().unwrap().saved.unwrap();
+        let engine = prior.claim(Engine::Gecko).unwrap();
+        assert!(engine.path().starts_with(&data));
+        fs::write(engine.path().join("existing"), b"first").unwrap();
+
+        // Simulate an existing nested store in an upgraded Windows profile.
+        session.files.site_root = Some(home.path().to_owned());
+        assert_eq!(active(&session), Some(prior.id()));
+        session.change_site_storage(Some(prior.id()), true).unwrap();
+        let next = session.site_storage().unwrap().saved.unwrap();
+        let fresh = next.claim(Engine::Gecko).unwrap();
+        assert!(fresh.path().starts_with(home.path().join("sites")));
+        assert!(!fresh.path().join("existing").exists());
+        assert!(session.clear_retired_sites().is_err());
+        assert_eq!(fs::read(engine.path().join("existing")).unwrap(), b"first");
+        drop((session, engine, fresh));
+
+        let mut session = Session::desktop(&data, None).unwrap();
+        // An older path cannot be substituted for an unavailable root.
+        assert!(session.site_storage().is_err());
+        session.files.site_root = Some(home.path().to_owned());
+        session.clear_retired_sites().unwrap();
+        assert!(prior.claim(Engine::Gecko).is_err());
+        let next = session.site_storage().unwrap().saved.unwrap();
+        let other =
+            super::Store::recorded(home.path(), session.files.binding.device, next.id()).unwrap();
+        assert!(other.claim(Engine::Gecko).is_err());
+        assert!(other.erase().is_err());
+        assert!(next.claim(Engine::Gecko).is_ok());
+        session.change_site_storage(Some(next.id()), false).unwrap();
+        session.clear_retired_sites().unwrap();
+        assert!(session.site_record().unwrap().at_root.is_empty());
+        assert!(next.claim(Engine::Gecko).is_err());
     }
 
     #[test]
@@ -622,6 +691,7 @@ mod tests {
             .unwrap();
         assert!(child.mobile_site_id().is_err());
         assert!(child.site_storage().unwrap().saved.is_none());
+        assert!(!dir.path().join("sites").exists());
         let id = child.partition_id().unwrap();
         child.change_site_storage(None, true).unwrap();
         let data = child.site_storage().unwrap().saved.unwrap();
@@ -655,6 +725,11 @@ mod tests {
         core.lock().unwrap();
         assert!(core.mobile_site_id().is_err());
         assert!(core.change_site_storage(None, true).is_err());
-        assert!(!dir.path().join("sites").exists());
+        let sites = dir.path().join("sites");
+        if cfg!(windows) {
+            assert!(fs::read_dir(sites).unwrap().next().is_none());
+        } else {
+            assert!(!sites.exists());
+        }
     }
 }

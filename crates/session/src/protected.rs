@@ -109,6 +109,7 @@ impl Session {
             // There is no child credentials file, including for a local-only Space.
             source: PathBuf::new(),
             storage: Default::default(),
+            site_root: cfg!(windows).then(|| self.files.directory.clone()),
             directory,
             binding: Binding {
                 stream,

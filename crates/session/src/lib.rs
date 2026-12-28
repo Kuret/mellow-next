@@ -203,6 +203,9 @@ pub struct Session {
 
 struct Files {
     directory: PathBuf,
+    // New Windows child stores can use a short path below the browser
+    // profile while the child journal remains in its original directory.
+    site_root: Option<PathBuf>,
     source: PathBuf,
     storage: storage::Storage,
     binding: Binding,

@@ -171,6 +171,7 @@ impl Session {
         );
         let files = Files {
             directory: dir.to_owned(),
+            site_root: None,
             source,
             binding: b,
             storage,
