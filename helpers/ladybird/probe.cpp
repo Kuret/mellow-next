@@ -1,5 +1,5 @@
-// An out-of-process LibWebView experiment. Only the Mellow engine test
-// runs this binary, inside a network namespace containing just loopback.
+// An out-of-process LibWebView experiment. Mellow's engine and comparison
+// tests run this binary in a network namespace containing just loopback.
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/JsonValue.h>
@@ -24,6 +24,9 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <unistd.h>
+#ifdef MELLOW_LADYBIRD_LINKED
+#include "comparison.h"
+#endif
 
 namespace {
 
@@ -117,7 +120,7 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     options->on_title_change = nullptr;
     options->on_load_finish = nullptr;
     warnln("uBlock Origin saved the fixture rules");
-    return {};
+    return { };
 }
 
 bool loopback_only()
@@ -161,15 +164,78 @@ bool paint(WebView::HeadlessWebView const& view, FILE* output)
 
 struct Controls {
     WebView::HeadlessWebView& view;
-    Web::DevicePixelPoint position {};
+    Web::DevicePixelPoint position { };
     Web::UIEvents::MouseButton buttons { Web::UIEvents::MouseButton::None };
+
+    bool press(bool down)
+    {
+        using Mouse = Web::MouseEvent;
+        using Button = Web::UIEvents::MouseButton;
+        buttons = down ? Button::Primary : Button::None;
+        view.enqueue_input_event(Mouse {
+            .type = down ? Mouse::Type::MouseDown : Mouse::Type::MouseUp,
+            .position = position,
+            .screen_position = position,
+            .button = Button::Primary,
+            .buttons = buttons,
+            .click_count = 1,
+        });
+        return true;
+    }
+
+#ifdef MELLOW_LADYBIRD_LINKED
+    FILE* linked_output { nullptr };
+
+    bool web(JsonObject const& command)
+    {
+        if (auto compare = command.get_object("Compare"sv); compare.has_value())
+            return Comparison::inspect(view, linked_output, *compare);
+        if (auto key = command.get_object("Key"sv); key.has_value())
+            return Comparison::navigate(view, *key) || Comparison::emit(linked_output, "Refused"sv, JsonValue { });
+        if (auto click = command.get_object("Click"sv); click.has_value()) {
+            auto down = click->get_bool("down"sv);
+            if (!down.has_value() || click->get_string("button"sv) != "Left"sv)
+                return Comparison::emit(linked_output, "Refused"sv, JsonValue { });
+            return press(*down);
+        }
+        if (auto focus = command.get_bool("Focus"sv); focus.has_value()) {
+            view.set_has_system_focus(*focus);
+            return true;
+        }
+        if (auto zoom = command.get_u32("Zoom"sv); zoom.has_value() && *zoom >= 50 && *zoom <= 200) {
+            view.set_zoom(*zoom / 100.);
+            return true;
+        }
+        // Keep the experiment muted throughout. It has no general text
+        // entry, clipboard integration, page chooser or navigation API.
+        if (command.get_bool("Mute"sv).has_value())
+            return true;
+        return Comparison::emit(linked_output, "Refused"sv, JsonValue { });
+    }
+#endif
 
     bool handle(StringView line)
     {
         auto decoded = JsonValue::from_string(line);
         if (decoded.is_error() || !decoded.value().is_object())
             return false;
-        auto event = decoded.value().as_object().get_object("Input"sv);
+        auto const& command = decoded.value().as_object();
+#ifdef MELLOW_LADYBIRD_LINKED
+        if (linked_output) {
+            if (auto pulse = command.get_object("Pulse"sv); pulse.has_value())
+                return Comparison::pulse(view, linked_output, *pulse);
+            if (auto event = command.get_object("Web"sv); event.has_value())
+                return web(*event);
+            if (command.get_string("Web"sv) == "Leave"sv) {
+                using Mouse = Web::MouseEvent;
+                view.enqueue_input_event(Mouse { .type = Mouse::Type::MouseLeave, .position = position, .screen_position = position });
+                return true;
+            }
+            if (command.has_string("Web"sv))
+                return Comparison::emit(linked_output, "Refused"sv, JsonValue { });
+        }
+#endif
+        auto event = command.get_object("Input"sv);
         if (!event.has_value())
             return false;
         if (auto resize = event->get_object("Resize"sv); resize.has_value()) {
@@ -195,16 +261,11 @@ struct Controls {
             return true;
         }
         using Mouse = Web::MouseEvent;
-        using Button = Web::UIEvents::MouseButton;
         Mouse mouse { .type = Mouse::Type::MouseMove, .position = position, .screen_position = position };
         if (auto button = event->get_array("Button"sv); button.has_value()) {
             if (button->size() != 2 || button->at(0).get_int() != 0x110 || !button->at(1).is_bool())
                 return false;
-            bool down = button->at(1).as_bool();
-            mouse.type = down ? Mouse::Type::MouseDown : Mouse::Type::MouseUp;
-            mouse.button = Button::Primary;
-            mouse.click_count = 1;
-            buttons = down ? Button::Primary : Button::None;
+            return press(button->at(1).as_bool());
         } else {
             bool motion = event->has_array("Motion"sv);
             auto values = event->get_array(motion ? "Motion"sv : "Scroll"sv);
@@ -234,13 +295,18 @@ struct Controls {
 ErrorOr<int> ladybird_main(Main::Arguments)
 {
     auto address = Core::Environment::get("MELLOW_PROBE"sv);
-    if (!address.has_value() || Core::Environment::get("MELLOW_MODE"sv) != "ladybird-probe-1"sv || !loopback_only())
+    auto mode = Core::Environment::get("MELLOW_MODE"sv);
+    bool linked = false;
+#ifdef MELLOW_LADYBIRD_LINKED
+    linked = mode == "ladybird-compare-1"sv;
+#endif
+    if (!address.has_value() || (mode != "ladybird-probe-1"sv && !linked) || !loopback_only())
         return 2;
     auto url = URL::Parser::basic_parse(*address);
     if (!url.has_value() || url->scheme() != "http"sv || url->serialized_host() != "127.0.0.1"sv
         || !url->username().is_empty() || !url->password().is_empty() || !url->port().has_value()
         || url->query().has_value() || url->fragment().has_value() || !url->serialize_path().starts_with("/case/"sv)
-        || url->serialize() != *address)
+        || (linked && url->serialize_path() != "/case/compare"sv) || url->serialize() != *address)
         return 2;
     auto input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     auto output = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
@@ -259,7 +325,7 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     auto filter = Core::Environment::get("MELLOW_FILTER"sv);
     bool extension = filter == "ublock"sv;
     bool filtering = filter == "native"sv;
-    if (!extension && !filtering && filter != "off"sv)
+    if ((linked && !extension) || (!extension && !filtering && filter != "off"sv))
         return 7;
     settings.set_content_blocker_enabled(filtering);
     if (filtering && (!install_test_rules(settings) || !app->content_blocking_enabled()))
@@ -267,6 +333,9 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     auto theme = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
     if (extension)
         TRY(configure_ublock(*app, loop, theme.string()));
+#ifdef MELLOW_LADYBIRD_LINKED
+    bool ready = false;
+#endif
     auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, extension ? WebView::IsPrivate::No : WebView::IsPrivate::Yes));
     page->set_presents_from_cpu_memory(true);
     page->on_new_web_view = nullptr;
@@ -276,7 +345,29 @@ ErrorOr<int> ladybird_main(Main::Arguments)
             loop.quit(4);
     };
     Controls controls { *page };
-    char line[1024] {};
+#ifdef MELLOW_LADYBIRD_LINKED
+    if (linked) {
+        controls.linked_output = stream;
+        page->set_page_mute_state(Web::HTML::MuteState::Muted);
+        page->on_load_finish = [&](auto const& loaded) {
+            if (loaded == *url && !ready) {
+                ready = Comparison::loaded(stream, loaded);
+                if (!ready)
+                    loop.quit(4);
+            }
+        };
+        page->on_title_change = [&](auto const& value) {
+            if (ready && !Comparison::title(stream, page->url(), value))
+                loop.quit(4);
+        };
+        page->on_url_change = [&](auto const& next) {
+            if (ready && (!next.equals(*url, URL::ExcludeFragment::Yes) || !Comparison::address(stream, next, true)))
+                loop.quit(8);
+        };
+    }
+#endif
+    // Match mellow_surface::MAX_PACKET even for rejected input.
+    char line[96 * 1024] { };
     size_t written = 0;
     auto listener = Core::Notifier::construct(input, Core::Notifier::Type::Read);
     listener->on_activation = [&] {

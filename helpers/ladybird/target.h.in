@@ -1,0 +1,4 @@
+#pragma once
+
+// The same fixed hit test used by the other comparison panes.
+static constexpr auto target_script = R"MELLOW_JS(@MELLOW_TARGET@)MELLOW_JS"sv;
