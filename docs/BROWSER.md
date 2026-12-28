@@ -156,6 +156,10 @@ Access can continue when you switch tabs. The indicator stays in the sidebar or 
 
 Within a minute, tap the site’s camera or microphone button. Check the origin and requested devices before choosing **Block** or **Allow for this tab**. Access includes embedded frames from that origin and can continue when you switch tabs. Other origins stay blocked. To end access, save your changes, tap the device indicator and choose **Stop and unload page**. In Chromium, the indicator shows permission even if the site has stopped recording.
 
+**On iPhone and iPad**, open **Page protections** on an HTTPS page in an ordinary Space. If needed, choose **Enable camera for Mellow Next…** or **Enable microphone for Mellow Next…**. Allowing either device for Mellow Next still leaves the site blocked. Choose **Review camera**, **Review microphone** or **Review both**. Tap the site’s camera or microphone button within a minute. Only the main page can request access. Check the origin and choose **Block** or **Allow for this tab**.
+
+Tap the device indicator to stop access without reloading. Mellow Next also asks WebKit to stop when you switch tabs, leave the page or leave the app. If WebKit doesn’t confirm, save your work before choosing **Unload page…**.
+
 ## Site data on this device
 
 **Ordinary Spaces share site data within each engine.** Each isolated Space has its own cookies and storage, with or without a password. If a site uses a cookie to remember your consent, another tab in that isolated Space can read it in the same engine. Chromium, Gecko and WebKit keep separate sign-ins. Site data stays on this device.
