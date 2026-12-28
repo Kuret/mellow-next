@@ -242,7 +242,9 @@ impl Backend {
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-            Self::LadybirdProfile { .. } => bail!("Probe pages require separate storage."),
+            Self::LadybirdProfile { .. } => {
+                bail!("Ladybird profile tests need a separate lab store.")
+            }
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { filter, .. } => {
                 let address = probe.context("Ladybird requires a local test page.")?;

@@ -164,11 +164,14 @@ impl SiteData {
         url: String,
         size: Size,
     ) -> Result<Box<dyn Host>> {
-        ensure!(binary.is_absolute(), "Ladybird requires a local test page.");
+        ensure!(
+            binary.is_absolute(),
+            "Ladybird requires an absolute helper path."
+        );
         let filter = ladybird_filter(&url)?;
         ensure!(
             filter.is_none() || (self.saved.is_some() && self.ladybird.is_none()),
-            "Probe pages require separate storage."
+            "Ladybird profile tests need a separate lab store."
         );
         self.open(binary, url, size, Backend::LadybirdProfile { filter })
     }
@@ -949,7 +952,7 @@ fn supervise(
             if let Some(lease) = &lease {
                 ensure!(
                     lease.path().starts_with("/tmp") && lease.path().ends_with("ladybird-lab"),
-                    "Probe pages require separate storage."
+                    "Ladybird profile tests need a separate lab store."
                 );
                 process.env("MELLOW_SITES", lease.path());
             }

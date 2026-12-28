@@ -40,6 +40,20 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
             .expect("A non-fixture address must be rejected");
         assert_eq!(error.to_string(), "Ladybird requires a local test page.");
     }
+    let url = "http://127.0.0.1:8080/read-filter";
+    for (binary, reason) in [
+        ("other", "Ladybird requires an absolute helper path."),
+        (
+            "/missing",
+            "Ladybird profile tests need a separate lab store.",
+        ),
+    ] {
+        let error = profile
+            .ladybird_probe(binary.into(), url.into(), Size::new(720, 460))
+            .err()
+            .expect("Expected rejection before starting a process");
+        assert_eq!(error.to_string(), reason);
+    }
     assert!(!profile.in_use());
 }
 #[test]
