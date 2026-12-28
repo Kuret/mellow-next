@@ -94,6 +94,9 @@ fn ladybird_lock_during_a_stalled_profile_preserves_the_last_save() -> Result<()
     let mut other = SiteData::default();
     let mut sibling = open(&mut other, "read-state")?;
     sibling.title("Ready guest - - - - -")?;
+    // The title can arrive before layout has applied HTML autofocus.
+    // Exercise the first visible frame without an arbitrary delay.
+    sibling.painted([0xd0, 0x70, 0x14, 0xff])?;
     let closing = saved.retire();
     // The host can still be retained by the asynchronous cleanup task.
     // No frame or queued page event may be visible once retire returns.
