@@ -93,7 +93,7 @@ impl Access {
         let status = unsafe { (mutex.vtable().AcquireSync)(mutex.as_raw(), key, 0) };
         ensure!(
             status == S_OK,
-            "Direct3D texture key unavailable ({status:?})."
+            "Direct3D keyed mutex unavailable ({status:?})."
         );
         Ok(Self { mutex: Some(mutex) })
     }
@@ -110,7 +110,7 @@ impl Access {
         let desc = describe(texture);
         ensure!(
             desc.MiscFlags & FLAGS == FLAGS,
-            "Missing Direct3D texture lock."
+            "Missing Direct3D keyed mutex."
         );
         Self::new(texture, READY)
     }
@@ -151,7 +151,7 @@ impl Device {
         };
         // SAFETY: valid descriptor and one output slot for the event.
         unsafe { self.device.CreateQuery(&event, Some(&mut query))? };
-        let query = query.context("Missing Direct3D event.")?;
+        let query = query.context("Missing Direct3D event query.")?;
         let commands = &self.commands;
         // SAFETY: both resources have the same validated extent and format
         // family. An EVENT query only needs End, and this context is local.
