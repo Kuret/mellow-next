@@ -238,3 +238,15 @@ fn webkit_find() -> Result<()> {
 fn webkit_find_burst() -> Result<()> {
     check_find_burst(private)
 }
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_links() -> Result<()> {
+    check_links(private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_restrictions() -> Result<()> {
+    check_restrictions(private)
+}

@@ -1186,9 +1186,13 @@ fn gecko_scale() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_restrictions() -> Result<()> {
+    check_restrictions(Tab::gecko)
+}
+
+fn check_restrictions(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let root = format!("{}/screen", a.origin);
-    let mut tab = Tab::gecko(&root)?;
+    let mut tab = open(&root)?;
     tab.address(&root, true)?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     for (i, route) in ["download", "attachment", "relay-download"]
@@ -1219,9 +1223,13 @@ fn gecko_restrictions() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_links() -> Result<()> {
+    check_links(Tab::gecko)
+}
+
+fn check_links(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let root = format!("{}/", a.origin);
-    let mut tab = Tab::gecko(&root)?;
+    let mut tab = open(&root)?;
     tab.title("Seabirds")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.host.send(Input::Motion(30., 70.));

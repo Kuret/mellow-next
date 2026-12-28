@@ -236,6 +236,10 @@ impl Page {
         })
     }
 
+    pub fn target(&self) -> webkit6::glib::WeakRef<WebView> {
+        self.web.downgrade()
+    }
+
     pub fn load(&self, uri: &str) {
         self.web.load_uri(uri);
     }

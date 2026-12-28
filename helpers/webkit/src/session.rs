@@ -69,7 +69,6 @@ pub fn open(saved: Option<&Path>, dedicated: bool) -> Result<NetworkSession> {
     session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
     session.set_persistent_credential_storage_enabled(false);
     session.set_itp_enabled(true);
-    session.connect_download_started(|_, download| download.cancel());
     Ok(session)
 }
 

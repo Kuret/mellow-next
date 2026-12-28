@@ -94,6 +94,28 @@ impl Navigation {
     }
 }
 
+fn background(action: &NavigationAction) -> bool {
+    action.mouse_button() == 2
+        || action.modifiers() & webkit6::gdk::ModifierType::CONTROL_MASK.bits() != 0
+}
+
+fn inline(response: &webkit6::URIResponse) -> bool {
+    let mut allowed = true;
+    if let Some(headers) = response.http_headers() {
+        headers.foreach(|name, value| {
+            if name.eq_ignore_ascii_case("content-disposition")
+                && !value
+                    .split(';')
+                    .next()
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("inline"))
+            {
+                allowed = false;
+            }
+        });
+    }
+    allowed
+}
+
 fn popup(action: &NavigationAction, out: Output) {
     if action.is_user_gesture()
         && let Some(request) = action.request()
@@ -102,7 +124,7 @@ fn popup(action: &NavigationAction, out: Output) {
     {
         out.send(Event::Open {
             url: uri.to_string(),
-            background: action.mouse_button() == 2,
+            background: background(action),
         });
     } else {
         out.send(Event::Refused);
@@ -122,7 +144,11 @@ fn decide(
                 .downcast_ref::<NavigationPolicyDecision>()
                 .and_then(|d| d.navigation_action())
             {
-                if kind == NewWindowAction {
+                if kind == NewWindowAction
+                    || (action.navigation_type() == NavigationType::LinkClicked
+                        && !action.is_redirect()
+                        && background(&action))
+                {
                     popup(&action, out);
                     decision.ignore();
                     return true;
@@ -141,7 +167,9 @@ fn decide(
         }
         Response => {
             if let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>()
-                && let Some(uri) = response.response().and_then(|r| r.uri())
+                && let Some(reply) = response.response()
+                && inline(&reply)
+                && let Some(uri) = reply.uri()
                 && web_url(&uri)
                 && response.is_mime_type_supported()
             {

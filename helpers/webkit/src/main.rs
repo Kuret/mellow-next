@@ -8,6 +8,7 @@ mod session;
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
 use page::Page;
+use std::{cell::RefCell, rc::Rc};
 use std::{collections::BTreeMap, env, io, path::PathBuf, thread, time::Duration};
 use webkit6::{functions, glib, gtk};
 
@@ -87,6 +88,24 @@ fn main() -> Result<()> {
         let filter = session::shield().await?;
         ProfileReply::heartbeat(&mut io::stdout().lock())?;
         let mut pages = BTreeMap::new();
+        // download-started belongs to the whole network session. WebKit
+        // does not always emit a response decision for an HTML download.
+        let targets = Rc::new(RefCell::new(BTreeMap::<
+            ViewId,
+            glib::WeakRef<webkit6::WebView>,
+        >::new()));
+        let views = targets.clone();
+        network.connect_download_started(move |_, download| {
+            if let Some(web) = download.web_view()
+                && let Some((&id, _)) = views
+                    .borrow()
+                    .iter()
+                    .find(|(_, target)| target.upgrade().as_ref() == Some(&web))
+            {
+                Output(id).send(WebEvent::Refused);
+            }
+            download.cancel();
+        });
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
             match command {
@@ -105,12 +124,14 @@ fn main() -> Result<()> {
                     let view = Page::new(&namespace, out, &network, &filter, size, shield)?;
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
                     view.load(&url);
+                    targets.borrow_mut().insert(id, view.target());
                     pages.insert(id, view);
                 }
                 ProfileCommand::Send {
                     id,
                     command: Control::Close,
                 } => {
+                    targets.borrow_mut().remove(&id);
                     pages.remove(&id).context("Unknown WebKit window.")?;
                     Output(id).write(None);
                 }
