@@ -37,7 +37,7 @@ impl Session {
     /// syncing an isolated stream or reviewing a destination cannot open it.
     /// Keep the opaque directory label for protected Spaces outside the view.
     pub fn open_spaces(&self, partitions: Vec<String>) -> Vec<SpaceChoice> {
-        let Ok(dir) = self.directory() else {
+        let Ok(mut dir) = self.directory() else {
             return vec![];
         };
         let snapshot = self.client.snapshot();
@@ -98,6 +98,9 @@ impl Session {
                 }
                 _ => continue,
             };
+            if kind == SpaceKind::Isolated {
+                dir.isolated_labels.insert(entry.id, label.clone());
+            }
             choices.push(SpaceChoice {
                 id: entry.id.to_string(),
                 label,
@@ -108,7 +111,7 @@ impl Session {
     }
 
     pub fn isolated_spaces(&self) -> Vec<IsolatedEntry> {
-        let Ok(dir) = self.directory() else {
+        let Ok(mut dir) = self.directory() else {
             return vec![];
         };
         let snapshot = self.client.snapshot();
@@ -132,9 +135,16 @@ impl Session {
                             .filter(|space| !space.name.revision.is_nil())
                             .map(|space| space.name.value.clone())
                     });
+                if let Some(name) = name {
+                    dir.isolated_labels.insert(entry.id, name);
+                }
                 IsolatedEntry {
                     id: entry.id.to_string(),
-                    label: name.unwrap_or_else(|| format!("Isolated Space {}", index + 1)),
+                    label: dir
+                        .isolated_labels
+                        .get(&entry.id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Isolated Space {}", index + 1)),
                 }
             })
             .collect()

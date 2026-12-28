@@ -450,6 +450,17 @@ fn the_space_row_lists_only_partitions_entered_in_this_window() {
     assert_eq!(main.open_spaces(ids.clone()).len(), 3);
     work.lock().unwrap();
     assert_eq!(main.open_spaces(ids.clone()).len(), 2);
+    assert_eq!(main.isolated_spaces()[0].label, "Office");
+    assert_eq!(main.directory().unwrap().isolated_labels.len(), 2);
+    assert!(
+        !main
+            .directory()
+            .unwrap()
+            .isolated_labels
+            .values()
+            .any(|label| label == NAME)
+    );
     main.lock().unwrap();
+    assert!(main.directory().unwrap().isolated_labels.is_empty());
     assert!(main.open_spaces(ids).is_empty());
 }

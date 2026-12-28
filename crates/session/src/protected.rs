@@ -37,12 +37,18 @@ pub(crate) enum Access {
 #[derive(Default)]
 pub(crate) struct Directory {
     children: BTreeMap<Id, Arc<Session>>,
+    // The launcher can identify a visited passwordless Space after locking
+    // it. Never retain protected titles or outlive the main vault.
+    isolated_labels: BTreeMap<Id, String>,
     pending: Option<Id>,
 }
 
 impl Directory {
     fn close(&mut self, all: bool) -> Result<(), LabError> {
         self.pending = None;
+        if all {
+            self.isolated_labels.clear();
+        }
         let mut result = Ok(());
         for child in self.children.values() {
             if !all && !child.is_protected() {
