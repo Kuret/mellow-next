@@ -57,7 +57,9 @@ Essentials follow you across ordinary Spaces. A split belongs to one Space, so m
 
 To close a group, choose **Close selected tabs…** and check the count. If you use sync, the tabs close on every linked device. If a selected tab moves or changes address before you confirm, review the selection again.
 
-On the device where you closed the group, choose **Reopen closed tab** in the same Space to reopen the group in sidebar order. The tabs keep their names, folders and engine choices. Only the last tab in the group loads. You can also reopen individual tabs from **History → Recently closed** or **History → Closed** on Android. Other devices list each closed tab separately there. Reopening the tabs does not restore a previous split.
+On the device where you closed the group, choose **Reopen closed tab** in the same Space to reopen the group in sidebar order. The tabs keep their names, folders and engine choices. If you closed every tab in a split together, the split returns with its original proportions. Mellow Next selects the last tab in the group and loads the panes you can see. On other devices, select a tab to load it.
+
+To reopen just one tab, choose it in **History → Recently closed** or **History → Closed** on Android. You can do this on any device. If you reopen a tab separately on the device that closed the group, **Reopen closed tab** leaves that tab where you put it. Its old split stays closed.
 
 ### Split a page
 
