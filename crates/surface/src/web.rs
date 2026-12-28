@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v15";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v16";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -95,6 +95,8 @@ pub enum WebAction {
     /// Silence this view without changing playback or the shared tab.
     Mute(bool),
     Blocker(BlockerPanel),
+    /// Determine the DOM target of a locally supplied comparison gesture.
+    Compare(super::compare::Probe),
     Find {
         text: String,
         forward: bool,
@@ -157,6 +159,7 @@ pub enum WebEvent {
         muted: bool,
     },
     Pulse(std::num::NonZeroU32),
+    Compared(super::compare::Reply),
     Inspector(u32, InspectorEvent),
     /// Do not promote a form submission to a bookmark or replay it on a peer.
     Address {

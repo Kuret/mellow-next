@@ -894,11 +894,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-compare"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mellow-surface"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "mellow-address",
+ "mellow-compare",
  "rustix",
  "serde",
  "serde_json",

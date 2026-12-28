@@ -17,6 +17,7 @@ pub use dialog::*;
 pub use download::*;
 pub use inspector::*;
 pub use mellow_address::unsafe_text;
+pub use mellow_compare as compare;
 pub use profile::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};

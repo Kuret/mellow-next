@@ -292,6 +292,10 @@ impl PipeHost {
 
 impl Host for PipeHost {
     fn web(&self, action: WebAction) {
+        // Only dedicated, disposable views can take part in linked input.
+        if matches!(action, WebAction::Compare(_)) && (self.profile.is_some() || self.inspectable) {
+            return;
+        }
         if self.web && action.valid() {
             #[cfg(target_os = "linux")]
             if let Some(output) = &self.state.output

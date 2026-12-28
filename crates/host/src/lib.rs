@@ -3,6 +3,7 @@ mod pipe;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
+pub use mellow_surface::compare;
 #[cfg(target_os = "windows")]
 pub use mellow_surface::direct3d;
 #[cfg(target_os = "linux")]
