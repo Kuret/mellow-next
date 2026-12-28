@@ -438,3 +438,73 @@ fn a_generic_batch_cannot_remove_several_existing_items() {
     assert_eq!(owner.view().unwrap().nodes.len(), 2);
     assert_eq!(owner.pending().unwrap().last().unwrap().header.counter, 8);
 }
+#[test]
+fn closing_a_reviewed_set_retains_the_whole_local_undo_or_nothing() {
+    let (mut owner, _, secret) = peers();
+    let ids: Vec<_> = (0..43).map(|_| Id::new_v4()).collect();
+    owner
+        .local_batch(|_, add| {
+            for &id in &ids {
+                add(open(id));
+            }
+            Ok(())
+        })
+        .unwrap();
+    let before = owner.pending().unwrap();
+    let targets = &ids[1..42];
+    assert!(
+        owner
+            .close_reviewed(targets, |_| anyhow::bail!("Page changed."))
+            .is_err()
+    );
+    assert!(owner.close_reviewed(&[ids[0], ids[0]], |_| Ok(())).is_err());
+    assert!(
+        owner
+            .close_reviewed(&[ids[0], Id::new_v4()], |_| Ok(()))
+            .is_err()
+    );
+    owner
+        .db
+        .execute_batch(
+            "CREATE TRIGGER reject_third BEFORE INSERT ON journal
+        WHEN NEW.local_counter=46 BEGIN SELECT RAISE(FAIL,'no room'); END;",
+        )
+        .unwrap();
+    assert!(owner.close_reviewed(targets, |_| Ok(())).is_err());
+    owner
+        .db
+        .execute_batch("DROP TRIGGER reject_third;")
+        .unwrap();
+    assert_eq!(owner.pending().unwrap(), before);
+    assert_eq!(owner.view().unwrap().nodes.len(), ids.len());
+    assert!(
+        owner
+            .read_local::<Vec<ClosedTab>>(CLOSED)
+            .unwrap()
+            .is_empty()
+    );
+    owner.close_reviewed(targets, |_| Ok(())).unwrap();
+    owner.lock();
+    owner.unlock(Key::decode(&secret).unwrap()).unwrap();
+    assert_eq!(owner.view().unwrap().nodes.len(), 2);
+    let list = owner.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert_eq!(list.len(), 41);
+    assert!(list[0].group.is_some());
+    for (item, id) in list.iter().zip(targets) {
+        assert_eq!(item.original, Some(*id));
+        assert_eq!(item.group, list[0].group);
+        assert_eq!(item.at.before, ids.last().copied());
+    }
+    let mut list = list;
+    for _ in 0..29 {
+        ClosedTab::from_model(owner.view().unwrap(), ids[0])
+            .unwrap()
+            .push(&mut list);
+    }
+    assert_eq!(list.len(), 70);
+    ClosedTab::from_model(owner.view().unwrap(), ids[0])
+        .unwrap()
+        .push(&mut list);
+    assert_eq!(list.len(), 30);
+    assert!(list.iter().all(|item| item.group.is_none()));
+}

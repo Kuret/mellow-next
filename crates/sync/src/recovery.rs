@@ -1,12 +1,12 @@
 //! Device-local undo uses the last visible address in this encrypted stream.
 //! Only this device keeps the undo stack and the addresses it lost during replay.
 use crate::records::LocalRecords;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Engine, Id, Model, Placement};
 use mellow_wire::Header;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -23,6 +23,11 @@ pub struct ClosedTab {
     pub token: Option<Id>,
     #[serde(default)]
     pub displaced: bool,
+    /// Only the originating device groups a reviewed close for undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Id>,
 }
 
 impl ClosedTab {
@@ -41,6 +46,8 @@ impl ClosedTab {
             engine: tab.engine.value,
             token: Some(Id::new_v4()),
             displaced: false,
+            group: None,
+            original: None,
             renamed: tab.renamed,
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
@@ -49,7 +56,42 @@ impl ClosedTab {
 
     pub fn push(self, list: &mut Vec<Self>) {
         list.insert(0, self);
-        list.truncate(30);
+        Self::trim(list);
+    }
+
+    fn trim(list: &mut Vec<Self>) {
+        // Keep 30 recent records, extending the boundary to avoid splitting
+        // a single undo. At most one group can extend beyond the boundary.
+        let mut keep = 30;
+        if let Some(group) = list.get(keep - 1).and_then(|entry| entry.group) {
+            keep += list[keep..]
+                .iter()
+                .take_while(|entry| entry.group == Some(group))
+                .count();
+        }
+        list.truncate(keep);
+    }
+
+    pub(crate) fn push_selection(model: &Model, tabs: &[Id], list: &mut Vec<Self>) -> Result<()> {
+        ensure!(tabs.len() > 1, "Expected several tabs.");
+        let group = Id::new_v4();
+        let mut before = BTreeMap::new();
+        let mut batch = Vec::with_capacity(tabs.len());
+        // The caller supplies tree order. Use the first surviving neighbor
+        // to the right, even when the immediate neighbor is also closing.
+        for &id in tabs.iter().rev() {
+            let mut item = Self::from_model(model, id).context("This tab is missing.")?;
+            item.group = Some(group);
+            item.original = Some(id);
+            if let Some(anchor) = item.at.before.and_then(|id| before.get(&id)) {
+                item.at.before = *anchor;
+            }
+            ensure!(before.insert(id, item.at.before).is_none(), "Repeated tab.");
+            batch.push(item);
+        }
+        list.splice(0..0, batch.into_iter().rev());
+        Self::trim(list);
+        Ok(())
     }
 }
 

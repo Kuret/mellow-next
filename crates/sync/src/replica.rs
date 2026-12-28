@@ -512,10 +512,34 @@ impl Replica {
         self.local_transaction(edits, None)
     }
 
+    pub(crate) fn close_reviewed(
+        &mut self,
+        tabs: &[Id],
+        review: impl FnOnce(&Model) -> Result<()>,
+    ) -> Result<Envelope> {
+        use recovery::{CLOSED, ClosedTab};
+        let model = self.view().context("Locked.")?;
+        review(model)?;
+        let mut list = self.read_local::<Vec<ClosedTab>>(CLOSED)?;
+        ClosedTab::push_selection(model, tabs, &mut list)?;
+        let sealed = self.records()?.seal(CLOSED, &list)?;
+        let commands = tabs.iter().map(|&id| (Id::new_v4(), Command::Close { id }));
+        self.write_commands(commands, Some((CLOSED, sealed)), Some(tabs))
+    }
+
     fn local_transaction(
         &mut self,
         commands: impl IntoIterator<Item = (Id, Command)>,
         record: Option<(u32, String)>,
+    ) -> Result<Envelope> {
+        self.write_commands(commands, record, None)
+    }
+
+    fn write_commands(
+        &mut self,
+        commands: impl IntoIterator<Item = (Id, Command)>,
+        record: Option<(u32, String)>,
+        reviewed: Option<&[Id]>,
     ) -> Result<Envelope> {
         let state = self.state.as_mut().context("Locked.")?;
         let mut view = state.view().as_ref().clone();
@@ -538,10 +562,16 @@ impl Replica {
                     Command::RemoveEmptySpace { id, .. } => state.view().spaces.contains_key(&id),
                     _ => false,
                 };
-                ensure!(
-                    !(removal && removes),
-                    "Review the selected tabs before closing them."
-                );
+                if let Some(approved) = reviewed {
+                    ensure!(
+                        matches!(command, Command::Close { id } if approved.get(pending.len()) == Some(&id))
+                    );
+                } else {
+                    ensure!(
+                        !(removal && removes),
+                        "Review the selected tabs before closing them."
+                    );
+                }
                 removal |= removes;
                 view.apply(op, &command)?;
                 counter = counter
@@ -569,6 +599,7 @@ impl Replica {
                 last = Some(envelope);
             }
         }
+        ensure!(reviewed.is_none_or(|approved| approved.len() == pending.len()));
         let envelope = last.context("Empty edit group.")?;
         ensure!(
             tx.execute(

@@ -297,6 +297,28 @@ impl Client {
         self.commit(|db| db.local_batch(prepare))
     }
 
+    /// Only these exact tabs may be removed. Recheck the UI's review under
+    /// the same writer lock that protects their local undo record.
+    pub fn close_reviewed(
+        &self,
+        tabs: &[Id],
+        review: impl FnOnce(&Model) -> Result<()>,
+    ) -> Result<Id> {
+        self.commit(|db| db.close_reviewed(tabs, review))
+    }
+
+    /// Update a local record together with a group of shared commands.
+    pub fn edit_list_with<T: Serialize + serde::de::DeserializeOwned + Default>(
+        &self,
+        slot: u32,
+        prepare: impl FnOnce(&Model, &mut T) -> Result<Vec<Command>>,
+    ) -> Result<Id> {
+        self.commit(|db| {
+            let mut record = db.read_local(slot)?;
+            db.local_group_with(slot, |model| Ok((prepare(model, &mut record)?, record)))
+        })
+    }
+
     /// Publish once, after all commands and the local record are durable.
     pub fn edit_group_with<T: Serialize>(
         &self,
