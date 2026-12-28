@@ -69,7 +69,7 @@ internal fun BrowserState.suggestions(
         add(
             Suggestion(
                 "Create without password",
-                "Anyone using this profile can open it.",
+                "Anyone with the ordinary profile can open it.",
                 R.drawable.ic_box,
             ) {
                 if (query.isBlank()) message = "Enter a name for this Space."
@@ -79,7 +79,7 @@ internal fun BrowserState.suggestions(
         add(
             Suggestion(
                 "Set password…",
-                "Hide the name and require a password to unlock.",
+                "Hides the name and requires a password to unlock.",
                 R.drawable.ic_key_round,
             ) {
                 val title = runCatching { core.protectedTitle(query) }

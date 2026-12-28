@@ -193,7 +193,7 @@ private struct EditName: View {
             browser.message = error.localizedDescription
           }
         }
-        Text("A password hides the name until you unlock this Space.").font(.footnote)
+        Text("Hides the name and requires a password to unlock.").font(.footnote)
       }
     }
     .onAppear {

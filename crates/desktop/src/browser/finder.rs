@@ -32,9 +32,9 @@ impl Browser {
         if matches!(kind, Sheet::NewIsolated) {
             return vec![
                 Entry::new("box", "Create without password", Op::Submit)
-                    .note("Anyone using this profile can open it."),
+                    .note("Anyone with the ordinary profile can open it."),
                 Entry::new("key-round", "Set password…", Op::Protected(None))
-                    .note("Hide the name and require a password to unlock."),
+                    .note("Hides the name and requires a password to unlock."),
             ];
         }
         if let Sheet::Split(first, stacked) = kind {
