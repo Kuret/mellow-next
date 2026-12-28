@@ -154,6 +154,7 @@ pub enum Signal {
         selection: bool,
     },
     Refused,
+    InputInterrupted,
     SoundFailed,
     InspectorFailed,
     DownloadOffered,
@@ -942,6 +943,7 @@ impl Page {
                 }
                 WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
                 WebEvent::Refused if self.visible => out.push(Signal::Refused),
+                WebEvent::InputInterrupted if self.visible => out.push(Signal::InputInterrupted),
                 _ => {}
             }
         }

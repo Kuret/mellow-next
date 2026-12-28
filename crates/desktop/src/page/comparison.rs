@@ -373,6 +373,7 @@ impl Comparison {
                     self.panes[i].web(Web::ExitFullscreen);
                     self.pause(i, Reason::Prompt);
                 }
+                Event::InputInterrupted => self.pause(i, Reason::Interrupted),
                 // Standalone hosts deny privileged requests. Do not treat
                 // them as actions to replay in another browser.
                 Event::Refused

@@ -46,6 +46,7 @@ impl FirstPaint {
                     continue;
                 }
                 WebEvent::Refused
+                | WebEvent::InputInterrupted
                 | WebEvent::Context { .. }
                 | WebEvent::Open { .. }
                 | WebEvent::CompositionBounds { .. }

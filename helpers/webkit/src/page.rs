@@ -331,7 +331,7 @@ impl Page {
             self.settle_input().await || self.dropdown.visible()
         };
         if !ready {
-            self.out.send(Event::Refused);
+            self.out.send(Event::InputInterrupted);
         }
         self.out
             .write(Some(mellow_surface::Packet::EditHandled(ready)));
@@ -379,7 +379,7 @@ impl Page {
                 if ready {
                     self.action(command)
                 } else {
-                    out.send(Event::Refused);
+                    out.send(Event::InputInterrupted);
                 }
                 if edit {
                     out.write(Some(mellow_surface::Packet::EditHandled(ready)));

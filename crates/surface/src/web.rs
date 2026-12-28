@@ -301,6 +301,8 @@ pub enum WebEvent {
         panel: BlockerPanel,
     },
     Refused,
+    /// The intended editor could not be confirmed, so input was withheld.
+    InputInterrupted,
 }
 impl WebEvent {
     pub fn valid(&self) -> bool {

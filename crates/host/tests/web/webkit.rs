@@ -548,7 +548,7 @@ fn webkit_edits_never_overtake_a_pending_press() -> Result<()> {
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.click(75.);
     tab.host.web(A::Paste("must stay local".into()));
-    tab.wait(|e| *e == E::Refused)?;
+    tab.wait(|e| *e == E::InputInterrupted)?;
     tab.title("Settled")?;
     tab.host.web(A::Text("safe".into()));
     tab.title("/safe")?;
@@ -652,7 +652,7 @@ fn webkit_cancelled_click_requires_a_new_target() -> Result<()> {
     tab.title("one/")?;
     tab.key(65);
     tab.click(75.);
-    tab.wait(|e| *e == E::Refused)?;
+    tab.wait(|e| *e == E::InputInterrupted)?;
     tab.title("onea/")?;
     tab.host.web(A::Paste("must stay local".into()));
     tab.key(66);
