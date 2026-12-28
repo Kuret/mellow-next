@@ -224,6 +224,13 @@ impl Comparison {
         self.char_key = None;
         self.pointer = None;
     }
+    pub fn waiting(&self) -> bool {
+        self.replay.needs_decision()
+    }
+    pub fn separate(&mut self) {
+        self.pause(self.leader(), Reason::Paused);
+        self.replay.separate();
+    }
     pub fn resume(&mut self, leader: usize) {
         if self.pressed.is_some() || !self.can_link() {
             return;
@@ -381,7 +388,7 @@ impl Comparison {
             if !self.linked() {
                 self.pressed = None;
             }
-        } else {
+        } else if !self.waiting() {
             self.panes[pane].send(Command::Deliver(gesture));
         }
     }
@@ -393,12 +400,15 @@ impl Comparison {
     }
 
     pub fn independent(&self, action: Web) {
-        if !self.linked() {
+        if !self.linked() && !self.waiting() {
             self.panes[self.focus].web(action);
         }
     }
 
     pub fn motion(&mut self, pos: Pos) {
+        if self.waiting() {
+            return;
+        }
         let next = self.panes.iter().position(|p| p.bounds.contains(&pos));
         let target = next.filter(|i| !self.linked() || *i == self.leader());
         if let Some(pressed) = self.pressed
@@ -431,7 +441,7 @@ impl Comparison {
     }
 
     pub fn press(&mut self, pane: usize, pos: Pos) {
-        if self.linked() && pane != self.leader() {
+        if self.waiting() || (self.linked() && pane != self.leader()) {
             return;
         }
         if let Some(at) = self.panes[pane].point(pos) {
@@ -455,7 +465,7 @@ impl Comparison {
     }
 
     pub fn scroll(&mut self, pane: usize, pos: Pos, dx: i16, dy: i16) {
-        if self.linked() && pane != self.leader() {
+        if self.waiting() || (self.linked() && pane != self.leader()) {
             return;
         }
         if (dx != 0 || dy != 0)

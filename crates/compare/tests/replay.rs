@@ -322,3 +322,17 @@ fn replacing_a_document_discards_hover_but_stops_a_queued_click() {
     );
     assert!(r.answer(4, 0, ok(next, HERE)).is_empty());
 }
+#[test]
+fn an_automatic_stop_waits_for_an_explicit_choice() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let hover = inspect(&r.input(0, 0, action(Action::Motion)), 0);
+    r.answer(1, 0, Reply::stopped(hover.id, Reason::Control));
+    assert!(r.needs_decision());
+    assert!(r.input(2, 0, action(Action::Press)).is_empty());
+    assert!(r.needs_decision());
+    r.separate();
+    assert!(!r.needs_decision());
+    assert_eq!(r.stopped().unwrap().reason, Reason::Paused);
+    assert!(r.resume(1));
+    assert!(r.stopped().is_none());
+}

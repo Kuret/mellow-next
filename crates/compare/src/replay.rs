@@ -162,6 +162,18 @@ impl Replay {
         Vec::new()
     }
 
+    /// A mismatch may be detected by the hover just before a click. Do
+    /// not implicitly turn the pending click into an independent action.
+    pub fn needs_decision(&self) -> bool {
+        self.stopped.is_some_and(|s| s.reason != Reason::Paused)
+    }
+
+    pub fn separate(&mut self) {
+        if let Some(stop) = &mut self.stopped {
+            stop.reason = Reason::Paused;
+        }
+    }
+
     pub fn resume(&mut self, leader: usize) -> bool {
         if self.stopped.is_none() || leader >= self.count {
             return false;
