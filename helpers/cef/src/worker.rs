@@ -771,7 +771,13 @@ fn run(probe: Option<String>) -> Result<()> {
         url
     };
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
-    let mut view = view::View::new(size, page, output, web, filtering, None)?;
+    // The dedicated uBO process has a fresh root in its temporary home.
+    // Finish the same first-load checks as the pooled path before opening it.
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    let mut profile = Some(profile::context(true)?);
+    #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
+    let mut profile: Option<RequestContext> = None;
+    let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
     while !view.closed() {
         do_message_loop_work();
         view.tick();
