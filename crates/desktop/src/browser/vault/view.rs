@@ -75,7 +75,7 @@ impl Gate {
             )
         } else {
             (
-                "New protected Space".into(),
+                "Set password".into(),
                 "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security.",
                 "New password",
                 "Continue",

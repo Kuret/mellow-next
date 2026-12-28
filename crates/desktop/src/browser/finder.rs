@@ -29,6 +29,14 @@ impl Browser {
             return vec![];
         };
         let query = self.field.line.text().trim();
+        if matches!(kind, Sheet::NewIsolated) {
+            return vec![
+                Entry::new("box", "Create without password", Op::Submit)
+                    .note("Anyone using this profile can open it."),
+                Entry::new("key-round", "Set password…", Op::Protected(None))
+                    .note("Hide the name and require a password to unlock."),
+            ];
+        }
         if let Sheet::Split(first, stacked) = kind {
             return self
                 .sidebar
@@ -160,6 +168,10 @@ impl Browser {
         };
         let text = self.field.line.text().trim().to_owned();
         if text.is_empty() {
+            if matches!(kind, Sheet::NewIsolated) {
+                self.tell("Enter a name for this Space.");
+                cx.notify();
+            }
             return;
         }
         let result = match kind {
@@ -335,8 +347,14 @@ impl Browser {
                     ),
             );
         if matches!(kind, Sheet::NewIsolated) {
-            panel = panel.child(div().px(px(18.)).pb(px(16.)).text_size(px(12.)).text_color(p.sub)
-                .child("Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password."));
+            panel = panel.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(16.))
+                    .text_size(px(12.))
+                    .text_color(p.sub)
+                    .child("This Space has its own tabs, history, cookies and site data."),
+            );
         }
         if !entries.is_empty() {
             let mut rows = vbox()
@@ -364,7 +382,7 @@ impl Browser {
                     .min_w_0()
                     .gap(px(1.))
                     .child(
-                        ellipsis(e.label)
+                        ellipsis(e.label.clone())
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM),
                     )
@@ -374,6 +392,8 @@ impl Browser {
                 rows = rows.child(
                     hbox()
                         .id(("choice", i))
+                        .role(Role::Button)
+                        .aria_label(e.label)
                         .w_full()
                         .h(px(47.))
                         .flex_none()

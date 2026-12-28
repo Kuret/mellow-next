@@ -1216,7 +1216,9 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     assert visits["/lake"] == before + 1, visits
     key("w")
     left.title("Walks near the lake · Mellow Next")
-    print("Copy link copied only the destination address. Middle-click created an unloaded tab.")
+    print(
+        "Copy link copied only the destination address. Middle-click created an unloaded tab."
+    )
     key("l", value=base + "/moving-links")
     left.pixel(color, x=800)
     wait("moving links", lambda: visits["/moving-links"] == 1)
@@ -2955,7 +2957,7 @@ def exercise_incoming(root, mixed):
         )
 
         left.focus()
-        key("t", value="> new protected")
+        start_password_setup()
         type_password()
         type_password()
         child = PrivateWindow(left)
@@ -3373,6 +3375,24 @@ PROTECTED_TITLE = "Protected Space · Mellow Next"
 SPACE_PASSWORD = "pines along the western ridge"
 
 
+def start_password_setup():
+    key("t", value="> new isolated")
+    checked(
+        "wtype",
+        "-s",
+        "150",
+        "-d",
+        "8",
+        "Field notes",
+        "-s",
+        "110",
+        "-k",
+        "Down",
+        "-k",
+        "Return",
+    )
+
+
 def type_password(text=SPACE_PASSWORD):
     checked("wtype", "-s", "150", "-d", "5", text, "-s", "100", "-k", "Return")
 
@@ -3555,7 +3575,7 @@ def exercise_protected(root, mixed):
             assert all(w["name"] != PROTECTED_TITLE for w in windows(APP_ID))
 
         left.focus()
-        key("t", value="> new protected")
+        start_password_setup()
         type_password()
         type_password("different password for confirmation")
         time.sleep(0.35)
@@ -3671,7 +3691,9 @@ if __name__ == "__main__":
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
     mode = cli.add_mutually_exclusive_group()
-    mode.add_argument("--quit", action="store_true", help="check unsaved edits on window close")
+    mode.add_argument(
+        "--quit", action="store_true", help="check unsaved edits on window close"
+    )
     mode.add_argument(
         "--link", action="store_true", help="link personal devices on a private relay"
     )

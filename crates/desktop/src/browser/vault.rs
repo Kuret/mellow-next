@@ -17,6 +17,7 @@ pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 
 pub(super) struct Gate {
     entry: Option<ProtectedEntry>,
+    title: String,
     snapshot: Option<std::path::PathBuf>,
     incoming: Option<(Arc<Session>, String)>,
     link: Option<Box<link::LinkSheet>>,
@@ -32,6 +33,7 @@ impl Gate {
         let observer = cx.observe(&password, |_, _, cx| cx.notify());
         Self {
             entry,
+            title: String::new(),
             snapshot: None,
             incoming: None,
             link: None,
@@ -169,9 +171,20 @@ impl Browser {
         if self.core.is_isolated() || self.gate.is_some() {
             return;
         }
+        let mut gate = Gate::new(entry, cx);
+        if gate.entry.is_none() && matches!(self.editing, Some(Sheet::NewIsolated)) {
+            match self.core.protected_title(self.field.line.text().to_owned()) {
+                Ok(name) => gate.title = name,
+                Err(error) => {
+                    self.tell(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         self.dismiss();
         self.message = None;
-        self.gate = Some(Gate::new(entry, cx));
+        self.gate = Some(gate);
         cx.notify();
     }
 
@@ -269,6 +282,7 @@ impl Browser {
             return;
         };
         let entry = gate.entry.clone();
+        let title = gate.title.clone();
         let snapshot = gate.snapshot.clone();
         let incoming = gate
             .incoming
@@ -285,7 +299,7 @@ impl Browser {
                     let password = std::mem::take(&mut *value);
                     match entry {
                         Some(entry) => core.open_protected(attempt, entry.id, password),
-                        None => core.create_protected(attempt, password),
+                        None => core.create_named_protected(attempt, title, password),
                     }
                 })
                 .await;
