@@ -36,6 +36,16 @@ cp -a "$firefox" "$app/firefox"
 cp "$firefox/../ublock.xpi" "$app/"
 cp "$cef/../LICENSE.txt" "$cef/../CREDITS.html" "$app/cef/"
 cp -a "$cef"/{cefsimple,chrome-sandbox,*.pak,*.dat,*.bin,libvk_swiftshader.so,libvulkan.so.1,vk_swiftshader_icd.json,locales} "$app/cef/"
+if [[ -n ${MELLOW_CHROMIUM_UBO_WORK:-} ]]; then
+    # Stage only the pinned runtime and extension, never a developer's
+    # working directory. Stock CEF still serves Preview and isolated Spaces.
+    opt=(--work "$MELLOW_CHROMIUM_UBO_WORK" --destination "$app/cef-ubo")
+    if [[ -n ${MELLOW_CHROMIUM_UBO_ARCHIVE:-} ]]; then
+        opt+=(--archive "$MELLOW_CHROMIUM_UBO_ARCHIVE")
+    fi
+    python3 -B helpers/cef/experimental/bundle.py "${opt[@]}"
+    cp helpers/cef/experimental/{NOTICE.txt,ublock-origin.patch,sources.json,args.gn} "$app/cef-ubo/"
+fi
 cp target/cef/release/mellowcef "$app/cef/"
 cmp "$cef/libcef.so" target/cef/release/libcef.so
 strip --strip-debug -o "$app/cef/libcef.so" "$cef/libcef.so"

@@ -6,6 +6,14 @@ root=$(cd -P "$(dirname "$0")" && pwd)
 export MELLOW_FIREFOX="$root/firefox/firefox"
 export MELLOW_CEF="$root/cef/cefsimple"
 export MELLOW_CEF_OSR="$root/cef/mellowcef"
+if [[ ${1:-} == --chromium-ubo ]]; then
+    shift
+    export MELLOW_CEF_UBO="$root/cef-ubo/mellowcef"
+    if [[ ! -x $MELLOW_CEF_UBO || ! -f $root/cef-ubo/mellow-ublock/manifest.json ]]; then
+        echo 'This build is missing the experimental Chromium helper for uBlock Origin.' >&2
+        exit 1
+    fi
+fi
 # The managed kiosk is used only by the synthetic lab. A normal browser
 # launch, including a URL handed to an existing window, needs no writes here.
 lab=0
