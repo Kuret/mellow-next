@@ -188,9 +188,6 @@ async function start(audio,video){
 #[test]
 #[ignore = "Requires Chromium plus bubblewrap with synthetic input devices"]
 fn browser_capture_consent() -> Result<()> {
-    use mellow_host::{
-        CaptureCommand as C, CaptureEvent as V, CaptureId, CaptureRequest, Devices::*,
-    };
     use std::{
         fs,
         os::unix::fs::{PermissionsExt, symlink},
@@ -214,11 +211,21 @@ exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc
 "#,
     )?;
     fs::set_permissions(&launch, fs::Permissions::from_mode(0o700))?;
+    check_capture(|profile, url, size| profile.chromium(launch.clone(), url, size, true))
+}
+
+#[cfg(target_os = "linux")]
+fn check_capture(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    use mellow_host::{
+        CaptureCommand as C, CaptureEvent as V, CaptureId, CaptureRequest, Devices::*,
+    };
     let site = Site::new(String::new())?;
     let url = format!("{}/capture", site.origin);
     let mut profile = SiteData::default();
     let mut open = || -> Result<Tab> {
-        let host = profile.chromium(launch.clone(), url.clone(), Size::new(720, 460), true)?;
+        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
         let mut tab = Tab { host, seen: vec![] };
         tab.address(&url, true)?;
         tab.title("Call")?;
