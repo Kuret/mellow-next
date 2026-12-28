@@ -14,7 +14,7 @@ You need an always-on x64 or ARM64 Linux host. Pick one setup.
 | [Direct TLS](#direct-tls) | A device cannot join Tailscale or you want a private connection without it. |
 | [Docker](#docker) | You prefer a container. The image runs the direct TLS listener. |
 
-**Keep the preview off the public internet.** The direct connection works without Tailscale and has been tested on one host. Public deployment, independent security review and key replacement on a running relay still need testing.
+**Keep the preview off the public internet.** The direct connection works without Tailscale and has been tested on one host. It still needs testing between physical devices and an independent security review before public deployment.
 
 ### Install the Linux tools
 
@@ -162,6 +162,36 @@ Each isolated Space has its own encrypted copy. A protected Space still needs it
 This step is optional. On a linked device, choose **Sync → Recovery code → Create recovery code**. Store the code somewhere you can reach if you lose every device. After **Done**, the browser won’t show it again. Anyone with the code and access to your relay can use it once. Remove an unused or exposed code in **Linked devices**.
 
 On a fresh installation, choose **Link this device**, paste or scan the recovery code, verify the address and choose **Use recovery code**. Create a new code after recovery. You can recover synced tabs and passwordless isolated Spaces while the relay is intact. Protected Spaces still require their own passwords. Unsynced edits, cookies, local history and form drafts stay on the original device.
+
+## Change the direct TLS server key
+
+Use this for a planned server key change on the same relay. You keep the database, device links and recovery code. Pending link codes expire. Each device stays disconnected until you approve the new key on that device. A key change cannot repair a compromised relay or restore a missing database. Skip this section for Tailscale Serve.
+
+1. [Back up the relay](#keep-a-backup). Update the relay and browsers before you change the key. Older relay builds cannot open the upgraded database. Older browsers cannot use a device profile once it accepts a new server key. Link the first device before changing the key. If a browser is still saving its device key or recovery code, finish that step first.
+2. On the relay host, run the pair of commands for your setup in a trusted terminal. The relay can stay running. Use `server-code` instead of `server-qr` to print a code you can paste.
+
+   ```sh
+   # Linux launcher
+   ./mellow-sync renew-direct
+   ./mellow-sync server-qr
+
+   # Standalone installation
+   ./mellow-relay renew-direct "$HOME/mellow-data"
+   ./mellow-relay server-qr "$HOME/mellow-data"
+
+   # Docker
+   docker exec mellow-relay /mellow-relay renew-direct /data/relay
+   docker exec -it mellow-relay /mellow-relay server-qr /data/relay
+   ```
+
+3. In an ordinary Space on **each device**, choose **Sync → Update server key**. Scan or paste the code and choose **Review server key**. Compare the new address and server ID with those in the trusted terminal. Cancel if either differs. Never use a code from a website or an unsolicited message.
+4. Choose **Confirm server key change**. The browser checks that the relay still recognizes this device and its saved sync history, including locked Spaces. It resumes sync and sends pending edits only after the check passes. If the check fails, keep the local profile and check the relay before trying again.
+
+If a device missed several changes, add the **current** server ID shown on that device to the end of the `server-qr` or `server-code` command for your setup. Include the hyphens. For example, with the Linux launcher, run `./mellow-sync server-qr OLD_ID`.
+
+To use an older recovery code, enter it on a fresh installation. On **Recover personal sync?**, choose **Update server key**. Check the new address and server ID as above, confirm the change and finish recovery.
+
+To change the address too, pass `HOST:PORT` to `renew-direct`. With `mellow-sync`, put it after the command name. With `mellow-relay` or Docker, put it after the directory. This changes the address shared with devices. Adjust the listening address, port mapping or service separately if needed. If a key change was interrupted, restart the relay with its existing data directory and repeat the `server-qr` command for your setup. Keep the files together and leave `relay.key` and `next-key` alone.
 
 ## Remove a lost device
 

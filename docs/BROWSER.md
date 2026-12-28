@@ -310,6 +310,8 @@ When you confirm the password, you can choose **Keep site data after locking**. 
 
 Use the [personal sync guide](PERSONAL-SYNC.md) to start your own relay. In an ordinary Space, open **Sync → Link this device** and review the setup code. Once connected, open Sync to add another device, create a recovery code or remove a missing device. Use **Switch to local tabs** to return to the tabs you had before linking. Choose **Switch to synced tabs** to go back.
 
+If you [changed the server key on your direct TLS relay](PERSONAL-SYNC.md#change-the-direct-tls-server-key), choose **Sync → Update server key** on each device. Match the address and server ID with those in the trusted terminal on the relay host before confirming. Skip this step for Tailscale Serve.
+
 To [copy local tabs into sync](PERSONAL-SYNC.md#copy-local-tabs-into-sync), choose **Sync → Copy local tabs** on the device that has the originals. On desktop you can also type `> copy local` in Finder. Review one ordinary Space or Essentials at a time. Nothing is copied into sync until you choose **Copy to sync**.
 
 The [Windows and Android test](TWO-DEVICE.md) uses a separate relay. To try personal sync alongside that test, use the regular browser builds.
