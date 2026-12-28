@@ -202,57 +202,53 @@ fn describe_failure(engine: &str, code: i32) -> String {
 /// Only the preference crosses the wire. An unavailable adapter cannot
 /// change another device's choice or replace a tab on a live remote peer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Adapters {
-    chromium: bool,
-    gecko: bool,
-    webkit: bool,
-}
+pub struct Adapters(u8);
 impl Adapters {
+    const CHROMIUM: u8 = 1;
+    const GECKO: u8 = 2;
+    const WEBKIT: u8 = 4;
+    const NAMES: &'static [(u8, &'static str)] = &[
+        (Self::CHROMIUM, "Chromium"),
+        (Self::GECKO, "Gecko"),
+        (Self::WEBKIT, "WebKit"),
+    ];
+
     pub fn installed() -> Self {
-        Self {
-            chromium: mellow_host::cef_helper().is_some_and(|p| p.is_file()),
-            gecko: mellow_host::gecko_helper().is_some_and(|p| p.is_file()),
-            webkit: mellow_host::webkit_helper().is_some(),
+        let mut adapters = Self(0);
+        if mellow_host::cef_helper().is_some_and(|p| p.is_file()) {
+            adapters.0 |= Self::CHROMIUM;
         }
+        if mellow_host::gecko_helper().is_some_and(|p| p.is_file()) {
+            adapters.0 |= Self::GECKO;
+        }
+        if mellow_host::webkit_helper().is_some() {
+            adapters.0 |= Self::WEBKIT;
+        }
+        adapters
     }
 
     pub fn supports(self, name: &str) -> bool {
-        match name {
-            "Chromium" => self.chromium,
-            "Gecko" => self.gecko,
-            "WebKit" => self.webkit,
-            _ => false,
-        }
+        self.available().any(|e| e == name)
     }
 
     pub fn available(self) -> impl Iterator<Item = &'static str> {
-        ["Chromium", "Gecko", "WebKit"]
-            .into_iter()
-            .filter(move |name| self.supports(name))
+        Self::NAMES
+            .iter()
+            .filter_map(move |&(bit, name)| (self.0 & bit != 0).then_some(name))
     }
 
-    /// Keep the full set first. When all three are present, also offer
-    /// each pair in the same display order as the engine menu.
+    /// Show the full set first, followed by smaller groups in menu order.
     pub fn comparisons(self) -> Vec<Self> {
-        match self.available().count() {
-            0 | 1 => vec![],
-            2 => vec![self],
-            _ => vec![
-                self,
-                Self {
-                    webkit: false,
-                    ..self
-                },
-                Self {
-                    gecko: false,
-                    ..self
-                },
-                Self {
-                    chromium: false,
-                    ..self
-                },
-            ],
+        let mut choices = Vec::new();
+        let mut subset = self.0;
+        while subset != 0 {
+            if subset.count_ones() >= 2 {
+                choices.push(Self(subset));
+            }
+            subset = (subset - 1) & self.0;
         }
+        choices.sort_by_key(|set| (std::cmp::Reverse(set.0.count_ones()), set.0));
+        choices
     }
 
     pub fn resolve(self, requested: &str) -> &'static str {
@@ -1011,21 +1007,20 @@ mod tests {
 
     #[test]
     fn comparisons_only_offer_distinct_installed_engines() {
-        for mask in 0..8 {
-            let installed = Adapters {
-                chromium: mask & 1 != 0,
-                gecko: mask & 2 != 0,
-                webkit: mask & 4 != 0,
-            };
+        for mask in 0..(1 << Adapters::NAMES.len()) {
+            let installed = Adapters(mask);
             let options = installed.comparisons();
             let count = installed.available().count();
-            assert_eq!(options.len(), [0, 0, 1, 4][count]);
+            assert_eq!(options.len(), (1 << count) - count - 1);
+            if count > 1 {
+                assert_eq!(options[0], installed);
+            }
             for (index, option) in options.iter().enumerate() {
                 assert!(!options[..index].contains(option));
-                assert_eq!(
-                    option.available().count(),
-                    if index == 0 { count } else { 2 }
-                );
+                assert!(option.available().count() >= 2);
+                if index > 0 {
+                    assert!(options[index - 1].available().count() >= option.available().count());
+                }
                 assert!(option.available().all(|e| installed.supports(e)));
             }
         }
@@ -1033,26 +1028,19 @@ mod tests {
 
     #[test]
     fn prefer_the_requested_engine_before_falling_back_locally() {
-        let both = Adapters {
-            chromium: true,
-            gecko: true,
-            webkit: false,
-        };
-        let triple = Adapters {
-            webkit: true,
-            ..both
-        };
+        let both = Adapters(3);
+        let triple = Adapters(7);
+        assert_eq!(
+            triple.comparisons(),
+            [triple, both, Adapters(5), Adapters(6)]
+        );
         assert_eq!(triple.resolve("WebKit"), "WebKit");
         assert_eq!(triple.resolve("Inherit"), "Chromium");
         assert_eq!(
             triple.available().collect::<Vec<_>>(),
             ["Chromium", "Gecko", "WebKit"]
         );
-        let single = Adapters {
-            chromium: false,
-            gecko: false,
-            webkit: true,
-        };
+        let single = Adapters(4);
         assert_eq!(single.resolve("Gecko"), "WebKit");
         assert_eq!(single.resolve("Inherit"), "WebKit");
         assert_eq!(both.resolve("Gecko"), "Gecko");
@@ -1060,21 +1048,7 @@ mod tests {
         assert_eq!(both.resolve("Inherit"), "Chromium");
         assert_eq!(both.resolve("WebKit"), "Chromium");
         assert!(!both.supports("WebKit"));
-        assert_eq!(
-            Adapters {
-                chromium: false,
-                ..both
-            }
-            .resolve("WebKit"),
-            "Gecko"
-        );
-        assert_eq!(
-            Adapters {
-                gecko: false,
-                ..both
-            }
-            .resolve("Gecko"),
-            "Chromium"
-        );
+        assert_eq!(Adapters(2).resolve("WebKit"), "Gecko");
+        assert_eq!(Adapters(1).resolve("Gecko"), "Chromium");
     }
 }
