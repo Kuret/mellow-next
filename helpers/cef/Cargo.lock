@@ -915,6 +915,7 @@ dependencies = [
  "gbm",
  "glow",
  "khronos-egl",
+ "libloading 0.8.9",
  "mellow-blocking",
  "mellow-surface",
  "objc2",
