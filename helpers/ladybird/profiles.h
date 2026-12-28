@@ -369,6 +369,9 @@ struct ProfileTest {
         if (data.is_error() || !data.value().is_object())
             return false;
         auto const& command = data.value().as_object();
+        if (auto id = command.get_u32("Prepare"sv); id.has_value())
+            return *id > last_id && fwrite(&*id, sizeof(u32), 1, stream) == 1
+                && fwrite("MLP1", 1, 4, stream) == 4 && fflush(stream) == 0;
         if (auto message = command.get_object("Open"sv); message.has_value())
             return open(*message);
         if (auto message = command.get_object("Send"sv); message.has_value())

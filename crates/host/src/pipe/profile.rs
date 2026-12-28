@@ -993,7 +993,7 @@ fn supervise(
             process
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .env("MELLOW_MODE", "ladybird-profile-1");
+                .env("MELLOW_MODE", "ladybird-profile-2");
             if let Some(action) = filter {
                 process.env("MELLOW_FILTER", action);
             }

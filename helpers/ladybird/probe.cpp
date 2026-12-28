@@ -221,12 +221,12 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     auto address = Core::Environment::get("MELLOW_PROBE"sv);
     auto mode = Core::Environment::get("MELLOW_MODE"sv);
 #ifdef MELLOW_PRIOR_UBLOCK
-    if (mode != "ladybird-profile-1"sv || !Core::Environment::get("MELLOW_FILTER"sv).has_value())
+    if (mode != "ladybird-profile-2"sv || !Core::Environment::get("MELLOW_FILTER"sv).has_value())
         return 2;
 #endif
     bool linked = false;
 #ifdef MELLOW_LADYBIRD_LINKED
-    if (mode == "ladybird-profile-1"sv)
+    if (mode == "ladybird-profile-2"sv)
         return run_profile_probe();
     linked = mode == "ladybird-compare-1"sv;
 #endif

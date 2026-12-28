@@ -147,13 +147,22 @@ fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
         .env("XDG_RUNTIME_DIR", home.path())
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
-        .env("MELLOW_MODE", "ladybird-profile-1")
+        .env("MELLOW_MODE", "ladybird-profile-2")
         .env("MELLOW_SITES", lease.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     let mut input = child.stdin.take().unwrap();
     let mut replies = BufReader::new(child.stdout.take().unwrap());
+    ProfileCommand::Prepare(ViewId::MIN).write(&mut input)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        ensure!(Instant::now() < deadline);
+        if let Some(reply) = ProfileReply::read(&mut replies)? {
+            ensure!(reply.id == ViewId::MIN && matches!(reply.packet, Some(Packet::Prepared)));
+            break;
+        }
+    }
     ProfileCommand::Open {
         id: ViewId::MIN,
         size,
