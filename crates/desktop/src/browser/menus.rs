@@ -1265,7 +1265,7 @@ impl Browser {
                 0.
             }
             + if let Media(state) = panel {
-                state.origin_height()
+                origin_height(state.origin())
             } else {
                 0.
             }
@@ -1341,7 +1341,7 @@ impl Browser {
             );
         }
         if let Media(state) = panel {
-            header = header.child(state.origin_row(p));
+            header = header.child(origin_row(state.origin(), p));
         }
         if !detail.is_empty() {
             header = header.child(

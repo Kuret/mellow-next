@@ -212,3 +212,28 @@ pub(super) fn tint(index: usize, dark: bool) -> Rgba {
     };
     rgb(colors[index % colors.len()])
 }
+
+// Explicit line boundaries protect a long ASCII host from ellipsis
+// and clipping. The last label and port must always be visible.
+pub(super) fn origin_height(origin: &str) -> f32 {
+    origin.len().div_ceil(28) as f32 * 18. + 26.
+}
+pub(super) fn origin_row(origin: &str, p: Theme) -> Div {
+    let origin = origin
+        .as_bytes()
+        .chunks(28)
+        .map(|part| String::from_utf8_lossy(part))
+        .collect::<Vec<_>>()
+        .join("\n");
+    div()
+        .flex_none()
+        .mx(px(6.))
+        .mb(px(8.))
+        .p(px(9.))
+        .rounded(px(9.))
+        .bg(p.field)
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(18.))
+        .child(origin)
+}

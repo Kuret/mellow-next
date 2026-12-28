@@ -37,7 +37,7 @@ impl PanelState {
     pub fn stopping(&self) -> bool {
         matches!(self, Self::Review(c) if c.active())
     }
-    fn origin(&self) -> &str {
+    pub(super) fn origin(&self) -> &str {
         match self {
             Self::Enable { origin, .. } => origin,
             Self::Review(c) => &c.origin,
@@ -101,32 +101,6 @@ impl PanelState {
             },
         };
         (title, details.into())
-    }
-
-    // Explicit line boundaries protect a long ASCII host from ellipsis
-    // and clipping. The last label and port must always be visible.
-    pub fn origin_height(&self) -> f32 {
-        self.origin().len().div_ceil(28) as f32 * 18. + 26.
-    }
-    pub fn origin_row(&self, p: Theme) -> Div {
-        let origin = self
-            .origin()
-            .as_bytes()
-            .chunks(28)
-            .map(|part| String::from_utf8_lossy(part))
-            .collect::<Vec<_>>()
-            .join("\n");
-        div()
-            .flex_none()
-            .mx(px(6.))
-            .mb(px(8.))
-            .p(px(9.))
-            .rounded(px(9.))
-            .bg(p.field)
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .line_height(px(18.))
-            .child(origin)
     }
 }
 
