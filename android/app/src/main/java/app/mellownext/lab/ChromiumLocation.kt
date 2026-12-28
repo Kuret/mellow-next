@@ -8,7 +8,10 @@ import app.mellownext.core.webAddress
  * can leave view.url ahead of both onPageStarted and doUpdateVisitedHistory. Keep the method proof
  * with the original document until the URL is actually visible.
  */
-internal class ChromiumLocation(private val requests: NavigationPolicy, val nativeEvents: Boolean) {
+internal class ChromiumLocation(
+    private val requests: NavigationPolicy,
+    private val nativeEvents: Boolean,
+) {
     private class Document(val root: String, val share: Boolean)
 
     private class Entry(val url: String, val document: Document)

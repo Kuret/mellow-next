@@ -101,11 +101,7 @@ internal class ChromiumPage(
     private var browser: WebView? = null
     private var window: MutableContextWrapper? = null
     private val navigation = NavigationPolicy()
-    private val locations =
-        ChromiumLocation(
-            navigation,
-            WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER),
-        )
+    private lateinit var locations: ChromiumLocation
     private var committed: String? = null
     private var closed = false
     private var visible = false
@@ -162,7 +158,8 @@ internal class ChromiumPage(
         // Android exposes no response body here. Reissuing the URL could
         // replay a signed request or lose this profile’s authentication.
         view.setDownloadListener { _, _, _, _, _ -> if (!closed) page.downloads?.unavailable(page) }
-        if (locations.nativeEvents) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) {
+            locations = ChromiumLocation(navigation, nativeEvents = true)
             WebViewCompat.addNavigationListener(
                 view,
                 object : NavigationListener {
@@ -177,6 +174,8 @@ internal class ChromiumPage(
                     }
                 },
             )
+        } else {
+            locations = ChromiumLocation(navigation, nativeEvents = false)
         }
         view.webViewClient = Navigation()
         view.webChromeClient = Chrome()
