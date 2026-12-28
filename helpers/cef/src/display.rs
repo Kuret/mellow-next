@@ -111,6 +111,10 @@ wrap_display_handler! {
         state: Arc<State>,
     }
     impl DisplayHandler {
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            self.state.emit(WebEvent::Fullscreen(fullscreen != 0));
+        }
+
         fn on_media_access_change(
             &self, _browser: Option<&mut Browser>, video: i32, audio: i32,
         ) {

@@ -103,6 +103,7 @@ impl Seat {
             Reload { fresh: true } => browser.reload_ignore_cache(),
             Reload { fresh: false } => browser.reload(),
             Stop => browser.stop_load(),
+            ExitFullscreen => host.exit_fullscreen(0),
             Focus(focused) => host.set_focus(focused as i32),
             Zoom(percent) => host.set_zoom_level((percent as f64 / 100.0).log(1.2)),
             Find { ref text, .. } if text.is_empty() => host.stop_finding(1),

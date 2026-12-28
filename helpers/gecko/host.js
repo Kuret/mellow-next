@@ -196,6 +196,24 @@ function startView({ extension, action }, owners) {
   let previousTitle = "";
   let muted = false;
   let hidden = false;
+  function exitFullscreen() {
+    if (document.fullscreenElement)
+      document.exitFullscreen().catch(logFailure);
+  }
+  // Observe the privileged embedder, never a message or event emitted by
+  // web content. F11 in the shell is independent of DOM fullscreen.
+  function fullscreen(event) {
+    if (!event.isTrusted || closed) return;
+    const active = event.type === "MozDOMFullscreen:Entered";
+    if (active && (hidden || view.active !== browser)) {
+      exitFullscreen();
+      return;
+    }
+    emit({ Fullscreen: active });
+    view.wake();
+  }
+  window.addEventListener("MozDOMFullscreen:Entered", fullscreen, true);
+  window.addEventListener("MozDOMFullscreen:Exited", fullscreen, true);
   function applySound() {
     // Mute the inspected page even if an extension or toolbox has focus.
     const controller = browser.browsingContext?.mediaController;
@@ -375,9 +393,14 @@ function startView({ extension, action }, owners) {
       view.suspend(data.Freeze);
       view.active.docShellIsActive = !data.Freeze;
       hidden = data.Freeze;
+      if (hidden) exitFullscreen();
       applySound();
     } else if (data.Web) {
       let action = data.Web;
+      if (action === "ExitFullscreen") {
+        exitFullscreen();
+        return;
+      }
       if (typeof action.Mute === "boolean") {
         muted = action.Mute;
         applySound();

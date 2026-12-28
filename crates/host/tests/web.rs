@@ -78,6 +78,14 @@ impl Site {
                     let mut status = "200 OK".to_string();
                     let mut mime = "text/html; charset=utf-8";
                     let body=match request.split(' ').nth(1).unwrap_or_default(){
+                        "/cinema" => br#"<!doctype html><title>Player</title>
+                            <style>body{margin:0;background:#1470d0}video{display:block;width:60vw;height:60vh;background:#1470d0}
+                            video:fullscreen{background:#de4123}</style>
+                            <video muted id=movie></video><script>
+                            movie.onclick=()=>document.fullscreenElement?document.exitFullscreen():
+                              movie.requestFullscreen().catch(e=>{document.title=e.name});
+                            document.onfullscreenchange=()=>document.title=document.fullscreenElement?'Full screen':'Windowed';
+                            </script>"#.to_vec(),
                         "/wheel" => br#"<!doctype html><title>Trail</title>
                             <style>body{margin:0;height:400vh;background:#1470d0}
                             aside{position:fixed;right:0;top:0;width:25vw;height:100vh;overflow:auto}
@@ -1428,6 +1436,50 @@ fn gecko_tools() -> Result<()> {
     );
     tab.host.web(A::Load(format!("{}/edit", site.origin)));
     tab.title("Unchanged")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_video_fullscreen() -> Result<()> {
+    check_fullscreen(false)
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_video_fullscreen() -> Result<()> {
+    check_fullscreen(true)
+}
+
+fn check_fullscreen(gecko: bool) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/cinema", a.origin);
+    let bounds = Size::new(720, 460);
+    let mut profile = mellow_host::SiteData::default();
+    let host = if gecko {
+        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, bounds)?
+    } else {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, bounds, true)?
+    };
+    let mut tab = Tab { host, seen: vec![] };
+    tab.title("Player")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for shell in [true, false] {
+        tab.click(45.);
+        tab.wait(|e| matches!(e, E::Fullscreen(true)))?;
+        tab.title("Full screen")?;
+        tab.host.send(Input::Resize(Size::new(970, 630)));
+        tab.paint(|f| f.size.width() == 970)?;
+        if shell {
+            tab.host.web(A::ExitFullscreen);
+        } else {
+            tab.click(45.);
+        }
+        tab.wait(|e| matches!(e, E::Fullscreen(false)))?;
+        tab.title("Windowed")?;
+        tab.host.send(Input::Resize(bounds));
+        tab.paint(|f| f.size.width() == 720 && f.pixels.ends_with(&[0xd0, 0x70, 0x14, 0xff]))?;
+    }
     Ok(())
 }
 

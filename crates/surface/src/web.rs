@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v14";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v15";
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
@@ -83,6 +83,8 @@ pub enum WebAction {
     Back,
     Forward,
     Stop,
+    /// Leave content fullscreen. Only a trusted user action in a page can enter it.
+    ExitFullscreen,
     Reload {
         fresh: bool,
     },
@@ -145,6 +147,8 @@ pub enum WebEvent {
     Upload(super::UploadEvent),
     Download(super::DownloadEvent),
     Version(String),
+    /// Renderer-confirmed DOM fullscreen, never a request to change a saved split.
+    Fullscreen(bool),
     /// Effective muting also includes a hidden view. Never turn this
     /// temporary state into a user preference when the tab becomes visible.
     Sound {
