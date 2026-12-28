@@ -32,6 +32,58 @@ fn open(id: Id) -> Command {
     }
 }
 
+#[tokio::test]
+async fn locking_hides_the_published_model_even_if_the_journal_cannot_be_read() {
+    use crate::{Client, Profile};
+    let (peer, _, key) = peers();
+    let client = Client::start_with_network(
+        Path::new(":memory:"),
+        Profile {
+            endpoint: "ws://127.0.0.1:8080/v1/live".into(),
+            binding: peer.binding(),
+            token: Key::generate().encode(),
+            key: key.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    let tab = Id::new_v4();
+    let op = client.edit(open(tab)).unwrap();
+    let mut observer = client.subscribe();
+    assert_eq!(observer.borrow_and_update().last_edit, Some(op));
+    {
+        let replica = client.shared.db.lock().unwrap();
+        // Hide the real journal from this connection without touching it.
+        replica
+            .db
+            .execute_batch("CREATE TEMP TABLE journal(unavailable)")
+            .unwrap();
+        assert!(replica.pending_count().is_err());
+    }
+    let locked = client.lock();
+    assert!(client.snapshot().model.is_none());
+    assert!(observer.has_changed().unwrap());
+    assert!(observer.borrow().last_edit.is_none());
+    assert_eq!(observer.borrow().pending, 1);
+    locked.unwrap();
+
+    client
+        .shared
+        .db
+        .lock()
+        .unwrap()
+        .db
+        .execute_batch("DROP TABLE temp.journal")
+        .unwrap();
+    client.unlock(Key::decode(&key).unwrap()).unwrap();
+    let view = client.snapshot();
+    assert_eq!(
+        view.model.as_ref().unwrap().tab(tab).unwrap().url.revision,
+        op
+    );
+    assert_eq!(view.pending, 1);
+}
+
 #[test]
 fn the_local_projection_survives_an_offline_close_with_or_without_a_lock() {
     for locked in [false, true] {

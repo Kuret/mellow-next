@@ -357,13 +357,23 @@ impl Client {
             .snapshot_work
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let mut db = self
-            .shared
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let (mut db, poisoned) = match self.shared.db.lock() {
+            Ok(guard) => (guard, false),
+            Err(error) => (error.into_inner(), true),
+        };
         db.lock();
-        self.shared.publish(&db)
+        // Locking changes no counters. Do not query SQLite to publish
+        // this change. Even an unreadable journal or a poisoned writer
+        // must not leave the previous unlocked view in the watch channel.
+        self.shared.view.send_modify(|current| {
+            let view = Arc::make_mut(current);
+            view.model = None;
+            view.last_edit = None;
+            view.conflicts = 0;
+            view.changed_at = Instant::now();
+        });
+        anyhow::ensure!(!poisoned, "Storage unavailable.");
+        Ok(())
     }
 
     pub fn unlock(&self, key: Key) -> Result<()> {
