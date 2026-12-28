@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Exercise the GPUI window from a local Windows build in a private Wine prefix."""
+
+import argparse
+import os
+import runpy
+import secrets
+import shutil
+import subprocess as sp
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from zipfile import ZipFile
+
+from PIL import ImageGrab
+from wayland_test import ROOT, checked, headless_display, wait_for
+from webgl_test import PAGE, matches, site
+
+SOFTWARE = b"""<!doctype html>
+<title>Software fallback</title>
+<style>body{background:#4033bf}
+div{position:fixed;width:95px;height:95px}
+#blue{top:0;left:0;background:#3050db}
+#pink{bottom:0;right:0;background:#e5306e}</style>
+<div id=blue></div><div id=pink></div>"""
+
+
+def start_x(root, start, gpu, width, height):
+    # Both the X server and the outer Wayland display belong to this run.
+    auth = root / "auth"
+    auth.touch(0o600)
+    cookie = secrets.token_hex(16)
+
+    def authorize(display):
+        sp.run(
+            ["xauth", "-f", auth, "source", "-"],
+            input=f"add {display} . {cookie}\n".encode(),
+            check=True,
+            timeout=3,
+        )
+
+    authorize(":0")
+    geometry = f"{width}x{height}"
+    server = (
+        ["Xwayland", "-fullscreen", "-output", "HEADLESS-1", "-geometry", geometry]
+        if gpu
+        else ["Xvfb", "-screen", "0", f"{geometry}x24"]
+    )
+    x = start(
+        "xserver",
+        *server,
+        "-nolisten",
+        "tcp",
+        "-noreset",
+        "-auth",
+        auth,
+        "-displayfd",
+        "1",
+    )
+
+    def ready():
+        if x.poll() is not None:
+            raise RuntimeError("The private X server stopped.")
+        for line in (root / "xserver").read_bytes().splitlines():
+            if line.isdigit():
+                return ":" + line.decode("ascii")
+
+    display = wait_for(ready)
+    authorize(display)
+    os.environ.update(DISPLAY=display, XAUTHORITY=str(auth), HOME=str(root / "home"))
+    start("openbox", "openbox", "--sm-disable")
+    wait_for(lambda: b"0x" in checked("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
+
+
+@contextmanager
+def prepare(files, archive, root, scale):
+    prefix = root / "wine"
+    env = {
+        "HOME": str(root / "home"),
+        "TMPDIR": str(root),
+        "WINEPREFIX": str(prefix),
+        "LANG": "C.UTF-8",
+        "PATH": (str(files / "bin") + ":" if files else "") + os.environ["PATH"],
+        "WINEDEBUG": "-all",
+        "WINEDLLOVERRIDES": "mscoree,mshtml=",
+        "DXVK_LOG_LEVEL": "error",
+        "DXVK_LOG_PATH": str(root),
+        "XDG_RUNTIME_DIR": str(root),
+        "XDG_CACHE_HOME": str(root / "cache"),
+        "DISPLAY": os.environ["DISPLAY"],
+        "XAUTHORITY": os.environ["XAUTHORITY"],
+    }
+    if "VK_DRIVER_FILES" in os.environ:
+        env["VK_DRIVER_FILES"] = os.environ["VK_DRIVER_FILES"]
+    if not files:
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+
+    def run(*cmd):
+        sp.run(cmd, check=True, env=env, timeout=90, cwd=root, stdout=sp.DEVNULL)
+
+    try:
+        run("wine", "wineboot", "--init")
+        run("wineserver", "-w")
+        folder = prefix / "drive_c/Mellow"
+        runpy.run_path(ROOT / "scripts/windows-smoke.py")["extract"](archive, folder)
+        with ZipFile(archive) as source:
+            # Only ordinary local builds. Never join a configured trial.
+            source.extract("mellow-desktop.exe", folder)
+        if files:
+            system = prefix / "drive_c/windows/system32"
+            if system.resolve() != system.absolute():
+                raise RuntimeError(
+                    "The test prefix has an unexpected system directory."
+                )
+            for subdir, pattern in [
+                ("icu", "icu*68.dll"),
+                ("dxvk", "d3d11.dll"),
+                ("dxvk", "dxgi.dll"),
+            ]:
+                binaries = files / "lib/wine" / subdir / "x86_64-windows"
+                if subdir == "dxvk" and not (binaries / pattern).is_file():
+                    raise RuntimeError(f"Cannot find {binaries / pattern}.")
+                for library in binaries.glob(pattern):
+                    destination = system / library.name
+                    # A prefix can contain symlinks to the Wine installation.
+                    destination.unlink(missing_ok=True)
+                    shutil.copyfile(library, destination)
+            for dll in ["d3d11", "dxgi"]:
+                run(
+                    "wine",
+                    "reg",
+                    "add",
+                    r"HKCU\Software\Wine\DllOverrides",
+                    "/v",
+                    dll,
+                    "/d",
+                    "native",
+                    "/f",
+                )
+        if scale != 1:
+            run(
+                "wine",
+                "reg",
+                "add",
+                r"HKCC\Software\Fonts",
+                "/v",
+                "LogPixels",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                str(int(scale * 96)),
+                "/f",
+            )
+            run("wineserver", "-w")
+        env.update(
+            MELLOW_ACCELERATED="shared",
+            MELLOW_GRAPHICS_TRACE="1",
+            GPUI_DISABLE_DIRECT_COMPOSITION="1",
+        )
+        yield env
+    finally:
+        if prefix.is_dir():
+            sp.run(["wineserver", "-k"], check=False, env=env, timeout=10)
+            run("wineserver", "-w")
+
+
+def check_window(options, start, env, root):
+    gpu = options.proton is not None
+    scale = options.scale
+    log = root / "peer-1"
+    process = start(
+        "peer-1",
+        "wine",
+        r"C:\Mellow\mellow-desktop.exe",
+        "--data",
+        r"C:\Test",
+        "--exit-after",
+        "100",
+        env=env,
+    )
+
+    def alive():
+        if process.poll() is not None:
+            raise RuntimeError("The browser exited during the display test.")
+
+    def find():
+        alive()
+        result = sp.run(
+            ["xdotool", "search", "--onlyvisible", "--name", "^Mellow Next$"],
+            check=False,
+            capture_output=True,
+            timeout=3,
+        )
+        if result.returncode == 0:
+            return result.stdout.strip().decode("ascii")
+
+    def snapshot():
+        alive()
+        return ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+
+    window = wait_for(find, 30)
+    checked("xdotool", "windowactivate", "--sync", window)
+    time.sleep(0.5)
+    geometry = dict(
+        line.split("=", 1)
+        for line in checked("xdotool", "getwindowgeometry", "--shell", window)
+        .decode()
+        .splitlines()
+    )
+    left, top, width, height = (int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+
+    def pixel(image, x, y):
+        return image.getpixel((left + round(x), top + round(y)))
+
+    def key(combo):
+        checked("xdotool", "key", "--clearmodifiers", combo)
+        time.sleep(0.25)
+
+    def center(image):
+        return pixel(image, width * 0.6, height * 0.5)
+
+    def covered(image):
+        return not matches(pixel(image, width * 0.5, height * 0.25), (64, None, 191))
+
+    def loaded():
+        image = snapshot()
+        return (
+            matches(
+                pixel(image, 285 * scale, 48 * scale),
+                (48 * scale, 80, 219) if gpu else (48, 80, 219),
+            )
+            and matches(
+                pixel(image, width - 52 * scale, height - 52 * scale),
+                (229, 48 * scale, 110) if gpu else (229, 48, 110),
+            )
+            and matches(center(image), (64, None, 191))
+            and not covered(image)
+        )
+
+    with site(PAGE if gpu else SOFTWARE) as url:
+        key("ctrl+t")
+        checked("xdotool", "type", "--delay", "18", url)
+        key("Return")
+        wait_for(loaded, seconds=25)
+        print(checked("xdotool", "getwindowname", window).decode().strip())
+        print(f"Checked both page corners at {scale}x in a {width}x{height} window.")
+        if gpu:
+            greens = set()
+
+            def animated():
+                rgb = center(snapshot())
+                if matches(rgb, (64, None, 191)):
+                    greens.add(rgb[1])
+                return len(greens) >= 16
+
+            wait_for(animated)
+            print(f"Checked {len(greens)} different WebGL frames on the display.")
+            wait_for(
+                lambda: "Direct3D imports " in log.read_text(errors="replace"),
+                seconds=20,
+            )
+        key("ctrl+l")
+        wait_for(lambda: covered(snapshot()))
+        key("Escape")
+        wait_for(loaded)
+        print("Checked Finder above the page.")
+        data = log.read_text(errors="replace")
+        for line in data.splitlines():
+            if line.startswith("Direct3D "):
+                print(line)
+        if gpu and "Chromium readback" in data:
+            raise RuntimeError("Unexpected fallback to CPU pixels.")
+        if not gpu and "Direct3D texture sharing unavailable" not in data:
+            raise RuntimeError("The test did not reach the software fallback.")
+        # WINEPREFIX points to a new directory owned by this test. Wine
+        # enumerates only its own server's processes.
+        if env["WINEPREFIX"] != str(root / "wine"):
+            raise RuntimeError("The test lost its private prefix.")
+        sp.run(
+            ["wine", "taskkill", "/F", "/IM", "mellowcef.exe"],
+            cwd=root,
+            env=env,
+            timeout=10,
+            check=True,
+            stdout=sp.DEVNULL,
+        )
+        wait_for(lambda: not loaded())
+        before = len(log.read_text(errors="replace"))
+        key("ctrl+r")
+        wait_for(loaded, seconds=25)
+        if gpu:
+            greens.clear()
+            wait_for(animated)
+            wait_for(
+                lambda: "Direct3D imports " in log.read_text(errors="replace")[before:],
+                seconds=20,
+            )
+        print("Reloaded the page after terminating the Chromium helper.")
+        key("alt+F4")
+        if process.wait(timeout=12) != 0:
+            raise RuntimeError("The window closed with an error.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
+    parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
+    args = parser.parse_args()
+    if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
+        parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
+    if args.proton:
+        args.proton = args.proton.resolve(strict=True)
+    args.archive = args.archive.resolve(strict=True)
+    w, h = round(1440 * args.scale), round(918 * args.scale)
+    with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
+        root = Path(work).resolve()
+        (root / "home").mkdir(mode=0o700)
+        with headless_display(root, w, h) as start:
+            start_x(root, start, args.proton, w, h)
+            with prepare(args.proton, args.archive, root, args.scale) as env:
+                check_window(args, start, env, root)
