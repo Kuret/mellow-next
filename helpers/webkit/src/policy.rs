@@ -10,14 +10,17 @@ use std::{
     rc::Rc,
 };
 use webkit6::{
-    LoadEvent, NavigationAction, NavigationPolicyDecision, NetworkError, PolicyDecision,
-    PolicyDecisionType, ResponsePolicyDecision, WebView, gio, prelude::*,
+    BackForwardListItem, LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationType,
+    NetworkError, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, WebView, gio,
+    prelude::*,
 };
 
 #[derive(Default)]
 struct Navigation {
     pending: bool,
-    response: Option<String>,
+    response: Option<(String, bool)>,
+    traversal: Option<String>,
+    known: std::collections::VecDeque<(BackForwardListItem, String)>,
     address: String,
     generation: u64,
     share: bool,
@@ -30,21 +33,42 @@ impl Navigation {
     }
 
     fn responded(&mut self, uri: &str, method: Option<&str>) {
-        self.response = (method == Some("GET") && web_url(uri)).then(|| uri.to_owned());
+        self.response = Some((uri.to_owned(), method == Some("GET") && web_url(uri)));
     }
 
-    fn commit(&mut self, uri: &str) -> Option<Event> {
+    // A restoration from WebKit's page cache need not have an HTTP response.
+    // Reuse a GET grant only for this exact navigation item. The same URL
+    // may also be the result of a POST in a different history entry.
+    fn remember(&mut self, item: Option<BackForwardListItem>) {
+        if let Some(item) = item {
+            self.known.retain(|(entry, _)| entry != &item);
+            if self.share && item.uri().as_deref() == Some(&self.address) {
+                self.known.push_front((item, self.address.clone()));
+                self.known.truncate(128);
+            }
+        }
+    }
+
+    fn commit(&mut self, uri: &str, item: Option<BackForwardListItem>) -> Option<Event> {
         self.generation += 1;
         self.pending = false;
-        self.share = self
-            .response
-            .take()
-            .is_some_and(|expected| expected.split('#').next() == uri.split('#').next());
+        let traversal = self.traversal.take();
+        self.share = match self.response.take() {
+            Some((expected, get)) => get && expected.split('#').next() == uri.split('#').next(),
+            None => {
+                traversal.as_deref() == Some(uri)
+                    && self
+                        .known
+                        .iter()
+                        .any(|(entry, url)| Some(entry) == item.as_ref() && url == uri)
+            }
+        };
         if !web_url(uri) {
             self.address.clear();
             return None;
         }
         self.address = uri.to_owned();
+        self.remember(item);
         Some(Event::Address {
             url: uri.to_owned(),
             share: self.share,
@@ -103,11 +127,13 @@ fn decide(
                     decision.ignore();
                     return true;
                 }
-                if action
-                    .request()
-                    .and_then(|r| r.uri())
-                    .is_some_and(|u| web_url(&u))
+                if let Some(request) = action.request()
+                    && let Some(uri) = request.uri().filter(|u| web_url(u))
                 {
+                    nav.borrow_mut().traversal = (action.navigation_type()
+                        == NavigationType::BackForward
+                        && request.http_method().as_deref() == Some("GET"))
+                    .then(|| uri.to_string());
                     decision.use_();
                     return true;
                 }
@@ -193,6 +219,8 @@ fn history(web: &WebView, nav: &Rc<RefCell<Navigation>>, out: Output) {
             {
                 let change = nav.borrow_mut().same(generation, &uri);
                 if let Some(event) = change {
+                    let item = web.back_forward_list().and_then(|list| list.current_item());
+                    nav.borrow_mut().remember(item);
                     out.send(event);
                     title(&web, &nav.borrow(), out);
                     status(&web, out);
@@ -220,7 +248,8 @@ pub fn install(web: &WebView, out: Output, shield: Rc<Cell<bool>>) {
             LoadEvent::Started => state.borrow_mut().start(),
             LoadEvent::Committed => {
                 let uri = web.uri().unwrap_or_default();
-                let event = state.borrow_mut().commit(&uri);
+                let item = web.back_forward_list().and_then(|list| list.current_item());
+                let event = state.borrow_mut().commit(&uri, item);
                 let Some(event) = event else {
                     web.stop_loading();
                     out.send(Event::Refused);
@@ -306,7 +335,7 @@ mod tests {
             n.start();
             n.responded(request, method);
             assert!(
-                matches!(n.commit(&format!("{A}#here")),Some(Event::Address{share,same_document:false,..}) if share==result)
+                matches!(n.commit(&format!("{A}#here"),None),Some(Event::Address{share,same_document:false,..}) if share==result)
             );
             assert!(
                 matches!(n.same(n.generation,B),Some(Event::Address{share,same_document:true,..}) if share==result)
@@ -319,16 +348,16 @@ mod tests {
         let mut n = Navigation::default();
         n.start();
         n.responded(A, Some("GET"));
-        n.commit(A);
+        n.commit(A, None);
         let old = n.generation;
         assert!(n.same(old, "https://other.test/b").is_none());
         n.start();
         assert!(n.same(old, B).is_none());
         assert!(matches!(
-            n.commit(A),
+            n.commit(A, None),
             Some(Event::Address { share: false, .. })
         ));
         assert!(n.same(old, B).is_none());
-        assert!(n.commit("file:///tmp/x").is_none());
+        assert!(n.commit("file:///tmp/x", None).is_none());
     }
 }
