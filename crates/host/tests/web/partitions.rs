@@ -329,6 +329,49 @@ fn gecko_saved_filter() -> Result<()> {
     saved_filter(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
 
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+pub(super) fn edit_rule(tab: &mut Tab, replace: bool, rule: &str) -> Result<()> {
+    // At 720px, a horizontal scrollbar can move the iframe down by
+    // 15–17px. Find the first two blue checkmarks on Settings.
+    let color = |f: &mellow_host::Frame, x: usize, y: usize| {
+        let i = (720 * y + x) * 4;
+        [f.pixels[i], f.pixels[i + 1], f.pixels[i + 2]]
+    };
+    let blue = |p: [u8; 3]| p[0] > 145 && p[1] < 135 && p[2] < 70;
+    tab.paint(|f| {
+        color(f, 620, 76).iter().all(|v| *v >= 220)
+            && (57..85).any(|y| blue(color(f, 15, y)) && blue(color(f, 15, y + 31)))
+    })?;
+    tab.click_at(267., 18., Button::Left);
+    // Wait for the loaded editor and an inactive Apply button. A seeded
+    // profile also has several lines of rules which Ctrl+A will replace.
+    let active = |f: &mellow_host::Frame| blue(color(f, 18, 77));
+    tab.paint(|f| {
+        !active(f)
+            && color(f, 80, 380) == [255; 3]
+            && (242..293).any(|y| color(f, 21, y)[2] < 145)
+            && (!replace
+                || (273..322).any(|y| (65..335).filter(|&x| color(f, x, y)[2] < 105).count() > 28))
+    })?;
+    tab.click_at(112., 280., Button::Left);
+    if replace {
+        tab.type_key(65, 4, "");
+    }
+    for c in rule.chars() {
+        let (code, flags) = match c {
+            '#' => (51, 2),
+            '-' => (189, 0),
+            '.' => (190, 0),
+            _ => (c.to_ascii_uppercase() as u16, 0),
+        };
+        tab.type_key(code, flags, &c.to_string());
+    }
+    tab.paint(active)?;
+    tab.click_at(78., 78., Button::Left);
+    tab.paint(|f| !active(f))?;
+    Ok(())
+}
+
 pub(super) fn saved_filter(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {

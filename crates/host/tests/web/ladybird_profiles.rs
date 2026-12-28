@@ -429,17 +429,6 @@ fn ladybird_popup_opens_extension_tools() -> Result<()> {
     exercise_tools(true)
 }
 
-fn type_key(tab: &Tab, code: u16, modifiers: u32, text: &str) {
-    for down in [true, false] {
-        tab.host.web(A::Key {
-            code,
-            modifiers,
-            text: text.into(),
-            down,
-        });
-    }
-}
-
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_dashboard_edits() -> Result<()> {
@@ -458,35 +447,7 @@ fn ladybird_dashboard_edits() -> Result<()> {
     tab.title("blocked hidden marked")?;
     tab.host.web(A::Blocker(Dashboard));
     expect_panel(&mut tab, Dashboard, true)?;
-    // Wait for Settings to finish opening before selecting My filters.
-    let color = |f: &mellow_host::Frame, x: usize, y: usize| {
-        let i = (720 * y + x) * 4;
-        [f.pixels[i], f.pixels[i + 1], f.pixels[i + 2]]
-    };
-    let blue = |p: [u8; 3]| p[0] > 145 && p[1] < 135 && p[2] < 70;
-    tab.paint(|f| blue(color(f, 15, 63)) && blue(color(f, 15, 94)))?;
-    tab.click_at(267., 18., Button::Left);
-    // Wait for the loaded rules in the editor and an inactive Apply button.
-    let active = |f: &mellow_host::Frame| blue(color(f, 18, 77));
-    tab.paint(|f| {
-        !active(f)
-            && color(f, 80, 380) == [255; 3]
-            && (273..322).any(|y| (65..335).filter(|&x| color(f, x, y)[2] < 105).count() > 28)
-    })?;
-    tab.click_at(112., 280., Button::Left);
-    type_key(&tab, 65, 4, "");
-    for c in "127.0.0.1##.lighting-sample".chars() {
-        let (code, flags) = match c {
-            '#' => (51, 2),
-            '-' => (189, 0),
-            '.' => (190, 0),
-            _ => (c.to_ascii_uppercase() as u16, 0),
-        };
-        type_key(&tab, code, flags, &c.to_string());
-    }
-    tab.paint(active)?;
-    tab.click_at(78., 71., Button::Left);
-    tab.paint(|f| !active(f))?;
+    partitions::edit_rule(&mut tab, true, "127.0.0.1##.lighting-sample")?;
     tab.host.web(A::Blocker(Closed));
     expect_panel(&mut tab, Closed, true)?;
     drop(profile.retire());
@@ -758,13 +719,13 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
         (0, 0, "é"),
         (0, 0, "🗾"),
     ] {
-        type_key(&tab, code, flags, text);
+        tab.type_key(code, flags, text);
     }
     tab.title("0/0:a%.é🗾/")?;
-    type_key(&tab, 37, 0, "");
-    type_key(&tab, 8, 0, "");
+    tab.type_key(37, 0, "");
+    tab.type_key(8, 0, "");
     tab.title("0/0:a%.🗾/")?;
-    type_key(&tab, 9, 0, "");
-    type_key(&tab, 66, 2, "B");
+    tab.type_key(9, 0, "");
+    tab.type_key(66, 2, "B");
     tab.title("0/0:a%.🗾/B")
 }

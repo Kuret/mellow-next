@@ -512,15 +512,20 @@ impl Tab {
         Ok(tools(&frame).unwrap() as f64)
     }
     fn key(&self, code: u16) {
+        self.type_key(code, 0, "");
+    }
+
+    fn type_key(&self, code: u16, modifiers: u32, text: &str) {
         for down in [true, false] {
             self.host.web(A::Key {
                 code,
-                modifiers: 0,
-                text: String::new(),
+                modifiers,
+                text: text.into(),
                 down,
             });
         }
     }
+
     fn press(&mut self, y: f64, button: Button) {
         self.click_at(30., y, button)
     }
@@ -956,14 +961,7 @@ fn inspect_logger(tab: &mut Tab, title: &str) -> Result<()> {
             > 20
     })?;
     for _ in 0..4 {
-        for down in [true, false] {
-            tab.host.web(A::Key {
-                code: 90,
-                modifiers: 0,
-                text: "z".into(),
-                down,
-            });
-        }
+        tab.type_key(90, 0, "z");
     }
     tab.paint(|f| !red_row(f, true))?;
     for _ in 0..4 {
