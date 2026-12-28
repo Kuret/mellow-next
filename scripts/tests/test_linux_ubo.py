@@ -53,3 +53,43 @@ class LinuxBlocker(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertIn("uBlock Origin", result.stderr)
+
+    def test_webkit_is_optional_and_combines_with_the_chromium_experiment(self):
+        helper = self.app / "webkit/mellow-webkit"
+        helper.parent.mkdir()
+        helper.write_text('#!/bin/sh\n[ "$1" = --version ]\n')
+        helper.chmod(0o700)
+        chromium = self.app / "cef-ubo/mellowcef"
+        chromium.parent.mkdir()
+        chromium.touch(mode=0o700)
+        manifest = chromium.parent / "mellow-ublock/manifest.json"
+        manifest.parent.mkdir()
+        manifest.touch()
+        self.desktop.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$MELLOW_WEBKIT" "$MELLOW_CEF_UBO" "$@"\n'
+        )
+        self.assertEqual(
+            self.invoke("--data", "--webkit").stdout.splitlines(),
+            ["", "", "--data", "--webkit"],
+        )
+        for flags in (("--webkit", "--chromium-ubo"), ("--chromium-ubo", "--webkit")):
+            result = self.invoke(*flags, "--data", "my test folder")
+            result.check_returncode()
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [str(helper), str(chromium), "--data", "my test folder"],
+            )
+
+    def test_webkit_does_not_silently_substitute_an_engine(self):
+        missing = self.invoke("--webkit", "https://example.test/")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(missing.stdout, "")
+        self.assertIn("WebKit helper", missing.stderr)
+        helper = self.app / "webkit/mellow-webkit"
+        helper.parent.mkdir()
+        helper.write_text("#!/bin/sh\nexit 1\n")
+        helper.chmod(0o700)
+        incompatible = self.invoke("--webkit", "https://example.test/")
+        self.assertNotEqual(incompatible.returncode, 0)
+        self.assertEqual(incompatible.stdout, "")
+        self.assertIn("WebKitGTK", incompatible.stderr)

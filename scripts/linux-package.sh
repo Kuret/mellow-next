@@ -10,6 +10,9 @@ if [[ ${1:-} != --stage ]]; then
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         python3 helpers/gecko/build.py linux
     fi
+    if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
+        scripts/webkit-lab.sh --release
+    fi
     exec scripts/linux-engines.sh scripts/linux-package.sh --stage
 fi
 
@@ -22,6 +25,13 @@ app="$stage/Mellow-Next"
 mkdir -p "$app/cef" "$app/credits"
 if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
     python3 helpers/gecko/build.py linux --copy-linux "$app"
+fi
+if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
+    # Link against the distribution's WebKitGTK. Only the Mellow
+    # executable and the native rules compiled for it go in the package.
+    mkdir "$app/webkit"
+    cp target/webkit/release/mellow-webkit "$app/webkit/"
+    "$app/webkit/mellow-webkit" --compile-filters "$app/webkit/webkit-filters"
 fi
 cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
 cp vendor/gpui_renderer_wgpu/LICENSE-APACHE "$app/credits/gpui-renderer-wgpu.txt"

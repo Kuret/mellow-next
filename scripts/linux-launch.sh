@@ -6,14 +6,30 @@ root=$(cd -P "$(dirname "$0")" && pwd)
 export MELLOW_FIREFOX="$root/firefox/firefox"
 export MELLOW_CEF="$root/cef/cefsimple"
 export MELLOW_CEF_OSR="$root/cef/mellowcef"
-if [[ ${1:-} == --chromium-ubo ]]; then
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --chromium-ubo)
+            export MELLOW_CEF_UBO="$root/cef-ubo/mellowcef"
+            if [[ ! -x $MELLOW_CEF_UBO || ! -f $root/cef-ubo/mellow-ublock/manifest.json ]]; then
+                echo 'This build is missing the experimental Chromium helper for uBlock Origin.' >&2
+                exit 1
+            fi
+            ;;
+        --webkit)
+            export MELLOW_WEBKIT="$root/webkit/mellow-webkit"
+            if [[ ! -x $MELLOW_WEBKIT ]]; then
+                echo 'This build does not include the WebKit helper.' >&2
+                exit 1
+            fi
+            if ! timeout -k 1s 3s env -i "$MELLOW_WEBKIT" --version >/dev/null; then
+                echo 'WebKit needs the WebKitGTK 6.0 runtime, version 2.54.6 or later. Run without --webkit to use the other engines.' >&2
+                exit 1
+            fi
+            ;;
+        *) break ;;
+    esac
     shift
-    export MELLOW_CEF_UBO="$root/cef-ubo/mellowcef"
-    if [[ ! -x $MELLOW_CEF_UBO || ! -f $root/cef-ubo/mellow-ublock/manifest.json ]]; then
-        echo 'This build is missing the experimental Chromium helper for uBlock Origin.' >&2
-        exit 1
-    fi
-fi
+done
 # The managed kiosk is used only by the synthetic lab. A normal browser
 # launch, including a URL handed to an existing window, needs no writes here.
 lab=0
