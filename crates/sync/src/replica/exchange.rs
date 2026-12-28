@@ -2,6 +2,7 @@
 //! the positions needed to check a returning device's journal.
 //! The journal retains the real edit at the anchor so regular reconnections
 //! can check the overlapping edit, including a cold start while locked.
+mod resume;
 use super::trail::Trail;
 use super::{
     Base, Binding, Command, Envelope, Key, Model, Replica, Revision, Stream, bootstrap,
@@ -9,7 +10,9 @@ use super::{
 };
 use crate::{client::Shared, devices::KeyHistory};
 use anyhow::{Context, Result, ensure};
+use mellow_wire::Entry;
 use mellow_wire::checkpoint::{INTERVAL, MAX_BYTES, Point, VERSION, valid_length};
+use resume::{Previous, Rebase};
 use rusqlite::params;
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -151,6 +154,7 @@ impl Shared {
 struct Recipient {
     binding: Binding,
     key: Arc<Key>,
+    previous: Option<Box<Previous>>,
 }
 
 struct Verified {
@@ -161,6 +165,7 @@ struct Verified {
     base: Base,
     sealed: String,
     proof: String,
+    rebase: Option<Rebase>,
 }
 
 impl Recipient {
@@ -194,16 +199,33 @@ impl Recipient {
         if let Some(trail) = &trail {
             ensure!(trail.covers(point.seq, tip.header, &model));
         }
-        let base = Base {
+        let mut base = Base {
             model,
             trail: trail.unwrap_or_default(),
             lost: Arc::default(),
             last_edit: Some(point.op),
         };
+        let (rebase, proof) = if let Some(previous) = &self.previous {
+            let finish = Entry {
+                seq: point.seq,
+                envelope: tip.clone(),
+            };
+            let (projection, proof) =
+                previous.prepare(&self, point, &finish, delivery, &mut base)?;
+            (Some(projection), proof)
+        } else {
+            ensure!(base.trail.last_for(self.binding.device).is_none());
+            let proof = self
+                .key
+                .seal(bootstrap::context(self.binding, point.seq, &tip), &delivery)?;
+            (None, proof)
+        };
+        // The returning peer can have a large device-only conflict list.
+        // Fall back to the full log if the local base exceeds its budget.
+        if self.previous.is_some() {
+            serde_json::to_writer(Budget(16 * 1024 * 1024), &base)?;
+        }
         let sealed = base.seal(&self.key, self.binding, point.seq)?;
-        let proof = self
-            .key
-            .seal(bootstrap::context(self.binding, point.seq, &tip), &delivery)?;
         Ok(Verified {
             recipient: self,
             point,
@@ -212,6 +234,7 @@ impl Recipient {
             base,
             sealed,
             proof,
+            rebase,
         })
     }
 }
@@ -234,6 +257,7 @@ impl Replica {
         Ok(Recipient {
             binding: self.binding,
             key: state.key.clone(),
+            previous: None,
         })
     }
 
@@ -246,35 +270,58 @@ impl Replica {
             base,
             sealed,
             proof,
+            rebase,
         } = verified;
-        let current = self.new_recipient()?;
-        ensure!(current.binding == recipient.binding && Arc::ptr_eq(&current.key, &recipient.key));
+        if let Some(previous) = &recipient.previous {
+            previous.unchanged(self, &recipient)?;
+        } else {
+            let current = self.new_recipient()?;
+            ensure!(
+                current.binding == recipient.binding && Arc::ptr_eq(&current.key, &recipient.key)
+            );
+        }
         let state = self.state.as_mut().context("Locked.")?;
         let tx = self.db.transaction()?;
         let seq = point.seq;
         // Never replay over a local edit, including one persisted by another
         // writer between fetching the first frame and opening this transaction.
-        ensure!(
-            tx.execute(
-                "UPDATE identity SET received=?1,applied=?1 WHERE singleton=1 AND binding=?2
+        if let Some(previous) = &recipient.previous {
+            previous.advance(&tx, &recipient, seq)?;
+        } else {
+            ensure!(
+                tx.execute(
+                    "UPDATE identity SET received=?1,applied=?1 WHERE singleton=1 AND binding=?2
              AND counter=0 AND received=0 AND applied=0 AND NOT EXISTS(SELECT 1 FROM journal)
              AND NOT EXISTS(SELECT 1 FROM checkpoint WHERE seq!=0)",
-                params![seq, serde_json::to_vec(&self.binding)?]
-            )? == 1,
-            "Concurrent local writer."
-        );
+                    params![seq, serde_json::to_vec(&self.binding)?]
+                )? == 1,
+                "Concurrent local writer."
+            );
+        }
         tx.execute(
             "INSERT INTO journal(op,seq,envelope) VALUES(?,?,?)",
             params![point.op.to_string(), seq, serde_json::to_vec(&tip)?],
         )?;
-        tx.execute_batch(
-            "CREATE TABLE join_origin (
+        let overlay = if let Some(previous) = &recipient.previous {
+            previous.record(
+                &tx,
+                &recipient,
+                seq,
+                &proof,
+                &base,
+                rebase.context("Missing projection.")?,
+            )?
+        } else {
+            tx.execute_batch(
+                "CREATE TABLE join_origin (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 seq INTEGER NOT NULL REFERENCES journal(seq),
                 proof TEXT NOT NULL
             ) STRICT;",
-        )?;
-        tx.execute("INSERT INTO join_origin VALUES(1,?,?)", params![seq, proof])?;
+            )?;
+            tx.execute("INSERT INTO join_origin VALUES(1,?,?)", params![seq, proof])?;
+            None
+        };
         tx.execute(
             "INSERT OR REPLACE INTO checkpoint VALUES(1,?,?)",
             params![seq, sealed],
@@ -285,7 +332,10 @@ impl Replica {
         tx.commit()?;
         self.applied = seq;
         self.received = seq;
-        self.origin = seq;
+        if recipient.previous.is_none() {
+            self.origin = seq;
+        }
+        state.overlay = overlay;
         self.delivery = delivery;
         state.base = base;
         Ok(())
@@ -298,6 +348,7 @@ impl Shared {
         point: Point,
         tip: Envelope,
         body: String,
+        overlap: Option<Entry>,
         active: impl FnOnce() -> bool,
     ) -> Result<()> {
         let _guard = self
@@ -306,18 +357,23 @@ impl Shared {
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let account = self.account.get().context("Missing delivery keys.")?;
         let keys = account.history();
-        let recipient = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
-            .new_recipient()?;
-        let stream = self.parent.unwrap_or(recipient.binding.stream);
+        let stream = self.parent.unwrap_or(point.stream);
+        let recipient = {
+            let db = self
+                .db
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+            match overlap {
+                Some(previous) => db.returning(stream, &keys, previous)?,
+                None => db.new_recipient()?,
+            }
+        };
         let verified = recipient.verify(stream, &keys, point, tip, body)?;
         let mut db = self
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
-        // If a reconnect already began from zero it owns the journal.
+        // A reconnect that already began replay owns the journal.
         ensure!(active() && account.history().revision() == point.revision);
         db.install(verified)?;
         self.continuity()

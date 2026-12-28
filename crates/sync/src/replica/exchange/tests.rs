@@ -237,3 +237,80 @@ fn old_payloads_still_bootstrap_but_incomplete_author_counts_are_rejected() -> R
     assert_eq!(owner.view(), fresh.view());
     Ok(())
 }
+#[test]
+fn returning_requires_the_exact_prior_edit_and_an_unchanged_pending_queue() -> Result<()> {
+    use crate::recovery::{CLOSED, ClosedTab};
+    let (mut owner, mut phone) = pair()?;
+    let keys = KeyHistory::default();
+    let stream = owner.binding.stream;
+    let raw: Vec<u8> =
+        owner
+            .db
+            .query_row("SELECT envelope FROM journal WHERE seq=1", [], |row| {
+                row.get(0)
+            })?;
+    let overlap = Entry {
+        seq: 1,
+        envelope: serde_json::from_slice(&raw)?,
+    };
+    phone.receive(overlap.clone())?;
+    let first = phone.local(Command::NewSpace { id: Id::new_v4() })?;
+    let last = owner.local(Command::NewSpace { id: Id::new_v4() })?;
+    owner.receive(Entry {
+        seq: INTERVAL + 1,
+        envelope: last,
+    })?;
+    let source = owner.source(&keys)?;
+    let tip = source.tip.clone();
+    let (point, body) = source.seal(stream, &keys)?;
+    let make = |device: &Replica| {
+        device.returning(stream, &keys, overlap.clone())?.verify(
+            stream,
+            &keys,
+            point,
+            tip.clone(),
+            body.clone(),
+        )
+    };
+    let mut different = overlap.clone();
+    different.envelope.sealed.push('a');
+    assert!(phone.returning(stream, &keys, different).is_err());
+    let mut different = overlap.clone();
+    different.seq = 2;
+    assert!(phone.returning(stream, &keys, different).is_err());
+    let before = make(&phone)?;
+    let second = phone.local(Command::NewSpace { id: Id::new_v4() })?;
+    assert!(phone.install(before).is_err());
+    let before = make(&phone)?;
+    let secret = phone.state.as_ref().unwrap().key.encode();
+    phone.lock();
+    assert!(make(&phone).is_err());
+    phone.unlock(Key::decode(&secret)?)?;
+    assert!(phone.install(before).is_err());
+
+    // A write failure after undo and the new interval have been inserted
+    // must roll everything back. The original outbox can still be sent.
+    phone.db.execute_batch("CREATE TRIGGER full BEFORE INSERT ON checkpoint BEGIN SELECT RAISE(FAIL,'disk full'); END;")?;
+    let before = make(&phone)?;
+    assert!(phone.install(before).is_err());
+    assert_eq!(phone.received(), 1);
+    assert_eq!(phone.pending()?, vec![first.clone(), second.clone()]);
+    assert!(phone.read_local::<Vec<ClosedTab>>(CLOSED)?.is_empty());
+    assert_eq!(
+        phone
+            .db
+            .query_row("SELECT count(*) FROM journal", [], |r| r.get::<_, usize>(0))?,
+        3
+    );
+    phone.db.execute_batch("DROP TRIGGER full;")?;
+
+    // Late acceptance of the first command prevents a shortcut even if
+    // the relay had already offered and sent the encrypted copy.
+    let before = make(&phone)?;
+    phone.receipt(first.header.op, 2)?;
+    assert!(phone.install(before).is_err());
+    assert_eq!(phone.received(), 1);
+    assert!(phone.matches_receipt(first.header.op, 2)?);
+    assert_eq!(phone.pending()?, vec![first, second]);
+    Ok(())
+}

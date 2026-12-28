@@ -112,7 +112,7 @@ impl ClosedTab {
 // Capture what the user actually had on this device. An offline peer may
 // still be closing an older URL. Never take the peer's URL, history or forms.
 #[derive(Default)]
-struct PeerChanges {
+pub(super) struct PeerChanges {
     closes: Vec<Id>,
     navigated: BTreeSet<Id>,
 }
@@ -128,7 +128,43 @@ impl PeerChanges {
         }
     }
 
-    fn save<'a>(
+    // A snapshot can cover tabs opened and closed while this device
+    // was asleep. Only reconstruct undo for what was visible here. If
+    // several disappeared, require their order or replay the full gap.
+    pub(super) fn between(
+        visible: &Model,
+        incoming: &Model,
+        recent: &VecDeque<Id>,
+        pending: &VecDeque<(Id, Command)>,
+    ) -> Result<Self> {
+        let missing: BTreeSet<_> = visible
+            .nodes
+            .keys()
+            .copied()
+            .filter(|id| visible.tab(*id).is_some() && incoming.closed.contains(id))
+            .collect();
+        let closes = if missing.len() < 2 {
+            missing.into_iter().collect()
+        } else {
+            let ordered: Vec<_> = recent
+                .iter()
+                .copied()
+                .filter(|id| missing.contains(id))
+                .collect();
+            ensure!(ordered.len() == missing.len());
+            ordered
+        };
+        let navigated = pending
+            .iter()
+            .filter_map(|(_, command)| match command {
+                Command::Navigate { id, .. } if incoming.tab(*id).is_some() => Some(*id),
+                _ => None,
+            })
+            .collect();
+        Ok(Self { closes, navigated })
+    }
+
+    pub(super) fn save<'a>(
         self,
         records: &LocalRecords<'_>,
         visible: &Model,

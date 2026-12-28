@@ -42,6 +42,22 @@ impl Trail {
         }
     }
 
+    pub(super) fn last_for(&self, author: Id) -> Option<(u64, Id)> {
+        self.authors.get(&author).map(|h| (h.counter, h.op))
+    }
+
+    pub(super) fn follows(&self, old: &Self) -> bool {
+        old.authors.iter().all(|(author, previous)| {
+            self.authors
+                .get(author)
+                .is_some_and(|head| head.counter > previous.counter || head == previous)
+        })
+    }
+
+    pub(super) fn closes(&self) -> &VecDeque<Id> {
+        &self.closed
+    }
+
     pub(super) fn covers(&self, seq: Seq, tip: Header, model: &Model) -> bool {
         // Legacy local checkpoints don't know every author yet. A relay
         // assigns consecutive counters per author, so their sum must match

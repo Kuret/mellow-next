@@ -178,7 +178,7 @@ pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile) -> Result<()> 
     tokio::task::spawn_blocking(move || {
         weak.upgrade()
             .context("Storage unavailable.")?
-            .install_join(point, tip, body, || active.load(Ordering::Acquire))
+            .install_join(point, tip, body, None, || active.load(Ordering::Acquire))
     })
     .await??;
     Ok(())
