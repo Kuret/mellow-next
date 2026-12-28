@@ -1,5 +1,7 @@
 //! Local, per-generation host handles used by the desktop lab.
+mod comparison;
 mod pipe;
+pub use comparison::ComparisonPort;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
