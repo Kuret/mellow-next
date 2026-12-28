@@ -43,6 +43,64 @@ impl Session {
         }
         Ok(current.ok_or(LabError::Save)?.to_string())
     }
+
+    /// Retire the platform store before deleting it. A process death mid-clear
+    /// must never make the next page use the old account again.
+    pub fn reset_mobile_sites(&self, expected: String) -> Result<String, LabError> {
+        if self.is_protected() || self.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        let expected = expected.parse::<Id>().map_err(|_| LabError::Changed)?;
+        let next = Id::new_v4();
+        let mut applied = Err(LabError::Changed);
+        self.client
+            .update_local(MOBILE, |record: &mut Record| {
+                if record.active != Some(expected) {
+                    return;
+                }
+                if record.retired.len() >= MAX_PENDING {
+                    applied = Err(LabError::Save);
+                    return;
+                }
+                record.retired.push(expected);
+                record.active = Some(next);
+                applied = Ok(next.to_string());
+            })
+            .map_err(|_| LabError::Save)?;
+        applied
+    }
+
+    pub fn retired_mobile_sites(&self) -> Result<Vec<String>, LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
+        let record = self
+            .client
+            .read_local::<Record>(MOBILE)
+            .map_err(|_| LabError::Save)?;
+        if record.active.is_some_and(|id| record.retired.contains(&id)) {
+            return Err(LabError::Save);
+        }
+        Ok(record
+            .retired
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect())
+    }
+
+    pub fn finish_mobile_reset(&self, retired: String) -> Result<(), LabError> {
+        if self.is_protected() {
+            return Err(LabError::Locked);
+        }
+        let id = retired.parse::<Id>().map_err(|_| LabError::Changed)?;
+        self.client
+            .update_local(MOBILE, |record: &mut Record| {
+                if record.active != Some(id) {
+                    record.retired.retain(|old| *old != id);
+                }
+            })
+            .map_err(|_| LabError::Save)
+    }
 }
 
 impl Session {
@@ -224,6 +282,36 @@ mod tests {
             specific
         );
         assert!(!dir.path().join("sites").exists());
+    }
+
+    #[test]
+    fn mobile_reset_rotates_just_one_partition_before_deleting_site_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let regular = core.mobile_site_id().unwrap();
+        let another = core.create_space("Trips".into()).unwrap();
+        let _ = core.workspace(another);
+        assert_eq!(core.mobile_site_id().unwrap(), regular);
+        let work = core.create_isolated("Office".into()).unwrap();
+        let scope = work.partition_id().unwrap();
+        let office = work.mobile_site_id().unwrap();
+        assert!(work.reset_mobile_sites(regular.clone()).is_err());
+        let next = work.reset_mobile_sites(office.clone()).unwrap();
+        assert_ne!(office, next);
+        assert!(work.reset_mobile_sites(office.clone()).is_err());
+        assert_eq!(core.mobile_site_id().unwrap(), regular);
+        assert!(core.retired_mobile_sites().unwrap().is_empty());
+        drop((work, core));
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let work = core.open_isolated(scope).unwrap();
+        assert_eq!(work.mobile_site_id().unwrap(), next);
+        assert_eq!(work.retired_mobile_sites().unwrap(), vec![office.clone()]);
+        work.finish_mobile_reset(next.clone()).unwrap();
+        assert_eq!(work.retired_mobile_sites().unwrap().len(), 1);
+        work.finish_mobile_reset(office).unwrap();
+        assert!(work.retired_mobile_sites().unwrap().is_empty());
+        assert_eq!(work.mobile_site_id().unwrap(), next);
+        assert_eq!(core.mobile_site_id().unwrap(), regular);
     }
 
     #[test]
