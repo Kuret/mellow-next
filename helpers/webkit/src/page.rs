@@ -124,6 +124,7 @@ pub struct Page {
     window: gtk::Window,
     web: WebView,
     pub transfers: Rc<crate::download::Transfers>,
+    picker: Rc<crate::upload::Picker>,
     manager: UserContentManager,
     filter: UserContentFilter,
     shield: Rc<Cell<bool>>,
@@ -142,7 +143,7 @@ impl Page {
         filter: &UserContentFilter,
         size: Size,
         active: bool,
-        downloads: bool,
+        files: bool,
     ) -> Result<Self> {
         let settings = Settings::builder()
             .allow_file_access_from_file_urls(false)
@@ -210,7 +211,7 @@ impl Page {
             "WebKit did not attach the assigned session."
         );
         let shield = Rc::new(Cell::new(active));
-        let navigation = policy::install(&web, out, shield.clone(), downloads);
+        let navigation = policy::install(&web, out, shield.clone(), files);
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
             edits.borrow_mut().edited();
@@ -248,7 +249,8 @@ impl Page {
             dropdown,
             ime,
             window,
-            transfers: crate::download::Transfers::new(&web, out, downloads),
+            transfers: crate::download::Transfers::new(&web, out, files),
+            picker: crate::upload::Picker::install(&web, &manager, out, files),
             web,
             manager,
             filter: filter.clone(),
@@ -322,10 +324,12 @@ impl Page {
                 },
             ),
             Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
+            Control::Upload(reply) => self.picker.answer(web, reply),
             Control::Download(reply) => self.transfers.answer(reply),
             Control::Freeze(hidden) => {
                 self.frozen = hidden;
                 self.transfers.hide(hidden);
+                self.picker.hide(hidden);
                 self.apply_sound();
                 if hidden {
                     self.ime.end(None, true);
@@ -489,6 +493,7 @@ impl Page {
 impl Drop for Page {
     fn drop(&mut self) {
         self.transfers.close();
+        self.picker.hide(true);
         self.dropdown.dismiss();
         self.web.stop_loading();
         self.window.destroy();

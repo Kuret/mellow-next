@@ -7,6 +7,7 @@ mod input;
 mod page;
 mod policy;
 mod session;
+mod upload;
 
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
@@ -74,11 +75,11 @@ fn main() -> Result<()> {
     let mode = env::var("MELLOW_MODE")?;
     let protocol = mellow_surface::webkit_protocol();
     let dedicated = mode == format!("{protocol}-private");
-    let downloads = mode == format!("{protocol}-files");
+    let files = mode == format!("{protocol}-files");
     ensure!(
         namespace.len() == 48
             && namespace.bytes().all(|c| c.is_ascii_alphanumeric())
-            && (downloads || dedicated || mode == protocol)
+            && (files || dedicated || mode == protocol)
             && env::var("WAYLAND_DISPLAY")? == "wayland-0"
             && env::var("GDK_BACKEND")? == "wayland"
             && env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none(),
@@ -168,8 +169,7 @@ fn main() -> Result<()> {
                     );
                     last_id = Some(id);
                     let out = Output(id);
-                    let view =
-                        Page::new(&namespace, out, &network, &filter, size, shield, downloads)?;
+                    let view = Page::new(&namespace, out, &network, &filter, size, shield, files)?;
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
                     targets.borrow_mut().insert(id, view.transfers.clone());
                     view.load(&url);

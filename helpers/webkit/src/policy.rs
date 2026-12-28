@@ -173,6 +173,16 @@ fn decide(
                     decision.ignore();
                     return true;
                 }
+                // An iframe's inline document has no HTTP response. It
+                // must never update the top-level URL or its GET grant.
+                if action.navigation_type() == NavigationType::Other
+                    && !action.is_redirect()
+                    && action.request().and_then(|r| r.uri()).as_deref() == Some("about:srcdoc")
+                    && !nav.borrow().address.is_empty()
+                {
+                    decision.use_();
+                    return true;
+                }
                 if let Some(request) = action.request()
                     && let Some(uri) = request.uri().filter(|u| web_url(u))
                 {
@@ -189,9 +199,13 @@ fn decide(
             if let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>()
                 && let Some(reply) = response.response()
                 && let Some(uri) = reply.uri()
-                && web_url(&uri)
             {
                 let top = response.is_main_frame_main_resource();
+                if !web_url(&uri) && (top || uri != "about:srcdoc") {
+                    out.send(Event::Refused);
+                    decision.ignore();
+                    return true;
+                }
                 let method = response.request().and_then(|r| r.http_method());
                 if inline(&reply) && response.is_mime_type_supported() {
                     if top {
@@ -365,11 +379,6 @@ pub fn install(
     });
     web.connect_permission_request(move |_, request| {
         request.deny();
-        out.send(Event::Refused);
-        true
-    });
-    web.connect_run_file_chooser(move |_, request| {
-        request.cancel();
         out.send(Event::Refused);
         true
     });

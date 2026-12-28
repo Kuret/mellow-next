@@ -11,6 +11,8 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Pick<
 <input type=file webkitdirectory>
 <button onclick="document.body.style.background='#327aba';document.title='Responsive'">Back</button>
 <iframe sandbox="allow-scripts" style="border:0;width:230px;height:60px" srcdoc="<body style='margin:0;background:#02abcd'><input type=file style='height:50px;width:210px' onclick='if(event.isTrusted)parent.postMessage(1,&quot;*&quot;)'>"></iframe>
+<button style="position:absolute;top:320px" onclick="single.replaceWith(single.cloneNode());document.title='Replaced'">Replace</button>
+<button style="position:absolute;top:385px" onclick="history.pushState(null,'','?next');document.title='Next'">Next step</button>
 <script>
   addEventListener("message",e=>{ if(e.source===frames[0] && e.data===1)document.title="Frame clicked" });
   document.getElementById("use").onclick=()=>single.click();
@@ -49,7 +51,7 @@ pub(super) fn verify(mut input: impl Read, length: usize) -> std::io::Result<Vec
     }
 }
 
-fn ask(tab: &mut Tab, at: f64, origin: &str, multiple: bool) -> Result<UploadRequest> {
+pub(super) fn ask(tab: &mut Tab, at: f64, origin: &str, multiple: bool) -> Result<UploadRequest> {
     tab.click(at);
     let next = std::cell::RefCell::new(None);
     tab.wait(|e| {
@@ -66,7 +68,7 @@ fn ask(tab: &mut Tab, at: f64, origin: &str, multiple: bool) -> Result<UploadReq
     Ok(request)
 }
 
-fn closed(tab: &mut Tab, ticket: UploadId, accepted: bool) -> Result<()> {
+pub(super) fn closed(tab: &mut Tab, ticket: UploadId, accepted: bool) -> Result<()> {
     tab.wait(
         |e| matches!(e,E::Upload(Event::Closed{id,selected}) if *id==ticket && *selected==accepted),
     )?;

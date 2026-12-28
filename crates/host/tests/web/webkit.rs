@@ -451,7 +451,21 @@ fn webkit_download_limits() -> Result<()> {
         E::Download(Event::Complete { .. }) | E::Address { .. } | E::Failure { .. }
     )));
     Ok(())
-}#[test]
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_uploads() -> Result<()> {
+    uploads::exercise(launch, private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_protected_uploads() -> Result<()> {
+    uploads::restricted(launch)
+}
+
+#[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_sibling_scale() -> Result<()> {
     let a = Site::new(String::new())?;
@@ -477,5 +491,53 @@ fn webkit_sibling_scale() -> Result<()> {
         })?;
         live.push(tab);
     }
+    Ok(())
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut tab = Tab {
+        host: launch(
+            &mut profile,
+            format!("{}/uploads", site.origin),
+            Size::new(720, 460),
+        )?,
+        seen: vec![],
+    };
+    tab.title("Pick")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    let dir = tempfile::tempdir()?;
+    let one = dir.path().join("Düne.txt");
+    std::fs::write(&one, "ridge")?;
+    let ticket = uploads::ask(&mut tab, 22., &site.origin, false)?;
+    let selection = tab
+        .host
+        .upload_target(ticket.id)
+        .unwrap()
+        .choose(vec![one.clone()])?
+        .prepare()?;
+    // A site may replace the field while the user is in the picker.
+    tab.click(340.);
+    tab.title("Replaced")?;
+    assert!(tab.host.answer_upload(ticket.id, Some(selection)));
+    uploads::closed(&mut tab, ticket.id, false)?;
+    let fresh = uploads::ask(&mut tab, 22., &site.origin, false)?;
+    let selection = tab
+        .host
+        .upload_target(fresh.id)
+        .unwrap()
+        .choose(vec![one])?
+        .prepare()?;
+    tab.click(405.);
+    tab.title("Next")?;
+    uploads::closed(&mut tab, fresh.id, false)?;
+    assert!(!tab.host.answer_upload(fresh.id, Some(selection)));
+    assert!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e, E::Edited | E::Upload(_)))
+    );
     Ok(())
 }
