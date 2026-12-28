@@ -78,6 +78,15 @@ impl Site {
                     let mut status = "200 OK".to_string();
                     let mut mime = "text/html; charset=utf-8";
                     let body=match request.split(' ').nth(1).unwrap_or_default(){
+                        "/wheel" => br#"<!doctype html><title>Trail</title>
+                            <style>body{margin:0;height:400vh;background:#1470d0}
+                            aside{position:fixed;right:0;top:0;width:25vw;height:100vh;overflow:auto}
+                            div{width:400vw;height:400vh}</style>
+                            <aside id=tree><div></div></aside>
+                            <script>
+                            onscroll=()=>document.title=scrollY>0?'Down':'Top';
+                            tree.onscroll=()=>document.title=tree.scrollLeft>0?'Over':tree.scrollTop>0?'Nested':'Reset';
+                            </script>"#.to_vec(),
                         "/" => r#"<!doctype html><meta charset=utf-8><title>Seabirds</title>
                             <link rel=icon href=/icon.png>
                             <style>body{margin:0;background:#1470d0}input,button,a{display:block;width:200px;height:50px;box-sizing:border-box}</style>
@@ -1419,5 +1428,39 @@ fn gecko_tools() -> Result<()> {
     );
     tab.host.web(A::Load(format!("{}/edit", site.origin)));
     tab.title("Unchanged")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_wheel() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/wheel", a.origin);
+    let mut profile = mellow_host::SiteData::default();
+    let host = profile.gecko(
+        env::var("MELLOW_GECKO")?.into(),
+        url,
+        Size::new(720, 460).scaled(1.5),
+    )?;
+    let mut tab = Tab { host, seen: vec![] };
+    tab.title("Trail")?;
+    tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;
+    for (x, dx, dy, title) in [
+        (200., 0., 120., "Down"),
+        (200., 0., -180., "Top"),
+        (630., 0., 120., "Nested"),
+        (630., 0., -180., "Reset"),
+        (630., 120., 0., "Over"),
+    ] {
+        // A wheel transaction stays with its original target across notches.
+        // Leave the document's transaction before targeting the nested panel.
+        if title == "Nested" {
+            thread::sleep(Duration::from_millis(1700));
+        }
+        tab.host.send(Input::Motion(x, 100.));
+        thread::sleep(Duration::from_millis(70));
+        tab.host.send(Input::Scroll(dx, dy));
+        tab.title(title)?;
+    }
     Ok(())
 }

@@ -86,6 +86,14 @@ pub(super) fn connect(
     }
     let mut prefs = fs::File::create_new(prefs)?;
     prefs.write_all(include_bytes!("../../../../helpers/gecko/prefs.js"))?;
+    // In a secondary headless HWND Gecko hands default wheel scrolling to
+    // APZ, but that compositor never moves the viewport. Keep Gecko's own
+    // hit-testing, scroll chaining and cancellation on the main thread.
+    // Page zoom still uses BrowsingContext.fullZoom. Fission stays enabled.
+    #[cfg(target_os = "windows")]
+    if matches!(mode, Mode::Profile { .. }) {
+        prefs.write_all(b"\nuser_pref(\"apz.allow_zooming\", false);\n")?;
+    }
     let token = token();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
