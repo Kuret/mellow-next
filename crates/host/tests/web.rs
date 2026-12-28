@@ -673,10 +673,14 @@ fn gecko_navigation() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_blocking() -> Result<()> {
+    check_ubo_blocking(Tab::gecko_at)
+}
+
+fn check_ubo_blocking(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/protection");
-    let mut tab = Tab::gecko(&url)?;
+    let mut tab = open(&url, Size::new(720, 460))?;
     tab.title("blocked hidden")?;
     use mellow_host::BlockerPanel::*;
     // The browser may start extra subrequests. The fixture itself checks
@@ -728,11 +732,15 @@ fn gecko_blocking() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_behind_controls() -> Result<()> {
+    check_ubo_behind_controls(Tab::gecko_at)
+}
+
+fn check_ubo_behind_controls(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     use mellow_host::BlockerPanel::*;
     let a = Site::new(String::new())?;
     let start = format!("{}/underlay", a.origin);
     let next = format!("{}/second", a.origin);
-    let mut tab = Tab::gecko(&start)?;
+    let mut tab = open(&start, Size::new(720, 460))?;
     tab.address(&start, true)?;
     tab.title("Before opening controls")?;
     tab.host.web(A::Blocker(Dashboard));
@@ -761,11 +769,15 @@ fn gecko_behind_controls() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_logger() -> Result<()> {
+    check_ubo_logger(Tab::gecko_at)
+}
+
+fn check_ubo_logger(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     use mellow_host::BlockerPanel::*;
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/protection");
-    let mut tab = Tab::gecko_at(&url, Size::new(720, 780))?;
+    let mut tab = open(&url, Size::new(720, 780))?;
     tab.title("blocked hidden")?;
     for (x, expected) in [(696., Dashboard), (645., Logger)] {
         tab.host.web(A::Blocker(Controls));
@@ -837,10 +849,14 @@ fn gecko_logger() -> Result<()> {
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_picker() -> Result<()> {
+    check_ubo_picker(Tab::gecko_at)
+}
+
+fn check_ubo_picker(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/picker");
-    apply_picker(Tab::gecko_at(&url, Size::new(720, 900))?, &url)
+    apply_picker(open(&url, Size::new(720, 900))?, &url)
 }
 
 fn apply_picker(mut tab: Tab, url: &str) -> Result<()> {

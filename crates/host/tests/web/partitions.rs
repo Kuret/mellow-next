@@ -71,7 +71,9 @@ fn gecko_partition() -> Result<()> {
     exercise(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
 
-fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+pub(super) fn exercise(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let site = Site::new(String::new())?;
     let open = |owner: &mut SiteData, path: &str| -> Result<Tab> {
         let host = launch(
@@ -132,17 +134,19 @@ fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>
 #[test]
 #[ignore = "Requires a Gecko build with the signed extension"]
 fn gecko_partition_picker() -> Result<()> {
+    partition_picker(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
+}
+
+pub(super) fn partition_picker(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/picker");
     let mut profile = SiteData::default();
     let mut other = SiteData::default();
     let open = |owner: &mut SiteData| -> Result<Tab> {
-        let host = owner.gecko(
-            env::var("MELLOW_GECKO")?.into(),
-            url.clone(),
-            Size::new(720, 900),
-        )?;
+        let host = launch(owner, url.clone(), Size::new(720, 900))?;
         Ok(Tab { host, seen: vec![] })
     };
     let mut existing = open(&mut profile)?;
@@ -228,7 +232,7 @@ fn gecko_saved_profile() -> Result<()> {
     saved_profile(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
 
-fn saved_profile(
+pub(super) fn saved_profile(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
     let site = Site::new(String::new())?;
@@ -271,17 +275,19 @@ fn saved_profile(
 #[test]
 #[ignore = "requires Gecko with the signed extension"]
 fn gecko_saved_filter() -> Result<()> {
+    saved_filter(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
+}
+
+pub(super) fn saved_filter(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let a = Site::new(String::new())?;
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
     let url = format!("{origin}/picker");
     let dir = tempfile::Builder::new().prefix("mellow-rules-").tempdir()?;
     let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
     let open = |owner: &mut SiteData| -> Result<Tab> {
-        let host = owner.gecko(
-            env::var("MELLOW_GECKO")?.into(),
-            url.clone(),
-            Size::new(720, 900),
-        )?;
+        let host = launch(owner, url.clone(), Size::new(720, 900))?;
         Ok(Tab { host, seen: vec![] })
     };
     {
