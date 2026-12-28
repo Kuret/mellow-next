@@ -15,7 +15,11 @@ internal class MobileSites(val key: String) {
 }
 
 /** Private GeckoView storage is shared only by isolated tabs in this window. */
-internal class MobilePartition(val id: String, val profile: String?) {
+internal class MobilePartition(
+    val id: String,
+    val profile: String?,
+    val protectedSpace: Boolean = false,
+) {
     val context = "isolated-" + UUID.randomUUID()
     var erase: (() -> Unit)? = null
 

@@ -88,7 +88,12 @@ internal class ChromiumPage(
     private val page: MobileTab,
     private val attach: (WebView, String) -> ServiceWorkerController = ::attachProfile,
 ) : NativePage {
-    private val profile = requireNotNull(page.sites).webView
+    private val protectedProfile = page.partition?.protectedSpace == true
+    private val profile =
+        if (protectedProfile) {
+            require(page.sites == null)
+            requireNotNull(page.partition?.profile)
+        } else requireNotNull(page.sites).webView
 
     init {
         require(
@@ -115,6 +120,18 @@ internal class ChromiumPage(
             WebViewCompat.setAudioMuted(view, muted)
     }
 
+    private fun configureWorkers(workers: ServiceWorkerController) {
+        workers.serviceWorkerWebSettings.allowFileAccess = false
+        workers.serviceWorkerWebSettings.allowContentAccess = false
+        // A service worker may outlive the last WebView. Keep the network
+        // closed to workers in saved protected profiles, even before lock.
+        if (protectedProfile) {
+            workers.serviceWorkerWebSettings.blockNetworkLoads = true
+            check(workers.serviceWorkerWebSettings.blockNetworkLoads)
+        }
+        workers.setServiceWorkerClient(WorkerFilter)
+    }
+
     private fun create(context: Context): WebView {
         val view =
             object : ChromiumSurface(context, page.forms) {
@@ -126,13 +143,12 @@ internal class ChromiumPage(
                     return super.dispatchKeyEvent(event)
                 }
             }
-        val workers =
-            try {
-                attach(view, profile)
-            } catch (e: Exception) {
-                view.destroy()
-                throw e
-            }
+        try {
+            configureWorkers(attach(view, profile))
+        } catch (e: Exception) {
+            view.destroy()
+            throw e
+        }
         view.settings.apply {
             allowFileAccess = false
             allowContentAccess = false
@@ -152,9 +168,6 @@ internal class ChromiumPage(
         view.setOnLongClickListener {
             !closed && browser === view && page.links.fromWebView(view)
         }
-        workers.serviceWorkerWebSettings.allowFileAccess = false
-        workers.serviceWorkerWebSettings.allowContentAccess = false
-        workers.setServiceWorkerClient(WorkerFilter)
         // Android exposes no response body here. Reissuing the URL could
         // replay a signed request or lose this profile’s authentication.
         view.setDownloadListener { _, _, _, _, _ -> if (!closed) page.downloads?.unavailable(page) }

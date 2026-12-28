@@ -43,6 +43,7 @@ internal enum class Card {
     Hide,
     Clear,
     ClearSites,
+    KeepSites,
 }
 
 internal data class Sheet(
@@ -95,24 +96,29 @@ internal class BrowserState(
     val core: Session,
     initial: Preferences = core.preferences(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    profiles: Boolean = !core.isIsolated(),
+    private val profiles: Boolean = !core.isIsolated(),
 ) {
     var window: BrowserPartitions? = null
     val protectedSpace = core.isProtected()
-    var sites by mutableStateOf(if (protectedSpace) null else MobileSites(core.mobileSiteId()))
+    var sites by mutableStateOf(core.mobileSiteStorage()?.let(::MobileSites))
         private set
 
-    var sitePartition = core.partitionId()?.let { MobilePartition(it, sites?.webView) }
+    var sitePartition =
+        core.partitionId()?.let { MobilePartition(it, sites?.webView, protectedSpace) }
         private set
 
     val partition
         get() = sitePartition.takeUnless { protectedSpace }
 
     val separate = sitePartition != null
-    val canUseChromium = !protectedSpace && profiles
+    val canUseChromium
+        get() = profiles && sites != null
 
-    // A renderer without disposable storage cannot host protected tabs.
-    // Keep the requested engine intact for devices that support it.
+    val canChoosePersistence
+        get() = protectedSpace && (profiles || sites != null)
+
+    // WebView always writes a named profile. It is unavailable to a
+    // protected Space until this device opts in to persistent storage.
     fun localEngine(requested: String) = if (canUseChromium) engineFor(requested) else Engine.Gecko
 
     var prefs by mutableStateOf(initial)
@@ -247,33 +253,50 @@ internal class BrowserState(
 
     // Change the key before releasing the pages. A crash, a service worker
     // or a late cookie write can then only reach the retired store.
-    fun clearSites() {
+    fun clearSites() = replaceSites(remember = sites != null)
+
+    fun keepSitesAfterLock(keep: Boolean) {
+        if (!canChoosePersistence || keep == (sites != null)) return
+        replaceSites(remember = keep)
+    }
+
+    private fun replaceSites(remember: Boolean) {
         val prior = sites
         val scope = sitePartition
         dismiss()
         queue {
             if (!active || side.locked || prior !== sites || scope !== sitePartition) return@queue
-            val next = prior?.let { withContext(io) { MobileSites(core.resetMobileSites(it.key)) } }
+            val next =
+                if (prior == null && !remember) null
+                else
+                    withContext(io) {
+                        core.changeMobileSites(prior?.key, remember)?.let(::MobileSites)
+                    }
+            if (!active || side.locked || prior !== sites || scope !== sitePartition) return@queue
             clearPages()
             scope?.close()
             choices.clear()
-            sitePartition = scope?.let { MobilePartition(it.id, next?.webView) }
+            sitePartition = scope?.let { MobilePartition(it.id, next?.webView, protectedSpace) }
             sites = next
             save()
             message =
-                if (protectedSpace) "Site data cleared." else "Signed out. Clearing site data…"
+                when {
+                    prior != null -> "Signed out. Clearing site data…"
+                    next != null -> "Chromium can now keep site data in this Space."
+                    else -> "Site data cleared."
+                }
         }
     }
 
     suspend fun removeRetiredSites(erase: suspend (MobileSites, Boolean) -> Boolean) {
-        val current = sites ?: return
+        val current = sites
         if (!active || side.locked) return
         try {
             val retired = withContext(io) { core.retiredMobileSites() }
             if (retired.isEmpty()) return
             var pending = false
             for (key in retired) {
-                if (!active || sites !== current || key == current.key) return
+                if (!active || sites !== current || key == current?.key) return
                 if (erase(MobileSites(key), separate)) {
                     if (!active) return
                     withContext(io) { core.finishMobileReset(key) }
@@ -539,7 +562,10 @@ internal class BrowserState(
                         }
                 },
                 { source, url -> openPageLink(source, url, null, false) },
-                sites = sites,
+                // The presence of page.sites also gates prompts, file access
+                // and platform integrations. A saved protected WebView may
+                // use its named profile without acquiring those capabilities.
+                sites = sites.takeUnless { protectedSpace },
                 partition = sitePartition,
                 downloads = if (protectedSpace) null else downloads,
                 privateContext =

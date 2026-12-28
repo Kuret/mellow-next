@@ -142,6 +142,8 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.ClearSites -> "Clear site data?"
+        Card.KeepSites ->
+            if (sites == null) "Keep Chromium site data?" else "Clear saved site data?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
         Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
         else -> "Mellow Next"
@@ -550,6 +552,26 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                 }
+                Card.KeepSites -> {
+                    val enable = state.sites == null
+                    Note(
+                        if (enable)
+                            "Chromium will keep cookies and storage in this Space after locking. Android protects these files. The Space password does not encrypt them."
+                        else
+                            "This signs you out of sites in this Space and turns off Chromium here."
+                    )
+                    Note(
+                        "GeckoView data stays temporary. Open pages will close. Unsaved edits and recovery copies will be lost."
+                    )
+                    Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                    Option(
+                        if (enable) R.drawable.ic_check else R.drawable.ic_trash_2,
+                        if (enable) "Turn on" else "Clear and turn off",
+                        danger = !enable,
+                    ) {
+                        state.keepSitesAfterLock(enable)
+                    }
+                }
                 Card.ClearSites -> {
                     Note(
                         if (state.separate)
@@ -638,6 +660,14 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
         state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
     }
+    if (state.canChoosePersistence)
+        Option(
+            R.drawable.ic_lock,
+            "Keep Chromium site data after locking",
+            status(state.sites != null),
+        ) {
+            state.show(Card.KeepSites)
+        }
     Option(R.drawable.ic_trash_2, "Clear site data") { state.show(Card.ClearSites) }
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
@@ -762,9 +792,12 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet) {
         Note(
             "This sets the default for all Spaces on every device. Tab and Space overrides still take priority."
         )
-    if (state.protectedSpace)
+    if (state.protectedSpace && !state.canUseChromium)
         Note(
-            "This device uses private GeckoView tabs in protected Spaces. Your engine choice still applies on other devices."
+            if (state.canChoosePersistence && state.sites == null)
+                "This Space uses private GeckoView tabs. To use Chromium, turn on Keep Chromium site data after locking in Settings."
+            else
+                "WebView can’t separate site data on this device. This Space uses private GeckoView tabs."
         )
     else if (!state.canUseChromium)
         Note(
@@ -892,9 +925,15 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     }
     TabSound(state, state.selected)
     if (state.protectedSpace) {
+        Note("Android Autofill and extensions are off in this Space. Locking closes all pages.")
         Note(
-            "Private GeckoView tabs use tracking protection. Android Autofill and extensions, including uBlock Origin, are off in this Space. Locking closes all pages in this Space."
+            if (tab?.engine == Engine.Chromium)
+                "Chromium keeps this Space’s site data after locking. Ad and tracker filtering is on. Service workers can’t access the network."
+            else
+                "GeckoView tabs share temporary site data in this Space and use tracking protection."
         )
+        if (state.row != null)
+            Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
         return
     }
     if (state.partition != null) {

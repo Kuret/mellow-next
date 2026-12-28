@@ -273,6 +273,43 @@ class ChromiumPageTest {
     }
 
     @Test
+    fun protectedViewUsesOnlyItsOptedInStoreAndBlocksWorkerTraffic() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { root ->
+            val ordinary = MobileSites(root.mobileSiteId())
+            val password = "Private site storage test"
+            root.createProtected(root.beginProtected(), password).use { core ->
+                val key = requireNotNull(core.changeMobileSites(null, true))
+                val ref = core.openUrl("", "https://private.test/page")
+                core.perform(Action.TAB_ENGINE, ref.id, "Chromium")
+                val state = BrowserState(core, profiles = true)
+                state.select(ref.id)
+                val page = requireNotNull(state.current)
+                val adapter =
+                    ChromiumPage(page) { _, profile ->
+                        assertEquals(MobileSites(key).webView, profile)
+                        assertNotEquals(ordinary.webView, profile)
+                        ServiceWorkerController.getInstance()
+                    }
+                page.driver = adapter
+                val view = adapter.attach(screen.get()) as WebView
+                assertTrue(ShadowWorkers.settings.blockNetworkLoads)
+                assertFalse(view.settings.allowContentAccess)
+                assertFalse(view.settings.allowFileAccess)
+                page.committed(ref.url, true)
+                page.lifecycle(true, true)
+                assertNull(page.forms.offer)
+                assertNull(page.uploads.offer(false) {})
+                assertNull(page.questions.offer(QuestionKind.Alert, ref.url, "Hi") {})
+                state.close()
+                assertFalse(page.alive)
+                core.lock()
+            }
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
     fun explicitlyAttachedViewSurvivesFolding() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->
@@ -374,9 +411,13 @@ class ShadowWorkers {
 
                 override fun getAllowContentAccess() = content
 
-                override fun setBlockNetworkLoads(value: Boolean) {}
+                private var blocked = false
 
-                override fun getBlockNetworkLoads() = false
+                override fun setBlockNetworkLoads(value: Boolean) {
+                    blocked = value
+                }
+
+                override fun getBlockNetworkLoads() = blocked
 
                 override fun getCacheMode() = WebSettings.LOAD_DEFAULT
 

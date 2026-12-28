@@ -88,6 +88,95 @@ class MobileSiteDataTest {
         }
 
     @Test
+    fun savedProtectedProfilesSurviveLockUntilOptOutWithoutGivingPagesOrdinaryAccess() =
+        runBlocking {
+            Session.open(folder.newFolder().path, null).use { root ->
+                val regular = root.mobileSiteId()
+                val phrase = "A fresh protected site test"
+                lateinit var saved: MobileSites
+                lateinit var fresh: MobileSites
+                lateinit var tab: String
+                root.createProtected(root.beginProtected(), phrase).use { child ->
+                    val state = BrowserState(child, profiles = true)
+                    assertTrue(state.canChoosePersistence)
+                    assertFalse(state.canUseChromium)
+                    tab = child.openUrl("", "https://lake.test/").id
+                    child.perform(Action.TAB_ENGINE, tab, "Chromium")
+                    state.observe()
+                    state.select(tab)
+                    val before = requireNotNull(state.current)
+                    assertEquals(Engine.Gecko, before.engine)
+                    assertNull(before.sites)
+                    state.keepSitesAfterLock(true)
+                    state.drain()
+                    assertFalse(before.alive)
+                    assertTrue(state.canUseChromium)
+                    saved = requireNotNull(state.sites)
+                    assertNotEquals(regular, saved.key)
+                    state.select(tab)
+                    val chromium = requireNotNull(state.current)
+                    assertEquals(Engine.Chromium, chromium.engine)
+                    assertEquals(saved.webView, chromium.partition?.profile)
+                    assertTrue(chromium.partition?.protectedSpace == true)
+                    assertNull(chromium.sites)
+                    assertNull(chromium.downloads)
+                    assertNull(chromium.privateContext)
+                    state.open("https://lake.test/other")
+                    state.drain()
+                    val other = requireNotNull(state.current)
+                    assertEquals(Engine.Gecko, other.engine)
+                    assertNotNull(other.privateContext)
+                    assertSame(chromium.partition, other.partition)
+                    assertNull(other.sites)
+                    state.close()
+                    child.lock()
+                }
+                val id = root.protectedSpaces().single().id
+                root.openProtected(root.beginProtected(), id, phrase).use { child ->
+                    val state = BrowserState(child, profiles = true)
+                    assertEquals(saved.webView, state.sites?.webView)
+                    state.select(tab)
+                    assertEquals(Engine.Chromium, state.current?.engine)
+                    state.clearSites()
+                    state.drain()
+                    fresh = requireNotNull(state.sites)
+                    assertNotEquals(saved.webView, fresh.webView)
+                    state.close()
+                    child.lock()
+                }
+                root.openProtected(root.beginProtected(), id, phrase).use { child ->
+                    // A downgraded provider cannot host this profile. It must
+                    // never open an ordinary WebView in its place.
+                    val state = BrowserState(child, profiles = false)
+                    assertTrue(state.canChoosePersistence)
+                    assertFalse(state.canUseChromium)
+                    state.select(tab)
+                    assertEquals(Engine.Gecko, state.current?.engine)
+                    state.keepSitesAfterLock(false)
+                    state.drain()
+                    assertNull(state.sites)
+                    assertFalse(state.canChoosePersistence)
+                    state.keepSitesAfterLock(true)
+                    state.drain()
+                    assertNull(state.sites)
+                    val removed = mutableListOf<String>()
+                    state.removeRetiredSites { old, separate ->
+                        assertTrue(separate)
+                        removed.add(old.webView)
+                        true
+                    }
+                    assertEquals(listOf(saved.webView, fresh.webView), removed)
+                    assertTrue(child.retiredMobileSites().isEmpty())
+                    assertEquals(regular, root.mobileSiteId())
+                    assertTrue(root.sidebar().rows.isEmpty())
+                    state.close()
+                    child.lock()
+                }
+            }
+            Unit
+        }
+
+    @Test
     fun clearingProtectedPagesReplacesTheirSharedPrivateContext() = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             core.createProtected(core.beginProtected(), "Test phrase for protected browser").use {

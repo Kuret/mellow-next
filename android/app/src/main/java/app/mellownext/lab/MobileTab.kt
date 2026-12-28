@@ -190,7 +190,7 @@ internal class MobileTab(
 
     fun userInput() {
         if (!alive) return
-        if (focused && privateContext != null) interaction()
+        if (focused && partition != null) interaction()
         if (edited) return
         edited = true
         send { userInput() }

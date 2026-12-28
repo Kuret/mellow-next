@@ -115,7 +115,7 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
                                 root.createNamedProtected(ticket, offer.title, password)
                             else root.openProtected(ticket, offer.entry.id, password)
                         opened = child
-                        BrowserState(child)
+                        BrowserState(child, profiles = offer.window.root.canUseChromium)
                     }
                 if (prompt === offer && enter(offer, state)) opened = null
                 else {
