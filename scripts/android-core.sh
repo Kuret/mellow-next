@@ -25,8 +25,11 @@ targets=(x86_64-linux-android:x86_64 aarch64-linux-android:arm64-v8a)
 if [[ -n ${MELLOW_TRIAL:-} ]]; then
     out=target/generated/android-pair
     targets=(aarch64-linux-android:arm64-v8a)
+elif [[ -n ${MELLOW_RELEASE_BUILD:-} ]]; then
+    out=target/generated/android-channel
 fi
-cargo build --locked -p mellow-session -p mellow-bindgen
+cargo build --locked -p mellow-session -p mellow-bindgen -p mellow-android-update
+target/debug/mellow-bindgen generate --library "target/debug/${library/mellow_session/mellow_android_update}" --language kotlin --out-dir "$out/kotlin" --no-format
 target/debug/mellow-bindgen generate --library "target/debug/$library" --language kotlin --out-dir "$out/kotlin" --no-format
 for pair in "${targets[@]}"; do
   target=${pair%:*}
@@ -34,4 +37,8 @@ for pair in "${targets[@]}"; do
   cargo build --locked --release --target "$target" -p mellow-session
   mkdir -p "$out/jniLibs/$abi"
   cp "target/$target/release/libmellow_session.so" "$out/jniLibs/$abi/"
+  if [[ $out == target/generated/android-channel ]]; then
+    cargo build --locked --release --target "$target" -p mellow-android-update
+    cp "target/$target/release/libmellow_android_update.so" "$out/jniLibs/$abi/"
+  fi
 done

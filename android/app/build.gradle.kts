@@ -10,8 +10,25 @@ plugins {
 
 val repository = rootDir.parentFile
 val trial = providers.environmentVariable("MELLOW_TRIAL").orNull
-val generated = repository.resolve(if (trial == null) "target/generated/android" else "target/generated/android-pair")
-if (trial != null) layout.buildDirectory.set(file("build/pair"))
+val releaseKeys = listOf("MELLOW_RELEASE_ROOT", "MELLOW_RELEASE_URL", "MELLOW_RELEASE_CHANNEL", "MELLOW_RELEASE_BUILD")
+val releaseConfig = releaseKeys.mapNotNull { name ->
+    providers.environmentVariable(name).orNull?.let { name to it }
+}.toMap()
+val configured = releaseConfig.isNotEmpty()
+require(!configured || trial == null) { "Trial builds cannot use a personal update channel." }
+require(!configured || releaseConfig.size == releaseKeys.size) { "Set all four MELLOW_RELEASE variables." }
+val releaseCode = if (configured) {
+    val code = releaseConfig.getValue("MELLOW_RELEASE_BUILD").toInt()
+    require(code in 1..2_100_000_000) { "Invalid Android version code." }
+    code
+} else 1
+val variant = when {
+    trial != null -> "pair"
+    configured -> "channel"
+    else -> null
+}
+val generated = repository.resolve("target/generated/android" + (variant?.let { "-$it" } ?: ""))
+if (variant != null) layout.buildDirectory.set(file("build/$variant"))
 // GeckoView identifies a JavaScript prompt's principal in a localized
 // heading. Extract the exact templates from the pinned runtime. The app
 // compares the whole heading, never a URL substring in a site's message.
@@ -63,6 +80,11 @@ val buildCore = tasks.register<Exec>("buildCore") {
         repository.resolve("scripts/android-core.sh"))
     inputs.property("trial", trial.orEmpty())
     if (trial != null) environment("MELLOW_TRIAL", trial)
+    inputs.property("release", releaseConfig)
+    if (configured) {
+        environment(releaseConfig)
+        inputs.file(releaseConfig.getValue("MELLOW_RELEASE_ROOT"))
+    }
     outputs.dirs(generated.resolve("jniLibs"), generated.resolve("kotlin"))
 }
 
@@ -73,7 +95,8 @@ android {
         applicationId = "app.mellownext"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = releaseCode
+        buildConfigField("boolean", "RELEASE_UPDATES", configured.toString())
         versionName = "0.1.0"
         if (trial != null) {
             val scope = UUID.fromString(trial.substringAfterLast('#')).toString().replace("-", "")
@@ -81,7 +104,10 @@ android {
         }
         ndk { abiFilters += if (trial == null) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets["main"].apply {
         res.directories.add(art.resolve("res").absolutePath)
