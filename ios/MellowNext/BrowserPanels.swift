@@ -239,6 +239,7 @@ private struct PreferencesView: View {
   let browser: Browsing
   let lab: () -> Void
   @State private var question = false
+  @State private var confirmHide = false
   @State private var chooseZen = false
 
   private func value<T>(_ key: WritableKeyPath<Preferences, T>) -> Binding<T> {
@@ -276,7 +277,19 @@ private struct PreferencesView: View {
       }
       Section {
         Button("Sync") { browser.sheet = .sync }
-        if !browser.separate { Button("Hide session") { browser.hide() } }
+        if !browser.separate {
+          Button("Hide session") { confirmHide = true }
+            .confirmationDialog(
+              "Hide this session?", isPresented: $confirmHide, titleVisibility: .visible
+            ) {
+              Button("Hide session", role: .destructive) { browser.hide(confirmed: true) }
+              Button("Cancel", role: .cancel) {}
+            } message: {
+              Text(
+                "This closes open pages and discards unsaved edits, including those in isolated Spaces. Your tabs stay in the sidebar. Anyone who can use this device can show the session again."
+              )
+            }
+        }
       }
       Section("Spaces") { AccessControls(browser: browser) }
       Section("Import") {

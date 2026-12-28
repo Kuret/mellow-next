@@ -653,11 +653,12 @@ final class Browsing {
     if live && protectedSpace && !session.protectedInput() { lockWindow?() }
   }
 
-  func hide() {
+  func hide(confirmed: Bool = false) {
     if separate {
       lockWindow?()
       return
     }
+    guard confirmed else { return }
     access?.dispose()
     clear()
     write { try $0.lock() }

@@ -229,8 +229,17 @@ func exerciseBrowser() async throws {
   guard case .problem(let message) = browser.transfer else { fatalError("Oversized file accepted") }
   precondition(message.contains("32 MB"))
   browser.settings { $0.appearance = "Dusk" }
+  browser.submit("https://lake.test/draft")
+  await browser.drain()
+  let draftBeforeHiding = browser.active!
+  draftBeforeHiding.input()
   browser.hide()
   await browser.drain()
+  precondition(!browser.side.locked && browser.active === draftBeforeHiding)
+  precondition(draftBeforeHiding.edited && !draftBeforeHiding.closed)
+  browser.hide(confirmed: true)
+  await browser.drain()
+  precondition(draftBeforeHiding.closed)
   precondition(browser.pages.isEmpty && browser.side.locked)
   browser.resume()
   await browser.drain()
@@ -718,6 +727,9 @@ private func exerciseIsolatedWindow() async throws {
     work.hide()
     precondition(!page.closed && access.isolated == nil)
     ordinary.hide()
+    await ordinary.drain()
+    precondition(!page.closed && !draft.closed && !ordinary.side.locked)
+    ordinary.hide(confirmed: true)
     await ordinary.drain()
     precondition(page.closed && draft.closed && ordinary.side.locked)
     precondition(root.isolatedSpaces().isEmpty)
