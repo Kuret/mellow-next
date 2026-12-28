@@ -97,6 +97,7 @@ impl Browser {
             if let Some(main) = this.ordinary_core() {
                 let _ = main.lock_protected_spaces();
             }
+            this.end_comparison(cx);
             this.release_gate(cx);
             this.dismiss_transfer();
             this.leave_partitions(cx);
@@ -113,6 +114,7 @@ impl Browser {
 
     fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
         cx.stop_active_drag(window);
+        self.pause_comparison();
         if let Some(page) = self.page_mut() {
             page.decline_capture();
         }

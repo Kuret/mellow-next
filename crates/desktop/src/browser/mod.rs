@@ -15,6 +15,7 @@ mod input;
 mod isolated;
 mod keep;
 mod keys;
+mod linked;
 mod menus;
 mod panes;
 mod presentation;
@@ -68,6 +69,7 @@ pub struct Browser {
     space_swipe: workspaces::Swipe,
     core: Arc<Session>,
     preview: Option<preview::Preview>,
+    linked: Option<Box<mellow_desktop::page::comparison::Comparison>>,
     sidebar: Sidebar,
     tab_list: sidebar::TabList,
     recents: mellow_desktop::switcher::Recents,
@@ -171,6 +173,7 @@ impl Browser {
             parked: isolated::Parked::default(),
             space_swipe: Default::default(),
             preview: None,
+            linked: None,
             focus,
             prefs,
             sidebar,
@@ -460,6 +463,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.end_comparison(cx);
         self.closing = None;
         self.dismiss_transfer();
         self.leave_partitions(cx);
@@ -494,10 +498,14 @@ impl Browser {
         if self.core.is_protected()
             && !self.core.protected_display(
                 self.activated
-                    && self
-                        .pages
-                        .values()
-                        .any(|page| page.visible && !page.crashed()),
+                    && (self
+                        .linked
+                        .as_ref()
+                        .is_some_and(|session| session.panes.iter().any(|pane| !pane.failed))
+                        || self
+                            .pages
+                            .values()
+                            .any(|page| page.visible && !page.crashed())),
             )
         {
             self.close_partition(cx);
@@ -644,12 +652,18 @@ impl Browser {
             self.tell(message);
             change = true;
         }
-        change |= self.sync_question();
-        change |= self.sync_picker();
+        if let Some(linked) = &mut self.linked {
+            change |= linked.poll(cx);
+        } else {
+            change |= self.sync_question();
+            change |= self.sync_picker();
+        }
         if change {
             cx.notify();
         }
-        if self.pages.is_empty() && self.edge.is_none() {
+        if self.linked.is_some() {
+            7
+        } else if self.pages.is_empty() && self.edge.is_none() {
             32
         } else {
             12
@@ -836,6 +850,9 @@ impl Browser {
         self.saved();
     }
     fn web(&mut self, action: Web) {
+        if self.linked.is_some() {
+            return;
+        }
         if let Some(page) = self.page_mut() {
             page.action(action);
         }

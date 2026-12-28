@@ -299,6 +299,13 @@ impl EntityInputHandler for Browser {
         if self.closing.is_some() {
             return;
         }
+        if let Some(scene) = &mut self.linked {
+            if self.menu.is_none() && !scene.linked() {
+                let action = keys::commit_char(&mut scene.char_key, s);
+                scene.independent(action);
+            }
+            return;
+        }
         if self.editing.is_some() || self.question_input() {
             self.field.line.insert(r, s, None);
             self.changed(w, cx);

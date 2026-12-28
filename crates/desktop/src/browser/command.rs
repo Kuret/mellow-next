@@ -51,6 +51,9 @@ pub(super) enum Panel {
     Discard(String),
     ConfirmRestart(String, Instant),
     ConfirmEngine(SwitchRequest),
+    LinkedSetup(String, String),
+    DiscardComparison(bool),
+    ComparisonUnavailable,
     Keep(String),
     Destination(Arc<keep::Offer>),
     CloseFolder(String),
@@ -79,6 +82,8 @@ pub(super) enum Op {
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
+    StartComparison(String, String, usize),
+    Linked(linked::Control),
     KeepIsolated(String, String),
     KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
@@ -332,6 +337,20 @@ impl Browser {
                 Op::ImportZen if self.core.is_protected() => return,
                 _ => {}
             }
+        }
+        if self.linked.is_some()
+            && !matches!(
+                &op,
+                Op::Exit
+                    | Op::Minimize
+                    | Op::ZoomWindow
+                    | Op::Fullscreen
+                    | Op::Lock
+                    | Op::Linked(_)
+                    | Op::Disabled
+            )
+        {
+            return;
         }
         if self.transfer.is_some()
             && !matches!(
@@ -637,6 +656,10 @@ impl Browser {
             Op::Minimize => w.minimize_window(),
             Op::ZoomWindow => super::frame::toggle_maximized(w),
             Op::Exit => self.request_close(w, cx),
+            Op::StartComparison(id, revision, pane) => {
+                self.start_comparison(id, revision, pane, w, cx)
+            }
+            Op::Linked(control) => self.comparison_control(control, at, w, cx),
             Op::Compare(id, navigation_id, engine) => {
                 if self
                     .comparison(&id)

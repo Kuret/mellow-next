@@ -37,8 +37,11 @@ pub(super) fn toggle_maximized(w: &Window) {
 
 impl Browser {
     pub(super) fn docked(&self) -> bool {
-        !self.presenting()
-            && (self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full)
+        self.linked.is_some()
+            || !self.presenting()
+                && (self.preview.is_some()
+                    || self.sidebar.locked
+                    || !self.prefs.compact && !self.full)
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
         if self.closing.is_some()
@@ -46,6 +49,16 @@ impl Browser {
             || self.transfer.is_some()
             || self.switcher.is_some()
         {
+            return;
+        }
+        if let Some(scene) = &mut self.linked {
+            if self.menu.is_none() {
+                let before = scene.stopped();
+                scene.motion(e.position);
+                if scene.stopped() != before {
+                    cx.notify();
+                }
+            }
             return;
         }
         let distance = if self.prefs.right_side {
@@ -99,6 +112,12 @@ impl Browser {
         }
     }
     fn release(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Cx) {
+        if let Some(scene) = &mut self.linked {
+            if e.button == MouseButton::Left {
+                scene.release(e.position);
+            }
+            return;
+        }
         self.field.dragging = false;
         if let Some((tab, button)) = self.mouse_page.take()
             && let Some(page) = self.pages.get_mut(&tab)
@@ -178,6 +197,9 @@ impl Browser {
         if self.sidebar.locked {
             return "Mellow Next".into();
         }
+        if self.linked.is_some() {
+            return "Compare engines · Mellow Next".into();
+        }
         if self.preview.is_some() {
             return "Preview · Mellow Next".into();
         }
@@ -255,6 +277,8 @@ impl Render for Browser {
         }
         if self.sidebar.locked {
             root = root.child(self.cover(cx));
+        } else if self.linked.is_some() {
+            return self.draw_comparison(root, w, cx);
         } else {
             root = self.draw_pages(root, w, cx);
         }

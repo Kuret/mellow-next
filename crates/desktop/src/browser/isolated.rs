@@ -193,6 +193,7 @@ impl Browser {
 
     fn change_partition(&mut self, mut other: Partition, cx: &mut Cx) {
         use std::mem::swap;
+        self.end_comparison(cx);
         self.dismiss();
         self.dismiss_transfer();
         self.peek = false;

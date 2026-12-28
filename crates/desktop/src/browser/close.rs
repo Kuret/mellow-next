@@ -47,6 +47,7 @@ impl Browser {
     fn risk(&self) -> Risk {
         let mut risk = Risk::default();
         risk.add(&self.pages, self.files.pending());
+        risk.local |= self.linked.as_ref().is_some_and(|s| s.edited);
         for space in self.parked.values() {
             risk.add(&space.pages, space.files.pending());
         }
@@ -68,6 +69,7 @@ impl Browser {
             return true;
         }
         if self.closing.is_none() {
+            self.pause_comparison();
             self.closing = Some(Review {
                 risk,
                 discard: false,
@@ -102,6 +104,7 @@ impl Browser {
             // The helper may have reported an edit or started a download
             // while this prompt was visible. Show the new warning first.
             if risk != review.risk && risk.reason().is_some() {
+                self.pause_comparison();
                 self.closing = Some(Review {
                     risk,
                     discard: false,

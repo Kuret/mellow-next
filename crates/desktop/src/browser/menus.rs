@@ -592,6 +592,22 @@ impl Browser {
                         )
                         .gap(),
                     );
+                    v.push(Item::new(
+                        "link-2",
+                        "Compare with linked input…",
+                        Menu(LinkedSetup(id.clone(), row.navigation_id.clone())),
+                    ));
+                } else if matches!(action, Edit::TabEngine)
+                    && (!adapters.supports("Chromium") || !adapters.supports("Gecko"))
+                {
+                    v.push(
+                        Item::new(
+                            "link-2",
+                            "Compare with linked input…",
+                            Menu(ComparisonUnavailable),
+                        )
+                        .gap(),
+                    );
                 }
             }
             Sync if self.core.is_isolated() => {
@@ -907,6 +923,32 @@ impl Browser {
                 }
             }
             About => v.push(Item::new("settings", "Settings", Menu(Settings))),
+            LinkedSetup(id, revision) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                for (i, name) in ["Chromium", "Gecko"].iter().enumerate() {
+                    v.push(Item::new(
+                        "mouse-pointer-2",
+                        format!("Lead with {name}"),
+                        Op::StartComparison(id.clone(), revision.clone(), i),
+                    ));
+                }
+            }
+            DiscardComparison(reset) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(
+                    Item::new(
+                        "trash-2",
+                        "Discard test data",
+                        Op::Linked(if *reset {
+                            linked::Control::Reset(true)
+                        } else {
+                            linked::Control::End(true)
+                        }),
+                    )
+                    .danger(),
+                );
+            }
+            ComparisonUnavailable => v.push(Item::new("check", "OK", Op::Disabled)),
             ConfirmEngine(request) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 v.push(Item::new(
@@ -1018,6 +1060,22 @@ impl Browser {
                 };
                 return ("Switch engines?".into(), message);
             }
+            LinkedSetup(..) => (
+                "Compare Chromium with Gecko",
+                "Open two temporary copies on this device. Clicks run in both engines and can make real changes twice. Use a test site. Pause to type in one pane.",
+            ),
+            DiscardComparison(reset) => (
+                if *reset {
+                    "Restart the comparison?"
+                } else {
+                    "Close the comparison?"
+                },
+                "Both test pages and any text you entered will be discarded. Your original tabs will stay open.",
+            ),
+            ComparisonUnavailable => (
+                "Two engines required",
+                "Install both Chromium and Gecko to link actions on this device.",
+            ),
             Engine(Edit::TabEngine, id) => {
                 let details = if let Some(page) = self.pages.get(id) {
                     let current = page.engine_label();
@@ -1172,7 +1230,7 @@ impl Browser {
             File(_) => 374.,
             ConfirmMove(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
-            Protection | Destination(_) => 336.,
+            Protection | Destination(_) | LinkedSetup(..) | DiscardComparison(_) => 336.,
             Media(_) => 370.,
             #[cfg(windows)]
             WebLinks(_) => 358.,

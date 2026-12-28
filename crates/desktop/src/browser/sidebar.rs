@@ -105,7 +105,7 @@ impl Browser {
                 }
             }))
     }
-    fn top(&self, window: &Window, cx: &mut Cx) -> Div {
+    pub(super) fn top(&self, window: &Window, cx: &mut Cx) -> Div {
         let controls = super::frame::captions() && !self.full;
         let mac = cfg!(target_os = "macos") && !self.full && !self.prefs.right_side;
         let p = self.theme;
@@ -130,7 +130,7 @@ impl Browser {
         if mac {
             row = row.child(div().w(px(70.)).flex_none());
         }
-        if !self.sidebar.locked {
+        if !self.sidebar.locked && self.linked.is_none() {
             row = row
                 .child(
                     self.tool("back", "arrow-left", "Back", Op::Web(Web::Back), cx)
@@ -183,7 +183,7 @@ impl Browser {
                     Op::Exit,
                     cx,
                 ));
-        } else if !self.sidebar.locked && self.preview.is_none() {
+        } else if !self.sidebar.locked && self.preview.is_none() && self.linked.is_none() {
             row = row.child(
                 self.tool(
                     "top-menu",

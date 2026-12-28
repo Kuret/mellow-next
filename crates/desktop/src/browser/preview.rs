@@ -12,6 +12,7 @@ pub(super) struct Preview {
 impl Browser {
     pub(super) fn receive_link(&mut self, cx: &mut Cx) {
         if self.core.is_protected()
+            || self.linked.is_some()
             || self.preview.is_some()
             || self.closing.is_some()
             || self.switcher.is_some()

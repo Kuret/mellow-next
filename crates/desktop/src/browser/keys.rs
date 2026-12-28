@@ -44,7 +44,7 @@ pub(super) fn commit_char(pending: &mut Option<(u16, u32)>, text: &str) -> Web {
     }
 }
 
-fn key(k: &Keystroke, down: bool) -> Option<Web> {
+pub(super) fn key(k: &Keystroke, down: bool) -> Option<Web> {
     let mut text = String::new();
     let mut modifiers = flags(k.modifiers);
     let code = match k.key.as_str() {
@@ -220,6 +220,9 @@ impl Browser {
         {
             page.char_key = None;
         }
+        if let Some(scene) = &mut self.linked {
+            scene.char_key = None;
+        }
         let k = &e.keystroke;
         if system_key(k, cfg!(target_os = "windows")) || e.prefer_character_input {
             // Let the platform's text services handle dead keys and AltGr.
@@ -245,6 +248,10 @@ impl Browser {
         }
         if keyname == "f11" {
             self.run(Op::Fullscreen, w, cx);
+            return;
+        }
+        if self.linked.is_some() && self.menu.is_none() {
+            self.comparison_key(e, w, cx);
             return;
         }
         if self.transfer.is_some() {
@@ -569,7 +576,11 @@ impl Browser {
             && !self.importing
             && let Some(evt) = key(&e.keystroke, false)
         {
-            self.web(evt);
+            if let Some(scene) = self.linked.as_ref() {
+                scene.independent(evt);
+            } else {
+                self.web(evt);
+            }
         }
     }
 }

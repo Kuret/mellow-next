@@ -1,0 +1,557 @@
+//! An opt-in local testing surface. The normal window, tab selection, saved
+//! split and engine profiles remain intact until the comparison is closed.
+use super::*;
+use mellow_desktop::page::comparison::{Comparison, Pane};
+use mellow_host::compare::{Key, Reason};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Control {
+    Pause,
+    Lead(usize),
+    Resume,
+    Reset(bool),
+    End(bool),
+    Scale(i16),
+}
+
+fn status(scene: &Comparison) -> String {
+    if let Some(stop) = scene.stopped() {
+        let engine = scene.panes[stop.pane].engine;
+        match stop.reason {
+            Reason::Page => "The pages went to different addresses.".into(),
+            Reason::Focus => format!("{engine} focused a different control."),
+            Reason::Layout => format!("The target moved or is covered in {engine}."),
+            Reason::Control => format!("The controls don’t match in {engine}."),
+            Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
+            Reason::Prompt => format!("{engine} requested a separate window or prompt."),
+            Reason::Interrupted => format!("Input stopped in {engine}."),
+            Reason::Timeout => format!("{engine} took too long to respond."),
+            Reason::Paused => "Each pane works independently.".into(),
+        }
+    } else if scene.can_link() {
+        format!(
+            "Use {} to control both panes.",
+            scene.panes[scene.leader()].engine
+        )
+    } else {
+        "Waiting for both pages to be ready…".into()
+    }
+}
+
+impl Browser {
+    pub(super) fn start_comparison(
+        &mut self,
+        id: String,
+        revision: String,
+        pane: usize,
+        w: &Window,
+        cx: &mut Cx,
+    ) {
+        let Some((row, _)) = self.comparison(&id).filter(|(row, _)| {
+            pane < 2
+                && row.navigation_id == revision
+                && self
+                    .pages
+                    .get(&id)
+                    .is_some_and(|p| !p.loading && p.failure.is_none())
+        }) else {
+            self.tell("Wait for the page to finish loading, then try again.");
+            return;
+        };
+        let address = row.url.clone();
+        self.dismiss();
+        self.selection.clear();
+        self.mouse_page = None;
+        self.resize = None;
+        self.peek = false;
+        self.edge = None;
+        self.outlet = None;
+        self.message = None;
+        let area = layout::canvas(
+            w.viewport_size(),
+            self.prefs.sidebar_width,
+            self.prefs.right_side,
+            true,
+            self.full,
+        );
+        for page in self.pages.values_mut() {
+            page.display(false, false, page.bounds, w.scale_factor());
+        }
+        self.linked = Some(Box::new(Comparison::new(
+            address,
+            pane,
+            area,
+            w.scale_factor(),
+        )));
+        cx.notify();
+    }
+
+    pub(super) fn pause_comparison(&mut self) {
+        if let Some(session) = &mut self.linked {
+            session.pause(session.leader(), Reason::Paused);
+        }
+    }
+
+    pub(super) fn end_comparison(&mut self, cx: &mut App) {
+        if let Some(mut scene) = self.linked.take() {
+            scene.close(cx);
+            self.menu = None;
+        }
+    }
+
+    pub(super) fn comparison_control(
+        &mut self,
+        control: Control,
+        at: Pos,
+        w: &Window,
+        cx: &mut Cx,
+    ) {
+        let Some(scene) = &mut self.linked else {
+            return;
+        };
+        match control {
+            Control::Pause => scene.separate(),
+            Control::Lead(i) => scene.resume(i),
+            Control::Resume => scene.resume(scene.leader()),
+            Control::Reset(false) | Control::End(false) if scene.edited => {
+                scene.pause(scene.leader(), Reason::Paused);
+                self.popup(
+                    Panel::DiscardComparison(matches!(control, Control::Reset(_))),
+                    at,
+                );
+            }
+            Control::Reset(_) => scene.restart(self.content, w.scale_factor(), cx),
+            Control::End(_) => self.end_comparison(cx),
+            Control::Scale(delta) => scene.change_zoom(delta),
+        }
+        cx.notify();
+    }
+
+    fn comparison_button(
+        &self,
+        glyph: &'static str,
+        label: &'static str,
+        cmd: Control,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        hbox()
+            .id(label)
+            .w_full()
+            .h(px(34.))
+            .flex_none()
+            .role(Role::Button)
+            .aria_label(label)
+            .cursor_pointer()
+            .rounded(px(8.))
+            .px(px(10.))
+            .gap(px(9.))
+            .hover(move |d| d.bg(p.hover))
+            .child(icon(glyph, 15.).text_color(p.sub))
+            .child(ellipsis(label))
+            .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Linked(cmd), w, cx)))
+    }
+
+    fn engine_row(&self, scene: &Comparison, pane: &Pane, i: usize, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let leading = scene.leader() == i;
+        let action = if scene.linked() && leading {
+            "Leading"
+        } else if scene.can_link() {
+            "Lead"
+        } else {
+            ""
+        };
+        let version = if pane.failed {
+            "Stopped".into()
+        } else if pane.stalled() {
+            "No response".into()
+        } else if pane.version.is_empty() {
+            "Starting…".into()
+        } else {
+            pane.version.clone()
+        };
+        let title = format!("Lead with {}", pane.engine);
+        let mut row = vbox()
+            .id(("comparison-engine", i))
+            .role(Role::Button)
+            .aria_label(title)
+            .w_full()
+            .flex_none()
+            .px(px(10.))
+            .py(px(8.))
+            .gap(px(2.))
+            .rounded(px(9.))
+            .when(
+                leading && scene.linked() || !scene.linked() && scene.focus == i,
+                |el| el.bg(p.active),
+            )
+            .child(
+                hbox()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(ellipsis(pane.engine).font_weight(FontWeight::MEDIUM))
+                    .child(caption(action, p.accent)),
+            )
+            .child(caption(version, p.sub).truncate());
+        if !pane.url.is_empty() {
+            row = row.child(caption(pane.url.clone(), p.sub).w_full().truncate());
+        }
+        if scene.can_link() && (!scene.linked() || !leading) {
+            row = row.cursor_pointer().hover(move |e| e.bg(p.hover)).on_click(
+                cx.listener(move |this, _, w, cx| this.run(Op::Linked(Control::Lead(i)), w, cx)),
+            );
+        }
+        row
+    }
+
+    fn comparison_sidebar(&self, scene: &Comparison, w: &Window, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        let paused = !scene.linked();
+        let short = f32::from(w.viewport_size().height) < 550.;
+        let mut content = vbox().w_full().gap(px(5.)).child(
+            hbox()
+                .w_full()
+                .px(px(9.))
+                .h(px(32.))
+                .gap(px(8.))
+                .flex_none()
+                .child(icon("columns-2", 16.).text_color(p.accent))
+                .child(ellipsis("Compare engines").font_weight(FontWeight::SEMIBOLD)),
+        );
+        for (i, pane) in scene.panes.iter().enumerate() {
+            content = content.child(self.engine_row(scene, pane, i, cx));
+        }
+        let color = if scene.waiting() {
+            p.danger
+        } else if paused {
+            p.sub
+        } else {
+            p.accent
+        };
+        let mut action = if paused {
+            self.comparison_button("link-2", "Link actions", Control::Resume, cx)
+        } else {
+            self.comparison_button("square", "Pause linking", Control::Pause, cx)
+        };
+        if paused && !scene.can_link() {
+            action = action.opacity(0.5).cursor_default();
+        }
+        content = content
+            .child(
+                vbox()
+                    .gap(px(5.))
+                    .px(px(10.))
+                    .py(px(9.))
+                    .flex_none()
+                    .child(
+                        hbox()
+                            .gap(px(6.))
+                            .child(div().size(px(7.)).rounded_full().bg(color))
+                            .child(caption(
+                                if paused {
+                                    "Paused"
+                                } else if scene.can_link() {
+                                    "Linked"
+                                } else {
+                                    "Loading"
+                                },
+                                color,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(17.))
+                            .text_color(p.sub)
+                            .child(status(scene)),
+                    ),
+            )
+            .when(scene.waiting(), |el| {
+                el.child(
+                    self.comparison_button("columns-2", "Use separately", Control::Pause, cx)
+                        .bg(p.active),
+                )
+            })
+            .child(action.bg(p.field))
+            .child(
+                hbox()
+                    .justify_center()
+                    .w_full()
+                    .h(px(34.))
+                    .gap(px(8.))
+                    .flex_none()
+                    .child(self.tool(
+                        "pair-smaller",
+                        "minus",
+                        "Zoom out",
+                        Op::Linked(Control::Scale(-10)),
+                        cx,
+                    ))
+                    .child(
+                        center()
+                            .id("reset-pair-zoom")
+                            .w(px(58.))
+                            .h(px(30.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .role(Role::Button)
+                            .aria_label("Reset zoom")
+                            .hover(move |c| c.bg(p.hover))
+                            .child(format!("{}%", scene.zoom))
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.run(Op::Linked(Control::Scale(0)), w, cx)
+                            })),
+                    )
+                    .child(self.tool(
+                        "pair-larger",
+                        "plus",
+                        "Zoom in",
+                        Op::Linked(Control::Scale(10)),
+                        cx,
+                    )),
+            )
+            .child(self.comparison_button("refresh-cw", "Restart both", Control::Reset(false), cx));
+        if !short {
+            content = content.child(
+                div()
+                    .px(px(10.))
+                    .pt(px(6.))
+                    .text_color(p.sub)
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .child(if paused {
+                        "Choose an engine to lead when both addresses match."
+                    } else {
+                        "Clicks run twice. Pause to type in just one pane."
+                    }),
+            );
+        }
+        let mut rail = vbox()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(self.prefs.sidebar_width as f32))
+            .px(px(9.))
+            .pt(px(7.))
+            .pb(px(8.))
+            .id("comparison-sidebar")
+            .occlude()
+            .role(Role::Navigation)
+            .aria_label("Engine comparison")
+            .when(self.prefs.right_side, |e| e.right_0())
+            .when(!self.prefs.right_side, |e| e.left_0())
+            .child(self.top(w, cx))
+            .child(
+                div()
+                    .id("compare-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            );
+        if self.core.is_isolated() {
+            rail = rail.child(self.tool("compare-lock", "lock", "Lock Space", Op::Lock, cx));
+        }
+        rail.child(
+            self.comparison_button("x", "Close comparison", Control::End(false), cx)
+                .bg(p.field),
+        )
+    }
+
+    pub(super) fn draw_comparison(
+        &mut self,
+        mut root: Stateful<Div>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
+        let scene = self.linked.as_mut().unwrap();
+        scene.resize(self.content, w.scale_factor());
+        let scene = self.linked.as_deref().unwrap();
+        for (i, pane) in scene.panes.iter().enumerate() {
+            let interactive = !scene.waiting() && (!scene.linked() || scene.leader() == i);
+            let radius = px(if self.full { 0. } else { 10. });
+            let mut card = place(pane.bounds)
+                .id(("test-view", i))
+                .role(Role::Document)
+                .aria_label(pane.engine)
+                .bg(p.canvas)
+                .rounded(radius)
+                .overflow_hidden()
+                .cursor(if interactive {
+                    pane.cursor
+                } else {
+                    CursorStyle::Arrow
+                });
+            if let Some(frame) = &pane.image {
+                card = card.child(
+                    img(frame.clone())
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill)
+                        .rounded(radius),
+                );
+            }
+            if pane.image.is_none() || pane.stalled() {
+                let label = if pane.failed {
+                    format!("{} stopped. Restart both to try again.", pane.engine)
+                } else if pane.stalled() {
+                    format!("{} isn’t responding.", pane.engine)
+                } else {
+                    format!("Starting {}…", pane.engine)
+                };
+                card = card.child(
+                    center().absolute().inset_0().size_full().child(
+                        div()
+                            .rounded(px(9.))
+                            .bg(p.panel)
+                            .py(px(8.))
+                            .px(px(13.))
+                            .child(label),
+                    ),
+                );
+            }
+            if i == scene.focus {
+                let entity = cx.entity();
+                let focus = self.focus.clone();
+                card = card.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |b, _, w, cx| {
+                            w.handle_input(&focus, ElementInputHandler::new(b, entity), cx);
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+                );
+            }
+            if interactive {
+                card = card
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            this.focus.focus(w, cx);
+                            if let Some(scene) = &mut this.linked {
+                                if scene.linked() && keys::flags(e.modifiers) != 0 {
+                                    scene.pause(i, Reason::Sensitive);
+                                } else {
+                                    scene.press(i, e.position);
+                                }
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                        let d = e.delta.pixel_delta(px(40.));
+                        if let Some(scene) = &mut this.linked {
+                            if e.modifiers.control || e.modifiers.platform {
+                                scene.change_zoom(if d.y > px(0.) { 10 } else { -10 });
+                            } else {
+                                let units = |v: Pixels| (-f32::from(v)).round() as i16;
+                                scene.scroll(i, e.position, units(d.x), units(d.y));
+                            }
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }));
+            }
+            if scene.linked() && scene.leader() == i || !scene.linked() && scene.focus == i {
+                card = card.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(p.accent),
+                );
+            }
+            if scene.waiting() {
+                card = card.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .bg(rgba(0x15192c18))
+                        .rounded(radius),
+                );
+            }
+            root = root.child(card);
+        }
+        root = root.child(self.comparison_sidebar(scene, w, cx));
+        if let Some(dialog) = self.close_view(cx) {
+            return root.child(dialog);
+        }
+        if self.menu.is_some() {
+            root = root.child(self.render_menu(w, cx));
+        }
+        root
+    }
+
+    pub(super) fn comparison_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        let k = &e.keystroke;
+        let cmd = keys::shortcut(k.modifiers, cfg!(target_os = "macos"));
+        let name = k.key.as_str();
+        let Some(scene) = self.linked.as_mut() else {
+            return;
+        };
+        if name == "escape" || (cmd && name == "w") {
+            if !e.is_held {
+                self.run(Op::Linked(Control::End(false)), w, cx);
+            }
+            return;
+        }
+        if cmd {
+            match name {
+                "=" | "+" => scene.change_zoom(10),
+                "-" => scene.change_zoom(-10),
+                "0" => scene.change_zoom(0),
+                "r" if !e.is_held => {
+                    self.run(Op::Linked(Control::Reset(false)), w, cx);
+                    return;
+                }
+                "a" if !scene.linked() => scene.independent(Web::Edit(WebEdit::SelectAll)),
+                "z" if !scene.linked() => scene.independent(Web::Edit(WebEdit::Undo)),
+                _ => {}
+            }
+        } else if scene.linked() {
+            let key = match name {
+                "tab" if k.modifiers.shift => Some(Key::BackTab),
+                "tab" => Some(Key::Tab),
+                "left" => Some(Key::Left),
+                "right" => Some(Key::Right),
+                "up" => Some(Key::Up),
+                "down" => Some(Key::Down),
+                "home" => Some(Key::Home),
+                "end" => Some(Key::End),
+                _ => None,
+            };
+            if let Some(key) = key
+                && !k.modifiers.alt
+            {
+                scene.navigate_key(key);
+            } else if !e.is_held {
+                scene.pause(scene.leader(), Reason::Sensitive);
+            }
+        } else if let Some(event) = keys::key(k, true) {
+            if cfg!(target_os = "windows")
+                && !k.modifiers.alt
+                && k.key_char.is_some()
+                && let Web::Key {
+                    code, modifiers, ..
+                } = &event
+            {
+                scene.char_key = Some((*code, *modifiers));
+                return;
+            }
+            scene.independent(event);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
