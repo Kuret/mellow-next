@@ -313,6 +313,69 @@ def site(*, leave_page=None, finish_download=None):
                 self.end_headers()
                 self.wfile.write(site_icon())
                 return
+            if self.path in (
+                "/field-check",
+                "/field-check?save",
+                "/field.js",
+                "/storage-check/worker.js",
+                "/field-check/exercise.js",
+            ):
+                kind = "text/javascript"
+                field = ROOT / "crates/lab/src/trial"
+                if self.path == "/field.js":
+                    body = (field / "field.js").read_text()
+                elif self.path == "/storage-check/worker.js":
+                    body = (field / "field-worker.js").read_text()
+                elif self.path == "/field-check/exercise.js":
+                    # A new top-level navigation can withhold SameSite=Strict.
+                    # Read the cookie from this same-origin subresource.
+                    marker = re.search(
+                        r"(?:^|; )__Secure-mellow-field=([A-F0-9]{6})(?:;|$)",
+                        self.headers.get("Cookie", ""),
+                    )
+                    if marker:
+                        requests["cookie"] += 1
+                        requests[("marker", marker[1])] += 1
+                    written = (
+                        GECKO
+                        if "Firefox/" in self.headers.get("User-Agent", "")
+                        else BLUE
+                    )
+                    body = (
+                        (ROOT / "scripts/tests/field-browser.js")
+                        .read_text()
+                        .replace("#EMPTY", "#" + PLUM)
+                        .replace("#WRITTEN", "#" + written)
+                        .replace("#MATCH", "#" + GREEN)
+                    )
+                else:
+                    kind = "text/html; charset=utf-8"
+                    visits[self.path] += 1
+                    body = (
+                        (field / "field.html")
+                        .read_text()
+                        .replace(
+                            "<title>Field checks · Mellow Next", "<title>Loose stone"
+                        )
+                        .replace(
+                            "</head>",
+                            '<script src="/field-check/exercise.js" defer></script></head>',
+                        )
+                        .replace('<div class="sky">', '<div hidden class="sky">')
+                        .replace("<main>", "<main hidden>")
+                    )
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self'; media-src blob:; connect-src 'none'; "
+                    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                )
+                self.end_headers()
+                self.wfile.write(body.encode())
+                return
             if self.path in ("/entry", "/article") and self.headers.get("Cookie"):
                 requests["cookie"] += 1
             body = {
@@ -3165,6 +3228,14 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         second.wait(timeout=8)
 
 
+def marker_counts(requests):
+    return sorted(
+        count
+        for k, count in requests.items()
+        if isinstance(k, tuple) and k[0] == "marker"
+    )
+
+
 def exercise_device_sites(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -3182,9 +3253,9 @@ def exercise_device_sites(root, mixed):
             return peer, window
 
         def open_store(window):
-            key("t", value=base + "/stay")
+            key("t", value=base + "/field-check?save")
             window.pixel(GECKO if mixed else BLUE)
-            key("t", value=base + "/article")
+            key("t", value=base + "/field-check")
             window.pixel(GREEN)
 
         def open_separate(window):
@@ -3199,21 +3270,21 @@ def exercise_device_sites(root, mixed):
         open_store(window)
         key("n", shift=True, value="Camera club")
         window.title(EMPTY)
-        key("t", value=base + "/article")
+        key("t", value=base + "/field-check")
         window.pixel(GREEN)
         assert requests["cookie"] == 2
+        assert marker_counts(requests) == [2]
         key("t", value="> new isolated")
         checked("wtype", "-s", "150", "-d", "10", "Orchard", "-s", "70", "-k", "Return")
         window.title("Orchard · Isolated Space · Mellow Next")
         open_store(window)
-        # ENTRY marks the page red if pre-existing data leaked into /stay.
-        # The second engine profile must be new even on the first tab.
         assert requests["cookie"] == 3
         key("l", shift=True)
         window.title("Loose stone · Mellow Next")
         window.pixel(GREEN)
         open_separate(window)
         assert requests["cookie"] == 4
+        assert marker_counts(requests) == [2, 2]
         key("t", value="> back to spaces")
         window.pixel(GREEN)
         key("q")
@@ -3226,6 +3297,7 @@ def exercise_device_sites(root, mixed):
         window.pixel(GREEN)
         open_separate(window)
         assert requests["cookie"] == 6
+        assert marker_counts(requests) == [3, 3]
         key("t", value="> site data")
         checked(
             "wtype",
@@ -3278,6 +3350,7 @@ def exercise_device_sites(root, mixed):
         key("2")
         window.pixel(GREEN)
         assert requests["cookie"] == prior + 2, requests
+        assert marker_counts(requests) == [2, 3, 4], requests
         key("q")
         assert third.wait(timeout=12) == 0
         print("Saving site data during setup kept the protected Space signed in.")

@@ -429,7 +429,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
 
 
 def check_site_data(engine, key, title, pixel, restart, owners):
-    # Reuse the private Wayland tests' same-origin cookie + localStorage check.
+    # Reuse the same Field checks page as the private Wayland tests.
     checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
 
     def enter(value):
@@ -458,9 +458,9 @@ def check_site_data(engine, key, title, pixel, restart, owners):
     with checks["site"]() as (base, visits, requests):
 
         def remember():
-            new(base + "/stay")
+            new(base + "/field-check?save")
             shown(initial)
-            new(base + "/article")
+            new(base + "/field-check")
             shown(green)
 
         try:
@@ -473,9 +473,10 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             key("ctrl+shift+n")
             enter("Camera club")
             wait_for(lambda: title() == "Mellow Next")
-            new(base + "/article")
+            new(base + "/field-check")
             shown(green)
             assert requests["cookie"] == 2
+            assert checks["marker_counts"](requests) == [2]
             print(f"{engine} kept the same sign-in across two ordinary Spaces.")
             new("> new isolated")
             enter("Orchard")
@@ -486,7 +487,7 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             new("> new isolated")
             enter("River")
             wait_for(lambda: "River" in title())
-            new(base + "/article")
+            new(base + "/field-check")
             shown(purple)
             assert requests["cookie"] == 3
             back()
@@ -495,6 +496,7 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             key("ctrl+2")
             shown(green)
             assert requests["cookie"] == 4
+            assert checks["marker_counts"](requests) == [2, 2]
             back()
             before = visits.copy()
             restart()
@@ -507,6 +509,7 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             shown(green)
             print(f"{engine} reopened the isolated sign-in after lock and restart.")
             assert requests["cookie"] == 6
+            assert checks["marker_counts"](requests) == [3, 3]
             before_clear = owners()
             assert len(before_clear) == 3
             new("> site data")
@@ -524,7 +527,7 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             key("ctrl+2")
             shown(purple)
             assert requests["cookie"] == 6
-            new(base + "/stay")
+            new(base + "/field-check?save")
             shown(initial)
             key("ctrl+2")
             key("ctrl+r")
@@ -542,6 +545,7 @@ def check_site_data(engine, key, title, pixel, restart, owners):
             key("ctrl+r")
             wait_for(lambda: requests["cookie"] == 8)
             shown(green)
+            assert checks["marker_counts"](requests) == [1, 3, 4]
             print("Clearing the isolated Space left both ordinary Spaces signed in.")
         except Exception:
             print("Site data check failed", visits, requests, owners())
