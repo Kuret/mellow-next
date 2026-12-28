@@ -270,9 +270,13 @@ The browser encrypts each saved profile with a separate key protected by Windows
 
 The file you import, explicit `--profile` files, lab data and the two-device host’s test credentials stay unencrypted. Anyone with those test keys can read ordinary and passwordless isolated tabs. Protected Spaces still require their own passwords.
 
+## Desktop updates
+
+Only builds with a configured [signed release channel](UPDATES.md) have **Settings → Browser updates**. From an ordinary Space, choose **Check for updates** to see the build number and size. Choose **Download build** to save the verified archive in Downloads. The browser leaves installation to you. The Windows and Android trial has no update channel.
+
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Camera and microphone access is limited to the one-time Chromium flow above. Desktop helpers block screen sharing, location, notifications and links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). Signed updates are still pending.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Camera and microphone access is limited to the one-time Chromium flow above. Desktop helpers block screen sharing, location, notifications and links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). The preview still uses manual downloads.
 
 ## Interface references
 

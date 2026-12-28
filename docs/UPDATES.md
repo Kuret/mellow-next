@@ -1,0 +1,94 @@
+# Check a signed release
+
+The private preview uses manual downloads. It has no production release keys or update service. Keep test builds away from personal accounts. The checks below use disposable keys and local test data. They do not change the installed browser, the personal relay or the Windows and Android trial.
+
+## In a configured desktop build
+
+From an ordinary Space, open **Settings → Browser updates** or type `> browser updates` in Finder. Choose **Check for updates**. This fetches signed metadata and does not download the package. Check the build number and size, then choose **Download build** followed by the build number if you want the file.
+
+Mellow Next verifies the release again before downloading. **Cancel** removes the partial file. After verification, choose **Show in folder** to find the archive in Downloads. **Copy SHA-256** copies the SHA-256 digest from the signed release. A later check can verify an existing copy without downloading it again. A different file with the same name stays untouched.
+
+Close the browser before trying the new build. Extract it to a new folder. Back up test profiles first and use a copy to test the upgrade. Opening a profile in a newer engine can change the profile. Keep the old binary and a profile backup taken before the upgrade. The updater never opens the archive, runs an installer or replaces the running browser.
+
+## Rehearse locally
+
+Use Linux with Python 3.11 or newer, OpenSSL and the [desktop build tools](BUILD.md#desktop). Build the verifier and install [tuftool](https://github.com/awslabs/tough/blob/develop/tuftool/README.md) with its lockfile. The [TUF client](../crates/update/src/lib.rs) uses tough 0.24.1. Check [upstream advisories](https://aws.amazon.com/security/security-bulletins/2026-019-aws/) before changing either pin.
+
+```sh
+cargo install --locked --no-default-features --version 0.17.1 tuftool
+cargo build --locked --release -p mellow-update
+cargo test --locked -p mellow-update
+python3 -B scripts/test-updates.py
+```
+
+This creates two sets of signing keys and a temporary HTTPS server. The first root requires two root signatures and two signatures for the targets role. Snapshot and timestamp each have a separate key. The second root rotates all four roles. The test checks the required signatures, expiry, rotation, rejection of redirects and older builds, and recovery after an interrupted download. Pass `--package PATH` once per real archive to verify complete downloads too. APK checks need `apksigner` and `aapt2` on the path.
+
+### Check the desktop menu
+
+Use the [private display tools](BUILD.md#reproduce-the-checks). Run this separately from packaging. It compiles a desktop binary with temporary trust settings, checks the menu on a disposable Wayland display and rebuilds the normal binary on exit. If interrupted during the build, repeat the normal desktop build before packaging.
+
+```sh
+python3 -B scripts/test-browser-update.py \
+  --package "$PWD/target/dist/Mellow-Next-Linux-x64.tar.gz" \
+  --screenshots "$PWD/target/update-checks"
+```
+
+Without `--package` it uses a small fixture. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
+
+### Check both engine upgrades
+
+Use the personal Linux package built with both engines. Install bubblewrap with working user namespaces. Allow disk space for a second Gecko source tree, both versions of Chromium and temporary profiles. The [older Gecko fixture](../scripts/tests/prior_gecko.py) uses the [Mozilla 162.0.1 archives](https://archive.mozilla.org/pub/firefox/releases/162.0.1/) in a separate build directory. The [CEF fixture](../scripts/tests/release_patch.py) checks a pinned SHA-256 before extracting the [earlier Chromium client](https://cef-builds.spotifycdn.com/index.html). Neither older runtime belongs in a release.
+
+```sh
+python3 -B scripts/tests/prior_gecko.py
+curl --fail --location --proto '=https' --proto-redir '=https' \
+  --output target/upgrade-fixture/cef-158.0.6.tar.bz2 \
+  'https://cef-builds.spotifycdn.com/cef_binary_158.0.6%2Bg23f1736%2Bchromium-158.0.8127.89_linux64_client.tar.bz2'
+python3 -B scripts/test-browser-update.py \
+  --package "$PWD/target/dist/Mellow-Next-Linux-x64.tar.gz" \
+  --prior-cef "$PWD/target/upgrade-fixture/cef-158.0.6.tar.bz2" --prior-gecko
+```
+
+This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. A second profile starts clean and keeps its data when the first is erased. Gecko must also retain an element picker rule created in uBlock Origin. Update the version pairs with each new engine pin.
+
+## Prepare a channel
+
+Use a separate release directory for each channel. Configure the desktop **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
+
+| Variable | Value |
+|---|---|
+| `MELLOW_RELEASE_ROOT` | Absolute path to trusted, signed public TUF root metadata |
+| `MELLOW_RELEASE_URL` | HTTPS directory ending in `/` without credentials, query or fragment |
+| `MELLOW_RELEASE_CHANNEL` | `preview` or `stable` |
+| `MELLOW_RELEASE_BUILD` | Positive build number of this package |
+
+The [HTTPS client](../crates/update/src/transport.rs) requires TLS 1.3, rejects redirects and has no access to the browser’s cookies or sync credentials. It accepts only the configured release directory. The server sees the client address, request times and file names. The [TUF roles](https://theupdateframework.io/docs/metadata/) separate who can authorize packages from who can publish a fresh timestamp. Keep private keys off the mirror. Distribute the initial root through an independently trusted build. Never take it from an unverified download or a sync message.
+
+The [release builder](../scripts/update-repository.py) accepts [known personal packages](../crates/update/products.json). Build and verify each package first, including its platform signature where applicable. Use the same build number for the set. Run the following example from the repository root with a private staging directory, an existing test root and the signing keys for the release roles. Keep the root signing keys offline.
+
+```sh
+scripts/update-repository.py --root "$KEYS/root.json" \
+  --key "$KEYS/targets-0.der" --key "$KEYS/targets-1.der" \
+  --key "$KEYS/snapshot-0.der" --key "$KEYS/timestamp-0.der" \
+  --package "$PWD/target/dist/Mellow-Next-Linux-x64.tar.gz" \
+  --channel preview --build 42 --revision 120 --out "$STAGING/preview-120"
+```
+
+Increase the revision on every publication, including renewals. A build number always refers to the same bytes. A new root needs signatures from the old and new root keys. Pass `--previous-metadata` with the earlier metadata directory to retain every intermediate root. The builder checks the chain before it creates the output directory.
+
+Publish verified targets and versioned metadata first. Publish `metadata/timestamp.json` last. Keep earlier roots, versioned metadata and their targets available during the transition. The timestamp expires after 48 hours, snapshot after seven days and targets after 28 days. Renew before expiry. The builder never uploads files. See [TUF security](https://theupdateframework.io/docs/security/) for the threats this covers. Test keys on one host do not demonstrate independent custody or platform approval.
+
+### Verify an archive from the command line
+
+Use `mellow-update` on a trusted machine for desktop, Android or relay packages. Keep the same state directory between runs. Change `--repository "$STAGING/preview-120"` to `--url "$MELLOW_RELEASE_URL"` to check an HTTPS mirror.
+
+```sh
+verify_mellow_release() {
+  target/release/mellow-update --root "$KEYS/root.json" \
+    --repository "$STAGING/preview-120" --product linux-x64 --channel preview \
+    --installed 41 --state "$HOME/.local/state/mellow-release-test" "$@"
+}
+verify_mellow_release check
+```
+
+A check prints `null` when the installed build is current or JSON with the available build, size and digest. After reviewing it, set `SHA256` to the returned digest and run `verify_mellow_release download --build 42 --sha256 "$SHA256" --out "$HOME/Downloads"`. The destination folder must already exist. Installation, platform signing, Apple distribution and approval of the real signing keys are separate release steps.

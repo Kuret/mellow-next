@@ -149,7 +149,7 @@ def main():
     parser.add_argument(
         "--package",
         type=Path,
-        help="Use a real unpaired Linux package instead of fixtures.",
+        help="Use a real personal Linux package instead of fixtures.",
     )
     parser.add_argument(
         "--prior-cef",
@@ -159,7 +159,7 @@ def main():
     parser.add_argument(
         "--prior-gecko",
         action="store_true",
-        help="Test the upgrade from the separate Gecko fixture.",
+        help="Test the upgrade from the earlier Gecko fixture.",
     )
     args = parser.parse_args()
     if (args.prior_cef or args.prior_gecko) and not args.package:

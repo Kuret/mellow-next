@@ -6,6 +6,13 @@ The Linux package ran two live engines in one GPUI window. Five independent desk
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
+## Release rehearsal
+
+- The [signed update tests](UPDATES.md) verified seven personal packages over local HTTPS with temporary signing keys. The set included Linux, Windows and Android browsers, two static Linux relays and two container images. The verifier rejected an expired root, an incomplete signature set, an untrusted HTTPS certificate, redirects, modified or partial files and older releases. A root rotation succeeded. Six verifier tests also passed under Wine.
+- In the desktop menu on Linux, opening **Browser updates** sent no request. A check fetched metadata only. Cancelling removed the partial file. The next download matched the original 550,969,106-byte archive. Another check found the existing file without downloading it again.
+- In an offline [engine upgrade test](UPDATES.md#check-both-engine-upgrades), Chromium 158.0.8127.89 and Gecko 162.0.1 wrote data to disposable profiles. Chromium 158.0.8127.108 and Gecko 162.0.2 from the verified archive reopened the saved data. A second profile started clean and kept its data after the first profile was erased. Gecko retained the uBlock Origin filter. The Chromium test used the same helper with two CEF runtimes.
+- These tests use private test keys. Production signing, a release mirror and native operating system update checks remain open.
+
 ## Browser checks
 
 - **Linux x64** · A private Sway display ran the extracted desktop package with two browser windows and a real relay. Three runs exercised opening a remote tab without loading it, selecting it, navigating, closing and reopening, preserving unsaved input, sharing a split and mixing Chromium and Gecko. A deliberate helper failure left the original draft editable. The comparison action kept the draft visible beside a second engine rendering the same address. A restart restored the saved site icon without a page or icon request.

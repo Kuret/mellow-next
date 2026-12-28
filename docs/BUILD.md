@@ -198,6 +198,10 @@ The script packages the current commit. It compiles each static library from tha
 
 **Check both bindings on one host** · With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses two Kotlin sessions and a Swift peer against one real relay. This exercises the language bindings separately from the native views.
 
+## Signed releases
+
+Follow [Check a signed release](UPDATES.md) to verify personal packages, test the desktop menu on a private display or run the offline engine upgrade checks. Run those checks separately from packaging.
+
 ## Reproduce the checks
 
 Use the Linux desktop build above for the browser checks. The two-window smoke test also needs the display tools listed below.
