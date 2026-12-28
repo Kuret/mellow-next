@@ -11,5 +11,6 @@ class BrowserTestRunner(testClass: Class<*>) : RobolectricTestRunner(testClass) 
     override fun createClassLoaderConfig(method: FrameworkMethod): InstrumentationConfiguration =
         InstrumentationConfiguration.Builder(super.createClassLoaderConfig(method))
             .doNotAcquirePackage("app.mellownext.core.")
+            .doNotAcquirePackage("app.mellownext.release.")
             .build()
 }

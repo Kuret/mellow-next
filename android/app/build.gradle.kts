@@ -142,7 +142,8 @@ dependencies {
 val buildTestRelay = tasks.register<Exec>("buildTestRelay") {
     workingDir = repository
     dependsOn(buildCore)
-    commandLine("cargo", "build", "--locked", "-p", "mellow-lab", "-p", "mellow-relay")
+    commandLine("cargo", "build", "--locked", "-p", "mellow-lab", "-p", "mellow-relay",
+        "-p", "mellow-session", "-p", "mellow-android-update")
 }
 
 tasks.withType<Test>().configureEach {
@@ -157,6 +158,13 @@ tasks.withType<Test>().configureEach {
         systemProperty("mellow.screens", File(it).absolutePath)
     }
     systemProperty("jna.library.path", binaries.absolutePath)
+    providers.gradleProperty("mellowReleaseExercise").orNull?.let {
+        check(configured)
+        inputs.file(File(it, "signer.der"))
+        inputs.file(binaries.resolve(System.mapLibraryName("mellow_android_update")))
+        systemProperty("mellow.releaseExercise", File(it).absolutePath)
+        outputs.upToDateWhen { false }
+    }
     providers.gradleProperty("mellowSwiftPeer").orNull?.let {
         inputs.file(it)
         systemProperty("mellow.swiftPeer", it)
