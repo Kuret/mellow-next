@@ -4109,6 +4109,7 @@ dependencies = [
  "futures-lite",
  "mellow-address",
  "mellow-blocking",
+ "mellow-compare",
  "mellow-model",
  "mellow-probe",
  "mellow-relay",
