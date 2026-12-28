@@ -186,6 +186,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/autofill",
         "/field-check",
         "/field.js",
+        "/storage-check/worker.js",
         "/compare",
         "/compare.js",
         "/compare.css",
@@ -266,6 +267,20 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
             let js = std::str::from_utf8(&bytes).unwrap();
             assert!(js.contains("Secure; SameSite=Strict; Path=/field-check"));
             assert!(js.contains("localStorage.removeItem(") && js.contains("captureStream("));
+            assert!(js.contains("indexedDB.open(") && js.contains("caches.match("));
+            assert!(js.contains("navigator.serviceWorker"));
+        } else if path == "/storage-check/worker.js" {
+            let headers = response.headers();
+            assert!(
+                headers["content-security-policy"]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("default-src 'none'")
+            );
+            assert!(!headers.contains_key("service-worker-allowed"));
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let js = std::str::from_utf8(&bytes).unwrap();
+            assert!(!js.contains("fetch"));
         } else if path == "/compare" {
             let policy = response.headers()["content-security-policy"]
                 .to_str()

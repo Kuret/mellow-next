@@ -2,47 +2,127 @@
 
 const markerName = "__Secure-mellow-field";
 const key = "mellow.field.marker";
-const cookie = (value, seconds) => {
-  document.cookie = markerName + "=" + value + "; Secure; SameSite=Strict; Path=/field-check; Max-Age=" + seconds;
-};
+const workerScope = "/storage-check/";
+const cacheEntry = "/storage-check/marker";
+const probes = [
+  ["cookie", "Cookie", value => {
+    if (value !== undefined) {
+      document.cookie = markerName + "=" + value + "; Secure; SameSite=Strict; Path=/field-check; Max-Age=" + (value ? 43200 : 0);
+    }
+    return document.cookie.split(/;\s*/)
+      .find(pair => pair.startsWith(markerName + "="))?.slice(markerName.length + 1);
+  }],
+  ["storage", "Local storage", value => {
+    if (value) localStorage.setItem(key, value);
+    if (value === "") localStorage.removeItem(key);
+    return localStorage.getItem(key);
+  }],
+  ["database", "IndexedDB", database],
+  ["cache", "Cache storage", cache],
+  ["worker", "Service worker", worker],
+];
 
-function report(id, title, probe) {
-  const element = document.getElementById(id);
+function database(value) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(key, 1);
+    let absent = false;
+    open.onupgradeneeded = () => {
+      // Inspecting a fresh profile must not create persistent data.
+      if (value) open.result.createObjectStore("test");
+      else {
+        absent = true;
+        open.transaction.abort();
+      }
+    };
+    open.onblocked = () => reject(new Error());
+    open.onerror = () => absent ? resolve() : reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction("test", value === undefined ? "readonly" : "readwrite");
+        const store = tx.objectStore("test");
+        if (value) store.put(value, key);
+        if (value === "") store.delete(key);
+        const read = store.get(key);
+        tx.oncomplete = () => resolve(read.result);
+        tx.onabort = () => reject(tx.error);
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+async function cache(value) {
+  if (value) await (await caches.open(key)).put(cacheEntry, new Response(value));
+  if (value === "") await caches.delete(key);
+  const item = await caches.match(cacheEntry, {cacheName: key});
+  return item?.text();
+}
+
+// The worker has no fetch handler. Its narrow scope contains no pages.
+// Use a fixed URL so the test code never appears in a request for the script.
+async function worker(value) {
+  const workers = navigator.serviceWorker;
+  const scope = new URL(workerScope, location.href).href;
+  if (value) await workers.register(workerScope + "worker.js");
+  const registration = await workers.getRegistration(scope);
+  if (!registration || registration.scope !== scope) return false;
+  if (value === "") {
+    await registration.unregister();
+    return (await workers.getRegistration(scope))?.scope === scope;
+  }
+  return true;
+}
+
+let revision = 0;
+async function inspect(value) {
+  const request = ++revision;
+  async function report([id, title, probe]) {
+    const element = document.getElementById(id);
+    try {
+      const result = await probe(value);
+      if (revision !== request) return;
+      const isWorker = id === "worker";
+      const found = isWorker ? result === true : typeof result === "string" && /^[A-F0-9]{6}$/.test(result);
+      const detail = isWorker ? " registered" : " · " + result;
+      element.textContent = title + (found ? detail : " missing");
+      element.dataset.state = found ? "live" : "waiting";
+    } catch {
+      if (revision !== request) return;
+      element.textContent = title + " unavailable";
+      element.dataset.state = "offline";
+    }
+  }
+  // The storage event in sibling tabs should follow all committed writes.
+  const finalProbe = probes.find(([id]) => id === "storage");
+  await Promise.all(probes.filter(probe => probe !== finalProbe).map(report));
+  if (revision === request) await report(finalProbe);
+}
+
+const save = document.getElementById("save");
+const clear = document.getElementById("clear");
+const refresh = () => save.disabled ? undefined : inspect();
+async function update(write) {
+  if (save.disabled) return;
+  const value = write ? Array.from(crypto.getRandomValues(new Uint8Array(3)),
+    byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase() : "";
+  save.disabled = clear.disabled = true;
   try {
-    const value = probe();
-    const found = typeof value === "string" && /^[A-F0-9]{6}$/.test(value);
-    element.textContent = title + (found ? " · " + value : " missing");
-    element.dataset.state = found ? "live" : "waiting";
-  } catch {
-    element.textContent = title + " unavailable";
-    element.dataset.state = "offline";
+    await inspect(value);
+  } finally {
+    save.disabled = clear.disabled = false;
   }
 }
-
-function inspect() {
-  report("cookie", "Cookie", () => document.cookie.split(/;\s*/)
-    .find(pair => pair.startsWith(markerName + "="))?.slice(markerName.length + 1));
-  report("storage", "Local storage", () => localStorage.getItem(key));
-}
-
-function update(save) {
-  const value = save ? Array.from(crypto.getRandomValues(new Uint8Array(3)),
-    byte => byte.toString(16).padStart(2, "0")).join("").toUpperCase() : "";
-  try { cookie(value, save ? 43200 : 0); } catch { /* inspect reports denied access */ }
-  try {
-    if (save) localStorage.setItem(key, value);
-    else localStorage.removeItem(key);
-  } catch { /* storage can be disabled */ }
-  inspect();
-}
-
-document.getElementById("save").onclick = () => update(true);
-document.getElementById("clear").onclick = () => update(false);
-window.addEventListener("focus", inspect);
-window.addEventListener("storage", inspect);
-window.addEventListener("pageshow", inspect);
-document.addEventListener("visibilitychange", inspect);
-inspect();
+save.onclick = () => update(true);
+clear.onclick = () => update(false);
+window.addEventListener("focus", refresh);
+window.addEventListener("storage", refresh);
+window.addEventListener("pageshow", refresh);
+document.addEventListener("visibilitychange", refresh);
+refresh();
 
 // A local live track exercises the engine's actual video controls, including
 // full screen, without a media server, codecs, camera or microphone access.

@@ -164,6 +164,7 @@ async fn access(
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
     let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
         || path.starts_with("/personal/");
+    let storage_worker = path == "/storage-check/worker.js";
     let field_check = matches!(path, "/field-check" | "/compare");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
@@ -174,6 +175,8 @@ async fn access(
     // exercised without letting a page script or form send anything back.
     let policy = if field_check {
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    } else if storage_worker {
+        "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     } else if static_page {
         "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     } else {
@@ -383,6 +386,10 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         .route(
             "/field.js",
             get(|| async { asset("text/javascript", include_str!("trial/field.js")) }),
+        )
+        .route(
+            "/storage-check/worker.js",
+            get(|| async { asset("text/javascript", include_str!("trial/field-worker.js")) }),
         )
         .route(
             "/compare",
