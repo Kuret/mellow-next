@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Mellow Next navigation",
-  "version": "1.1",
+  "version": "1.2",
   "browser_specific_settings": { "gecko": { "id": "navigation@mellownext.app" } },
   "incognito": "not_allowed",
   "permissions": [
@@ -16,7 +16,7 @@
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://*/*"],
-      "js": ["document.js"],
+      "js": ["document.js", "target.js", "comparison.js"],
       "run_at": "document_start",
       "all_frames": false
     },

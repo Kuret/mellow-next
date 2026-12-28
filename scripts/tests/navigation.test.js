@@ -4,144 +4,318 @@ const test = require("node:test");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
-const source = name => fs.readFileSync(path.resolve(__dirname,
-  "../../android/app/src/main/assets/navigation", name), "utf8");
+const source = (name) =>
+  fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "../../android/app/src/main/assets/navigation",
+      name,
+    ),
+    "utf8",
+  );
 
 function background() {
   const events = {};
-  const register = name => ({addListener(fn) { events[name] = fn; }});
+  const register = (name) => ({
+    addListener(fn) {
+      events[name] = fn;
+    },
+  });
   const browser = {
-    runtime: {id: "local", onMessage: register("ask")},
-    tabs: {onRemoved: register("close")},
-    webRequest: {onBeforeRequest: register("start"), onErrorOccurred: register("error")},
+    runtime: { id: "local", onMessage: register("ask") },
+    tabs: { onRemoved: register("close") },
+    webRequest: {
+      onBeforeRequest: register("start"),
+      onErrorOccurred: register("error"),
+    },
   };
-  vm.runInNewContext(source("requests.js"), {browser});
+  vm.runInNewContext(source("requests.js"), { browser });
   return events;
 }
-const nav = {url: "https://one.test/a", tabId: 7, frameId: 0, requestId: "first", method: "GET"};
-const sender = {id: "local", tab: {id: 7}, url: nav.url, frameId: 0};
+const nav = {
+  url: "https://one.test/a",
+  tabId: 7,
+  frameId: 0,
+  requestId: "first",
+  method: "GET",
+};
+const sender = { id: "local", tab: { id: 7 }, url: nav.url, frameId: 0 };
 
 test("a top-level GET only authorizes its own active tab", async () => {
-  const {start,ask,error,close} = background();
-  assert.equal(await ask("method",sender),false);
+  const { start, ask, error, close } = background();
+  assert.equal(await ask("method", sender), false);
   start(nav);
-  assert.equal(await ask("method",{...sender,url:nav.url+"#part"}),true);
-  for(const other of [{tab: {id: 8}}, {tab:{id:7,incognito:true}}, {frameId:2}, {id:"other"}, {url: nav.url+"?new"}]) {
-    assert.ok(!(await ask("method",{...sender,...other})));
+  assert.equal(
+    await ask("method", { ...sender, url: nav.url + "#part" }),
+    true,
+  );
+  for (const other of [
+    { tab: { id: 8 } },
+    { tab: { id: 7, incognito: true } },
+    { frameId: 2 },
+    { id: "other" },
+    { url: nav.url + "?new" },
+  ]) {
+    assert.ok(!(await ask("method", { ...sender, ...other })));
   }
-  assert.ok(!(await ask("write",sender)));
-  error({...nav,requestId:"stale"});
-  assert.ok(await ask("method",sender));
+  assert.ok(!(await ask("write", sender)));
+  error({ ...nav, requestId: "stale" });
+  assert.ok(await ask("method", sender));
   error(nav);
-  assert.ok(!(await ask("method",sender)));
+  assert.ok(!(await ask("method", sender)));
   start(nav);
   close(7);
-  assert.ok(!(await ask("method",sender)));
+  assert.ok(!(await ask("method", sender)));
 });
 
 test("a redirected POST stays local until a separate GET", async () => {
-  const {start,ask}=background();
-  start({...nav,method:"POST"});
-  assert.equal(await ask("method",sender),false);
+  const { start, ask } = background();
+  start({ ...nav, method: "POST" });
+  assert.equal(await ask("method", sender), false);
   start(nav);
-  assert.equal(await ask("method",sender),false);
-  start({...nav,requestId:"next"});
-  assert.equal(await ask("method",sender),true);
+  assert.equal(await ask("method", sender), false);
+  start({ ...nav, requestId: "next" });
+  assert.equal(await ask("method", sender), true);
 });
 
 test("the content script only reports a method or a trusted edit", async () => {
-  const sent=[];
-  const events={};
-  const window={addEventListener(key,fn){events[key]=fn;}};
-  window.top=window;
-  const browser={runtime:{
-    sendNativeMessage: async (target,event) => sent.push([target,event]),
-    sendMessage: async () => true,
-  }};
-  vm.runInNewContext(source("document.js"),{browser,window});
-  await new Promise(resolve=>setImmediate(resolve));
-  events.input({isTrusted:false,value:"sensitive"});
-  events.input({isTrusted:true,value:"sensitive"});
-  events.change({isTrusted:true});
-  assert.deepEqual(sent,[["mellow_navigation","get"],["mellow_navigation","edited"]]);
+  const sent = [];
+  const events = {};
+  const window = {
+    addEventListener(key, fn) {
+      events[key] = fn;
+    },
+  };
+  window.top = window;
+  const browser = {
+    runtime: {
+      sendNativeMessage: async (target, event) => sent.push([target, event]),
+      sendMessage: async () => true,
+    },
+  };
+  vm.runInNewContext(source("document.js"), { browser, window });
+  await new Promise((resolve) => setImmediate(resolve));
+  events.input({ isTrusted: false, value: "sensitive" });
+  events.input({ isTrusted: true, value: "sensitive" });
+  events.change({ isTrusted: true });
+  assert.deepEqual(sent, [
+    ["mellow_navigation", "get"],
+    ["mellow_navigation", "edited"],
+  ]);
 });
-async function iconTrial(options={}) {
-  const events=[];
-  const requests=[];
-  const window={};
+async function iconTrial(options = {}) {
+  const events = [];
+  const requests = [];
+  const window = {};
   window.top = options.frame ? {} : window;
-  const location={href:nav.url};
-  const link={href:options.icon ?? "https://one.test/mark.png",type:options.type ?? ""};
-  const document={hidden:!!options.hidden,querySelectorAll:()=>[link]};
-  let cancelled=false;
-  async function fetch(url,policy){
-    requests.push({url,policy});
-    let read=false;
-    const reader={
-      async read(){
-        if(read) return {done:true};
-        read=true;
-        return {value:new Uint8Array(options.length ?? 70)};
+  const location = { href: nav.url };
+  const link = {
+    href: options.icon ?? "https://one.test/mark.png",
+    type: options.type ?? "",
+  };
+  const document = { hidden: !!options.hidden, querySelectorAll: () => [link] };
+  let cancelled = false;
+  async function fetch(url, policy) {
+    requests.push({ url, policy });
+    let read = false;
+    const reader = {
+      async read() {
+        if (read) return { done: true };
+        read = true;
+        return { value: new Uint8Array(options.length ?? 70) };
       },
-      async cancel() { cancelled=true; },
+      async cancel() {
+        cancelled = true;
+      },
     };
-    return {ok:true,url:options.final ?? url,headers:{get:()=>options.mime ?? "image/png"},
-      body:{getReader:()=>reader}};
+    return {
+      ok: true,
+      url: options.final ?? url,
+      headers: { get: () => options.mime ?? "image/png" },
+      body: { getReader: () => reader },
+    };
   }
-  async function createImageBitmap(){
-    if(options.changed) location.href="https://two.test/new";
-    return {width:24,height:24,close(){}};
+  async function createImageBitmap() {
+    if (options.changed) location.href = "https://two.test/new";
+    return { width: 24, height: 24, close() {} };
   }
   class OffscreenCanvas {
     getContext() {
-      const data=new Uint8ClampedArray(24*24*4);
-      data.set([1,2,3,255]);
-      return {drawImage(){},getImageData(){return {data};}};
+      const data = new Uint8ClampedArray(24 * 24 * 4);
+      data.set([1, 2, 3, 255]);
+      return {
+        drawImage() {},
+        getImageData() {
+          return { data };
+        },
+      };
     }
   }
-  const browser={runtime:{
-    sendNativeMessage: async (target,event) => events.push([target,event]),
-    sendMessage: async () => options.get ?? true,
-  }};
-  await vm.runInNewContext(source("icon.js"),{
-    browser,window,location,document,URL,AbortSignal,fetch,Blob,createImageBitmap,OffscreenCanvas,btoa,
+  const browser = {
+    runtime: {
+      sendNativeMessage: async (target, event) => events.push([target, event]),
+      sendMessage: async () => options.get ?? true,
+    },
+  };
+  await vm.runInNewContext(source("icon.js"), {
+    browser,
+    window,
+    location,
+    document,
+    URL,
+    AbortSignal,
+    fetch,
+    Blob,
+    createImageBitmap,
+    OffscreenCanvas,
+    btoa,
   });
-  return {events,requests,cancelled};
+  return { events, requests, cancelled };
 }
 
 test("only a same-origin GET icon reaches the phone as a 24px raster", async () => {
-  const {events,requests}=await iconTrial();
-  assert.equal(requests.length,1);
-  assert.equal(requests[0].policy.credentials,"omit");
-  assert.equal(requests[0].policy.referrerPolicy,"no-referrer");
-  assert.equal(requests[0].policy.redirect,"error");
-  assert.equal(events.length,1);
-  const [[app,msg]]=events;
-  assert.equal(app,"mellow_navigation");
-  assert.equal(msg.slice(0,5),"icon:");
-  const bytes=Buffer.from(msg.slice(5),"base64");
-  assert.equal(bytes.length,24*24*4);
-  assert.deepEqual([...bytes.slice(0,4)],[3,2,1,255]);
+  const { events, requests } = await iconTrial();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].policy.credentials, "omit");
+  assert.equal(requests[0].policy.referrerPolicy, "no-referrer");
+  assert.equal(requests[0].policy.redirect, "error");
+  assert.equal(events.length, 1);
+  const [[app, msg]] = events;
+  assert.equal(app, "mellow_navigation");
+  assert.equal(msg.slice(0, 5), "icon:");
+  const bytes = Buffer.from(msg.slice(5), "base64");
+  assert.equal(bytes.length, 24 * 24 * 4);
+  assert.deepEqual([...bytes.slice(0, 4)], [3, 2, 1, 255]);
 });
 
 test("hidden, private, embedded or unrelated documents cannot fetch an icon", async () => {
-  for(const options of [{hidden:true},{get:false},{frame:true},
-      {icon:"https://cdn.test/icon.png"},{icon:"http://one.test/icon.png"},
-      {icon:"data:image/png;base64,xxxx"},{icon:"https://me:pass@one.test/icon.png"},
-      {icon:"blob:https://one.test/not-an-icon"},{icon:"https://one.test/icon.svg"},
-      {type:"image/svg+xml"}]) {
-    const {events,requests}=await iconTrial(options);
-    assert.deepEqual(requests,[]);
-    assert.deepEqual(events,[]);
+  for (const options of [
+    { hidden: true },
+    { get: false },
+    { frame: true },
+    { icon: "https://cdn.test/icon.png" },
+    { icon: "http://one.test/icon.png" },
+    { icon: "data:image/png;base64,xxxx" },
+    { icon: "https://me:pass@one.test/icon.png" },
+    { icon: "blob:https://one.test/not-an-icon" },
+    { icon: "https://one.test/icon.svg" },
+    { type: "image/svg+xml" },
+  ]) {
+    const { events, requests } = await iconTrial(options);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(events, []);
   }
 });
 
 test("untrusted images stay out of the bridge after a redirect or navigation", async () => {
-  for(const options of [{final:"https://other.test/icon.png"},{changed:true},{mime:"image/svg+xml"},
-      {mime:"text/html"},{length:0},{length:196609}]) {
-    const {events,requests,cancelled}=await iconTrial(options);
-    assert.equal(requests.length,1);
-    assert.deepEqual(events,[]);
-    if (options.length===196609) assert.equal(cancelled,true);
+  for (const options of [
+    { final: "https://other.test/icon.png" },
+    { changed: true },
+    { mime: "image/svg+xml" },
+    { mime: "text/html" },
+    { length: 0 },
+    { length: 196609 },
+  ]) {
+    const { events, requests, cancelled } = await iconTrial(options);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(events, []);
+    if (options.length === 196609) assert.equal(cancelled, true);
   }
+});
+function comparison(allow, top = true) {
+  const events = {};
+  const ports = [];
+  const window = {
+    addEventListener(name, fn) {
+      events[name] = fn;
+    },
+  };
+  if (top) window.top = window;
+  const browser = {
+    runtime: {
+      sendNativeMessage(app, message) {
+        assert.equal(app, "mellow_navigation");
+        assert.equal(message, "linked-input");
+        return allow();
+      },
+      connectNative(app) {
+        assert.equal(app, "mellow_navigation");
+        const port = {
+          replies: [],
+          onMessage: {
+            addListener(fn) {
+              port.ask = fn;
+            },
+          },
+          onDisconnect: {
+            addListener(fn) {
+              port.disconnected = fn;
+            },
+          },
+          postMessage(result) {
+            port.replies.push(result);
+          },
+          disconnect() {
+            port.disconnected();
+          },
+        };
+        ports.push(port);
+        return port;
+      },
+    },
+  };
+  const doc = {};
+  const mellowTarget = (page, input) => {
+    assert.equal(page, doc);
+    return input.id;
+  };
+  vm.runInNewContext(source("comparison.js"), {
+    window,
+    browser,
+    document: doc,
+    mellowTarget,
+  });
+  return { events, ports };
+}
+
+test("linked input connects only in a native-approved top document", async () => {
+  const enable = async () => true;
+  const frame = comparison(enable, false);
+  assert.deepEqual(frame.events, {});
+  const ordinary = comparison(async () => null);
+  ordinary.events.pageshow({ isTrusted: true });
+  await Promise.resolve();
+  assert.equal(ordinary.ports.length, 0);
+  const { events, ports } = comparison(enable);
+  events.pageshow({ isTrusted: false });
+  assert.equal(ports.length, 0);
+  events.pageshow({ isTrusted: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ports.length, 1);
+  ports[0].ask({ id: 1 });
+  events.pagehide({ isTrusted: true });
+  events.pageshow({ isTrusted: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  ports[0].ask({ id: 2 });
+  ports[1].ask({ id: 3 });
+  assert.deepEqual(
+    ports.map((p) => p.replies),
+    [[1], [3]],
+  );
+});
+
+test("a late handshake cannot reconnect a departed comparison page", async () => {
+  let accept;
+  const { events, ports } = comparison(
+    () =>
+      new Promise((resolve) => {
+        accept = resolve;
+      }),
+  );
+  events.pageshow({ isTrusted: true });
+  events.pagehide({ isTrusted: true });
+  accept(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ports.length, 0);
+  assert.equal(JSON.parse(source("manifest.json")).incognito, "not_allowed");
 });
