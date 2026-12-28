@@ -8,7 +8,7 @@ use rand::{RngCore, rngs::OsRng};
 use url::Url;
 use zeroize::Zeroizing;
 
-const SIGNING: &str = "ml65:";
+pub(super) const SIGNING: &str = "ml65:";
 const DIRECT: &str = "/v1/direct/";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

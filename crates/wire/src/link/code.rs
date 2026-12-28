@@ -1,9 +1,8 @@
 //! Local transfer only. A link code must never be serialized into a relay
 //! request, logged, or dispatched as a URL.
-use super::{Ticket, credential_digest, valid_endpoint};
+use super::{Credential, Ticket, Transport, transport};
 use crate::{Id, Stream};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use url::Url;
 use zeroize::Zeroizing;
 
 const SETUP: &str = "mellow-setup-v1:";
@@ -14,27 +13,15 @@ pub const MAX_CODE: usize = 768;
 pub struct LinkCode {
     pub endpoint: String,
     pub stream: Stream,
+    mode: Transport,
     permit: Zeroizing<String>,
+    verifier: Credential,
     transfer: Option<Zeroizing<String>>,
-}
-
-fn valid_secret(s: &str) -> bool {
-    if s.len() != 43 {
-        return false;
-    }
-    B64.decode(s).is_ok_and(|bytes| {
-        let bytes = Zeroizing::new(bytes);
-        bytes.len() == 32 && bytes.iter().any(|b| *b != 0)
-    })
 }
 
 impl LinkCode {
     pub fn supports(endpoint: &str) -> bool {
-        endpoint.len() <= 384
-            && endpoint.is_ascii()
-            && !endpoint.bytes().any(|b| b.is_ascii_control() || b == b' ')
-            && valid_endpoint(endpoint)
-            && Url::parse(endpoint).is_ok_and(|url| url.as_str() == endpoint)
+        endpoint.len() <= 384 && Transport::parse(endpoint).is_some()
     }
 
     pub fn new(
@@ -43,16 +30,20 @@ impl LinkCode {
         permit: &str,
         transfer: Option<&str>,
     ) -> Option<Self> {
-        if !Self::supports(endpoint)
-            || !valid_secret(permit)
-            || transfer.is_some_and(|s| s == permit || !valid_secret(s))
+        let raw = permit.strip_prefix(transport::SIGNING).unwrap_or(permit);
+        if endpoint.len() > 384
+            || transport::decode(raw).is_none()
+            || transfer.is_some_and(|s| s == raw || transport::decode(s).is_none())
             || [stream.server, stream.scope, stream.epoch]
                 .iter()
                 .any(Id::is_nil)
         {
             return None;
         }
+        let mode = Transport::parse(endpoint)?;
         Some(Self {
+            mode,
+            verifier: mode.credential(permit)?,
             endpoint: endpoint.into(),
             stream,
             permit: Zeroizing::new(permit.into()),
@@ -60,10 +51,14 @@ impl LinkCode {
         })
     }
 
+    pub fn transport(&self) -> Transport {
+        self.mode
+    }
+
     pub fn ticket(&self) -> Ticket {
         Ticket {
             stream: self.stream,
-            permit: credential_digest(self.permit()),
+            permit: self.verifier,
         }
     }
 
@@ -149,6 +144,38 @@ impl LinkCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_codes_keep_seeds_local() {
+        let endpoint = Transport::direct_endpoint("localhost:8443", [5; 32]).unwrap();
+        let mode = Transport::parse(&endpoint).unwrap();
+        let permit = mode.issue();
+        let transfer = B64.encode([8; 32]);
+        let key = mode.credential(&permit).unwrap();
+        for other in [Some(transfer.as_str()), None] {
+            let code = LinkCode::new(&endpoint, stream(), &permit, other).unwrap();
+            let saved = code.encode();
+            assert!(saved.len() < MAX_CODE);
+            assert_eq!(LinkCode::parse(&saved).unwrap().ticket().permit, key);
+            if other.is_some() {
+                let recovery = code.encode_recovery().unwrap();
+                assert_eq!(
+                    LinkCode::parse_recovery(&recovery).unwrap().ticket().permit,
+                    key
+                );
+            }
+            assert!(
+                LinkCode::parse(&saved.replace(
+                    &B64.encode(&endpoint),
+                    &B64.encode("wss://localhost/v1/live")
+                ))
+                .is_none()
+            );
+        }
+        let seed = permit.strip_prefix(transport::SIGNING).unwrap();
+        assert!(LinkCode::new(&endpoint, stream(), seed, None).is_none());
+        assert!(LinkCode::new(&endpoint, stream(), &permit, Some(seed)).is_none());
+    }
+
     #[test]
     fn setup_link_and_recovery_codes_are_distinct() {
         let permit = B64.encode([7; 32]);
