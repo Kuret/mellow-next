@@ -46,7 +46,15 @@ class BrowserActivity : ComponentActivity() {
     private val model: BrowserState?
         get() = partitions?.current
 
-    private var awake by mutableStateOf(false)
+    internal val access = ProtectedAccess(this)
+    internal var awake by mutableStateOf(false)
+        private set
+
+    private var privateState = false
+    private var hiding by mutableStateOf(false)
+    private val canvas
+        get() = findViewById<android.view.View>(android.R.id.content)
+
     private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
 
@@ -63,6 +71,8 @@ class BrowserActivity : ComponentActivity() {
                 awake &&
                     showingUi &&
                     state != null &&
+                    !state.separate &&
+                    !access.asking &&
                     state.sheet == null &&
                     !state.revealing &&
                     app.offered.pending == null &&
@@ -70,6 +80,7 @@ class BrowserActivity : ComponentActivity() {
             }
         ) {
             val state = model
+            val sensitive = access.asking || partitions?.secureWindow() == true
             val busy = owner.busy
             val welcome = owner.welcome
             val profiles = app.profiles
@@ -90,6 +101,28 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) { owner.connect() }
+            LaunchedEffect(awake, sensitive, hiding) {
+                if (!awake) return@LaunchedEffect
+                // A stale private frame must not be capturable during a switch.
+                withFrameNanos {}
+                withFrameNanos {}
+                if (!awake) return@LaunchedEffect
+                if (hiding) {
+                    canvas.alpha = 1f
+                    hiding = false
+                }
+                if (!access.asking && partitions?.secureWindow() != true)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            LaunchedEffect(awake, partitions, sensitive) {
+                while (awake && sensitive) {
+                    partitions?.expireProtected(
+                        force = false,
+                        visible = !access.asking && window.decorView.isShown,
+                    )
+                    delay(250)
+                }
+            }
             SideEffect {
                 partitions?.states?.forEach { it.foreground = awake && state === it }
             }
@@ -98,13 +131,20 @@ class BrowserActivity : ComponentActivity() {
                 val hidden = state?.side?.locked == true
                 val cover = welcome || hidden || state == null
                 SideEffect {
-                    showingUi = !cover && !busy && owner.link == null && owner.devices == null
+                    showingUi =
+                        !access.asking &&
+                            !access.reviewing &&
+                            !cover &&
+                            !busy &&
+                            owner.link == null &&
+                            owner.devices == null
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !cover && !p.dark
                     controller.isAppearanceLightNavigationBars = !cover && !p.dark
                 }
                 Box(Modifier.fillMaxSize().background(if (cover) Color(0xff27344f) else p.top)) {
-                    if (cover) {
+                    if (access.asking) access.Challenge()
+                    else if (cover) {
                         WelcomeScreen(
                             joining = welcome,
                             hidden = hidden,
@@ -153,20 +193,13 @@ class BrowserActivity : ComponentActivity() {
                                                     state.message = "No file picker is available."
                                                 }
                                         },
-                                        protect = { id -> openProtected(id) },
+                                        protect = { id -> access.request(id) },
                                         createProtected = { title ->
-                                            app.profiles.offerTitle(state.core, title)?.let { token
-                                                ->
-                                                openProtected(null, name = token)
-                                            }
+                                            access.request(null, title = title)
                                         },
                                         protectImport = { id ->
                                             state.imports.takeForProtected()?.let { document ->
-                                                app.profiles
-                                                    .offerZen(state.core, id, document)
-                                                    ?.let { token ->
-                                                        openProtected(id, token)
-                                                    }
+                                                access.request(id, snapshot = document)
                                             }
                                         },
                                         isolate = { id, title ->
@@ -180,8 +213,11 @@ class BrowserActivity : ComponentActivity() {
                                         otherEdits = { partitions?.hasParkedEdits() == true },
                                         lock = {
                                             addon?.dismiss()
-                                            partitions?.clearIsolated()
-                                            state.mutate { lock() }
+                                            if (state.separate) partitions?.lock(state)
+                                            else {
+                                                partitions?.clearIsolated()
+                                                state.mutate { lock() }
+                                            }
                                         },
                                         lab = {
                                             startActivity(
@@ -199,7 +235,7 @@ class BrowserActivity : ComponentActivity() {
                             // the user has unsaved work in this or a parked Space.
                             BackHandler(
                                 enabled =
-                                    state.partition == null &&
+                                    !state.separate &&
                                         !busy &&
                                         (state.hasLocalEdits ||
                                             partitions?.hasParkedEdits() == true)
@@ -209,7 +245,7 @@ class BrowserActivity : ComponentActivity() {
                                         "Use Home to leave Mellow Next open in the background."
                                 }
                             }
-                            BackHandler(enabled = state.partition != null && !busy) {
+                            BackHandler(enabled = state.separate && !busy) {
                                 actions.leave()
                             }
                             MobileWindow(
@@ -244,8 +280,10 @@ class BrowserActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            access.Link(state)
                             if (
                                 awake &&
+                                    !access.reviewing &&
                                     !busy &&
                                     owner.link == null &&
                                     owner.devices == null &&
@@ -273,17 +311,11 @@ class BrowserActivity : ComponentActivity() {
                                             window = window,
                                             current = ::current,
                                             protect = { id ->
-                                                if (current())
-                                                    profiles
-                                                        .offerKeep(
-                                                            window.root.core,
-                                                            id,
-                                                            offer.address,
-                                                        )
-                                                        ?.let { token ->
-                                                            app.offered.clear()
-                                                            openProtected(id, keep = token)
-                                                        }
+                                                if (
+                                                    current() &&
+                                                        access.request(id, link = offer.address)
+                                                )
+                                                    app.offered.clear()
                                             },
                                         )
                                     }
@@ -307,35 +339,58 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun openProtected(
-        id: String?,
-        review: String? = null,
-        keep: String? = null,
-        name: String? = null,
-    ) {
+    internal fun secureDisplay() {
+        privateState = true
         addon?.dismiss()
-        val intent = Intent(this, ProtectedActivity::class.java)
-        if (id != null) intent.putExtra(ProtectedActivity.SPACE, id)
-        if (review != null) intent.putExtra(ProtectedActivity.REVIEW, review)
-        if (keep != null) intent.putExtra(ProtectedActivity.KEEP, keep)
-        if (name != null) intent.putExtra(ProtectedActivity.NAME, name)
-        startActivity(intent)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun hideProtected() {
+        if (!access.asking && partitions?.secureWindow() != true) return
+        // Hide the old surface synchronously, including in multi-window mode.
+        hiding = true
+        canvas.alpha = 0f
+        access.cancel()
+        partitions?.expireProtected(force = true)
     }
 
     override fun onResume() {
         super.onResume()
         awake = true
         model?.foreground = true
-        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onPause() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         awake = false
+        hideProtected()
         model?.foreground = false
         model?.cancelSwitch()
         model?.tabs?.values?.toList()?.forEach { it.lifecycle(false, false) }
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        hideProtected()
+        super.onDestroy()
+    }
+
+    @androidx.annotation.RequiresApi(29)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) hideProtected()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        // Never restore a password prompt or the private view hierarchy.
+        super.onSaveInstanceState(if (privateState) Bundle() else outState)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        model?.let { state ->
+            if (state.protectedSpace && !state.core.protectedInput()) partitions?.lock(state)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -354,9 +409,9 @@ class BrowserActivity : ComponentActivity() {
                 event.isCtrlPressed &&
                 event.isShiftPressed &&
                 event.keyCode == KeyEvent.KEYCODE_L &&
-                model?.partition != null
+                model?.separate == true
         ) {
-            partitions?.main()
+            model?.let { partitions?.lock(it) }
             return true
         }
         return model?.shortcut(event) == true

@@ -1,6 +1,5 @@
 package app.mellownext.lab
 
-import android.content.Intent
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -48,7 +47,6 @@ class ProtectedActivityTest {
                     "\"zenWorkspace\":\"trip\",\"userContextId\":4",
                 )
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
-        val launch: Intent
         try {
             val owner = screen.get().owner
             compose.waitUntil(10000) {
@@ -66,19 +64,10 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Field itinerary", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Review in a protected Space…").performScrollTo().performClick()
             compose.onNodeWithText("New protected Space").performClick()
-            launch = org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity
-            assertEquals(ProtectedActivity::class.java.name, launch.component?.className)
-            assertNull(launch.data)
-            assertEquals(setOf(ProtectedActivity.REVIEW), launch.extras?.keySet())
-            assertFalse(launch.getStringExtra(ProtectedActivity.REVIEW)!!.contains("content:"))
+            assertNull(org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity)
             assertNull(owner.partitions?.root?.imports?.report)
-        } finally {
-            screen.pause().stop().destroy()
-        }
-        val fresh = snapshot.byteInputStream()
-        provider.registerInputStream(document, fresh)
-        val child = Robolectric.buildActivity(ProtectedActivity::class.java, launch).setup()
-        try {
+            val fresh = snapshot.byteInputStream()
+            provider.registerInputStream(document, fresh)
             val initial = fresh.available()
             assertTrue(initial > 0)
             submit(phrase)
@@ -94,11 +83,8 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Import").performClick()
             waitFor("Field itinerary")
         } finally {
-            child.pause().stop().destroy()
+            screen.pause().stop().destroy()
         }
-        val stale = Robolectric.buildActivity(ProtectedActivity::class.java, launch).create()
-        assertTrue(stale.get().isFinishing)
-        stale.destroy()
         assertTrue(root.sidebar().rows.isEmpty())
         val id = root.protectedSpaces().single().id
         root.openProtected(root.beginProtected(), id, phrase).use { space ->
@@ -120,7 +106,6 @@ class ProtectedActivityTest {
         }
         val id = root.protectedSpaces().single().id
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
-        val launch: Intent
         val link = requireNotNull(webAddress("https://docs.test/report"))
         try {
             val owner = screen.get().owner
@@ -136,22 +121,8 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Keep in a Space").assertIsDisplayed()
             compose.onNode(isDialog()).saveScreen("keep")
             compose.onNodeWithText("Protected Space 1").performClick()
-            launch = org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity
-            assertEquals(ProtectedActivity::class.java.name, launch.component?.className)
-            assertNull(launch.data)
-            assertNull(launch.clipData)
-            assertEquals(
-                setOf(ProtectedActivity.SPACE, ProtectedActivity.KEEP),
-                launch.extras?.keySet(),
-            )
-            assertEquals(id, launch.getStringExtra(ProtectedActivity.SPACE))
-            java.util.UUID.fromString(launch.getStringExtra(ProtectedActivity.KEEP))
+            assertNull(org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity)
             assertNull(app.offered.link)
-        } finally {
-            screen.pause().stop().destroy()
-        }
-        val child = Robolectric.buildActivity(ProtectedActivity::class.java, launch).setup()
-        try {
             compose.onNodeWithText(link.url).assertDoesNotExist()
             compose.onNodeWithText("Private ideas").assertDoesNotExist()
             submit("a different password")
@@ -165,11 +136,8 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Cancel").performClick()
             compose.onNodeWithText(link.url).assertDoesNotExist()
         } finally {
-            child.pause().stop().destroy()
+            screen.pause().stop().destroy()
         }
-        val stale = Robolectric.buildActivity(ProtectedActivity::class.java, launch).create()
-        assertTrue(stale.get().isFinishing)
-        stale.destroy()
         root.openProtected(root.beginProtected(), id, phrase).use { space ->
             assertTrue(space.sidebar().rows.single().folder)
             space.lock()
@@ -178,52 +146,58 @@ class ProtectedActivityTest {
         assertTrue(root.recent().isEmpty())
     }
 
+    private fun ready(activity: BrowserActivity) {
+        val owner = activity.owner
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            owner.partitions != null && !owner.busy
+        }
+        compose.runOnIdle { owner.welcome = false }
+        compose.waitForIdle()
+    }
+
     @Test
-    fun incomingAddressStaysBoundToOneSpaceAndOutOfImportReviews() {
+    fun promptsRejectUnrelatedOffersAndDisappearOnBackground() {
         val root = app.profiles.open()
         root.createProtected(root.beginProtected(), phrase).use { it.lock() }
         val id = root.protectedSpaces().single().id
         val link = requireNotNull(webAddress("https://docs.test/report"))
-        val profiles = app.profiles
-        assertNull(profiles.offerKeep(root, "unknown", link))
-        assertNull(profiles.offerKeep(root, id, link.copy(url = "file:///test")))
-        val key = requireNotNull(profiles.offerKeep(root, id, link))
-        assertNull(profiles.takeZen(root, id, key))
-        assertNull(profiles.takeKeep(root, "second", key))
-        assertNull(profiles.takeKeep(root, id, "different"))
-        assertEquals(link, profiles.takeKeep(root, id, key))
-        assertNull(profiles.takeKeep(root, id, key))
-        val next = requireNotNull(profiles.offerKeep(root, id, link))
-        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31))
-        assertNull(profiles.takeKeep(root, id, next))
-    }
-
-    @Test
-    fun reviewIntentIsBoundToOneDestinationAndSession() {
-        val root = app.profiles.open()
-        val uri = android.net.Uri.parse("content://test.mellownext/journal")
-        assertNull(app.profiles.offerZen(root, "first", android.net.Uri.parse("file:///snapshot")))
-        val key = requireNotNull(app.profiles.offerZen(root, "first", uri))
-        assertNull(app.profiles.takeZen(root, null, key))
-        assertNull(app.profiles.takeZen(root, "second", key))
-        assertNull(app.profiles.takeZen(root, "first", "different"))
-        assertEquals(uri, app.profiles.takeZen(root, "first", key))
-        assertNull(app.profiles.takeZen(root, "first", key))
-        val next = requireNotNull(app.profiles.offerZen(root, null, uri))
-        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31))
-        assertNull(app.profiles.takeZen(root, null, next))
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            ready(screen.get())
+            val gate = screen.get().access
+            val uri = android.net.Uri.parse("content://test.mellownext/journal")
+            compose.runOnIdle {
+                assertFalse(gate.request("unknown", link = link))
+                assertFalse(gate.request(id, link = link.copy(url = "file:///test")))
+                assertFalse(gate.request(id, snapshot = android.net.Uri.parse("file:///snapshot")))
+                assertFalse(gate.request(id, snapshot = uri, link = link))
+                assertFalse(gate.request(id, title = "Another"))
+                assertFalse(gate.request(null, link = link))
+                assertTrue(gate.request(id, link = link))
+                assertFalse(gate.request(id, snapshot = uri))
+            }
+            compose.onNodeWithText("Unlock Protected Space 1").assertIsDisplayed()
+            screen.pause()
+            assertFalse(gate.asking)
+            assertFalse(gate.reviewing)
+            assertFalse(gate.request(id))
+            screen.resume()
+            compose.onNodeWithText("Unlock Protected Space 1").assertDoesNotExist()
+            compose.onNodeWithText(link.url).assertDoesNotExist()
+        } finally {
+            screen.pause().stop().destroy()
+        }
     }
 
     @Test
     fun creationAndResumeRequireSeparatePasswordChecks() {
         val root = app.profiles.open()
         val secretName = "Research trips"
-        val token = requireNotNull(app.profiles.offerTitle(root, secretName))
-        val intent =
-            Intent(app, ProtectedActivity::class.java).putExtra(ProtectedActivity.NAME, token)
-        val screen = Robolectric.buildActivity(ProtectedActivity::class.java, intent).setup()
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {
-            assertNull(app.profiles.takeTitle(root, token))
+            ready(screen.get())
+            compose.runOnIdle { assertTrue(screen.get().access.request(null, title = secretName)) }
             val window = screen.get().window
             assertNotEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             compose.onNodeWithText("Set password").assertIsDisplayed()
@@ -254,13 +228,15 @@ class ProtectedActivityTest {
             assertTrue(root.sidebar().rows.isEmpty())
         } finally {
             screen.pause()
-            assertTrue(screen.get().isFinishing)
+            assertFalse(screen.get().isFinishing)
+            assertFalse(requireNotNull(screen.get().owner.partitions).secureWindow())
             screen.stop().destroy()
         }
         val id = root.protectedSpaces().single().id
-        val open = Intent(app, ProtectedActivity::class.java).putExtra(ProtectedActivity.SPACE, id)
-        val again = Robolectric.buildActivity(ProtectedActivity::class.java, open).setup()
+        val again = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {
+            ready(again.get())
+            compose.runOnIdle { assertTrue(again.get().access.request(id)) }
             compose.onNodeWithText("Private ideas").assertDoesNotExist()
             compose.onNodeWithText("Unlock Protected Space 1").assertIsDisplayed()
             submit("not the right password")
@@ -270,24 +246,48 @@ class ProtectedActivityTest {
             compose.onNodeWithContentDescription("Show sidebar").performClick()
             compose.onNodeWithText("Private ideas").assertIsDisplayed()
             assertTrue(root.sidebar().rows.isEmpty())
+            val window = requireNotNull(again.get().owner.partitions)
+            val protected = window.current
+            val open = window.spaces().last()
+            val home = window.spaces().first()
+            assertSame(protected, window.current)
+            compose.onNodeWithContentDescription(home.label).performClick()
+            compose.onNodeWithText("Private ideas").assertDoesNotExist()
+            assertSame(window.root, window.current)
+            compose.onNodeWithContentDescription(open.label).performClick()
+            compose.onNodeWithText("Private ideas").assertIsDisplayed()
+            assertSame(protected, window.current)
             again.get().onTopResumedActivityChanged(false)
-            assertTrue(again.get().isFinishing)
+            assertFalse(again.get().isFinishing)
+            assertSame(window.root, window.current)
+            assertFalse(window.secureWindow())
+            assertEquals(listOf(home), window.spaces())
+            compose.onNodeWithText("Private ideas").assertDoesNotExist()
         } finally {
             again.pause().stop().destroy()
         }
     }
 
     @Test
-    fun noAccessOnColdRestoreOrUnknownId() {
-        val cold = Robolectric.buildActivity(ProtectedActivity::class.java).create()
-        assertTrue(cold.get().isFinishing)
-        cold.destroy()
+    fun restoredWindowDoesNotInheritAnUnlockedSession() {
         app.profiles.open()
-        val open =
-            Intent(app, ProtectedActivity::class.java)
-                .putExtra(ProtectedActivity.SPACE, "not-a-space")
-        val missing = Robolectric.buildActivity(ProtectedActivity::class.java, open).create()
-        assertTrue(missing.get().isFinishing)
-        missing.destroy()
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            ready(screen.get())
+            compose.runOnIdle { assertTrue(screen.get().access.request(null)) }
+            submit(phrase)
+            submit(phrase)
+            waitFor("Search or enter an address")
+            val window = requireNotNull(screen.get().owner.partitions)
+            assertTrue(window.current.protectedSpace)
+            screen.recreate()
+            ready(screen.get())
+            assertSame(window, screen.get().owner.partitions)
+            assertSame(window.root, window.current)
+            assertFalse(window.secureWindow())
+            assertFalse(screen.get().access.asking)
+        } finally {
+            screen.pause().stop().destroy()
+        }
     }
 }

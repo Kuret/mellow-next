@@ -138,7 +138,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.ConfirmEngine -> "Switch engines?"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
-        Card.Hide -> if (protectedSpace) "Lock this Space?" else "Hide this session?"
+        Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.RemoveSpace -> "Remove " + side.spaceName + "?"
         Card.Close -> if (side.item(sheet.id)?.folder == true) "Remove folder?" else "Close tab?"
@@ -210,10 +210,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Option(R.drawable.ic_cloud, "Sync", side.status) { state.show(Card.Sync) }
                     Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
-                    if (state.protectedSpace)
-                        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
-                    else if (state.partition != null)
-                        Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
+                    if (state.separate) SpaceControls(state, actions)
                     else Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
                 }
                 Card.Settings -> Settings(state, actions)
@@ -302,10 +299,8 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 run = actions.devices,
                             )
                     }
-                    if (state.protectedSpace) {
-                        Note("Lock this Space to manage sync.")
-                    } else if (state.partition != null) {
-                        Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
+                    if (state.separate) {
+                        SpaceControls(state, actions)
                     } else if (side.paired) {
                         val status = side.status == "Offline"
                         Option(
@@ -347,35 +342,37 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.Tab -> TabActions(state, id)
                 Card.Space -> {
-                    side.spaces.forEachIndexed { i, space ->
+                    val visible = state.visibleSpaces()
+                    visible.forEachIndexed { i, space ->
                         Option(
-                            when {
-                                state.protectedSpace -> R.drawable.ic_lock
-                                state.partition != null -> R.drawable.ic_box
-                                else -> marker(i)
-                            },
-                            space.name,
-                            checked = space.id == side.spaceId,
+                            space.markerAt(i),
+                            space.label,
+                            checked = space.id == state.activeSpaceId(),
                         ) {
-                            state.changeSpace(space.id)
+                            state.chooseVisible(space)
                         }
                     }
-                    if (state.protectedSpace) {
-                        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
-                    } else if (state.partition != null) {
-                        Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
+                    if (state.separate) {
+                        SpaceControls(state, actions)
                     } else {
-                        state.core.isolatedSpaces().forEach { entry ->
-                            Option(R.drawable.ic_box, entry.label, "Isolated") {
-                                actions.isolate(entry.id, "")
+                        val shown = visible.map { it.id }.toSet()
+                        state.core
+                            .isolatedSpaces()
+                            .filter { it.id !in shown }
+                            .forEach { entry ->
+                                Option(R.drawable.ic_box, entry.label, "Isolated") {
+                                    actions.isolate(entry.id, "")
+                                }
                             }
-                        }
-                        state.core.protectedSpaces().forEach { entry ->
-                            Option(R.drawable.ic_lock, entry.label) {
-                                state.dismiss()
-                                actions.protect(entry.id)
+                        state.core
+                            .protectedSpaces()
+                            .filter { it.id !in shown }
+                            .forEach { entry ->
+                                Option(R.drawable.ic_lock, entry.label) {
+                                    state.dismiss()
+                                    actions.protect(entry.id)
+                                }
                             }
-                        }
                         Option(R.drawable.ic_plus, "New Space") { state.show(Card.NewSpace) }
                         Option(R.drawable.ic_box, "New isolated Space") {
                             state.show(Card.NewIsolated)
@@ -536,12 +533,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Note(
                         if (state.protectedSpace)
                             "Locking closes all pages in this Space and discards unsaved edits. You’ll need the password to unlock it."
+                        else if (state.separate)
+                            "Locking closes all pages in this Space and discards unsaved edits. You can reopen it without a password."
                         else
                             "Open pages will stop and unsaved edits will be lost. Tabs stay in the sidebar. Anyone who can use this device can show the session again."
                     )
                     Option(
-                        if (state.protectedSpace) R.drawable.ic_lock else R.drawable.ic_eye_off,
-                        if (state.protectedSpace) "Lock Space" else "Hide session",
+                        if (state.separate) R.drawable.ic_lock else R.drawable.ic_eye_off,
+                        if (state.separate) "Lock Space" else "Hide session",
                     ) {
                         state.dismiss()
                         actions.lock()
@@ -625,10 +624,8 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
     Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
     Divider()
-    if (state.protectedSpace) {
-        Option(R.drawable.ic_lock, "Lock Space") { actions.lock() }
-    } else if (state.partition != null) {
-        Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
+    if (state.separate) {
+        SpaceControls(state, actions)
     } else {
         Option(R.drawable.ic_box, "Isolated Spaces") {
             state.show(Card.Space, state.side.spaceId)
@@ -643,6 +640,14 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     Divider()
     Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
+}
+
+@Composable
+private fun SpaceControls(state: BrowserState, actions: MobileActions) {
+    Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
+    Option(R.drawable.ic_lock, "Lock Space") {
+        if (state.hasLocalEdits) state.show(Card.Hide) else actions.lock()
+    }
 }
 
 @Composable
