@@ -118,6 +118,7 @@ fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
 pub struct Page {
     out: Output,
     find: Option<crate::find::Find>,
+    dropdown: crate::dropdown::Dropdown,
     window: gtk::Window,
     web: WebView,
     manager: UserContentManager,
@@ -215,19 +216,23 @@ impl Page {
         );
         controls(&web, out, scale.clone());
         let (width, height) = size.pixels().pair();
+        let layer = gtk::Overlay::new();
+        layer.set_child(Some(&web));
+        let dropdown = crate::dropdown::Dropdown::install(&web, &layer);
         let window = gtk::Window::builder()
             .title(format!("{namespace}-{}", out.0))
             .decorated(false)
             .resizable(true)
             .default_width(width)
             .default_height(height)
-            .child(&web)
+            .child(&layer)
             .build();
         window.present();
         web.grab_focus();
         Ok(Self {
             out,
             find: crate::find::Find::install(&web, out),
+            dropdown,
             window,
             web,
             manager,
@@ -310,16 +315,18 @@ impl Page {
                 self.frozen = hidden;
                 self.apply_sound();
                 if hidden {
+                    self.dropdown.dismiss();
                     self.exit_fullscreen();
                 }
             }
             Control::Input(Input::Resize(size)) => {
+                self.dropdown.dismiss();
                 self.scale.set(f64::from(size.factor()));
                 self.apply_scale();
             }
             Control::Web(command) => {
                 let edit = command.edits_selection();
-                if edit && !self.settle_input().await {
+                if edit && (self.dropdown.visible() || !self.settle_input().await) {
                     out.send(Event::Refused);
                 } else {
                     self.action(command)
@@ -358,6 +365,7 @@ impl Page {
         let out = self.out;
         match command {
             Action::Load(url) => self.load(&url),
+            Action::Stop if self.dropdown.visible() => self.dropdown.dismiss(),
             Action::Stop => web.stop_loading(),
             Action::Back => web.go_back(),
             Action::Forward => web.go_forward(),
@@ -373,14 +381,19 @@ impl Page {
                 }
             }
             Action::Zoom(level) => {
+                self.dropdown.dismiss();
                 self.zoom = level;
                 self.apply_scale();
             }
             Action::ExitFullscreen => self.exit_fullscreen(),
+            Action::Focus(true) if self.dropdown.visible() => {}
             Action::Focus(true) => {
                 web.grab_focus();
             }
-            Action::Focus(false) => GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE),
+            Action::Focus(false) => {
+                self.dropdown.dismiss();
+                GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE)
+            }
             Action::Shield(active) => {
                 if self.shield.replace(active) != active {
                     self.manager.remove_all_filters();
@@ -412,6 +425,12 @@ impl Page {
                 Edit::Undo => "Undo",
                 Edit::Redo => "Redo",
             }),
+            Action::Compare(probe) if self.dropdown.visible() => {
+                out.send(Event::Compared(compare::Reply::stopped(
+                    probe.id,
+                    compare::Reason::Prompt,
+                )));
+            }
             Action::Compare(probe) => {
                 let id = probe.id;
                 web.evaluate_javascript(
@@ -444,6 +463,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.dropdown.dismiss();
         self.web.stop_loading();
         self.window.destroy();
     }

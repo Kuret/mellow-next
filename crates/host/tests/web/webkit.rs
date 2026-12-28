@@ -327,3 +327,47 @@ fn webkit_protection_keeps_drafts() -> Result<()> {
     )));
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_dropdown() -> Result<()> {
+    check_dropdown(|url, size| {
+        let host = mellow_host::browse_webkit(env::var("MELLOW_WEBKIT")?.into(), url.into(), size)?;
+        Ok(Tab { host, seen: vec![] })
+    })
+}
+#[test]
+#[ignore = "Requires WebKitGTK and the WebKit helper"]
+fn webkit_dropdown_cancel() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/select", a.origin))?;
+    tab.title("Pick")?;
+    let menu = |frame: &mellow_host::Frame| {
+        let at = ((frame.size.width() * 106 + 40) * 4) as usize;
+        frame.pixels[at..at + 4] != [0xd0, 0x70, 0x14, 0xff]
+    };
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for way in 0..3 {
+        tab.click(18.);
+        tab.paint(menu)?;
+        tab.key(40);
+        match way {
+            0 => tab.key(27),
+            1 => tab.click_at(380., 97., Button::Left),
+            _ => tab.host.web(A::Focus(false)),
+        }
+        tab.paint(|f| !menu(f))?;
+        tab.host.web(A::Focus(true));
+    }
+    tab.click(18.);
+    tab.paint(menu)?;
+    tab.key(40);
+    tab.key(13);
+    tab.title("Chosen Guillemot")?;
+    tab.paint(|f| !menu(f))?;
+    ensure!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e,E::Title{title,..} if title.starts_with("Chosen ")))
+    );
+    Ok(())
+}

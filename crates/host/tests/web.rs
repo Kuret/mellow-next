@@ -612,9 +612,13 @@ fn browser_protection() -> Result<()> {
 #[test]
 #[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
 fn browser_dropdown() -> Result<()> {
+    check_dropdown(Tab::at)
+}
+
+fn check_dropdown(open: impl Fn(&str, Size) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     for scale in [1.0, 1.5] {
-        let mut tab = Tab::at(
+        let mut tab = open(
             &format!("{}/select", a.origin),
             Size::new(720, 460).scaled(scale),
         )?;

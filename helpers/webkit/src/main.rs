@@ -1,5 +1,6 @@
 //! A single network session per Mellow site-data lease. Only the helper
 //! creates toplevels. HTML titles never become a Wayland routing key.
+mod dropdown;
 mod find;
 mod page;
 mod policy;
