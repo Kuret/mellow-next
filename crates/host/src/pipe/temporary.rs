@@ -77,7 +77,7 @@ fn root_in(temp: &Path) -> io::Result<PathBuf> {
 fn stem(name: &str) -> Option<&str> {
     let name = name.strip_suffix(".lease")?;
     let (kind, id) = name.split_once('-')?;
-    (matches!(kind, "cef" | "gecko")
+    (matches!(kind, "cef" | "gecko" | "webkit")
         && id.len() == RANDOM
         && id.bytes().all(|b| b.is_ascii_alphanumeric()))
     .then_some(name)
@@ -174,6 +174,7 @@ impl TemporaryHome {
         let prefix = match label {
             "CEF" => "cef-",
             "Gecko" => "gecko-",
+            "WebKit" => "webkit-",
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let mut builder = tempfile::Builder::new();
@@ -251,6 +252,7 @@ mod tests {
             let base = root_in(Path::new(&dir))?;
             let first = TemporaryHome::create(&base, "Gecko")?;
             let second = TemporaryHome::create(&base, "CEF")?;
+            let _third = TemporaryHome::create(&base, "WebKit")?;
             fs::write(first.path().join("test"), b"temporary")?;
             fs::create_dir(second.path().join("transfers"))?;
             // No destructors run, just as on a crash.
@@ -272,8 +274,8 @@ mod tests {
             .env(FLAG, temp.path())
             .status()?;
         assert_eq!(status.code(), Some(19));
-        assert_eq!(fs::read_dir(&root)?.count(), 6);
-        assert_eq!(sweep(&root)?, 2);
+        assert_eq!(fs::read_dir(&root)?.count(), 8);
+        assert_eq!(sweep(&root)?, 3);
         assert_eq!(sweep(&root)?, 0);
         assert_eq!(fs::read(live.path().join("open"))?, b"active");
         assert_eq!(fs::read(saved.join("state"))?, b"keep");
