@@ -209,3 +209,50 @@ async fn returning_to_an_isolated_space_after_key_rotation_rechecks_the_overlap(
     sealed.unlock(Key::decode(&key).unwrap()).unwrap();
     assert_eq!(sealed.snapshot().model, a.snapshot().model);
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unknown_close_order_uses_replay_instead_of_guessing_undo() {
+    let (dir, desktop) = setup().await;
+    let phone = desktop.add(&dir).await;
+    let a = Id::new_v4();
+    let b = Id::new_v4();
+    let peer = &desktop.client;
+    let me = &phone.client;
+    peer.edit(opened(a, "first")).unwrap();
+    peer.edit(opened(b, "second")).unwrap();
+    settled(me, 2).await;
+    offline(me).await;
+    peer.close_reviewed(&[a, b], |_| Ok(())).unwrap();
+    peer.edit_batch(|_, add| {
+        filler(add);
+        Ok(())
+    })
+    .unwrap();
+    let end = 4 + INTERVAL;
+    settled(peer, end).await;
+    stored(
+        &dir,
+        desktop.profile.binding.stream,
+        end,
+        Revision::default(),
+    )
+    .await;
+    me.set_online(true);
+    settled(me, end).await;
+    assert_eq!(journal(&dir.path().join(phone.id().to_string())), (1, end));
+    let closed = me.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert_eq!(closed.len(), 2);
+    assert!(closed[0].url.ends_with("/second"));
+    assert!(closed[1].url.ends_with("/first"));
+    assert_eq!(me.snapshot().model, peer.snapshot().model);
+
+    // Normal live closes after the first watermark still enter local undo.
+    until(me, |s| s.connection == Connection::Connected).await;
+    let active = Id::new_v4();
+    peer.edit(opened(active, "live")).unwrap();
+    settled(me, end + 1).await;
+    peer.edit(Command::Close { id: active }).unwrap();
+    settled(me, end + 2).await;
+    let closed = me.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert_eq!(closed.len(), 3);
+    assert!(closed[0].url.ends_with("/live"));
+}

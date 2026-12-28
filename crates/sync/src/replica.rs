@@ -45,6 +45,7 @@ struct Unlocked {
     base: Base,
     pending: VecDeque<(Id, Command)>,
     overlay: Option<Arc<Model>>,
+    before_replay: Option<Arc<Model>>,
 }
 
 impl Base {
@@ -231,6 +232,12 @@ impl Replica {
         })
     }
 
+    pub(crate) fn replay_view(&mut self, replaying: bool) {
+        if let Some(state) = self.state.as_mut() {
+            state.before_replay = replaying.then(|| state.view().clone());
+        }
+    }
+
     pub fn lock(&mut self) {
         self.state = None;
     }
@@ -333,6 +340,7 @@ impl Replica {
             base,
             pending,
             overlay: None,
+            before_replay: None,
         };
         state.rebuild();
         if self.applied != cursor {
@@ -786,6 +794,7 @@ impl Replica {
                 &state.base.model,
                 &state.pending,
                 &commands,
+                state.before_replay.as_deref(),
             )?;
             received
         } else {

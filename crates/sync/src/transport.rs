@@ -253,6 +253,25 @@ async fn cycle(
     }
 }
 
+// The pre-reconnect model belongs to the unlocked state, never to the
+// socket. Locking a Space drops it even if replay is still in progress.
+struct Replay<'a>(&'a Shared);
+
+impl<'a> Replay<'a> {
+    fn begin(shared: &'a Shared) -> Self {
+        shared.db.lock().unwrap().replay_view(true);
+        Self(shared)
+    }
+}
+
+impl Drop for Replay<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut db) = self.0.db.lock() {
+            db.replay_view(false);
+        }
+    }
+}
+
 async fn connected(
     shared: &Arc<Shared>,
     profile: &Profile,
@@ -266,6 +285,7 @@ async fn connected(
     // Ask for one overlapping entry. A restored relay can have exactly the
     // old identity and length but a different edit at our last durable cursor.
     // Verify the complete saved envelope before replay, including while locked.
+    let mut replay = Some(Replay::begin(shared));
     let mut cursor = shared.db.lock().unwrap().received();
     let mut can_join = known.and_then(|_| checkpoint::capability(shared, cursor));
     let mut verify_tip = cursor != 0;
@@ -374,7 +394,9 @@ async fn connected(
                     if !ready && let Some(seq) = checkpoint.filter(|seq| *seq <= head) {
                         let _ = cached.set(seq);
                     }
+                    drop(db);
                     if !ready {
+                        drop(replay.take());
                         shared.verified_account();
                         refill = true;
                         ready = true;

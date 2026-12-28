@@ -231,12 +231,19 @@ pub(super) fn save_live(
     base: &Model,
     pending: &VecDeque<(Id, Command)>,
     commands: &[(Header, Command)],
+    before_replay: Option<&Model>,
 ) -> Result<()> {
     let mut changes = PeerChanges::default();
     for (h, cmd) in commands {
         if h.author != device {
             changes.observe(cmd);
         }
+    }
+    if let Some(previous) = before_replay {
+        // A tab opened and closed during the outage can straddle frames.
+        // Never let arbitrary socket batch boundaries fill recent history
+        // with tabs this device didn't have before reconnecting.
+        changes.closes.retain(|id| previous.tab(*id).is_some());
     }
     changes.save(records, visible, pending.iter(), || {
         // A simultaneous edit is rare. Use the same model rules as replay,
