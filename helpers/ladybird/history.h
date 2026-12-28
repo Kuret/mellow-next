@@ -67,7 +67,8 @@ private:
             || !url.username().is_empty() || !url.password().is_empty() || !url.port().value_or(0))
             return false;
         auto path = url.serialize_path();
-        if (m_start.serialize_path() == "/picker"sv || m_start.serialize_path() == "/write-filter"sv)
+        if (m_start.serialize_path() == "/picker"sv || m_start.serialize_path() == "/write-filter"sv
+            || m_start.serialize_path() == "/dynamic"sv)
             return url == m_start;
         if (m_start.serialize_path() == "/editor"sv && url.port() == m_start.port()) {
             if (path == "/draft"sv)
