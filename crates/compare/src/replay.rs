@@ -1,0 +1,336 @@
+use super::*;
+use std::collections::VecDeque;
+
+const LIMIT: usize = 8;
+const MAX_WAIT_MS: u64 = 650;
+const SETTLE_MS: u64 = 240;
+
+/// No general-purpose keystrokes, characters, shortcuts or clipboard actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Key {
+    Tab,
+    BackTab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    Motion,
+    Press,
+    Release,
+    Wheel { dx: i16, dy: i16 },
+    Navigation(Key),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gesture {
+    pub at: Point,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Command {
+    Inspect(Probe),
+    Deliver(Gesture),
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Instruction {
+    pub pane: usize,
+    pub command: Command,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Stopped {
+    pub pane: usize,
+    pub reason: Reason,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    entered: u64,
+    at: Point,
+    purpose: Purpose,
+    gesture: Option<Gesture>,
+    // Align only if the pointer still lies over the same scroller.
+    previous: Option<Target>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    step: Step,
+    id: NonZeroU32,
+    hits: [Option<Sample>; LIMIT],
+}
+
+impl Waiting {
+    fn request(self, pane: usize, expected: Option<Target>) -> Instruction {
+        Instruction {
+            pane,
+            command: Command::Inspect(Probe {
+                id: self.id,
+                at: self.step.at,
+                purpose: self.step.purpose,
+                expected,
+            }),
+        }
+    }
+}
+
+/// One local user gesture at a time. A renderer may only answer a pending
+/// question for its own pane. It never requests input in another engine.
+pub struct Replay {
+    count: usize,
+    leader: usize,
+    next: u32,
+    stopped: Option<Stopped>,
+    down: bool,
+    pending: Option<Waiting>,
+    queue: VecDeque<(u64, Gesture)>,
+    settle: Option<Step>,
+}
+
+impl Replay {
+    pub fn new(count: usize, leader: usize) -> Option<Self> {
+        if !(2..=LIMIT).contains(&count) || leader >= count {
+            return None;
+        }
+        Some(Self {
+            count,
+            leader,
+            next: 0,
+            stopped: None,
+            down: false,
+            pending: None,
+            queue: VecDeque::new(),
+            settle: None,
+        })
+    }
+
+    pub fn leader(&self) -> usize {
+        self.leader
+    }
+    pub fn stopped(&self) -> Option<Stopped> {
+        self.stopped
+    }
+
+    pub fn stop(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
+        if self.stopped.is_some() {
+            return Vec::new();
+        }
+        self.stopped = Some(Stopped {
+            pane: if pane < self.count { pane } else { self.leader },
+            reason,
+        });
+        self.pending = None;
+        self.settle = None;
+        self.queue.clear();
+        if std::mem::take(&mut self.down) {
+            (0..self.count)
+                .map(|pane| Instruction {
+                    pane,
+                    command: Command::Cancel,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn resume(&mut self, leader: usize) -> bool {
+        if self.stopped.is_none() || leader >= self.count {
+            return false;
+        }
+        self.leader = leader;
+        self.stopped = None;
+        true
+    }
+
+    /// Submit only genuine local inputs from the selected pane. The app
+    /// provides a monotonic clock in milliseconds, including time in queue.
+    pub fn input(&mut self, now: u64, pane: usize, gesture: Gesture) -> Vec<Instruction> {
+        if self.stopped.is_some() || pane != self.leader {
+            return Vec::new();
+        }
+        if let Some((_, last)) = self.queue.back_mut() {
+            match (&mut last.action, gesture.action) {
+                (Action::Motion, Action::Motion) => {
+                    last.at = gesture.at;
+                    return self.tick(now);
+                }
+                (Action::Wheel { dx, dy }, Action::Wheel { dx: x, dy: y })
+                    if last.at == gesture.at
+                        && dx.signum() == x.signum()
+                        && dy.signum() == y.signum() =>
+                {
+                    *dx = dx.saturating_add(x);
+                    *dy = dy.saturating_add(y);
+                    return self.tick(now);
+                }
+                _ => {}
+            }
+        }
+        if self.queue.len() >= 32 {
+            return self.stop(pane, Reason::Timeout);
+        }
+        self.queue.push_back((now, gesture));
+        self.tick(now)
+    }
+
+    pub fn tick(&mut self, now: u64) -> Vec<Instruction> {
+        if self.stopped.is_some() {
+            return Vec::new();
+        }
+        if let Some(wait) = self.pending {
+            if now.saturating_sub(wait.step.entered) > MAX_WAIT_MS {
+                let pane = if wait.hits[self.leader].is_none() {
+                    self.leader
+                } else {
+                    wait.hits[..self.count]
+                        .iter()
+                        .position(|v| v.is_none())
+                        .unwrap_or(self.leader)
+                };
+                return self.stop(pane, Reason::Timeout);
+            }
+            return Vec::new();
+        }
+        let step = if let Some((entered, g)) = self.queue.pop_front() {
+            if now.saturating_sub(entered) > MAX_WAIT_MS {
+                return self.stop(self.leader, Reason::Timeout);
+            }
+            let purpose = match g.action {
+                Action::Motion if self.down => Purpose::Drag,
+                Action::Motion => Purpose::Hover,
+                Action::Press if !self.down => Purpose::Press,
+                Action::Release if self.down => Purpose::Release,
+                Action::Wheel { dx, dy } if dx.unsigned_abs() > dy.unsigned_abs() => {
+                    Purpose::ScrollX
+                }
+                Action::Wheel { dy, .. } if dy != 0 => Purpose::ScrollY,
+                Action::Navigation(_) if !self.down => Purpose::Keyboard,
+                _ => return self.stop(self.leader, Reason::Interrupted),
+            };
+            if purpose != Purpose::Hover {
+                self.settle = None;
+            }
+            Step {
+                entered,
+                at: g.at,
+                purpose,
+                gesture: Some(g),
+                previous: None,
+            }
+        } else if let Some(step) = self.settle
+            && now >= step.entered
+        {
+            self.settle = None;
+            // Do not align a scroll long after the window was hidden.
+            if now.saturating_sub(step.entered) > MAX_WAIT_MS {
+                return Vec::new();
+            }
+            Step {
+                entered: now,
+                ..step
+            }
+        } else {
+            return Vec::new();
+        };
+        // Avoid ever reusing the nonce of an earlier request in this session.
+        let Some(next) = self.next.checked_add(1).and_then(NonZeroU32::new) else {
+            return self.stop(self.leader, Reason::Interrupted);
+        };
+        self.next = next.get();
+        let wait = Waiting {
+            step,
+            id: next,
+            hits: [None; LIMIT],
+        };
+        self.pending = Some(wait);
+        vec![wait.request(self.leader, None)]
+    }
+
+    pub fn answer(&mut self, now: u64, pane: usize, reply: Reply) -> Vec<Instruction> {
+        let Some(wait) = self.pending.as_mut() else {
+            return Vec::new();
+        };
+        if pane >= self.count
+            || reply.id != wait.id
+            || wait.hits[pane].is_some()
+            || (pane != self.leader && wait.hits[self.leader].is_none())
+        {
+            return Vec::new();
+        }
+        if now.saturating_sub(wait.step.entered) > MAX_WAIT_MS {
+            return self.stop(pane, Reason::Timeout);
+        }
+        let sample = match reply.result {
+            Err(why) => return self.stop(pane, why),
+            Ok(sample) => sample,
+        };
+        wait.hits[pane] = Some(sample);
+        if pane == self.leader {
+            if wait.step.purpose != Purpose::Keyboard && sample.at != wait.step.at {
+                return self.stop(pane, Reason::Layout);
+            }
+            if let Some(old) = wait.step.previous
+                && old.matches(sample.target).is_err()
+            {
+                // Content moved under a completed wheel gesture. Never
+                // position an unrelated scroller to compensate.
+                self.pending = None;
+                return self.tick(now);
+            }
+            return (0..self.count)
+                .filter(|i| *i != pane)
+                .map(|i| wait.request(i, Some(sample.target)))
+                .collect();
+        }
+        let source = wait.hits[self.leader].unwrap().target;
+        if let Err(why) = source.matches(sample.target) {
+            return self.stop(pane, why);
+        }
+        if wait.hits[..self.count].iter().any(Option::is_none) {
+            return Vec::new();
+        }
+        let wait = self.pending.take().unwrap();
+        let mut out = Vec::new();
+        if let Some(gesture) = wait.step.gesture {
+            match wait.step.purpose {
+                Purpose::Press => self.down = true,
+                Purpose::Release => self.down = false,
+                Purpose::ScrollX | Purpose::ScrollY => {
+                    let purpose = if wait.step.purpose == Purpose::ScrollX {
+                        Purpose::AlignX
+                    } else {
+                        Purpose::AlignY
+                    };
+                    self.settle = Some(Step {
+                        entered: now.saturating_add(SETTLE_MS),
+                        at: gesture.at,
+                        purpose,
+                        gesture: None,
+                        previous: Some(source),
+                    });
+                }
+                _ => {}
+            }
+            for (pane, hit) in wait.hits.iter().take(self.count).enumerate() {
+                let at = hit.unwrap().at;
+                out.push(Instruction {
+                    pane,
+                    command: Command::Deliver(Gesture { at, ..gesture }),
+                });
+            }
+        }
+        out.extend(self.tick(now));
+        out
+    }
+}

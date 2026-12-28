@@ -1,5 +1,8 @@
 //! Local, short-lived input matching between disposable engine panes.
 //! There is no tab, profile, URL, typed text or network client on this channel.
+mod replay;
+pub use replay::*;
+
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 

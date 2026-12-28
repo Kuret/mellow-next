@@ -1,0 +1,279 @@
+use mellow_compare::*;
+
+const HERE: Point = Point { x: 1000, y: 2222 };
+const THERE: Point = Point { x: 3333, y: 10000 };
+const MARK: Target = Target {
+    page: [1, 2],
+    focus: [3, 4],
+    node: [5, 6],
+    within: HERE,
+    offset: 8192,
+};
+
+fn action(action: Action) -> Gesture {
+    Gesture { at: HERE, action }
+}
+
+fn inspect(d: &[Instruction], pane: usize) -> Probe {
+    let [
+        Instruction {
+            pane: p,
+            command: Command::Inspect(probe),
+        },
+    ] = d
+    else {
+        panic!("{d:?}")
+    };
+    assert_eq!(pane, *p);
+    *probe
+}
+
+fn ok(probe: Probe, at: Point) -> Reply {
+    Reply {
+        id: probe.id,
+        result: Ok(Sample { at, target: MARK }),
+    }
+}
+
+fn cycle(r: &mut Replay, now: u64, next: Action, purpose: Purpose) -> Vec<Instruction> {
+    let s = inspect(&r.input(now, 0, action(next)), 0);
+    assert_eq!(s.purpose, purpose);
+    assert_eq!(s.expected, None);
+    let t = inspect(&r.answer(now + 2, 0, ok(s, HERE)), 1);
+    assert_eq!(t.expected, Some(MARK));
+    r.answer(now + 7, 1, ok(t, THERE))
+}
+
+fn sent(a: Action) -> Vec<Instruction> {
+    [HERE, THERE]
+        .into_iter()
+        .enumerate()
+        .map(|(pane, at)| Instruction {
+            pane,
+            command: Command::Deliver(Gesture { at, action: a }),
+        })
+        .collect()
+}
+
+#[test]
+fn three_engines_wait_for_each_other_never_for_themselves() {
+    assert!(Replay::new(1, 0).is_none());
+    assert!(Replay::new(2, 2).is_none());
+    let mut r = Replay::new(3, 2).unwrap();
+    assert!(r.input(2, 0, action(Action::Press)).is_empty());
+    let s = inspect(&r.input(3, 2, action(Action::Press)), 2);
+    assert!(r.answer(4, 0, ok(s, HERE)).is_empty());
+    let targets = r.answer(5, 2, ok(s, HERE));
+    assert_eq!(targets.iter().map(|x| x.pane).collect::<Vec<_>>(), [0, 1]);
+    let t = inspect(&targets[..1], 0);
+    assert!(r.answer(6, 1, ok(t, THERE)).is_empty());
+    assert!(
+        r.answer(7, 1, Reply::stopped(t.id, Reason::Page))
+            .is_empty()
+    );
+    let result = r.answer(8, 0, ok(t, THERE));
+    assert_eq!(result.len(), 3);
+    for (i, item) in result.iter().enumerate() {
+        assert_eq!(
+            item.command,
+            Command::Deliver(Gesture {
+                action: Action::Press,
+                at: if i == 2 { HERE } else { THERE }
+            })
+        );
+    }
+    assert!(r.answer(9, 0, ok(t, THERE)).is_empty());
+}
+
+#[test]
+fn pointer_stream_keeps_edges_ordered() {
+    let mut r = Replay::new(2, 0).unwrap();
+    for (i, (a, p)) in [
+        (Action::Motion, Purpose::Hover),
+        (Action::Press, Purpose::Press),
+        (Action::Motion, Purpose::Drag),
+        (Action::Release, Purpose::Release),
+        (Action::Navigation(Key::Tab), Purpose::Keyboard),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(cycle(&mut r, 10 * i as u64, a, p), sent(a));
+    }
+    assert!(r.stop(0, Reason::Paused).is_empty());
+    assert!(r.input(99, 0, action(Action::Press)).is_empty());
+    assert!(r.resume(1));
+    assert_eq!(r.leader(), 1);
+    assert!(!r.resume(0));
+    assert_eq!(
+        inspect(&r.input(100, 1, action(Action::Press)), 1).purpose,
+        Purpose::Press
+    );
+}
+
+#[test]
+fn mismatches_abort_before_either_engine_gets_the_click() {
+    for (target, problem) in [
+        (
+            Target {
+                node: [0, 0],
+                ..MARK
+            },
+            Reason::Control,
+        ),
+        (
+            Target {
+                page: [9, 10],
+                ..MARK
+            },
+            Reason::Page,
+        ),
+        (
+            Target {
+                focus: [1, 1],
+                ..MARK
+            },
+            Reason::Focus,
+        ),
+    ] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let s = inspect(&r.input(1, 0, action(Action::Press)), 0);
+        let t = inspect(&r.answer(3, 0, ok(s, HERE)), 1);
+        assert!(r.input(4, 0, action(Action::Release)).is_empty());
+        assert!(
+            r.answer(
+                5,
+                1,
+                Reply {
+                    id: t.id,
+                    result: Ok(Sample { at: THERE, target })
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            r.stopped(),
+            Some(Stopped {
+                pane: 1,
+                reason: problem
+            })
+        );
+        assert!(r.resume(0));
+        assert!(r.tick(100).is_empty());
+        let next = inspect(&r.input(101, 0, action(Action::Press)), 0);
+        assert_ne!(s.id, next.id);
+        assert!(r.answer(102, 0, ok(s, HERE)).is_empty());
+    }
+}
+
+#[test]
+fn a_slow_pane_cancels_the_drag_and_ignores_late_answers() {
+    let mut r = Replay::new(2, 0).unwrap();
+    assert_eq!(
+        cycle(&mut r, 1, Action::Press, Purpose::Press),
+        sent(Action::Press)
+    );
+    let s = inspect(&r.input(10, 0, action(Action::Motion)), 0);
+    let t = inspect(&r.answer(15, 0, ok(s, HERE)), 1);
+    assert!(r.input(17, 0, action(Action::Release)).is_empty());
+    let cancelled = r.tick(700);
+    assert_eq!(cancelled.len(), 2);
+    assert!(cancelled.iter().all(|x| x.command == Command::Cancel));
+    assert_eq!(
+        r.stopped(),
+        Some(Stopped {
+            pane: 1,
+            reason: Reason::Timeout
+        })
+    );
+    assert!(r.resume(0));
+    assert!(r.answer(702, 1, ok(t, THERE)).is_empty());
+}
+
+#[test]
+fn a_credential_prompt_stops_input_even_if_the_other_page_is_safe() {
+    for pane in 0..2 {
+        let mut r = Replay::new(2, 0).unwrap();
+        let s = inspect(&r.input(1, 0, action(Action::Press)), 0);
+        if pane == 1 {
+            inspect(&r.answer(2, 0, ok(s, HERE)), 1);
+        }
+        assert!(
+            r.answer(3, pane, Reply::stopped(s.id, Reason::Sensitive))
+                .is_empty()
+        );
+        assert_eq!(
+            r.stopped(),
+            Some(Stopped {
+                pane,
+                reason: Reason::Sensitive
+            })
+        );
+    }
+}
+
+#[test]
+fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let wheel = Action::Wheel { dx: 0, dy: 80 };
+    assert_eq!(cycle(&mut r, 0, wheel, Purpose::ScrollY), sent(wheel));
+    assert!(r.tick(220).is_empty());
+    let p = inspect(&r.tick(250), 0);
+    assert_eq!(p.purpose, Purpose::AlignY);
+    let next = inspect(&r.answer(260, 0, ok(p, HERE)), 1);
+    assert_eq!(next.expected, Some(MARK));
+    assert!(r.answer(270, 1, ok(next, THERE)).is_empty());
+    assert!(r.tick(640).is_empty());
+    assert_eq!(r.stopped(), None);
+    let horizontal = Action::Wheel { dx: -90, dy: 0 };
+    assert_eq!(
+        cycle(&mut r, 680, horizontal, Purpose::ScrollX),
+        sent(horizontal)
+    );
+    let s = inspect(&r.tick(954), 0);
+    assert_eq!(s.purpose, Purpose::AlignX);
+    let mut mismatched = ok(s, HERE);
+    mismatched.result.as_mut().unwrap().target.node = [0; 2];
+    assert!(r.answer(955, 0, mismatched).is_empty());
+    assert_eq!(r.stopped(), None);
+}
+
+#[test]
+fn motion_backpressure_cannot_displace_a_button_or_amplify_a_reply() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let s = inspect(&r.input(0, 0, action(Action::Press)), 0);
+    for x in 0..1_000 {
+        assert!(
+            r.input(
+                1,
+                0,
+                Gesture {
+                    at: Point { x, y: x },
+                    action: Action::Motion
+                }
+            )
+            .is_empty()
+        );
+    }
+    assert!(r.input(2, 0, action(Action::Release)).is_empty());
+    let t = inspect(&r.answer(3, 0, ok(s, HERE)), 1);
+    let out = r.answer(4, 1, ok(t, THERE));
+    assert_eq!(&out[..2], sent(Action::Press));
+    let drag = inspect(&out[2..], 0);
+    assert_eq!(drag.at, Point { x: 999, y: 999 });
+    let target = inspect(&r.answer(5, 0, ok(drag, drag.at)), 1);
+    let moves = r.answer(6, 1, ok(target, THERE));
+    assert_eq!(inspect(&moves[2..], 0).purpose, Purpose::Release);
+}
+
+#[test]
+fn reject_typed_text_or_unrecognized_shortcuts() {
+    for bad in [
+        r#"{"Navigation":"Enter"}"#,
+        r#"{"Navigation":"Paste"}"#,
+        r#"{"Text":"secret"}"#,
+        r#"{"Wheel":{"dx":-1,"dy":999999}}"#,
+    ] {
+        assert!(serde_json::from_str::<Action>(bad).is_err());
+    }
+}
