@@ -5,13 +5,26 @@ use std::{cell::Cell, rc::Rc};
 struct Drag {
     id: String,
     position: String,
+    batch: Option<Arc<selection::Batch>>,
+    source: std::sync::Weak<Session>,
     space: String,
     title: String,
     folder: bool,
     theme: Theme,
 }
 impl Drag {
+    fn here(&self, browser: &Browser) -> bool {
+        self.space == browser.sidebar.space_id && self.source.ptr_eq(&Arc::downgrade(&browser.core))
+    }
+
+    fn includes(&self, id: &str) -> bool {
+        self.id == id || self.batch.as_ref().is_some_and(|set| set.contains(id))
+    }
+
     fn place(&self, placement: DropTarget, anchor: &str) -> Op {
+        if let Some(set) = &self.batch {
+            return Op::PlaceSelected(set.clone(), placement, anchor.into());
+        }
         Op::Place {
             id: self.id.clone(),
             position: self.position.clone(),
@@ -74,6 +87,7 @@ impl Browser {
         let id = row.id.clone();
         let other = id.clone();
         let folder = row.folder;
+        let batch = self.batch(&id);
         let theme = self.theme;
         let bounds = Rc::new(Cell::new(Rect::default()));
         let painted = bounds.clone();
@@ -95,14 +109,19 @@ impl Browser {
                     id: id.clone(),
                     position: row.position_id.clone(),
                     space: self.sidebar.space_id.clone(),
-                    title: row.title.clone(),
+                    title: batch
+                        .as_ref()
+                        .map(|set| format!("{} tabs", set.picks.len()))
+                        .unwrap_or_else(|| row.title.clone()),
+                    batch,
+                    source: Arc::downgrade(&self.core),
                     folder,
                     theme,
                 },
                 |d, pt, _, cx| cx.new(|_| Ghost(d.clone(), pt)),
             )
             .drag_over::<Drag>(move |style, d, w, _| {
-                if d.id == other || tile && d.folder {
+                if d.includes(&other) || tile && d.folder {
                     return style;
                 }
                 let mode = placement(shared.get(), w.mouse_position(), tile, folder);
@@ -115,7 +134,7 @@ impl Browser {
                 }
             })
             .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
-                if d.id == id || tile && d.folder {
+                if !d.here(this) || d.includes(&id) || tile && d.folder {
                     return;
                 }
                 let target = placement(bounds.get(), w.mouse_position(), tile, folder);
@@ -142,7 +161,7 @@ impl Browser {
             }
         })
         .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
-            if allowed(d) {
+            if d.here(this) && allowed(d) {
                 this.run(d.place(target, &anchor), w, cx);
             }
         }))
