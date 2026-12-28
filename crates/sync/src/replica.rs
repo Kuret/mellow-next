@@ -1,3 +1,4 @@
+mod bootstrap;
 mod transit;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
@@ -77,6 +78,7 @@ impl Unlocked {
 pub struct Replica {
     db: Connection,
     binding: Binding,
+    origin: Seq,
     received: Seq,
     pub(crate) delivery: Revision,
     applied: Seq,
@@ -155,20 +157,23 @@ impl Replica {
         );
         // A missing unconfirmed operation may leave MAX(local_counter)
         // unchanged. Both unique sequences must be complete, including the
-        // part of the journal covered by a checkpoint.
+        // part of the journal covered by a checkpoint. Only a journal that
+        // began from a sealed join record can omit the preceding entries.
+        let origin = bootstrap::origin(&db)?;
         let (entries, last, locals, counter_end, invalid): (Seq, Seq, u64, u64, u64) = db
             .query_row(
                 "SELECT count(seq),COALESCE(MAX(seq),0),count(local_counter),
                     COALESCE(MAX(local_counter),0),count(*) FILTER(
-                        WHERE seq<=0 OR local_counter<=0 OR receipt<=0 OR receipt!=seq
+                        WHERE seq<? OR local_counter<=0 OR receipt<=0 OR receipt!=seq
                         OR (receipt IS NOT NULL AND local_counter IS NULL))
                FROM journal",
-                [],
+                [origin.max(1)],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?;
         ensure!(
             invalid == 0
-                && received == entries
+                && origin <= applied
+                && received == entries + origin.saturating_sub(1)
                 && last == received
                 && locals == counter
                 && counter_end == counter
@@ -179,6 +184,7 @@ impl Replica {
             delivery: transit::latest(&db)?,
             db,
             binding,
+            origin,
             received,
             applied,
             counter,
@@ -223,6 +229,7 @@ impl Replica {
             }
             None => (0, Base::default()),
         };
+        self.verify_origin(&key, cursor, base.last_edit)?;
         let mut pending = VecDeque::new();
         let mut catch_up = recovery::CatchUp::default();
         {
