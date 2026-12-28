@@ -342,11 +342,13 @@ pub(super) fn edit_rule(tab: &mut Tab, replace: bool, rule: &str) -> Result<()> 
             && (57..85).any(|y| blue(color(f, 15, y)) && blue(color(f, 15, y + 31)))
     })?;
     tab.click_at(267., 18., Button::Left);
-    // Wait for the loaded editor and an inactive Apply button. A seeded
+    // CodeMirror paints an empty buffer before the saved filters arrive.
+    // Wait for readUserFilters to check "Enable my custom filters". A seeded
     // profile also has several lines of rules which Ctrl+A will replace.
     let active = |f: &mellow_host::Frame| blue(color(f, 18, 77));
     tab.paint(|f| {
         !active(f)
+            && (139..161).any(|y| blue(color(f, 10, y)))
             && color(f, 80, 380) == [255; 3]
             && (242..293).any(|y| color(f, 21, y)[2] < 145)
             && (!replace
