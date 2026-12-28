@@ -95,6 +95,34 @@ pub(super) fn reissue(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+// A scratch image has no shell or rm. Let the operator remove just the
+// bootstrap file after a successful enrollment, even on a read-only image.
+pub(super) fn finish(dir: &Path) -> Result<()> {
+    let home = directory(dir)?;
+    let guard = private_file(&dir.join("endpoint"))?;
+    guard
+        .try_lock()
+        .context("Another setup request is in progress.")?;
+    let relay = DirectRelay::open(dir)?;
+    let path = dir.join(SETUP);
+    let mut raw = Zeroizing::new(String::new());
+    private_file(&path)?.take(1024).read_to_string(&mut raw)?;
+    ensure!(
+        LinkCode::parse(&raw).is_some_and(|code| code.endpoint == relay.endpoint
+            && code.transfer_key().is_none()
+            && code.stream.server == relay.log.server)
+            && relay
+                .log
+                .devices()?
+                .iter()
+                .any(|d| d.issuer.is_none() && !d.recovery),
+        "Link the first device before removing its setup file."
+    );
+    fs::remove_file(path)?;
+    home.sync_all()?;
+    Ok(())
+}
+
 pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
     let address = match listen {
         Some(s) => s
@@ -141,6 +169,7 @@ mod tests {
         }
         let path = dir.join(SETUP);
         let read = || LinkCode::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(finish(&dir).is_err());
         let initial = read();
         assert!(
             initial

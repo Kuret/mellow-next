@@ -25,6 +25,8 @@ async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         #[cfg(target_os = "linux")]
+        [cmd, dir] if cmd == "finish-direct" => standalone::finish(Path::new(dir))?,
+        #[cfg(target_os = "linux")]
         [cmd, dir] if cmd == "qr" => setup_qr::show(Path::new(dir)).await?,
         #[cfg(target_os = "linux")]
         [cmd, dir, host] if cmd == "init-direct" => standalone::init(Path::new(dir), host)?,
@@ -40,7 +42,7 @@ async fn main() -> Result<()> {
             );
             #[cfg(target_os = "linux")]
             println!(
-                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY"
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY"
             );
             println!(
                 "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"
