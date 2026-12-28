@@ -340,6 +340,22 @@ impl Page {
             && link.document.ptr_eq(&Arc::downgrade(&self.context))
     }
 
+    fn review_origin(&self) -> Option<String> {
+        if !self.accepts_page_request()
+            || self.loading
+            || self.stalled().is_some()
+            || self.replacement.is_some()
+            || self.inspector.active()
+            || self.attachment.is_some()
+            || self.download.is_some()
+            || self.upload.is_some()
+            || self.question.is_some()
+        {
+            return None;
+        }
+        mellow_host::capture_origin(&self.document.url)
+    }
+
     /// An unloaded sidebar row, an error screen or a provisional navigation
     /// cannot speak for the origin of a live document.
     pub fn site_origin(&self) -> Option<String> {

@@ -3,7 +3,6 @@
 use super::Page;
 use mellow_host::{
     CaptureCommand as Command, CaptureEvent as Event, CaptureId, CaptureRequest, Devices,
-    capture_origin,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -66,20 +65,10 @@ impl Page {
     }
 
     pub fn capture_origin(&self) -> Option<String> {
-        if !self.accepts_page_request()
-            || self.loading
-            || self.stalled().is_some()
-            || self.replacement.is_some()
-            || self.inspector.active()
-            || self.attachment.is_some()
-            || self.download.is_some()
-            || self.upload.is_some()
-            || self.question.is_some()
-            || !self.host.as_ref()?.can_request_capture()
-        {
+        if !self.host.as_ref()?.can_request_capture() {
             return None;
         }
-        capture_origin(&self.document.url)
+        self.review_origin()
     }
 
     pub fn listen_for_capture(&mut self, origin: String) -> bool {
