@@ -111,13 +111,33 @@ async fn pump(
     Ok(())
 }
 
-pub(super) async fn connect(
-    request: tokio_tungstenite::tungstenite::http::Request<()>,
+pub(crate) async fn authenticated(
+    endpoint: &str,
+    path: &str,
+    secret: &str,
 ) -> Result<Option<Socket>> {
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME))
-        .max_frame_size(Some(MAX_FRAME))
-        .write_buffer_size(0);
+    use mellow_wire::link::{Authentication, Transport};
+    use zeroize::Zeroizing;
+    let Some(auth) = Transport::parse(endpoint).and_then(|mode| mode.authenticate(secret)) else {
+        bail!("The device credential does not match this relay.");
+    };
+    let mut url = url::Url::parse(endpoint)?;
+    url.set_path(path);
+    let mut request = url.as_str().into_client_request()?;
+    let tls = match auth {
+        Authentication::Key { identity, pin } => identity.client(pin)?,
+        Authentication::Bearer(token) => {
+            let bearer = Zeroizing::new(format!("Bearer {token}"));
+            let mut auth = tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&bearer)?;
+            auth.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, auth);
+            proxy_tls()?
+        }
+    };
+    connect(request, tls).await
+}
+
+fn proxy_tls() -> Result<rustls::ClientConfig> {
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -126,6 +146,18 @@ pub(super) async fn connect(
         webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
     ))
     .with_no_client_auth();
+    Ok(tls)
+}
+
+async fn connect(
+    request: tokio_tungstenite::tungstenite::http::Request<()>,
+    tls: rustls::ClientConfig,
+) -> Result<Option<Socket>> {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME))
+        .max_frame_size(Some(MAX_FRAME))
+        .write_buffer_size(0);
+
     match timeout(
         IO,
         connect_async_tls_with_config(
@@ -167,12 +199,8 @@ async fn connected(
     profile: &Profile,
     known: Option<mellow_wire::devices::Revision>,
 ) -> Result<Stop> {
-    let mut request = profile.endpoint.as_str().into_client_request()?;
-    let mut auth = format!("Bearer {}", profile.token)
-        .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
-    auth.set_sensitive(true);
-    request.headers_mut().insert(AUTHORIZATION, auth);
-    let Some(mut socket) = connect(request).await? else {
+    let Some(mut socket) = authenticated(&profile.endpoint, "/v1/live", &profile.token).await?
+    else {
         return Ok(Stop::Access);
     };
     // Ask for one overlapping entry. A restored relay can have exactly the

@@ -14,7 +14,12 @@ fn target(trial: &str) -> Result<(&str, Id)> {
     validate_endpoint(endpoint)?;
     let scope: Id = scope.parse()?;
     ensure!(
-        endpoint.starts_with("wss://") && !scope.is_nil(),
+        endpoint.starts_with("wss://")
+            && !scope.is_nil()
+            && matches!(
+                mellow_wire::link::Transport::parse(endpoint),
+                Some(mellow_wire::link::Transport::Proxy)
+            ),
         "Invalid test address."
     );
     Ok((endpoint, scope))
@@ -44,7 +49,7 @@ pub async fn join_trial(trial: &str, installation: Id) -> Result<Vec<u8>> {
         .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()?;
     id.set_sensitive(true);
     headers.insert("x-mellow-installation", id);
-    let mut socket = connect(request)
+    let mut socket = connect(request, super::proxy_tls()?)
         .await?
         .context("This device is not allowed to join the test.")?;
     let Some(Ok(Message::Binary(data))) = timeout(IO, socket.next()).await? else {
