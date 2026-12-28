@@ -98,6 +98,10 @@ Open **Sync** to see how many changes are pending on this device. **Server respo
 
 After five seconds, **Changes pending for** shows how long changes have been waiting. All three times start over when you reopen the profile. An unlocked isolated Space has its own status. If sync pauses, leave the profile intact and check the reason in **Sync** before reconnecting.
 
+**Sync paused** can apply to a single Space. If a change arrives while the Space is locked and Mellow Next still can’t read it after you unlock, you can still see the last verified tabs and your own edits. Other Spaces continue to sync. Keep the affected profile and check for a newer browser build.
+
+If the server’s identity changes or part of its history disappears, Mellow Next pauses sync across the profile. You can still browse and make local edits. Switching offline and back won’t clear the warning. Check that the original server and its current database are running before reopening the profile. If you only have a backup, [restore to a new relay](#restore-to-a-new-relay).
+
 ### Copy local tabs into sync
 
 Linking a device leaves its existing tabs in the local profile. To copy an ordinary Space or Essentials, switch to synced tabs and open **Sync → Copy local tabs**. Choose one ordinary Space or **Essentials**. Check the names and full addresses, including any private information in the links. Choose **Copy to sync** to confirm.
