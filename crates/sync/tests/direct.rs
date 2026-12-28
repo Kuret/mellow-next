@@ -1,0 +1,123 @@
+//! Admission tests for the standalone TLS listener. The setup code may open
+//! only the link route and must never be accepted as an HTTP header.
+use mellow_relay::{Log, router, serve_direct};
+use mellow_wire::{
+    direct::Identity,
+    link::{Authentication, Transport},
+};
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio_tungstenite::{
+    Connector, connect_async, connect_async_tls_with_config,
+    tungstenite::{Error, client::IntoClientRequest, http::header},
+};
+
+async fn upgrade(
+    host: &str,
+    route: &str,
+    auth: Authentication<'_>,
+    extra: Option<(header::HeaderName, &str)>,
+) -> u16 {
+    let Authentication::Key { identity, pin } = auth else {
+        panic!()
+    };
+    let mut request = format!("wss://{host}{route}")
+        .into_client_request()
+        .unwrap();
+    if let Some((header, value)) = extra {
+        request.headers_mut().insert(header, value.parse().unwrap());
+    }
+    let tls = Connector::Rustls(Arc::new(identity.client(pin).unwrap()));
+    match connect_async_tls_with_config(request, None, true, Some(tls)).await {
+        Ok((_, response)) => response.status().as_u16(),
+        Err(Error::Http(response)) => response.status().as_u16(),
+        _ => panic!("Expected an authenticated TLS channel"),
+    }
+}
+
+#[tokio::test]
+async fn the_tls_proof_is_required_but_does_not_grant_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("relay.sqlite");
+    let mut log = Log::create(&path).unwrap();
+    let identity = Identity::from_seed(&[4; 32]).unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = socket.local_addr().unwrap().to_string();
+    let endpoint = Transport::direct_endpoint(&host, identity.fingerprint()).unwrap();
+    let code = log.first_device(&endpoint, false).unwrap();
+    let mode = code.transport();
+    let direct = tokio::spawn(serve_direct(socket, log, identity));
+
+    let setup = || mode.authenticate(code.permit()).unwrap();
+    let unknown = mode.issue();
+    for path in ["/v1/link", "/v1/live", "/v1/devices", "/v1/recovery"] {
+        assert_eq!(
+            upgrade(&host, path, mode.authenticate(&unknown).unwrap(), None).await,
+            401
+        );
+        let expected = if path == "/v1/link" { 101 } else { 401 };
+        assert_eq!(upgrade(&host, path, setup(), None).await, expected);
+    }
+    assert_eq!(
+        upgrade(
+            &host,
+            "/v1/link",
+            setup(),
+            Some((header::AUTHORIZATION, "Bearer untrusted"))
+        )
+        .await,
+        401
+    );
+    assert_eq!(
+        upgrade(
+            &host,
+            "/v1/link",
+            setup(),
+            Some((header::ORIGIN, "https://browser.test"))
+        )
+        .await,
+        403
+    );
+    assert_eq!(upgrade(&host, "/v1/link?a=b", setup(), None).await, 403);
+    for route in ["/v1/join", "/", "/status", "/personal"] {
+        assert_eq!(upgrade(&host, route, setup(), None).await, 404);
+    }
+    assert!(connect_async(format!("ws://{host}/v1/link")).await.is_err());
+    assert_eq!(upgrade(&host, "/v1/link", setup(), None).await, 101);
+    direct.abort();
+
+    // Accidentally mounting this database on an ordinary proxy must fail closed.
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let plain = format!("ws://{}/v1/link", socket.local_addr().unwrap());
+    let router = router(Log::open(&path).unwrap());
+    let proxy = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
+    let mut request = plain.into_client_request().unwrap();
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", Transport::Proxy.issue().as_str())
+            .parse()
+            .unwrap(),
+    );
+    assert!(matches!(connect_async(request).await,Err(Error::Http(r)) if r.status()==401));
+    proxy.abort();
+}
+
+#[tokio::test]
+async fn refuses_a_different_identity_before_listening() {
+    for address in [
+        "wss://relay.test/v1/live".to_string(),
+        Transport::direct_endpoint("relay.test", [1; 32]).unwrap(),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+        log.first_device(&address, false).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let wrong = Identity::from_seed(&[2; 32]).unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            serve_direct(listener, log, wrong),
+        )
+        .await;
+        assert!(result.unwrap().is_err());
+    }
+}
