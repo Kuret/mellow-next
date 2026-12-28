@@ -2,7 +2,7 @@
 
 **28 December 2026 · Linux experiment**
 
-Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Linux. Ladybird is available only in a separate lab build and only on a local test page. The Linux preview offers Chromium, Gecko and optional WebKit. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
+Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Linux. A separate lab build runs Ladybird only on local test pages. The Linux preview offers Chromium, Gecko and optional WebKit. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
 
 ## Where it can run
 
@@ -32,9 +32,12 @@ To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the 
 
 ```sh
 scripts/ladybird-window.sh
+scripts/ladybird-window.sh --sites
 ```
 
-The [window test](../scripts/ladybird-window.sh) builds the experimental desktop app in `target/ladybird/desktop`. The two clients, the test site and the relay run in a private network namespace on a headless Wayland display. The app can offer Ladybird only for the test site's `/case/compare` address. The Ladybird pane supports pointer input and navigation keys. It rejects text entry. The helper also checks the address and refuses to start if a network interface other than loopback is present. It receives no personal profile or sync credentials. No Ladybird preference is stored or sent to other devices.
+The [window test](../scripts/ladybird-window.sh) builds the experimental desktop app in `target/ladybird/desktop`. The two clients, the test site and the relay run in a private network namespace on a headless Wayland display. The first command runs **Compare with linked input**. The lab build offers Ladybird in this menu only at the test site’s `/case/compare` address. The Ladybird pane supports pointer input and navigation keys. It rejects text entry. The helper also checks the address and refuses to start if a network interface other than loopback is present. It receives no personal profile or sync credentials. No Ladybird preference is stored or sent to other devices.
+
+The second command tests [Space locks](#space-locks-in-the-browser). It starts a private D-Bus session and a temporary GNOME keyring. It routes only `/field-check` and `/field-check?save` on the test server’s port to Ladybird.
 
 ## What passed
 
@@ -70,11 +73,17 @@ The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separat
 - **Busy page.** The helper answered while a page was busy. The [renderer check](../helpers/ladybird/comparison.h) waited for the page itself to respond without running JavaScript in the tab.
 - **Stalled helper.** With the profile process suspended, the host discarded its frames and events immediately. A second profile still accepted typing. Reopening the first waited for the old writer to stop and restored the last saved sign-in. The old helper, its observed children and its temporary directory were gone. Three consecutive runs passed.
 
-These checks cover the engine’s local stores and the desktop host. We still need to exercise real Space locks, browsing history and extension permissions.
+## Space locks in the browser
+
+The [browser smoke test](../scripts/browser-smoke.py) opened two ordinary Spaces in the same window and checked that they shared one Ladybird process and one sign-in. A passwordless isolated Space and a protected Space each had a separate sign-in. Locking each Space stopped its helper. Unlocking restored its sign-in. Turning off saved site data for the isolated Space left the ordinary profile signed in across a browser restart.
+
+The server checked the actual cookie. The page also checked local storage, IndexedDB, Cache Storage and a service worker registration. Ladybird [allows Secure cookies on loopback](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibHTTP/Cookie/Cookie.cpp#L99-L104). This test used local HTTP and did not exercise certificate validation.
+
+The first run failed because the saved site-data path exceeded the [Unix socket limit](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Process.cpp#L562-L569). The helper now uses a [named profile](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Profile.cpp#L146-L158) with a short, temporary runtime directory. It takes an exclusive lock on the saved directory and checks where Ladybird put the profile. A separate [profile test](../crates/host/tests/web/ladybird_profiles.rs) opened a store under 18 nested directories and kept its sign-in after restart.
 
 ## Before offering it in the engine menu
 
 1. Test keyboard focus, text composition, video and process cleanup alongside other engines. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
-2. Repeat the profile checks through the sidebar. Verify that locking a Space removes every live view and that extensions cannot see another Space’s tabs.
+2. Check local browsing history and extension permissions. Verify that extensions cannot see another Space’s tabs.
 3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.
