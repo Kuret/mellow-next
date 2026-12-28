@@ -100,7 +100,7 @@ internal fun BrowserState.suggestions(
             Suggestion(label, query, R.drawable.ic_check) {
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
-                    Card.NewFolder -> action(Action.NEW_FOLDER, sheet.id, query)
+                    Card.NewFolder -> createFolder(sheet.id, query)
                     Card.RenameSpace -> mutate { renameSpace(sheet.id, query) }
                     Card.Rename -> action(Action.RENAME, sheet.id, query)
                     else -> Unit

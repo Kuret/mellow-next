@@ -22,6 +22,23 @@ class BrowserStateTest {
     }
 
     @Test
+    fun newSubfolderExpandsItsAncestorsWithoutOpeningPages() = runBrowser {
+        val root = core.perform(Action.NEW_FOLDER, "", "Trip")
+        observe()
+        collapse(root)
+        createFolder(root, "Stops")
+        drain()
+        assertTrue(folded.isEmpty())
+        assertEquals(root, side.rows.last().parentId)
+        assertTrue(tabs.isEmpty())
+        val nested = side.rows.last().id
+        createFolder(nested, "Hotels")
+        drain()
+        assertEquals(2u, side.rows.last().depth)
+        assertEquals(nested, side.rows.last().parentId)
+    }
+
+    @Test
     fun pageLinksRespectTheSourceAndOnlyLoadOnSelection() = runBrowser {
         val tab = core.openUrl("", "https://walks.test/")
         observe()

@@ -711,6 +711,8 @@ private fun TabActions(state: BrowserState, id: String) {
                 }
             }
         }
+        if (item.folder)
+            Option(R.drawable.ic_folder_plus, "New subfolder") { state.show(Card.NewFolder, id) }
         Option(R.drawable.ic_pencil, "Rename") { state.show(Card.Rename, id) }
         Option(R.drawable.ic_folder_input, "Move to…") { state.show(Card.Move, id) }
         Option(R.drawable.ic_arrow_up, "Move up") { state.action(Action.MOVE_UP, id) }

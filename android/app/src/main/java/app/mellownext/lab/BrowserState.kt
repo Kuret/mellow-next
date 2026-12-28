@@ -887,21 +887,40 @@ internal class BrowserState(
         }
     }
 
-    fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
+    internal fun <T> editTabs(
+        space: String,
+        operation: Session.() -> T,
+        finish: (T) -> Unit = {},
+    ) {
         if (space != side.spaceId || side.locked) return
         dismiss()
         queue {
             if (space != side.spaceId || side.locked) return@queue
-            withContext(io) { core.placeRow(item.id, item.positionId, space, placement, anchor) }
+            val result = withContext(io) { core.operation() }
             update()
-            if (folded.isNotEmpty()) {
-                val rows = side.rows.associateBy { it.id }
-                var parent = rows[item.id]?.parentId
-                val reveal = mutableSetOf<String>()
-                while (!parent.isNullOrEmpty() && reveal.add(parent)) parent =
-                    rows[parent]?.parentId
-                folded -= reveal
-            }
+            if (space == side.spaceId && !side.locked) finish(result)
+        }
+    }
+
+    fun createFolder(parent: String, title: String, picks: List<TabPick> = emptyList()) {
+        val space = side.spaceId
+        val destination = if (parent == space) "" else parent
+        editTabs(space, { folderWithTabs(space, destination, title, picks) }) { revealRow(it) }
+    }
+
+    private fun revealRow(id: String) {
+        if (folded.isNotEmpty()) {
+            val rows = side.rows.associateBy { it.id }
+            var parent = rows[id]?.parentId
+            val reveal = mutableSetOf<String>()
+            while (!parent.isNullOrEmpty() && reveal.add(parent)) parent = rows[parent]?.parentId
+            folded -= reveal
+        }
+    }
+
+    fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
+        editTabs(space, { placeRow(item.id, item.positionId, space, placement, anchor) }) {
+            revealRow(item.id)
         }
     }
 
