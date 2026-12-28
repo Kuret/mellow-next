@@ -861,6 +861,53 @@ class MobileWindowTest {
 
     @Config(qualifiers = "w772dp-h740dp-mdpi")
     @Test
+    fun videoUsesTheUnfoldedDisplayWithoutChangingTheSplit() =
+        window("Dusk", factory = { Surface(it) }) {
+            compose.runOnIdle {
+                val one = core.openUrl(side.spaceId, "https://ridge.test/watch")
+                val two = core.openUrl(side.spaceId, "https://lake.test/watch")
+                core.splitTabs(one.id, two.id, false)
+                observe()
+                select(two.id)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
+            val grid = layout
+            val page = current!!
+            val video = page.driver as Surface
+            val other = tabs.getValue(panes.first { it != page.id })
+            var exits = 0
+            compose.runOnIdle {
+                page.committed(page.url, true)
+                page.finished(true)
+                page.presentFullscreen(video, null) { exits++ }
+                assertNotNull(fullscreen)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Hide sidebar").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Show sidebar").assertDoesNotExist()
+            compose.runOnIdle {
+                assertSame(page, current)
+                assertFalse(other.visible)
+                assertTrue(page.visible)
+                assertTrue(page.focused)
+                assertEquals(0, video.releases)
+                assertEquals(grid, layout)
+                assertTrue(back())
+                assertEquals(1, exits)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
+            compose.onNodeWithContentDescription("Hide sidebar").assertIsDisplayed()
+            compose.runOnIdle {
+                assertSame(page, current)
+                assertEquals(grid, layout)
+                assertTrue(other.visible)
+                assertEquals(1, video.attached)
+                assertNull(fullscreen)
+            }
+        }
+
+    @Config(qualifiers = "w772dp-h740dp-mdpi")
+    @Test
     fun unfoldedTabletDocksAutomatically() =
         window("Dusk") {
             compose.onNodeWithContentDescription("Hide sidebar").assertIsDisplayed()

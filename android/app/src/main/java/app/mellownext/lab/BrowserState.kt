@@ -183,8 +183,12 @@ internal class BrowserState(
     val panes
         get() = layout?.project(selected, wide) ?: listOf(selected)
 
+    val fullscreen
+        get() =
+            current?.fullscreen?.takeIf { foreground && !side.locked && current?.failure == null }
+
     val docked
-        get() = wide && !prefs.compact
+        get() = wide && !prefs.compact && fullscreen == null
 
     // Serialize local actions and callbacks. The observation of the next
     // revision cannot race a renderer updating its own navigation ID.
@@ -483,6 +487,7 @@ internal class BrowserState(
     }
 
     private fun unobstruct() {
+        current?.exitFullscreen()
         cancelSwitch()
         dismiss()
         revealing = false
@@ -702,6 +707,7 @@ internal class BrowserState(
 
     fun focus(id: String) {
         if (id == selected || id !in panes || id !in tabs) return
+        current?.exitFullscreen()
         cancelSwitch()
         selected = id
         tabs[id]?.lastUsed = ++generation
@@ -713,6 +719,7 @@ internal class BrowserState(
             dismiss()
             return
         }
+        current?.exitFullscreen()
         cancelSwitch()
         dismiss()
         choices[side.spaceId] = selected
@@ -967,6 +974,7 @@ internal class BrowserState(
 
     fun back(): Boolean {
         when {
+            current?.fullscreen != null -> current?.exitFullscreen()
             current?.links?.current != null -> current?.links?.reset()
             sheet != null -> dismiss()
             revealing -> revealing = false

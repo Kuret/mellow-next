@@ -303,6 +303,15 @@ internal class ChromiumPage(
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (closed) callback.onCustomViewHidden()
+            else page.presentFullscreen(this@ChromiumPage, view, callback::onCustomViewHidden)
+        }
+
+        override fun onHideCustomView() {
+            page.fullscreenEnded(this@ChromiumPage)
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (!closed) page.progress = newProgress
         }
@@ -496,6 +505,7 @@ internal class ChromiumPage(
     }
 
     override fun close() {
+        page.fullscreenEnded(this)
         closed = true
         page.links.reset()
         page.questions.cancel()

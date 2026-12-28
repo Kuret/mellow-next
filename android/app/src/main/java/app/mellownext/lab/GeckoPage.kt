@@ -145,6 +145,15 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     }
 
     private inner class Content : GeckoSession.ContentDelegate {
+        override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+            if (!session.valid()) return
+            if (fullScreen)
+                page.presentFullscreen(this@GeckoPage, null) {
+                    if (session.valid() && session.isOpen) session.exitFullScreen()
+                }
+            else page.fullscreenEnded(this@GeckoPage)
+        }
+
         override fun onContextMenu(
             session: GeckoSession,
             screenX: Int,
@@ -323,6 +332,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun close() {
         if (closed) return
+        page.fullscreenEnded(this)
         closed = true
         page.links.reset()
         page.questions.cancel()

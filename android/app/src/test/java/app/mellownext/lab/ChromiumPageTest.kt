@@ -20,6 +20,55 @@ class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun customVideoBelongsOnlyToTheForegroundViewAndReturnsItsCallbackOnce() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://lake.test/film?q=private")
+            val tab =
+                MobileTab(
+                    core.sidebar().rows.single(),
+                    Engine.Chromium,
+                    { page, action -> page.document.action(core) },
+                    { _, _ -> fail() },
+                    sites = MobileSites(core.mobileSiteId()),
+                )
+            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            tab.driver = adapter
+            val view = adapter.attach(screen.get()) as WebView
+            val chrome = checkNotNull(view.webChromeClient)
+            val player = android.view.View(screen.get())
+            var exits = 0
+            val exit = WebChromeClient.CustomViewCallback { exits++ }
+            tab.committed(start.url, true)
+            tab.finished(true)
+            chrome.onShowCustomView(player, exit)
+            assertNull(tab.fullscreen)
+            assertEquals(1, exits)
+            tab.lifecycle(true, true)
+            chrome.onShowCustomView(player, exit)
+            assertSame(player, tab.fullscreen?.view)
+            assertEquals("https://lake.test", tab.fullscreen?.origin)
+            tab.exitFullscreen()
+            chrome.onHideCustomView()
+            assertNull(tab.fullscreen)
+            assertEquals(2, exits)
+            chrome.onShowCustomView(player, exit)
+            chrome.onHideCustomView()
+            assertNull(tab.fullscreen)
+            assertEquals(2, exits)
+            chrome.onShowCustomView(player, exit)
+            tab.lifecycle(false, false)
+            assertNull(tab.fullscreen)
+            assertEquals(3, exits)
+            tab.lifecycle(true, true)
+            chrome.onShowCustomView(player, exit)
+            tab.destroy()
+            assertEquals(4, exits)
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
     fun longPressUsesTheAnchorAndNeverTheImageSource() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->

@@ -131,7 +131,8 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
     val p = LocalShades.current
     val row = state.side.item(id)
     val page = state.tabs[id]
-    val split = state.panes.size > 1
+    if (state.fullscreen != null && id != state.selected) return
+    val split = state.fullscreen == null && state.panes.size > 1
     val rounded = state.docked || split
     val shape = RoundedCornerShape(if (rounded) 13.dp else 0.dp)
     Box(modifier.clip(shape).background(p.panel)) {
@@ -245,17 +246,17 @@ private fun SplitPages(
         if (stacked) {
             Column(Modifier.fillMaxSize()) {
                 Pane(state, ids[0], actions, Modifier.fillMaxWidth().weight(share))
-                Spacer(Modifier.height(8.dp))
+                if (state.fullscreen == null) Spacer(Modifier.height(8.dp))
                 Pane(state, ids[1], actions, Modifier.fillMaxWidth().weight(1f - share))
             }
         } else {
             Row(Modifier.fillMaxSize()) {
                 Pane(state, ids[0], actions, Modifier.fillMaxHeight().weight(share))
-                Spacer(Modifier.width(8.dp))
+                if (state.fullscreen == null) Spacer(Modifier.width(8.dp))
                 Pane(state, ids[1], actions, Modifier.fillMaxHeight().weight(1f - share))
             }
         }
-        if (divider != null) {
+        if (divider != null && state.fullscreen == null) {
             val pos = with(LocalDensity.current) { (size * share).toDp() } - 12.dp
             val handle =
                 if (stacked)
@@ -314,7 +315,7 @@ internal fun MobileCanvas(state: BrowserState, actions: MobileActions, modifier:
             layout != null && visible.size == 2 -> SplitPages(state, actions, visible, layout)
             else -> Pane(state, state.selected, actions, Modifier.fillMaxSize())
         }
-        if (layout != null && layout.panes.size > visible.size) {
+        if (state.fullscreen == null && layout != null && layout.panes.size > visible.size) {
             val all = layout.panes.map { it.tab }
             val index = all.indexOf(state.selected)
             val shape = RoundedCornerShape(15.dp)

@@ -49,6 +49,14 @@ internal interface NativePage {
     fun close()
 }
 
+/** The DOM or WebView supplies a temporary surface, never a new tab or layout. */
+internal class Fullscreen(
+    val driver: NativePage,
+    val view: View?,
+    val origin: String,
+    val exit: () -> Unit,
+)
+
 internal class MobileTab(
     row: Row,
     val engine: Engine,
@@ -65,6 +73,37 @@ internal class MobileTab(
     val openedRevision = row.navigationId
     val document = LiveDocument(Visit(id, row.navigationId, row.url), row.title)
     var driver by mutableStateOf<NativePage?>(null)
+    var fullscreen by mutableStateOf<Fullscreen?>(null)
+        private set
+
+    fun presentFullscreen(owner: NativePage, view: View?, exit: () -> Unit) {
+        val origin = activeOrigin
+        if (
+            !alive ||
+                !visible ||
+                !focused ||
+                recovered ||
+                origin == null ||
+                driver !== owner ||
+                view?.parent != null ||
+                fullscreen != null
+        ) {
+            exit()
+            return
+        }
+        fullscreen = Fullscreen(owner, view, origin, exit)
+    }
+
+    fun fullscreenEnded(owner: NativePage) {
+        if (fullscreen?.driver === owner) fullscreen = null
+    }
+
+    fun exitFullscreen() {
+        val mode = fullscreen ?: return
+        fullscreen = null
+        runCatching { mode.exit() }
+    }
+
     var muted by mutableStateOf(false)
         private set
 
@@ -159,6 +198,7 @@ internal class MobileTab(
 
     fun started() {
         if (!alive) return
+        exitFullscreen()
         forms.invalidate()
         links.reset()
         hasCommit = false
@@ -174,6 +214,7 @@ internal class MobileTab(
     fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
         if (!alive) return
         val dest = webAddress(value) ?: return
+        if (!sameDocument) exitFullscreen()
         if (!sameDocument || dest.url != url) links.reset()
         val allowed =
             share && (!sameDocument || (hasCommit && !localResult && sameWebOrigin(url, dest.url)))
@@ -260,6 +301,7 @@ internal class MobileTab(
         private set
 
     fun recover(previous: Boolean = false) {
+        exitFullscreen()
         this.previous = previous
         links.reset()
         forms.invalidate()
@@ -280,6 +322,7 @@ internal class MobileTab(
         forms.update()
         syncSound()
         if (!focused) {
+            exitFullscreen()
             links.reset()
             questions.cancel()
         }
@@ -302,6 +345,7 @@ internal class MobileTab(
 
     fun destroy() {
         if (!alive) return
+        exitFullscreen()
         forms.invalidate()
         alive = false
         links.reset()

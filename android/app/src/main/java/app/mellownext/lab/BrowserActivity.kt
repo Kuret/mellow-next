@@ -251,11 +251,16 @@ class BrowserActivity : ComponentActivity() {
                             BackHandler(enabled = state.separate && !busy) {
                                 actions.leave()
                             }
+                            val video = state.fullscreen
+                            if (video != null) ImmersiveVideo(window)
                             MobileWindow(
                                 state,
                                 actions,
                                 Modifier.fillMaxSize()
-                                    .safeDrawingPadding()
+                                    .then(
+                                        if (video == null) Modifier.safeDrawingPadding()
+                                        else Modifier
+                                    )
                                     .imePadding()
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )

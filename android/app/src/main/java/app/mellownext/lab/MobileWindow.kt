@@ -156,7 +156,8 @@ internal fun MobileWindow(
         val dockWidth = if (maxWidth >= 920.dp) 280.dp else 264.dp
         val wide = maxWidth >= 648.dp
         SideEffect { state.wide = wide }
-        val docked = wide && !state.prefs.compact
+        val fullscreen = state.fullscreen
+        val docked = wide && !state.prefs.compact && fullscreen == null
         LaunchedEffect(docked) { if (docked) state.revealing = false }
         val links = state.current?.links
         val link = links?.current
@@ -189,12 +190,17 @@ internal fun MobileWindow(
             )
             if (docked) MobileSidebar(state, Modifier.width(dockWidth).fillMaxHeight().align(edge))
         }
-        if (!docked) {
+        if (!docked && fullscreen == null) {
             SlidingSidebar(
                 state,
                 Modifier.fillMaxSize()
                     .then(if (sheet != null) Modifier.clearAndSetSemantics {} else Modifier),
             )
+        }
+        if (fullscreen != null) {
+            key(fullscreen) {
+                FullscreenSurface(fullscreen) { state.current?.exitFullscreen() }
+            }
         }
         if (state.localCopy.showing) LocalCopyDialog(state)
         else if (sheet != null)

@@ -5,6 +5,11 @@ import android.view.KeyEvent
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     if (!state.reviewing && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        if (
+            state.fullscreen != null &&
+                (event.keyCode == KeyEvent.KEYCODE_ESCAPE || event.keyCode == KeyEvent.KEYCODE_F11)
+        )
+            return state.back()
         if (event.isCtrlPressed && !event.isAltPressed) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_T ->
