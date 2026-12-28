@@ -729,3 +729,37 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
     tab.type_key(66, 2, "B");
     tab.title("0/0:a%.🗾/B")
 }
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_dynamic_rule() -> Result<()> {
+    let source = Site::new(String::new())?;
+    let site = Site::new(source.origin.replace("127.0.0.1", "localhost"))?;
+    let control = Site::new(source.origin.clone())?;
+    let dir = tempfile::tempdir()?;
+    let store = || mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4());
+    let saved = store()?;
+    let open = |owner: &mut SiteData, page: &Site| -> Result<Tab> {
+        let host = launch(
+            owner,
+            format!("{}/dynamic", page.origin),
+            Size::new(1152, 1180),
+        )?;
+        let tab = Tab { host, seen: vec![] };
+        tab.host.web(A::Focus(true));
+        Ok(tab)
+    };
+    {
+        let mut profile = SiteData::saved(saved.clone());
+        let mut tab = open(&mut profile, &site)?;
+        tab.title("Badge loaded")?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        dynamic::set_rule(&mut tab, "127.0.0.1 localhost * block\n")?;
+        tab.host.web(A::Reload { fresh: true });
+        tab.title("Badge blocked")?;
+    }
+    open(&mut SiteData::saved(saved.clone()), &site)?.title("Badge blocked")?;
+    // The control requests the very same file using a different hostname.
+    open(&mut SiteData::saved(saved), &control)?.title("Badge loaded")?;
+    open(&mut SiteData::restricted(Some(store()?)), &site)?.title("Badge loaded")?;
+    Ok(())
+}

@@ -29,7 +29,10 @@ mod composition;
 mod dialogs;
 #[path = "web/downloads.rs"]
 mod downloads;
-#[cfg(all(target_os = "linux", feature = "extension-tests"))]
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "extension-tests", feature = "ladybird-profiles")
+))]
 #[path = "web/dynamic.rs"]
 mod dynamic;
 #[cfg(any(target_os = "linux", target_os = "windows"))]

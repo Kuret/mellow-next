@@ -1,14 +1,18 @@
 //! Exercise the real Dashboard in disposable profiles. Change a firewall
 //! rule through the UI without injecting scripts or rewriting uBO storage.
 use super::*;
-use mellow_host::{BlockerPanel::*, Frame, SiteData};
+#[cfg(feature = "extension-tests")]
+use mellow_host::SiteData;
+use mellow_host::{BlockerPanel::*, Frame};
 
+#[cfg(feature = "extension-tests")]
 #[test]
 #[ignore = "requires Gecko plus the pinned extension"]
 fn gecko_dynamic_rule() -> Result<()> {
     check(|profile, url, size| profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
 
+#[cfg(feature = "extension-tests")]
 pub(super) fn check(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
@@ -32,7 +36,7 @@ pub(super) fn check(
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
         let mut separate = open(&mut other)?;
         separate.title("Badge loaded")?;
-        set_rule(&mut tab)?;
+        set_rule(&mut tab, "rules.localhost assets.localhost * block\n")?;
         tab.host.web(A::Reload { fresh: true });
         tab.title("Badge blocked")?;
         // Same destination, different site. A global block must fail.
@@ -51,7 +55,7 @@ pub(super) fn check(
     Ok(())
 }
 
-fn set_rule(tab: &mut Tab) -> Result<()> {
+pub(super) fn set_rule(tab: &mut Tab, rule: &str) -> Result<()> {
     // The pinned extension's English light theme at 100%. Wait for
     // Settings, the checkbox and each editor action to finish painting.
     let red = |frame: &Frame, x: usize, y: usize| frame.pixels[(y * 1152 + x) * 4 + 2];
@@ -76,8 +80,7 @@ fn set_rule(tab: &mut Tab) -> Result<()> {
     tab.paint(|f| blue(f, 354, 35) && (217..226).any(|y| (615..900).any(|x| red(f, x, y) < 90)))?;
     tab.click_at(809., 222., Button::Left);
     tab.key(36); // Home in the temporary rules editor
-    tab.host
-        .web(A::Text("rules.localhost assets.localhost * block\n".into()));
+    tab.host.web(A::Text(rule.into()));
     tab.paint(|f| blue(f, 996, 128))?;
     tab.click_at(990., 139., Button::Left); // Save
     let commit_enabled = |f: &Frame| (704..736).any(|x| red(f, x, 139) < 80);
