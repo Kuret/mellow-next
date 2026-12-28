@@ -74,14 +74,19 @@ impl Transport {
             return None;
         };
         let (origin, _) = endpoint.strip_prefix("wss://")?.split_once(DIRECT)?;
-        let id = pin[..12]
+        Some(format!("{origin}\nServer ID {}", Self::server_id(pin)))
+    }
+
+    /// Short comparison string for the operator and the device. Callers
+    /// deciding which server to trust must still use the full fingerprint.
+    pub fn server_id(pin: Credential) -> String {
+        pin[..12]
             .as_chunks::<3>()
             .0
             .iter()
             .map(|b| format!("{:02X}{:02X}{:02X}", b[0], b[1], b[2]))
             .collect::<Vec<_>>()
-            .join("-");
-        Some(format!("{origin}\nServer ID {id}"))
+            .join("-")
     }
 
     /// The caller must put this secret only in the local protected profile or

@@ -12,6 +12,8 @@ pub fn credential_digest(token: &str) -> Credential {
 pub fn valid_endpoint(endpoint: &str) -> bool {
     Transport::parse(endpoint).is_some()
 }
+mod replacement;
+pub use replacement::ServerChange;
 mod code;
 pub use code::{LinkCode, MAX_CODE};
 
