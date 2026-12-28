@@ -18,6 +18,31 @@ internal class MobileSites(
     val gecko = if (testing) "compare-$token" else "mellow-$token"
 }
 
+// A WebView service worker can outlive every tab. The network callback
+// holds only this grant, never a tab, a Space id or the browser session.
+internal class WorkerNetwork(private val protectedSpace: Boolean) {
+    @Volatile private var locked = false
+    val blocked
+        get() = protectedSpace || locked
+
+    private var stop: (() -> Unit)? = null
+
+    // All tabs share one service worker controller per named profile.
+    fun bind(stopLoading: () -> Unit) {
+        check(!locked)
+        stop = stopLoading
+    }
+
+    fun lock() {
+        locked = true
+        val stopLoading = stop
+        stop = null
+        // The client continues to deny new requests even if the old
+        // provider has gone away before it can apply this preference.
+        runCatching { stopLoading?.invoke() }
+    }
+}
+
 /** Private GeckoView storage is shared only by isolated tabs in this window. */
 internal class MobilePartition(
     val id: String,
@@ -26,8 +51,10 @@ internal class MobilePartition(
 ) {
     val context = "isolated-" + UUID.randomUUID()
     var erase: (() -> Unit)? = null
+    val workers = WorkerNetwork(protectedSpace)
 
     fun close() {
+        workers.lock()
         val clear = erase
         erase = null
         clear?.invoke()

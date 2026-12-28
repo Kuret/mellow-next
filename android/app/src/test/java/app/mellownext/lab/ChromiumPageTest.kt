@@ -294,6 +294,12 @@ class ChromiumPageTest {
                 page.driver = adapter
                 val view = adapter.attach(screen.get()) as WebView
                 assertTrue(ShadowWorkers.settings.blockNetworkLoads)
+                assertEquals(
+                    403,
+                    ShadowWorkers.client
+                        ?.shouldInterceptRequest(Resource("https://private.test/control.js"))
+                        ?.statusCode,
+                )
                 assertFalse(view.settings.allowContentAccess)
                 assertFalse(view.settings.allowFileAccess)
                 page.committed(ref.url, true)
@@ -305,6 +311,60 @@ class ChromiumPageTest {
                 assertFalse(page.alive)
                 core.lock()
             }
+        }
+        screen.pause().stop().destroy()
+    }
+
+    @Test
+    fun lockingRevokesOldWorkersEvenIfTheSameNamedProfileReopens() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { root ->
+            val resource = Resource("https://lake.test/conditions.json")
+            val profile = MobileSites(root.mobileSiteId())
+            val opened = root.openUrl("", "https://lake.test/")
+            val row = root.sidebar().rows.single { it.id == opened.id }
+            val scope = MobilePartition("office", profile.webView)
+            fun attach(partition: MobilePartition): MobileTab {
+                val tab =
+                    MobileTab(
+                        row,
+                        Engine.Chromium,
+                        { _, _ -> },
+                        { _, _ -> },
+                        sites = profile,
+                        partition = partition,
+                    )
+                val page =
+                    ChromiumPage(tab) { _, name ->
+                        assertEquals(profile.webView, name)
+                        ServiceWorkerController.getInstance()
+                    }
+                tab.driver = page
+                page.attach(screen.get())
+                return tab
+            }
+            val first = attach(scope)
+            val client = requireNotNull(ShadowWorkers.client)
+            val second = attach(scope)
+            val other = requireNotNull(ShadowWorkers.client)
+            assertFalse(ShadowWorkers.settings.blockNetworkLoads)
+            assertNull(client.shouldInterceptRequest(resource))
+            first.destroy()
+            assertNull(other.shouldInterceptRequest(resource))
+            second.destroy()
+            scope.close()
+            assertTrue(ShadowWorkers.settings.blockNetworkLoads)
+            assertEquals(403, client.shouldInterceptRequest(resource)?.statusCode)
+            assertEquals(403, other.shouldInterceptRequest(resource)?.statusCode)
+            assertTrue(runCatching { attach(scope) }.isFailure)
+            val next = MobilePartition("office", profile.webView)
+            val tab = attach(next)
+            assertFalse(ShadowWorkers.settings.blockNetworkLoads)
+            assertNull(ShadowWorkers.client?.shouldInterceptRequest(resource))
+            assertEquals(403, client.shouldInterceptRequest(resource)?.statusCode)
+            assertEquals(403, other.shouldInterceptRequest(resource)?.statusCode)
+            tab.destroy()
+            next.close()
         }
         screen.pause().stop().destroy()
     }

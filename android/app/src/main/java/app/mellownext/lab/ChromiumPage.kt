@@ -56,21 +56,22 @@ private fun WebResourceRequest.filtered(document: String = ""): WebResourceRespo
                 }
         }
     val source = header("Referer") ?: document
-    if (blockedResource(url.toString(), source, kind, method)) {
-        return WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            403,
-            "Blocked",
-            emptyMap(),
-            byteArrayOf().inputStream(),
-        )
-    }
-    return null
+    return if (blockedResource(url.toString(), source, kind, method)) blocked() else null
 }
 
-private object WorkerFilter : ServiceWorkerClient() {
-    override fun shouldInterceptRequest(request: WebResourceRequest) = request.filtered()
+private fun blocked() =
+    WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        403,
+        "Blocked",
+        emptyMap(),
+        byteArrayOf().inputStream(),
+    )
+
+private class WorkerFilter(private val access: WorkerNetwork?) : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest) =
+        if (access?.blocked == true) blocked() else request.filtered()
 }
 
 private fun attachProfile(view: WebView, name: String): ServiceWorkerController {
@@ -123,13 +124,16 @@ internal class ChromiumPage(
     private fun configureWorkers(workers: ServiceWorkerController) {
         workers.serviceWorkerWebSettings.allowFileAccess = false
         workers.serviceWorkerWebSettings.allowContentAccess = false
-        // A service worker may outlive the last WebView. Keep the network
-        // closed to workers in saved protected profiles, even before lock.
-        if (protectedProfile) {
-            workers.serviceWorkerWebSettings.blockNetworkLoads = true
-            check(workers.serviceWorkerWebSettings.blockNetworkLoads)
+        val access = page.partition?.workers
+        val settings = workers.serviceWorkerWebSettings
+        access?.bind { settings.blockNetworkLoads = true }
+        workers.setServiceWorkerClient(WorkerFilter(access))
+        // Restore network access only under a new grant for an unlocked,
+        // passwordless Space. Protected workers always stay offline.
+        if (access != null) {
+            settings.blockNetworkLoads = access.blocked
+            check(settings.blockNetworkLoads == access.blocked)
         }
-        workers.setServiceWorkerClient(WorkerFilter)
     }
 
     private fun create(context: Context): WebView {
