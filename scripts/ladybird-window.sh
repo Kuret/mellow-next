@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 ulimit -c 0
-root="$PWD/target/ladybird/2be9ce865c9f1355aa58823c8edc3bc177519b55"
+pins=helpers/ladybird/pins.json
+root="$PWD/target/ladybird/$(jq -er '.snapshot.revision' "$pins")"
 build="$root/src/Build/release"
 bin=${MELLOW_BIN:?Set MELLOW_BIN to the extracted Linux Mellow-Next directory.}
 for file in "$bin/mellow-lab" "$bin/cef/mellowcef" "$bin/gecko/firefox" "$bin/webkit/mellow-webkit" "$build/bin/mellow-ladybird"; do
@@ -15,7 +16,7 @@ for file in "$bin/mellow-lab" "$bin/cef/mellowcef" "$bin/gecko/firefox" "$bin/we
         exit 1
     fi
 done
-printf '%s  %s\n' 8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe "$root/ublock.xpi" | sha256sum --check
+printf '%s  %s\n' "$(jq -er '.ublock.sha256' "$pins")" "$root/ublock.xpi" | sha256sum --check
 cargo build --locked -p mellow-wayland --example smoke-pointer
 # Do not leave an experimental executable in the usual packaging directory.
 cargo build --locked --release -p mellow-desktop --features ladybird-lab --target-dir target/ladybird/desktop

@@ -17,19 +17,20 @@ done
 case "$#:$*" in
     0:)
         linked=OFF
-        revision=20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649
-        digest=bba7488378bbe55eee407add5de47d7d3901cc4ed72ceee2f67b32456515d31c
+        pin=alpha
         ;;
     1:--snapshot)
         linked=ON
-        revision=2be9ce865c9f1355aa58823c8edc3bc177519b55
-        digest=effa260e569ceae35d195eda898acb065c06dee7c9e77438dd69dd95b6bc67d7
+        pin=snapshot
         ;;
     *)
         echo 'Usage: scripts/ladybird-lab.sh [--snapshot]' >&2
         exit 2
         ;;
 esac
+pins=helpers/ladybird/pins.json
+revision=$(jq -er ".$pin.revision" "$pins")
+digest=$(jq -er ".$pin.sha256" "$pins")
 root="$repo/target/ladybird/$revision"
 mkdir -p "$root"
 exec 9>"$root/.build.lock"
@@ -53,8 +54,7 @@ fetch() {
 }
 fetch ladybird.tar.gz "$digest" \
     "https://codeload.github.com/LadybirdBrowser/ladybird/tar.gz/$revision"
-fetch ublock.xpi 8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe \
-    'https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi'
+fetch ublock.xpi "$(jq -er '.ublock.sha256' "$pins")" "$(jq -er '.ublock.url' "$pins")"
 
 if [[ ! -d $root/src ]]; then
     mkdir "$stage/src"
