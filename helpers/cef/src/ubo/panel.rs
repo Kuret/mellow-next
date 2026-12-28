@@ -8,9 +8,13 @@ use mellow_surface::BlockerPanel;
 pub(in crate::worker) struct Layer {
     pub hidden: AtomicBool,
     entry: Option<String>,
+    pub(super) requested: Mutex<Option<BlockerPanel>>,
 }
 
 impl Layer {
+    pub(super) fn is_entry(&self, raw: &str) -> bool {
+        self.entry.as_deref() == Some(raw)
+    }
     pub fn internal(&self, raw: &str, origin: &str) -> bool {
         API.get()
             .is_some_and(|api| api.own_origin(origin) && api.resource(raw).is_some())
@@ -112,7 +116,13 @@ impl Guard {
     }
 
     pub fn poll(&mut self, owner: &BrowserHost, page: &State, hidden: bool) {
-        if self.overlay.as_ref().is_some_and(Panel::gone) {
+        let requested = self
+            .overlay
+            .as_ref()
+            .and_then(|p| p.state.layer.requested.lock().unwrap().take());
+        if let Some(kind) = requested {
+            self.show(owner, page, kind, hidden);
+        } else if self.overlay.as_ref().is_some_and(Panel::gone) {
             self.show(owner, page, BlockerPanel::Closed, hidden);
         }
     }

@@ -653,6 +653,11 @@ wrap_client! {
             source: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
+            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            if source == ProcessId::RENDERER &&
+                ubo::links::receive(&self.state, _frame.as_deref(), message.as_deref()) {
+                return 1;
+            }
             if source == ProcessId::RENDERER && self.state.tools.is_none()
                 && let Some(id) = message.as_deref().and_then(edits::reply)
                 && _frame.is_some_and(|frame|frame.is_main()==1)

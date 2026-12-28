@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 mod canary;
+pub(super) mod links;
 mod package;
 mod panel;
 pub(super) use panel::Layer;
