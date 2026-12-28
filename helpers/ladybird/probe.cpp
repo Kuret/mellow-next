@@ -290,6 +290,42 @@ struct Controls {
     }
 };
 
+int run_commands(Core::EventLoop& loop, int input, auto dispatch)
+{
+    // Match mellow_surface::MAX_PACKET even for rejected input.
+    char line[96 * 1024] { };
+    size_t written = 0;
+    auto listener = Core::Notifier::construct(input, Core::Notifier::Type::Read);
+    listener->on_activation = [&] {
+        char buffer[2048];
+        auto count = read(input, buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR)
+            return;
+        if (count <= 0) {
+            loop.quit(count == 0 ? 0 : 5);
+            return;
+        }
+        for (ssize_t i = 0; i < count; ++i) {
+            if (buffer[i] == '\n') {
+                StringView command { line, written };
+                if (!dispatch(command)) {
+                    loop.quit(6);
+                    return;
+                }
+                if (loop.was_exit_requested())
+                    return;
+                written = 0;
+            } else if (written == sizeof(line)) {
+                loop.quit(6);
+                return;
+            } else {
+                line[written++] = buffer[i];
+            }
+        }
+    };
+    return loop.exec();
+}
+
 }
 
 ErrorOr<int> ladybird_main(Main::Arguments)
@@ -366,39 +402,12 @@ ErrorOr<int> ladybird_main(Main::Arguments)
         };
     }
 #endif
-    // Match mellow_surface::MAX_PACKET even for rejected input.
-    char line[96 * 1024] { };
-    size_t written = 0;
-    auto listener = Core::Notifier::construct(input, Core::Notifier::Type::Read);
-    listener->on_activation = [&] {
-        char buffer[2048];
-        auto count = read(input, buffer, sizeof(buffer));
-        if (count < 0 && errno == EINTR)
-            return;
-        if (count <= 0) {
-            loop.quit(count == 0 ? 0 : 5);
-            return;
-        }
-        for (ssize_t i = 0; i < count; ++i) {
-            if (buffer[i] == '\n') {
-                StringView command { line, written };
-                if (command == "\"Close\""sv) {
-                    loop.quit(0);
-                    return;
-                }
-                if (!controls.handle(command)) {
-                    loop.quit(6);
-                    return;
-                }
-                written = 0;
-            } else if (written == sizeof(line)) {
-                loop.quit(6);
-                return;
-            } else {
-                line[written++] = buffer[i];
-            }
-        }
-    };
     page->load_from_browser_ui(*url);
-    return loop.exec();
+    return run_commands(loop, input, [&](StringView command) {
+        if (command == "\"Close\""sv) {
+            loop.quit(0);
+            return true;
+        }
+        return controls.handle(command);
+    });
 }
