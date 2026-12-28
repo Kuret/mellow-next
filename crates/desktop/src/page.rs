@@ -1,4 +1,5 @@
 mod capture;
+pub mod comparison;
 pub use capture::{Capture, CaptureStage};
 mod dialog;
 mod download;

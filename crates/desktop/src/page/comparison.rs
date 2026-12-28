@@ -1,0 +1,483 @@
+//! A linked comparison owns disposable browser processes. It cannot reach
+//! the session, the normal profile, shared layout, clipboard or sync.
+use super::{cursor, health::Health, image, viewport};
+use crate::layout::{GAP, Pos, Rect, rect};
+use gpui::{App, CursorStyle, RenderImage};
+use mellow_host::{
+    ComparisonPort, Host, Input, Size, WebAction as Web, WebEvent as Event,
+    compare::{Action, Command, Gesture, Instruction, Key, Point, Reason, Replay, Stopped},
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub struct Pane {
+    pub engine: &'static str,
+    pub version: String,
+    pub bounds: Rect,
+    pub cursor: CursorStyle,
+    pub image: Option<Arc<RenderImage>>,
+    pub url: String,
+    pub loading: bool,
+    pub failed: bool,
+    host: Option<Box<dyn Host>>,
+    size: Size,
+    port: ComparisonPort,
+    health: Health,
+    started: Instant,
+    shared: bool,
+}
+
+fn split(bounds: Rect, index: usize) -> Rect {
+    let (x, y) = (f32::from(bounds.left()), f32::from(bounds.top()));
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if width < 620. && height > width {
+        let h = ((height - GAP) * 0.5).floor();
+        rect(x, y + index as f32 * (h + GAP), width, h)
+    } else {
+        let w = ((width - GAP) * 0.5).floor();
+        rect(x + index as f32 * (w + GAP), y, w, height)
+    }
+}
+
+impl Pane {
+    fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32) -> Self {
+        let size = viewport(bounds).scaled(scale);
+        let host = match engine {
+            "Gecko" => mellow_host::gecko_helper()
+                .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
+            "Chromium" => mellow_host::cef_helper()
+                .and_then(|path| mellow_host::browse(path, url.into(), size, true).ok()),
+            _ => None,
+        };
+        if let Some(renderer) = host.as_ref() {
+            renderer.web(Web::Focus(true));
+            renderer.web(Web::Mute(true));
+        }
+        Self {
+            engine,
+            version: String::new(),
+            bounds,
+            cursor: CursorStyle::Arrow,
+            image: None,
+            url: String::new(),
+            loading: true,
+            failed: host.is_none(),
+            host,
+            size,
+            port: ComparisonPort::default(),
+            health: Health::default(),
+            started: Instant::now(),
+            shared: false,
+        }
+    }
+    fn web(&self, action: Web) {
+        if let Some(host) = self.host.as_ref() {
+            host.web(action);
+        }
+    }
+    fn send(&mut self, command: Command) {
+        if let Some(host) = self.host.as_mut() {
+            self.port.send(host.as_mut(), self.size, command);
+        }
+    }
+    fn point(&self, pos: Pos) -> Option<Point> {
+        let local = pos - self.bounds.origin;
+        Point::from_ratio(
+            f32::from(local.x) as f64 / f32::from(self.bounds.size.width) as f64,
+            f32::from(local.y) as f64 / f32::from(self.bounds.size.height) as f64,
+        )
+    }
+    fn clear(&mut self, cx: &mut App) {
+        if let Some(img) = self.image.take() {
+            cx.drop_image(img, None);
+        }
+    }
+
+    fn close(&mut self, cx: &mut App) {
+        self.clear(cx);
+        if let Some(host) = self.host.take() {
+            host.stop();
+            cx.background_executor()
+                .spawn(async move { drop(host) })
+                .detach();
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.failed
+            && !self.loading
+            && self.shared
+            && self.image.is_some()
+            && self.health.stalled().is_none()
+    }
+    pub fn stalled(&self) -> bool {
+        self.health.stalled().is_some()
+    }
+
+    fn poll(&mut self, events: &mut Vec<(usize, Event)>, lane: usize, cx: &mut App) -> bool {
+        let Some(host) = self.host.as_ref() else {
+            return false;
+        };
+        if host.error().is_some()
+            || self.image.is_none() && self.started.elapsed() > Duration::from_secs(30)
+        {
+            self.close(cx);
+            self.failed = true;
+            return true;
+        }
+        let next = host.take_frame();
+        let stalled = self.stalled();
+        let now = Instant::now();
+        for event in host.events() {
+            if let Event::Pulse(id) = event {
+                self.health.reply(id, now);
+            } else {
+                events.push((lane, event));
+            }
+        }
+        if let Some(pulse) = self.health.check(now, !self.loading) {
+            host.pulse(pulse, !self.loading);
+        }
+        if let Some(frame) = next {
+            self.clear(cx);
+            self.image = image(frame.size.width(), frame.size.height(), frame.pixels);
+            true
+        } else {
+            stalled != self.stalled()
+        }
+    }
+}
+
+pub struct Comparison {
+    pub panes: [Pane; 2],
+    pub focus: usize,
+    pub zoom: u16,
+    pub char_key: Option<(u16, u32)>,
+    pub edited: bool,
+    original: String,
+    start: Instant,
+    mismatch: Option<Instant>,
+    replay: Replay,
+    pressed: Option<usize>,
+    pointer: Option<usize>,
+}
+
+impl Comparison {
+    pub fn new(url: String, leader: usize, bounds: Rect, scale: f32) -> Self {
+        Self {
+            panes: [
+                Pane::new("Chromium", &url, split(bounds, 0), scale),
+                Pane::new("Gecko", &url, split(bounds, 1), scale),
+            ],
+            original: url,
+            start: Instant::now(),
+            focus: leader,
+            zoom: 100,
+            char_key: None,
+            mismatch: None,
+            replay: Replay::new(2, leader).expect("two installed engines"),
+            pressed: None,
+            pointer: None,
+            edited: false,
+        }
+    }
+
+    pub fn restart(&mut self, bounds: Rect, scale: f32, cx: &mut App) {
+        self.close(cx);
+        *self = Self::new(self.original.clone(), self.leader(), bounds, scale);
+    }
+
+    pub fn close(&mut self, cx: &mut App) {
+        for pane in &mut self.panes {
+            pane.close(cx);
+        }
+    }
+    pub fn leader(&self) -> usize {
+        self.replay.leader()
+    }
+    pub fn stopped(&self) -> Option<Stopped> {
+        self.replay.stopped()
+    }
+    pub fn linked(&self) -> bool {
+        self.stopped().is_none()
+    }
+    pub fn can_link(&self) -> bool {
+        self.panes.iter().all(Pane::ready) && self.panes[0].url == self.panes[1].url
+    }
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+    fn apply(&mut self, commands: Vec<Instruction>) {
+        for Instruction { pane, command } in commands {
+            self.panes[pane].send(command);
+        }
+    }
+    pub fn pause(&mut self, pane: usize, reason: Reason) {
+        if !self.linked() {
+            return;
+        }
+        let commands = self.replay.stop(pane, reason);
+        self.apply(commands);
+        self.pressed = None;
+        self.char_key = None;
+        self.pointer = None;
+    }
+    pub fn resume(&mut self, leader: usize) {
+        if self.pressed.is_some() || !self.can_link() {
+            return;
+        }
+        self.pause(self.leader(), Reason::Paused);
+        if self.replay.resume(leader) {
+            self.focus = leader;
+            self.mismatch = None;
+            self.char_key = None;
+            for pane in &self.panes {
+                pane.web(Web::Focus(true));
+            }
+        }
+    }
+    fn invalidate(&mut self, pane: usize, reason: Reason) {
+        if !self.linked() {
+            if let Some(pressed) = self.pressed.take() {
+                self.panes[pressed].send(Command::Cancel);
+            }
+            return;
+        }
+        let commands = self.replay.invalidate(pane, reason);
+        self.apply(commands);
+        if !self.linked() {
+            self.pressed = None;
+        }
+    }
+    pub fn resize(&mut self, bounds: Rect, scale: f32) {
+        for n in 0..2 {
+            let b = split(bounds, n);
+            let size = viewport(b).scaled(scale);
+            if self.panes[n].size != size || self.panes[n].bounds != b {
+                self.invalidate(n, Reason::Layout);
+                let pane = &mut self.panes[n];
+                pane.bounds = b;
+                pane.size = size;
+                pane.port.reset();
+                if let Some(host) = pane.host.as_mut() {
+                    host.send(Input::Resize(size));
+                }
+            }
+        }
+    }
+    pub fn change_zoom(&mut self, delta: i16) {
+        self.invalidate(self.leader(), Reason::Layout);
+        self.zoom = if delta == 0 {
+            100
+        } else {
+            (self.zoom as i16 + delta).clamp(50, 200) as u16
+        };
+        for pane in &mut self.panes {
+            pane.port.reset();
+            pane.web(Web::Zoom(self.zoom));
+        }
+    }
+
+    pub fn poll(&mut self, cx: &mut App) -> bool {
+        let before = self.stopped();
+        let mut events = Vec::new();
+        let mut changed = false;
+        for (i, pane) in self.panes.iter_mut().enumerate() {
+            changed |= pane.poll(&mut events, i, cx);
+        }
+        let mut answers = Vec::new();
+        // Drain navigation and prompt events from *both* windows before
+        // committing any pending gesture. IPC arrival order is unrelated.
+        for (i, event) in events {
+            match event {
+                Event::Compared(reply) => {
+                    answers.push((i, reply));
+                    continue;
+                }
+                Event::Address { url, share, .. } => {
+                    self.invalidate(i, Reason::Page);
+                    let pane = &mut self.panes[i];
+                    pane.port.reset();
+                    pane.url = url;
+                    pane.shared = share;
+                    if !share {
+                        self.pause(i, Reason::Sensitive);
+                    }
+                }
+                Event::Loading { running, .. } => {
+                    if running {
+                        self.invalidate(i, Reason::Page);
+                    }
+                    self.panes[i].loading = running;
+                }
+                Event::Version(v) => self.panes[i].version = v,
+                Event::Cursor(pointer) => self.panes[i].cursor = cursor(pointer),
+                Event::Edited => self.edited = true,
+                Event::Failure { .. } => {
+                    self.panes[i].failed = true;
+                    self.panes[i].close(cx);
+                    self.pause(i, Reason::Interrupted);
+                }
+                Event::Fullscreen(true) => {
+                    self.panes[i].web(Web::ExitFullscreen);
+                    self.pause(i, Reason::Prompt);
+                }
+                // Standalone hosts deny privileged requests. Do not treat
+                // them as actions to replay in another browser.
+                Event::Refused
+                | Event::Open { .. }
+                | Event::Capture(_)
+                | Event::Upload(_)
+                | Event::Download(_)
+                | Event::Dialog(_) => self.pause(i, Reason::Prompt),
+                _ => continue,
+            }
+            changed = true;
+        }
+        if let Some(i) = self.panes.iter().position(|p| p.failed || p.stalled()) {
+            self.pause(i, Reason::Interrupted);
+        }
+        if self.linked() && self.panes.iter().all(Pane::ready) && !self.can_link() {
+            // A click can commit at slightly different times in each engine.
+            // Suppress input throughout the gap. Never navigate the slower pane.
+            if self.mismatch.get_or_insert_with(Instant::now).elapsed()
+                >= Duration::from_millis(450)
+            {
+                self.pause(1 - self.leader(), Reason::Page);
+            }
+        } else {
+            self.mismatch = None;
+        }
+        if self.linked() && self.can_link() {
+            for (i, reply) in answers {
+                let commands = self.replay.answer(self.now(), i, reply);
+                self.apply(commands);
+            }
+            let commands = self.replay.tick(self.now());
+            self.apply(commands);
+        }
+        if self.stopped() != before {
+            self.pressed = None;
+            self.pointer = None;
+            self.char_key = None;
+            changed = true;
+        }
+        changed
+    }
+
+    fn gesture(&mut self, pane: usize, at: Point, action: Action) {
+        let gesture = Gesture { at, action };
+        if self.linked() {
+            if !self.can_link() {
+                if action != Action::Motion {
+                    self.pause(pane, Reason::Page);
+                }
+                return;
+            }
+            let commands = self.replay.input(self.now(), pane, gesture);
+            self.apply(commands);
+            if !self.linked() {
+                self.pressed = None;
+            }
+        } else {
+            self.panes[pane].send(Command::Deliver(gesture));
+        }
+    }
+
+    pub fn navigate_key(&mut self, key: Key) {
+        if self.linked() {
+            self.gesture(self.leader(), Point::default(), Action::Navigation(key));
+        }
+    }
+
+    pub fn independent(&self, action: Web) {
+        if !self.linked() {
+            self.panes[self.focus].web(action);
+        }
+    }
+
+    pub fn motion(&mut self, pos: Pos) {
+        let next = self.panes.iter().position(|p| p.bounds.contains(&pos));
+        let target = next.filter(|i| !self.linked() || *i == self.leader());
+        if let Some(pressed) = self.pressed
+            && target != Some(pressed)
+        {
+            if self.linked() {
+                self.pause(pressed, Reason::Layout);
+            } else {
+                self.panes[pressed].send(Command::Cancel);
+                self.pressed = None;
+            }
+            return;
+        }
+        if self.pointer != target {
+            if let Some(old) = self.pointer {
+                for (i, pane) in self.panes.iter_mut().enumerate() {
+                    if i == old || self.replay.stopped().is_none() {
+                        pane.port.reset();
+                        pane.web(Web::Leave);
+                    }
+                }
+            }
+            self.pointer = target;
+        }
+        if let Some(i) = target
+            && let Some(at) = self.panes[i].point(pos)
+        {
+            self.gesture(i, at, Action::Motion);
+        }
+    }
+
+    pub fn press(&mut self, pane: usize, pos: Pos) {
+        if self.linked() && pane != self.leader() {
+            return;
+        }
+        if let Some(at) = self.panes[pane].point(pos) {
+            self.focus = pane;
+            self.char_key = None;
+            self.pressed = Some(pane);
+            self.gesture(pane, at, Action::Press);
+        }
+    }
+
+    pub fn release(&mut self, pos: Pos) {
+        if let Some(i) = self.pressed.take() {
+            if let Some(at) = self.panes[i].point(pos) {
+                self.gesture(i, at, Action::Release);
+            } else if self.linked() {
+                self.pause(i, Reason::Layout);
+            } else {
+                self.panes[i].send(Command::Cancel);
+            }
+        }
+    }
+
+    pub fn scroll(&mut self, pane: usize, pos: Pos, dx: i16, dy: i16) {
+        if self.linked() && pane != self.leader() {
+            return;
+        }
+        if (dx != 0 || dy != 0)
+            && let Some(at) = self.panes[pane].point(pos)
+        {
+            self.gesture(pane, at, Action::Wheel { dx, dy });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comparison_never_gives_one_engine_an_extra_pixel() {
+        for w in 311..1400 {
+            let area = rect(7., 11., w as f32, 811.);
+            let a = split(area, 0);
+            let b = split(area, 1);
+            assert_eq!(a.size, b.size);
+            assert!(a.right() < b.left() || a.bottom() < b.top());
+            assert!(b.right() <= area.right() && b.bottom() <= area.bottom());
+        }
+    }
+}
