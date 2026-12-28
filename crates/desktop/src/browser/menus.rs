@@ -249,6 +249,14 @@ impl Browser {
                         },
                     ));
                 }
+                #[cfg(windows)]
+                if self.can_register_links() {
+                    v.push(Item::new(
+                        "globe",
+                        "Windows web links",
+                        Op::WindowsLinks(windows_links::Action::Review),
+                    ));
+                }
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
                 if !self.core.is_isolated() {
@@ -268,6 +276,8 @@ impl Browser {
                 ));
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
+            #[cfg(windows)]
+            WebLinks(review) => v.extend(review.items()),
             Appearance => {
                 for (value, glyph) in [
                     ("System", "monitor"),
@@ -954,6 +964,8 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            #[cfg(windows)]
+            WebLinks(review) => review.header(),
             Media(state) => return state.header(),
             Sites => return self.site_header(),
             ConfirmSites(change) => return change.header(self.core.is_isolated()),
@@ -1171,6 +1183,8 @@ impl Browser {
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) => 336.,
             Media(_) => 370.,
+            #[cfg(windows)]
+            WebLinks(_) => 358.,
             _ => 278.,
         };
         let view = window.viewport_size();

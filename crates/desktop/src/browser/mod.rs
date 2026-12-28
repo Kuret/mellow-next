@@ -24,6 +24,8 @@ mod theme;
 mod transfer;
 mod upload;
 mod vault;
+#[cfg(windows)]
+mod windows_links;
 
 use command::{Entry, Op, Panel, Sheet};
 use engine::{EngineChange, SwitchRequest};

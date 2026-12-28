@@ -30,6 +30,8 @@ pub struct Inbox {
     sender: Sender,
     receiver: Receiver<Destination>,
     server: Option<Server>,
+    #[cfg(windows)]
+    default_profile: bool,
 }
 
 impl Default for Inbox {
@@ -39,11 +41,18 @@ impl Default for Inbox {
             sender: Sender(sender),
             receiver,
             server: None,
+            #[cfg(windows)]
+            default_profile: false,
         }
     }
 }
 
 impl Inbox {
+    #[cfg(windows)]
+    pub fn handles_default_profile(&self) -> bool {
+        self.default_profile && self.server.is_some()
+    }
+
     pub fn sender(&self) -> Sender {
         self.sender.clone()
     }
@@ -55,6 +64,12 @@ impl Inbox {
         ensure!(self.server.is_none());
         let path = endpoint(data, profile)?;
         self.server = Some(transport::listen(path, self.sender())?);
+        #[cfg(windows)]
+        {
+            self.default_profile = profile.is_none()
+                && option_env!("MELLOW_TRIAL").is_none()
+                && std::env::home_dir().is_some_and(|home| data == home.join(".mellow-next"));
+        }
         Ok(())
     }
 }
