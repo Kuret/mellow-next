@@ -5,7 +5,7 @@
 fn main() -> anyhow::Result<()> {
     use anyhow::{bail, ensure};
     use std::{env, io, os::unix::net::UnixStream, path::PathBuf};
-    use wayland_client::protocol::wl_pointer::ButtonState;
+    use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
     use wayland_client::{
         Connection, Dispatch, QueueHandle, delegate_noop,
         globals::{GlobalListContents, registry_queue_init},
@@ -65,6 +65,11 @@ fn main() -> anyhow::Result<()> {
                 pointer.button(now, button, ButtonState::Pressed);
                 pointer.frame();
                 pointer.button(now, button, ButtonState::Released);
+            }
+            ["wheel", dy] => {
+                let steps: i32 = dy.parse()?;
+                pointer.axis_source(AxisSource::Wheel);
+                pointer.axis_discrete(now, Axis::VerticalScroll, f64::from(steps) * 15., steps);
             }
             ["press"] => pointer.button(now, BTN_LEFT, ButtonState::Pressed),
             ["release"] => pointer.button(now, BTN_LEFT, ButtonState::Released),
