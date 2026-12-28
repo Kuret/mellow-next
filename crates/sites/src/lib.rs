@@ -20,6 +20,8 @@ pub enum Engine {
     ChromiumUblock,
     Gecko,
     WebKit,
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    LadybirdLab,
 }
 
 impl Engine {
@@ -29,6 +31,8 @@ impl Engine {
             Self::ChromiumUblock => "chromium-ubo",
             Self::Gecko => "gecko",
             Self::WebKit => "webkit",
+            #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+            Self::LadybirdLab => "ladybird-lab",
         }
     }
 }
