@@ -181,7 +181,7 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
         match status {
             Status::Closed => break,
             Status::Ready if super::status(&browser).is_some() => {
-                passed = true;
+                passed = API.get().is_some_and(status::Api::bind);
                 break;
             }
             // On first install the extension reload can also interrupt a

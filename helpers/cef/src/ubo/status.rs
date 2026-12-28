@@ -1,6 +1,11 @@
 //! Read the extension action for a particular Alloy browser. Never infer
 //! Chrome's tab ID from a Mellow ID, a URL, or creation order.
 use super::*;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fd::OwnedFd,
+    process::{Pid, PidfdFlags, pidfd_open},
+};
 use sha2::{Digest, Sha256};
 
 #[repr(C)]
@@ -14,8 +19,12 @@ struct Raw {
 
 type ReadStatus = unsafe extern "C" fn(i32, *mut Raw, usize) -> i32;
 
+type Background = unsafe extern "C" fn() -> i32;
+
 pub(super) struct Api {
     read: ReadStatus,
+    background: Background,
+    verified: OnceLock<OwnedFd>,
     id: String,
 }
 
@@ -36,7 +45,51 @@ impl Api {
                 ]
             })
             .collect();
-        Ok(Self { read, id })
+        // SAFETY: this symbol exposes a read-only atomic int, not a CEF
+        // object. Calls remain valid on the IO thread during shutdown.
+        let background = unsafe { *process.get::<Background>(b"cef_mellow_background_v1\0")? };
+        Ok(Self {
+            read,
+            id,
+            background,
+            verified: OnceLock::new(),
+        })
+    }
+
+    fn renderer(&self) -> Option<Pid> {
+        // SAFETY: the library stays loaded until the process exits.
+        Pid::from_raw(unsafe { (self.background)() })
+    }
+
+    /// Keep a handle to the exact renderer that passed the startup check.
+    /// A replacement process must pass the same check in a new helper.
+    pub fn bind(&self) -> bool {
+        let Some(pid) = self.renderer() else {
+            return false;
+        };
+        let Ok(fd) = pidfd_open(pid, PidfdFlags::empty()) else {
+            return false;
+        };
+        self.verified.set(fd).is_ok() && self.live()
+    }
+
+    pub fn live(&self) -> bool {
+        let Some(fd) = self.verified.get() else {
+            return false;
+        };
+        // The native observer catches a reload in the same process. The
+        // pidfd also catches a crash before the UI thread handles it.
+        if self.renderer().is_none() {
+            return false;
+        }
+        let mut fds = [PollFd::new(fd, PollFlags::IN)];
+        loop {
+            match poll(&mut fds, Some(&Timespec::default())) {
+                Ok(0) => return true,
+                Err(rustix::io::Errno::INTR) => continue,
+                _ => return false,
+            }
+        }
     }
 
     pub fn own_origin(&self, raw: &str) -> bool {
@@ -91,12 +144,20 @@ mod tests {
         0
     }
 
+    unsafe extern "C" fn unloaded() -> i32 {
+        0
+    }
+
     #[test]
     fn only_the_pinned_extensions_own_origin_has_resource_access() {
         let api = Api {
             read: unused,
+            background: unloaded,
+            verified: OnceLock::new(),
             id: "abcdef".into(),
         };
+        assert!(!api.live());
+        assert!(!api.bind());
         let origin = "chrome-extension://abcdef";
         assert!(api.own_origin(origin));
         assert_eq!(api.resource(&api.url("css/ui.css")), Some("css/ui.css"));

@@ -196,6 +196,10 @@ impl State {
         true
     }
     fn allowed(&self, raw: &str, main: bool) -> bool {
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if !ubo::live() {
+            return false;
+        }
         if self.tools.is_some() {
             return inspector::allowed(raw, main);
         }

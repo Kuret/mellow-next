@@ -20,6 +20,10 @@ fn status(browser: &Browser) -> Option<Status> {
     API.get()?.status(browser)
 }
 
+pub(super) fn live() -> bool {
+    API.get().is_some_and(status::Api::live)
+}
+
 pub(super) struct Guard {
     tab: Status,
     checked: Instant,
@@ -48,6 +52,9 @@ impl Guard {
     }
 
     pub fn check(&mut self, browser: &Browser, page: &State) -> bool {
+        if !live() {
+            return false;
+        }
         if self.checked.elapsed() < Duration::from_millis(250) {
             return true;
         }

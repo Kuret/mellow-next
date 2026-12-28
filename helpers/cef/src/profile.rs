@@ -161,6 +161,12 @@ pub(super) fn run(saved: bool) -> Result<()> {
     let mut highest = 0;
     loop {
         do_message_loop_work();
+        // End the entire process before the host accepts a retry. A live
+        // pool with no working extension cannot serve any new view.
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if !ubo::live() {
+            break;
+        }
         views.retain(|id, view| {
             view.tick();
             if view.closed() {
