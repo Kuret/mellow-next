@@ -323,8 +323,8 @@ private fun Tools(state: BrowserState) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Tool(R.drawable.ic_arrow_left, "Back", tab?.back == true) { tab?.driver?.back() }
-        Tool(R.drawable.ic_arrow_right, "Forward", tab?.forward == true) { tab?.driver?.forward() }
+        Tool(R.drawable.ic_arrow_left, "Back", tab?.back == true) { tab?.travel(false) }
+        Tool(R.drawable.ic_arrow_right, "Forward", tab?.forward == true) { tab?.travel(true) }
         if (tab?.loading == true) Tool(R.drawable.ic_x, "Stop loading") { tab.driver?.stop() }
         else
             Tool(R.drawable.ic_rotate_cw, "Reload", state.row != null || tab != null) {

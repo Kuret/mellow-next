@@ -282,18 +282,31 @@ internal class BrowserState(
         val now = core.revision()
         if (now == revision) return
         revision = now
+        val follow = mutableSetOf<String>()
+        val visible = panes.toSet()
         for ((id, tab) in tabs.toMap()) {
-            when (tab.reconcile(core)) {
+            val change = tab.reconcile(core)
+            if (change == Change.UNCHANGED) continue
+            if (foreground && id in visible && tab.failure == null && tab.document.shouldFollow())
+                follow.add(id)
+            when (change) {
                 Change.UNCHANGED -> Unit
                 Change.RETIRE ->
-                    if (id in panes && tab.failure == null && tab.document.wasReplaced()) {
+                    if (id in visible && tab.failure == null && tab.document.wasReplaced()) {
                         preserve(id, tab, previous = true)
                     } else discard(id)
-                Change.PRESERVE -> preserve(id, tab)
+                Change.PRESERVE -> preserve(id, tab, following = id in follow)
             }
         }
         val hidden = side.locked
         update()
+        if (!side.locked && follow.isNotEmpty())
+            panes
+                .filter { it in follow }
+                .forEach { id ->
+                    stage(id)
+                    tabs[id]?.document?.followPeer()
+                }
         if (hidden && !side.locked) restoreIcons()
         if (!side.locked && (hidden || transfers.pending.isNotEmpty())) transfers.refresh()
         replacement?.let { candidate ->
@@ -303,16 +316,23 @@ internal class BrowserState(
         if (side.locked) clearPages()
     }
 
-    private fun preserve(id: String, tab: MobileTab, previous: Boolean = false) {
+    private fun preserve(
+        id: String,
+        tab: MobileTab,
+        previous: Boolean = false,
+        following: Boolean = false,
+    ) {
         if (replacement?.id == id) cancelSwitch()
         tabs.remove(id)
         val key = "saved-${++generation}"
         tab.recover(previous)
         tabs[key] = tab
         copies.add(key)
-        if (previous) {
+        if (following || previous) {
             message =
-                "Another device changed this tab. The previous page is in Recovered on this device."
+                if (previous)
+                    "This tab changed while you were offline. Your previous page is in Recovered."
+                else "Your edits are in Recovered on this device."
             return
         }
         tab.document.recoverySpace(core)?.let { origin ->
@@ -716,6 +736,7 @@ internal class BrowserState(
             return
         unobstruct()
         if (page != null && !page.recovered && page.failure == null && engine != null) {
+            page.localAction()
             engine.go(dest)
             return
         }
@@ -886,7 +907,7 @@ internal class BrowserState(
             sheet != null -> dismiss()
             revealing -> revealing = false
             replacement != null -> cancelSwitch()
-            current?.back == true -> current?.driver?.back()
+            current?.back == true -> current?.travel(false)
             selected.isNotEmpty() -> home()
             else -> return false
         }

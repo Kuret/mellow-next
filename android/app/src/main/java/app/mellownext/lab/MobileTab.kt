@@ -140,6 +140,15 @@ internal class MobileTab(
         if (alive && !recovered) dispatch(this, block)
     }
 
+    fun localAction() {
+        send { localAction() }
+    }
+
+    fun travel(forward: Boolean) {
+        localAction()
+        if (forward) driver?.forward() else driver?.back()
+    }
+
     fun userInput() {
         if (!alive) return
         if (focused && privateContext != null) interaction()
@@ -280,6 +289,7 @@ internal class MobileTab(
 
     fun refresh() {
         if (!alive) return
+        localAction()
         if (failure != null) {
             val old = driver
             driver = null

@@ -146,7 +146,7 @@ class BrowserStateTest {
     }
 
     @Test
-    fun remoteEditsStayDormantWhileLocalFormInputSurvives() = runBrowser {
+    fun aRemoteNavigationPreservesUnsavedInputInRecovered() = runBrowser {
         val link = core.openUrl("", "https://sample.test")
         observe()
         assertTrue(tabs.isEmpty())
@@ -165,11 +165,10 @@ class BrowserStateTest {
         core.navigate(link.id, remote.navigationId, "https://other.test/")
         observe()
         assertEquals("other.test", side.item(link.id)?.host)
-        assertEquals(recovered.single(), selected)
-        assertSame(old, current)
+        assertEquals(link.id, selected)
+        assertSame(old, tabs[recovered.single()])
         assertTrue(old.recovered)
         old.named(old.url, "Detached title")
-        select(link.id)
         assertNotSame(old, current)
         assertEquals("other.test", current?.host)
         core.closeTab(link.id)
@@ -184,7 +183,7 @@ class BrowserStateTest {
     }
 
     @Test
-    fun aPeerNavigationLeavesTheOldPageAvailableWithoutStartingTheNewOne() = runBrowser {
+    fun aLivePageFollowsWithoutPublishingTheReceiversRedirects() = runBrowser {
         val link = core.openUrl(side.spaceId, "https://sample.test/a")
         observe()
         select(link.id)
@@ -192,28 +191,27 @@ class BrowserStateTest {
         old.committed(old.url, true)
         old.finished(true)
         drain()
-        val remote = core.currentVisit(link.id)!!
-        core.navigate(link.id, remote.navigationId, "https://other.test/")
+        core.navigate(link.id, core.currentVisit(link.id)!!.navigationId, "https://other.test/")
         observe()
-        val previous = requireNotNull(previousPage(link.id))
         assertEquals(link.id, selected)
-        assertNull(current)
-        assertEquals("other.test", row?.host)
-        assertTrue(old.recovered && old.alive && old.previous)
-        select(previous)
-        assertSame(old, current)
-        old.committed("https://sample.test/b", true)
+        assertNull(previousPage(link.id))
+        assertTrue(recovered.isEmpty())
+        assertFalse(old.alive)
+        val fresh = requireNotNull(current)
+        assertEquals("other.test", fresh.host)
+        fresh.committed("https://m.other.test/", true)
+        fresh.named(fresh.url, "Phone")
+        fresh.finished(true)
         drain()
         assertEquals("https://other.test/", core.currentVisit(link.id)?.url)
-        select(link.id)
-        assertEquals("other.test", current?.host)
-        trim(1)
-        assertFalse(old.alive)
-        assertNull(previousPage(link.id))
+        fresh.localAction()
+        fresh.committed("https://m.other.test/next", true, sameDocument = true)
+        drain()
+        assertEquals("https://m.other.test/next", core.currentVisit(link.id)?.url)
     }
 
     @Test
-    fun aReturnedPageCannotBeEvictedAfterAnEdit() = runBrowser {
+    fun aPeerCannotStartABackgroundPage() = runBrowser {
         val link = core.openUrl(side.spaceId, "https://sample.test/a")
         observe()
         select(link.id)
@@ -221,14 +219,17 @@ class BrowserStateTest {
         page.committed(page.url, true)
         page.finished(true)
         drain()
-        val remote = core.currentVisit(link.id)!!
-        core.navigate(link.id, remote.navigationId, "https://other.test/")
+        val second = core.openUrl(side.spaceId, "https://example.test/")
         observe()
-        select(requireNotNull(previousPage(link.id)))
-        page.userInput()
+        select(second.id)
+        val active = requireNotNull(current)
+        core.navigate(link.id, core.currentVisit(link.id)!!.navigationId, "https://other.test/")
+        observe()
+        assertSame(active, current)
+        assertFalse(page.alive)
+        assertNull(tabs[link.id])
         select(link.id)
-        trim(1)
-        assertTrue(page.alive && page.edited)
+        assertEquals("other.test", current?.host)
     }
 
     @Test
@@ -567,8 +568,9 @@ class BrowserStateTest {
         core.navigate(pending.id, pending.navigationId, "https://peer.test/")
         settleSwitch(next)
         drain()
-        assertSame(old, current)
+        assertSame(old, tabs[recovered.single()])
         assertTrue(old.alive && old.recovered)
+        assertEquals("peer.test", current?.host)
         assertNull(replacement)
         assertFalse(next.alive)
         assertEquals("peer.test", side.rows.single().host)

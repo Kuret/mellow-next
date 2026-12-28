@@ -100,6 +100,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                     pending(candidate)
                     selectPane = {
                         if (state.replacement !== page) {
+                            page.localAction()
                             page.links.reset()
                             page.questions.userGesture()
                             page.uploads.userGesture()
@@ -160,7 +161,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                 val previous = if (page == null) state.previousPage(id) else null
                 if (previous != null) {
                     Text(
-                        "Another device changed this tab’s address.",
+                        "This tab has two different addresses after syncing.",
                         color = p.sub,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
