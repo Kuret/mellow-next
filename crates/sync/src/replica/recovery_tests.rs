@@ -564,3 +564,77 @@ fn closing_a_reviewed_set_retains_the_whole_local_undo_or_nothing() {
     assert_eq!(list.len(), 30);
     assert!(list.iter().all(|item| item.group.is_none()));
 }
+#[test]
+fn reconnect_undo_uses_the_local_address_even_when_navigation_and_close_arrive_separately() {
+    for pending in [false, true] {
+        for split in [true, false] {
+            let (mut phone, mut desk, _) = peers();
+            let id = Id::new_v4();
+            let first = Entry {
+                seq: 1,
+                envelope: desk.local(open(id)).unwrap(),
+            };
+            let start = first.envelope.header.op;
+            desk.receive(first.clone()).unwrap();
+            phone.receive(first).unwrap();
+            if pending {
+                desk.local(navigate(id, start, "offline")).unwrap();
+            }
+            desk.replay_view(true);
+            let log = [
+                Entry {
+                    seq: 2,
+                    envelope: phone.local(navigate(id, start, "not-seen")).unwrap(),
+                },
+                Entry {
+                    seq: 3,
+                    envelope: phone.local(Command::Close { id }).unwrap(),
+                },
+                Entry {
+                    seq: 4,
+                    envelope: phone.local(Command::Close { id }).unwrap(),
+                },
+            ];
+            if split {
+                for entry in &log {
+                    desk.receive(entry.clone()).unwrap();
+                }
+            } else {
+                desk.receive_batch(&log).unwrap();
+            }
+            desk.replay_view(false);
+            let saved = desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+            assert_eq!(saved.len(), 1);
+            let expected = if pending {
+                "https://sample.test/offline"
+            } else {
+                "https://sample.test/"
+            };
+            assert_eq!(saved[0].url, expected);
+            assert!(!saved[0].displaced);
+        }
+    }
+}
+
+#[test]
+fn reconnect_preserves_a_new_local_navigation_before_a_late_close() {
+    let (mut phone, mut desk, _) = peers();
+    let id = Id::new_v4();
+    let first = Entry {
+        seq: 1,
+        envelope: desk.local(open(id)).unwrap(),
+    };
+    let start = first.envelope.header.op;
+    desk.receive(first.clone()).unwrap();
+    phone.receive(first).unwrap();
+    desk.replay_view(true);
+    desk.local(navigate(id, start, "during-replay")).unwrap();
+    desk.receive(Entry {
+        seq: 2,
+        envelope: phone.local(Command::Close { id }).unwrap(),
+    })
+    .unwrap();
+    let saved = desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].url, "https://sample.test/during-replay");
+}

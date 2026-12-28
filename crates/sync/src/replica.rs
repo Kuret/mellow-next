@@ -45,7 +45,7 @@ struct Unlocked {
     base: Base,
     pending: VecDeque<(Id, Command)>,
     overlay: Option<Arc<Model>>,
-    before_replay: Option<Arc<Model>>,
+    before_replay: Option<recovery::ReplayView>,
 }
 
 impl Base {
@@ -234,7 +234,8 @@ impl Replica {
 
     pub(crate) fn replay_view(&mut self, replaying: bool) {
         if let Some(state) = self.state.as_mut() {
-            state.before_replay = replaying.then(|| state.view().clone());
+            state.before_replay =
+                replaying.then(|| recovery::ReplayView::new(state.view().clone()));
         }
     }
 
@@ -631,6 +632,9 @@ impl Replica {
         );
         tx.commit()?;
         self.counter = counter;
+        if let Some(replay) = state.before_replay.as_mut() {
+            replay.local(&view, &pending);
+        }
         state.pending.extend(pending);
         state.overlay = Some(Arc::new(view));
         Ok(envelope)
@@ -794,7 +798,7 @@ impl Replica {
                 &state.base.model,
                 &state.pending,
                 &commands,
-                state.before_replay.as_deref(),
+                state.before_replay.as_ref(),
             )?;
             received
         } else {

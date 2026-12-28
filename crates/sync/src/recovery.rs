@@ -109,6 +109,42 @@ impl ClosedTab {
     }
 }
 
+/// Remember which tabs (and addresses) this device had when it went
+/// online. A local navigation during catch-up supersedes that address.
+pub(super) struct ReplayView {
+    initial: Arc<Model>,
+    edited: BTreeMap<Id, (Id, ClosedTab)>,
+}
+
+impl ReplayView {
+    pub fn new(initial: Arc<Model>) -> Self {
+        Self {
+            initial,
+            edited: BTreeMap::new(),
+        }
+    }
+
+    pub fn local(&mut self, model: &Model, pending: &[(Id, Command)]) {
+        for (op, cmd) in pending {
+            if let Command::Navigate { id, .. } = cmd
+                && model.tab(*id).is_some_and(|tab| tab.url.revision == *op)
+                && let Some(entry) = ClosedTab::from_model(model, *id)
+            {
+                self.edited.insert(*id, (*op, entry));
+            }
+        }
+    }
+
+    fn closing(&self, id: Id) -> Option<(Id, ClosedTab)> {
+        self.edited.get(&id).cloned().or_else(|| {
+            Some((
+                self.initial.tab(id)?.url.revision,
+                ClosedTab::from_model(&self.initial, id)?,
+            ))
+        })
+    }
+}
+
 // Capture what the user actually had on this device. An offline peer may
 // still be closing an older URL. Never take the peer's URL, history or forms.
 #[derive(Default)]
@@ -168,6 +204,7 @@ impl PeerChanges {
         self,
         records: &LocalRecords<'_>,
         visible: &Model,
+        replay: Option<&ReplayView>,
         local: impl Iterator<Item = &'a (Id, Command)>,
         project: impl FnOnce() -> Arc<Model>,
     ) -> Result<()> {
@@ -185,7 +222,7 @@ impl PeerChanges {
             }
         }
         let after = (!contested.is_empty()).then(project);
-        let mut list = None;
+        let mut list: Option<Vec<ClosedTab>> = None;
         let mut seen = BTreeSet::new();
         for (id, displaced) in self
             .closes
@@ -196,10 +233,21 @@ impl PeerChanges {
             if !seen.insert(id) {
                 continue;
             }
-            let Some(mut tab) = ClosedTab::from_model(visible, id) else {
-                // Folders, tabs already closed locally and tabs created and
-                // removed within an unseen batch never enter this stack.
+            // Never undo a folder, a duplicate close or a tab closed here.
+            let Some(current) = visible.tab(id) else {
                 continue;
+            };
+            let (revision, mut tab) = if !displaced && let Some(replay) = replay {
+                // A tab opened and closed during the outage can straddle frames.
+                let Some(before) = replay.closing(id) else {
+                    continue;
+                };
+                before
+            } else {
+                let Some(entry) = ClosedTab::from_model(visible, id) else {
+                    continue;
+                };
+                (current.url.revision, entry)
             };
             if displaced {
                 if after
@@ -210,11 +258,17 @@ impl PeerChanges {
                     continue;
                 }
                 tab.displaced = true;
+                // Correlate a displaced local edit with a later close in
+                // the same replay, even across a checkpoint boundary.
+                tab.token = Some(revision);
             }
             let stack = match list.as_mut() {
                 Some(stack) => stack,
                 None => list.insert(records.read(CLOSED)?),
             };
+            if !displaced && replay.is_some() {
+                stack.retain(|entry: &ClosedTab| !entry.displaced || entry.token != Some(revision));
+            }
             tab.push(stack);
         }
         if let Some(stack) = list {
@@ -231,7 +285,7 @@ pub(super) fn save_live(
     base: &Model,
     pending: &VecDeque<(Id, Command)>,
     commands: &[(Header, Command)],
-    before_replay: Option<&Model>,
+    before_replay: Option<&ReplayView>,
 ) -> Result<()> {
     let mut changes = PeerChanges::default();
     for (h, cmd) in commands {
@@ -239,13 +293,7 @@ pub(super) fn save_live(
             changes.observe(cmd);
         }
     }
-    if let Some(previous) = before_replay {
-        // A tab opened and closed during the outage can straddle frames.
-        // Never let arbitrary socket batch boundaries fill recent history
-        // with tabs this device didn't have before reconnecting.
-        changes.closes.retain(|id| previous.tab(*id).is_some());
-    }
-    changes.save(records, visible, pending.iter(), || {
+    changes.save(records, visible, before_replay, pending.iter(), || {
         // A simultaneous edit is rare. Use the same model rules as replay,
         // including rejected or duplicate operations, before committing undo.
         let mut model = base.clone();
@@ -301,6 +349,7 @@ impl CatchUp {
         for (op, cmd) in local.clone() {
             let _ = Arc::make_mut(&mut before).apply(*op, cmd);
         }
-        self.changes.save(records, &before, local, || after.clone())
+        self.changes
+            .save(records, &before, None, local, || after.clone())
     }
 }

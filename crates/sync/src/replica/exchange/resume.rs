@@ -198,6 +198,7 @@ impl Previous {
                 key: &recipient.key,
             },
             &self.visible,
+            None,
             self.pending.iter(),
             || rebase.overlay.as_ref().unwrap_or(&base.model).clone(),
         )?;
