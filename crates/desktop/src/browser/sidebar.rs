@@ -738,11 +738,7 @@ impl Browser {
             )
         };
         let controls = hbox().when(self.core.is_isolated(), |el| {
-            el.child(if self.core.is_protected() {
-                self.tool("lock-space", "lock", "Lock Space", Op::Lock, cx)
-            } else {
-                self.tool("return", "layers", "Back to Spaces", Op::ReturnToSpaces, cx)
-            })
+            el.child(self.tool("lock-space", "lock", "Lock Space", Op::Lock, cx))
         });
         row.child(controls.child(sync).child(menu)).on_scroll(
             cx.listener(|this, e: &ScrollEvent, w, cx| this.scroll_spaces(e, true, w, cx)),

@@ -140,6 +140,44 @@ impl Browser {
         true
     }
 
+    /// Drop only this partition. Never let a Space lock clear a different
+    /// profile's unsaved pages, privacy settings or download state.
+    pub(super) fn close_partition(&mut self, cx: &mut Cx) {
+        let Some(id) = self.core.partition_id() else {
+            return;
+        };
+        self.closing = None;
+        self.preview = None;
+        self.importing = false;
+        self.dismiss_transfer();
+        self.release_gate(cx);
+        self.return_to_main(cx);
+        if let Some(mut space) = self.parked.remove(&Some(id)) {
+            let _ = space.core.lock();
+            space.retire(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn expire_partitions(&mut self, force: bool, cx: &mut Cx) {
+        if self.core.is_protected() && (force || !self.core.protected_active()) {
+            self.close_partition(cx);
+        }
+        let mut removed = false;
+        self.parked.retain(|_, space| {
+            if space.core.is_protected() && (force || !space.available()) {
+                let _ = space.core.lock();
+                space.retire(cx);
+                removed = true;
+                return false;
+            }
+            true
+        });
+        if removed {
+            cx.notify();
+        }
+    }
+
     pub(super) fn return_to_main(&mut self, cx: &mut Cx) {
         if let Some(main) = self.parked.remove(&None) {
             self.change_partition(main, cx);
@@ -156,6 +194,7 @@ impl Browser {
     fn change_partition(&mut self, mut other: Partition, cx: &mut Cx) {
         use std::mem::swap;
         self.dismiss();
+        self.dismiss_transfer();
         self.peek = false;
         self.mouse_page = None;
         self.resize = None;
@@ -180,7 +219,9 @@ impl Browser {
         swap(&mut self.tab_list, &mut other.tab_list);
         swap(&mut self.recents, &mut other.recents);
         swap(&mut self.active, &mut other.active);
-        other.poll(cx);
+        if other.available() {
+            other.poll(cx);
+        }
         self.parked.insert(other.core.partition_id(), other);
         // Reconcile before showing a frame. A peer could have closed or
         // moved a tab while we were away. Never implicitly visit a new URL.

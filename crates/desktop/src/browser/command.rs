@@ -306,11 +306,10 @@ impl Browser {
         }
         if self.core.is_isolated() {
             match op {
-                Op::Lock if self.core.is_protected() => {
-                    self.close_protected(w, cx);
+                Op::Lock => {
+                    self.close_partition(cx);
                     return;
                 }
-                Op::Lock => return,
                 Op::Inspect(_) if self.core.is_protected() => return,
                 Op::Sheet(Sheet::NewSpace | Sheet::NewIsolated)
                 | Op::Isolated(_)

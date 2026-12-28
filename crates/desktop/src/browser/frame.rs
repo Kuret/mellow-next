@@ -203,6 +203,8 @@ impl Render for Browser {
         {
             w.activate_window();
         }
+        #[cfg(windows)]
+        self.sync_windows_capture(w, cx);
         self.full = w.is_fullscreen();
         let size = w.viewport_size();
         let title = self.title();
@@ -244,9 +246,6 @@ impl Render for Browser {
                 return root;
             }
             root = root.child(self.guard_input());
-        } else if self.core.is_isolated() && self.sidebar.locked {
-            w.remove_window();
-            return root;
         }
         for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             root = root

@@ -86,12 +86,11 @@ impl Browser {
         }
     }
 
-    fn exit_window(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.core.is_protected() {
-            self.close_protected(w, cx);
-        } else {
-            w.remove_window();
+    fn exit_window(&mut self, w: &mut Window, _cx: &mut Cx) {
+        if let Some(root) = self.ordinary_core() {
+            let _ = root.lock_protected_spaces();
         }
+        w.remove_window();
     }
 
     fn answer_close(&mut self, discard: bool, w: &mut Window, cx: &mut Cx) {

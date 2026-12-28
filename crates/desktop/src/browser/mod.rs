@@ -58,6 +58,8 @@ pub struct Browser {
     closing: Option<close::Review>,
     inbox: Inbox,
     activated: bool,
+    #[cfg(windows)]
+    shield: vault::Shield,
     releasing_media: bool,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
@@ -158,6 +160,8 @@ impl Browser {
             inbox,
             closing: None,
             activated: window.is_window_active(),
+            #[cfg(windows)]
+            shield: Default::default(),
             releasing_media: false,
             gate: None,
             parked: isolated::Parked::default(),
@@ -258,7 +262,11 @@ impl Browser {
         self.revision = self.core.revision();
         self.sidebar = self.core.workspace(self.sidebar.space_id.clone());
         if self.sidebar.locked {
-            self.drop_all(cx);
+            if self.core.is_isolated() && self.parked.contains_key(&None) {
+                self.close_partition(cx);
+            } else {
+                self.drop_all(cx);
+            }
             return;
         }
         if !self.interrupted.is_empty() {
@@ -473,6 +481,8 @@ impl Browser {
         self.prefs = Preferences::default();
     }
     fn tick(&mut self, cx: &mut Cx) -> u64 {
+        #[cfg(windows)]
+        self.check_windows_lock(cx);
         if self.core.is_protected()
             && !self.core.protected_display(
                 self.activated
@@ -482,12 +492,8 @@ impl Browser {
                         .any(|page| page.visible && !page.crashed()),
             )
         {
-            if !self.sidebar.locked {
-                self.drop_all(cx);
-                self.sidebar = self.core.sidebar();
-                cx.notify();
-            }
-            return 250;
+            self.close_partition(cx);
+            return 16;
         }
         if self.core.revision() != self.revision {
             self.update_side(cx);
@@ -495,6 +501,7 @@ impl Browser {
         self.receive_link(cx);
         let mut change = self.reveal_switcher();
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
+            self.expire_partitions(false, cx);
             self.clock_tick = Instant::now();
             for space in self.parked.values_mut() {
                 change |= space.poll(cx);

@@ -1,12 +1,13 @@
-//! A protected browser has its own GPUI window, engine processes, callbacks,
-//! clipboard commands, view state and Session. Only the opaque unlock prompt
-//! is rendered in the ordinary browser.
+//! A password grants one isolated partition in the current window. Its
+//! pages, storage, callbacks and Session move together when switching.
 mod clipboard;
 mod link;
 mod password;
 mod view;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(super) use self::windows::Shield;
 
 use super::*;
 use mellow_session::ProtectedEntry;
@@ -93,7 +94,9 @@ impl Browser {
         .detach();
         cx.on_release(|this, cx| {
             // Invalidate a password task even if the request outlives the window.
-            let _ = this.core.lock_protected_spaces();
+            if let Some(main) = this.ordinary_core() {
+                let _ = main.lock_protected_spaces();
+            }
             this.release_gate(cx);
             this.dismiss_transfer();
             this.leave_partitions(cx);
@@ -108,7 +111,7 @@ impl Browser {
         .detach();
     }
 
-    fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
+    fn deactivate(&mut self, _window: &mut Window, cx: &mut Cx) {
         if let Some(page) = self.page_mut() {
             page.decline_capture();
         }
@@ -116,28 +119,20 @@ impl Browser {
         if self.gate.is_some() {
             self.cancel_gate(cx);
         }
-        if self.activated && self.core.is_protected() {
-            self.close_protected(window, cx);
+        if self.activated {
+            self.activated = false;
+            self.expire_partitions(true, cx);
         }
-    }
-
-    pub(super) fn close_protected(&mut self, w: &mut Window, cx: &mut Cx) {
-        debug_assert!(self.core.is_protected());
-        let _ = self.core.lock();
-        self.drop_all(cx);
-        self.sidebar = self.core.sidebar();
-        w.remove_window();
-        cx.notify();
     }
 
     pub(super) fn guard_frame(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
         if !self.core.protected_active() {
-            self.close_protected(w, cx);
+            self.close_partition(cx);
             return false;
         }
         if !w.is_window_active() {
             if self.activated {
-                self.close_protected(w, cx);
+                self.close_partition(cx);
             }
             return false;
         }
@@ -171,6 +166,11 @@ impl Browser {
         if self.core.is_isolated() || self.gate.is_some() {
             return;
         }
+        if let Some(item) = &entry
+            && self.enter_open_partition(&item.id, cx)
+        {
+            return;
+        }
         let mut gate = Gate::new(entry, cx);
         if gate.entry.is_none() && matches!(self.editing, Some(Sheet::NewIsolated)) {
             match self.core.protected_title(self.field.line.text().to_owned()) {
@@ -198,6 +198,17 @@ impl Browser {
         };
         self.dismiss();
         self.message = None;
+        if self
+            .open_spaces()
+            .iter()
+            .any(|sp| sp.kind == SpaceKind::Protected && sp.id == entry.id)
+        {
+            self.end_preview(cx);
+            if self.enter_open_partition(&entry.id, cx) {
+                self.review_protected_link(entry.label, url);
+            }
+            return;
+        }
         let mut gate = Gate::new(Some(entry), cx);
         gate.incoming = Some((main, url));
         self.gate = Some(gate);
@@ -216,6 +227,8 @@ impl Browser {
         self.prompt(entry, cx);
         if let Some(gate) = &mut self.gate {
             gate.snapshot = Some(path);
+        } else if self.core.is_protected() {
+            self.review_zen(Some(path), cx);
         }
     }
 
@@ -223,13 +236,13 @@ impl Browser {
         if let Some(gate) = self.gate.take() {
             if let Some(link) = gate.link {
                 link.release(cx);
-            } else if gate.ticket.is_some() {
+            } else if let Some(ticket) = gate.ticket {
                 let root = gate
                     .incoming
                     .as_ref()
                     .map(|(main, _)| main)
                     .unwrap_or(&self.core);
-                let _ = root.lock_protected_spaces();
+                let _ = root.cancel_protected(ticket);
             }
         }
     }
@@ -330,46 +343,23 @@ impl Browser {
                         }
                         this.end_preview(cx);
                     }
-                    this.update_side(cx);
+                    let Ok(child) = &result else { return false };
+                    if !child.protected_active() {
+                        return false;
+                    }
+                    this.enter_kept_partition(child, cx);
+                    if let Some(path) = snapshot {
+                        this.review_zen(Some(path), cx);
+                    }
+                    if let Some((label, url)) = incoming {
+                        this.review_protected_link(label, url);
+                    }
                     cx.notify();
                     true
                 })
                 .unwrap_or(false);
-            if let Ok(child) = result {
-                if !accepted || !child.protected_active() {
-                    let _ = child.lock();
-                    return;
-                }
-                let session = child.clone();
-                let Ok(opening) = cx.update(|_, cx| {
-                    let opts = crate::window_options(cx, TITLE.to_owned(), false);
-                    crate::open(cx, opts, move |w, cx| {
-                        #[cfg(windows)]
-                        let guarded = windows::protect(w);
-                        cx.new(|cx| {
-                            let mut browser =
-                                Browser::new(session, Inbox::default(), snapshot, w, cx);
-                            #[cfg(windows)]
-                            if !guarded {
-                                let _ = browser.core.lock();
-                            }
-                            if let Some((label, url)) = incoming {
-                                browser.review_protected_link(label, url);
-                            }
-                            browser
-                        })
-                    })
-                }) else {
-                    let _ = child.lock();
-                    return;
-                };
-                if opening.await.is_err() || !child.protected_active() {
-                    let _ = child.lock();
-                    let _ = this.update(cx, |this, cx| {
-                        this.tell("Couldn’t open a protected window on this display.");
-                        cx.notify();
-                    });
-                }
+            if !accepted && let Ok(child) = result {
+                let _ = child.lock();
             }
         })
         .detach();

@@ -11,22 +11,94 @@ use windows_sys::Win32::{
     },
 };
 
-/// Install on the GUI thread before showing any protected content. There
-/// are no pointers to Rust state in the subclass and no cross-thread calls.
-pub(super) fn protect(window: &Window) -> bool {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return false;
-    };
-    let RawWindowHandle::Win32(win) = handle.as_raw() else {
-        return false;
-    };
-    let hwnd = win.hwnd.get() as HWND;
-    // SAFETY: GPUI owns a live top-level HWND on the current thread. The
-    // subclass function is static and removes itself on WM_NCDESTROY.
-    unsafe {
-        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0
-            && SetWindowSubclass(hwnd, Some(events), 1, 0) != 0
-            && WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != 0
+use super::super::{Browser, Cx};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Register once per top-level window. Display affinity can be turned off
+/// after the first ordinary frame, without dropping session notifications.
+#[derive(Default)]
+pub(in super::super) struct Shield {
+    registered: bool,
+    masked: bool,
+    release: bool,
+    seen: u64,
+}
+
+impl Shield {
+    fn apply(&mut self, w: &Window, active: bool) -> bool {
+        if !active && !self.masked {
+            return true;
+        }
+        let Ok(handle) = HasWindowHandle::window_handle(w) else {
+            return false;
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return false;
+        };
+        let hwnd = win.hwnd.get() as HWND;
+        // SAFETY: GPUI owns a live HWND on its GUI thread. The subclass
+        // has no application pointers and unregisters on WM_NCDESTROY.
+        unsafe {
+            if !self.registered {
+                self.seen = GENERATION.load(Ordering::Acquire);
+                if SetWindowSubclass(hwnd, Some(events), 0x4d4c, 0) == 0 {
+                    return false;
+                }
+                if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
+                    RemoveWindowSubclass(hwnd, Some(events), 0x4d4c);
+                    return false;
+                }
+                self.registered = true;
+            }
+            if self.masked != active {
+                let mode = if active {
+                    WDA_EXCLUDEFROMCAPTURE
+                } else {
+                    WDA_NONE
+                };
+                if SetWindowDisplayAffinity(hwnd, mode) == 0 {
+                    return false;
+                }
+                self.masked = active;
+            }
+        }
+        true
+    }
+}
+
+impl Browser {
+    pub(in super::super) fn check_windows_lock(&mut self, cx: &mut Cx) {
+        let n = GENERATION.load(Ordering::Acquire);
+        if self.shield.registered && n != self.shield.seen {
+            self.shield.seen = n;
+            self.release_gate(cx);
+            self.expire_partitions(true, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in super::super) fn sync_windows_capture(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.check_windows_lock(cx);
+        if self.core.is_protected() || self.gate.as_ref().is_some_and(|gate| gate.link.is_none()) {
+            self.shield.release = false;
+            if !self.shield.apply(w, true) {
+                self.release_gate(cx);
+                if self.core.is_protected() {
+                    self.close_partition(cx);
+                }
+                self.tell("Windows couldn’t protect this window from screen capture.");
+                cx.notify();
+            }
+        } else if self.shield.masked {
+            if self.shield.release {
+                let _ = self.shield.apply(w, false);
+            } else {
+                self.shield.release = true;
+                cx.notify();
+            }
+        }
     }
 }
 
@@ -49,11 +121,18 @@ unsafe extern "system" fn events(
         _ => false,
     };
     // SAFETY: comctl32 supplies this window's handle on its owning thread.
-    // Hide synchronously, then let GPUI release the browser in its event loop.
+    // Never close the ordinary browser. Minimize the sensitive frame now.
+    // The UI thread also checks this generation before presenting a frame.
     unsafe {
         if conceal {
-            ShowWindow(hwnd, SW_HIDE);
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            GENERATION.fetch_add(1, Ordering::AcqRel);
+            let mut mode = WDA_NONE;
+            if message != WM_SIZE
+                && GetWindowDisplayAffinity(hwnd, &mut mode) != 0
+                && mode != WDA_NONE
+            {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            }
         }
         if message == WM_NCDESTROY {
             WTSUnRegisterSessionNotification(hwnd);

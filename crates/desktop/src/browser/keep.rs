@@ -161,7 +161,7 @@ impl Browser {
         entries
     }
 
-    // Only the protected window may read the destination's folder list.
+    // Read the folder list only after entering the unlocked partition.
     pub(super) fn review_protected_link(&mut self, label: String, url: String) {
         if self.core.is_protected() && self.core.protected_active() {
             let offer = Offer {
@@ -258,8 +258,8 @@ impl Browser {
         {
             Ok(visit) => {
                 if matches!(offer.source, Source::Unlocked(_)) {
-                    // This window never hosted Preview. Refresh its sidebar
-                    // before selecting the new tab by ID.
+                    // Preview ended before switching to the unlocked Space.
+                    // Refresh its sidebar before selecting the new tab.
                     self.update_side(cx);
                 } else {
                     self.end_preview(cx);

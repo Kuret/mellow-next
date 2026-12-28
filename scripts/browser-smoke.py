@@ -454,7 +454,7 @@ def exercise_quit(root, mixed):
         left.title(QUIT_TITLE)
         checked("wtype", "-s", "120", "-k", "Escape")
         left.title(space)
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         left.title(journal)
         left.pixel(GREEN)
         print(
@@ -2330,7 +2330,7 @@ def exercise_storage(root, mixed):
         left.pixel(BLUE)
         key("t", value=base + "/article")
         left.pixel(GREEN)
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         left.title("Loose stone · Mellow Next")
         left.pixel(GREEN)
         print("An isolated Space starts clean, then shares data within its own tabs.")
@@ -2350,7 +2350,7 @@ def exercise_storage(root, mixed):
             left.title("Delta · Isolated Space · Mellow Next")
             key("t", value=base + "/article")
             left.pixel(PLUM)
-            key("l", shift=True)
+            key("t", value="> back to spaces")
             left.title("Loose stone · Mellow Next")
             left.pixel(GREEN)
             default_engine(False)
@@ -2463,7 +2463,7 @@ def exercise_persistent(root, mixed):
         left.pixel(GECKO if mixed else BLUE)
         key("t", value=base + "/article")
         left.pixel(GREEN)
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         left.title("Loose stone · Mellow Next")
         left.pixel(GREEN)
 
@@ -2503,7 +2503,7 @@ def exercise_persistent(root, mixed):
         print(
             "Clearing ordinary site data leaves the saved isolated sign-in and both tab lists intact."
         )
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         left.pixel(PLUM)
         configure()
         wait("disabled storage", lambda: not markers())
@@ -2911,7 +2911,7 @@ def exercise_incoming(root, mixed):
         isolated_title = "Workshop · Isolated Space · Mellow Next"
         left.title(isolated_title)
         key("n", value="Field reports")
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         left.title("Loose stone · Mellow Next")
         checked(*command(1), "--preview", base + "/entry")
         left.title(preview_title)
@@ -2949,7 +2949,7 @@ def exercise_incoming(root, mixed):
         checked("wtype", "-k", "Return")
         left.title("Marble Ridge · Mellow Next")
         right.focus()
-        key("l", shift=True)
+        key("t", value="> back to spaces")
         right.title("Loose stone · Mellow Next")
         assert visits["/ridge"] == 2, visits
         print(
@@ -2960,10 +2960,10 @@ def exercise_incoming(root, mixed):
         start_password_setup()
         type_password()
         type_password()
-        child = PrivateWindow(left)
+        child = protected_space(left)
         key("n", value="Summits")
         key("l", shift=True)
-        wait("lock protected destination", lambda: len(windows(APP_ID)) == 2)
+        wait("lock protected destination", no_protected_view)
 
         left.focus()
         checked(*command(1), "--preview", base + "/changing")
@@ -3010,9 +3010,8 @@ def exercise_incoming(root, mixed):
                 assert visits == before
                 choose_space(2)
             type_password()
-            child = PrivateWindow(left)
+            child = protected_space(left)
             child.title(PROTECTED_TITLE)
-            left.title("Marble Ridge · Mellow Next")
             assert visits == before, visits
             if keep:
                 checked("wtype", "-k", "Down", "-s", "80", "-k", "Return")
@@ -3024,13 +3023,14 @@ def exercise_incoming(root, mixed):
                 time.sleep(0.3)
                 assert visits == before, visits
             key("l", shift=True)
-            wait("lock after review", lambda: len(windows(APP_ID)) == 2)
+            wait("lock after review", no_protected_view)
+            left.title("Marble Ridge · Mellow Next")
 
         right.focus()
         before = visits.copy()
         key("t", value="> protected space 1")
         type_password()
-        other = PrivateWindow(right)
+        other = protected_space(right)
         time.sleep(0.35)
         assert visits == before, visits
         key("1")
@@ -3038,7 +3038,7 @@ def exercise_incoming(root, mixed):
         assert visits["/article"] == before["/article"] + 1
         assert requests["cookie"] == 6, requests
         key("l", shift=True)
-        wait("close protected peer", lambda: len(windows(APP_ID)) == 2)
+        wait("close protected peer", no_protected_view)
         print(
             "Unlocking and cancelling never create a tab. Keep opens a clean page in the protected folder. The peer loads it only after selection."
         )
@@ -3225,7 +3225,7 @@ def exercise_isolated(root, mixed):
         journal = "Lake journal · Mellow Next"
 
         def ordinary(peer):
-            key("l", shift=True)
+            key("t", value="> back to spaces")
             peer.title(journal)
             assert len(windows(APP_ID)) == 2
 
@@ -3397,25 +3397,18 @@ def type_password(text=SPACE_PASSWORD):
     checked("wtype", "-s", "150", "-d", "5", text, "-s", "100", "-k", "Return")
 
 
-def active_protected_window(peer):
-    return next(
-        (
-            w
-            for w in windows(APP_ID)
-            if w["pid"] == peer.pid and w["name"] == PROTECTED_TITLE and w["focused"]
-        ),
-        None,
+def protected_space(peer):
+    peer.title(PROTECTED_TITLE)
+    assert peer.get()["focused"]
+    assert len(windows(APP_ID)) == 2, "Unlocking should reuse the same browser window."
+    time.sleep(0.3)
+    return peer
+
+
+def no_protected_view():
+    return len(windows(APP_ID)) == 2 and all(
+        w["name"] != PROTECTED_TITLE for w in windows(APP_ID)
     )
-
-
-class PrivateWindow(Window):
-    def __init__(self, peer):
-        self.parent = peer
-        wait("protected window", self.get)
-        time.sleep(0.3)
-
-    def get(self):
-        return active_protected_window(self.parent)
 
 
 def exercise_zen_private(root, mixed):
@@ -3469,7 +3462,7 @@ def exercise_zen_private(root, mixed):
         checked("wtype", "-s", "120", "-k", "Return")
         type_password()
         type_password()
-        child = PrivateWindow(left)
+        child = protected_space(left)
         checked("wtype", "-k", "Down", "-s", "100", "-k", "Return", "-s", "175")
         key("Return")
         time.sleep(0.45)
@@ -3481,7 +3474,7 @@ def exercise_zen_private(root, mixed):
             child.pixel(GECKO, x=420)
         child.title(PROTECTED_TITLE)
         key("l", shift=True)
-        wait("Space lock", lambda: len(windows(APP_ID)) == 2)
+        wait("Space lock", no_protected_view)
         before = requests.copy()
         key("1")
         left.title(EMPTY)
@@ -3494,7 +3487,7 @@ def exercise_zen_private(root, mixed):
         key("p")
         checked("wtype", "-s", "175", "-k", "Return")
         type_password()
-        child = PrivateWindow(right)
+        child = protected_space(right)
         # Reusing the existing destination still requires source selection
         # and a separate confirmation. Enter alone must leave the review up.
         checked("wtype", "-k", "Return", "-s", "150", "-k", "Return", "-s", "150")
@@ -3510,7 +3503,7 @@ def exercise_zen_private(root, mixed):
         child.pixel(GECKO if mixed else BLUE, x=420)
         child.title(PROTECTED_TITLE)
         key("l", shift=True)
-        wait("Space lock", lambda: len(windows(APP_ID)) == 2)
+        wait("Space lock", no_protected_view)
         before = requests.copy()
         for peer in left, right:
             peer.focus()
@@ -3568,10 +3561,10 @@ def exercise_protected(root, mixed):
                 time.sleep(0.5)
                 assert len(windows(APP_ID)) == 2
             type_password()
-            return PrivateWindow(peer)
+            return protected_space(peer)
 
         def locked():
-            wait("two ordinary windows", lambda: len(windows(APP_ID)) == 2)
+            wait("two ordinary windows", no_protected_view)
             assert all(w["name"] != PROTECTED_TITLE for w in windows(APP_ID))
 
         left.focus()
@@ -3582,7 +3575,7 @@ def exercise_protected(root, mixed):
         locked()
         type_password()
         type_password()
-        child = PrivateWindow(left)
+        child = protected_space(left)
         assert not requests, requests
         key("t", value=base + "/entry")
         child.pixel(BLUE, x=420)
@@ -3591,9 +3584,16 @@ def exercise_protected(root, mixed):
             choose_engine(True)
             child.pixel(GECKO, x=420)
         child.title(PROTECTED_TITLE)
-        left.title(EMPTY)
         right.title(EMPTY)
         assert not requests["cookie"]
+        before = visits.copy()
+        key("Page_Up", shift=True)
+        left.title(EMPTY)
+        key("Page_Down", shift=True)
+        left.title(PROTECTED_TITLE)
+        left.pixel(GECKO if mixed else BLUE, x=420)
+        assert before == visits
+        print("Switching Spaces kept the protected page in its original window.")
         key("t", value=base + "/article")
         child.pixel(GREEN, x=420)
         if mixed:
@@ -3633,7 +3633,7 @@ def exercise_protected(root, mixed):
         left.pixel(BLUE)
         time.sleep(0.3)
         print(
-            "Wrong passwords leave the Space locked. Unlocking alone makes no page requests. Focus loss closes the protected window."
+            "Wrong passwords leave the Space locked. Unlocking alone makes no page requests. Focus loss locks the protected Space."
         )
 
         binary = helper_binary(mixed)
@@ -3688,7 +3688,7 @@ def exercise_protected(root, mixed):
             ]:
                 assert secret.encode() not in raw, path.name
         print(
-            "The encrypted stream catches up while locked. Cookies disappear with the window. Ordinary tabs still sync independently."
+            "The encrypted stream catches up while locked. The default session clears cookies on lock. Ordinary tabs still sync independently."
         )
 
 

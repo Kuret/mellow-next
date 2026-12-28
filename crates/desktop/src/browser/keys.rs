@@ -207,7 +207,7 @@ impl Browser {
     }
     pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         if self.core.is_protected() && !self.core.protected_input() {
-            self.close_protected(w, cx);
+            self.close_partition(cx);
             cx.stop_propagation();
             return;
         }
@@ -240,15 +240,7 @@ impl Browser {
             return;
         }
         if cmd && shift && keyname == "l" && self.core.is_isolated() && self.preview.is_none() {
-            self.run(
-                if self.core.is_protected() {
-                    Op::Lock
-                } else {
-                    Op::ReturnToSpaces
-                },
-                w,
-                cx,
-            );
+            self.run(Op::Lock, w, cx);
             return;
         }
         if keyname == "f11" {

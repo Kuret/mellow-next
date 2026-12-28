@@ -93,13 +93,9 @@ impl Browser {
                 v.push(
                     Item::new("folder-plus", "New folder", Show(Sheet::NewFolder)).hint("Ctrl N"),
                 );
-                if self.core.is_protected() {
+                if self.core.is_isolated() {
                     v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
-                } else if self.core.is_isolated() {
-                    v.push(
-                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
-                            .hint("Ctrl Shift L"),
-                    );
+                    v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
                 } else {
                     v.push(
                         Item::new("layers", "New Space", Show(Sheet::NewSpace))
@@ -303,18 +299,13 @@ impl Browser {
                         ));
                     }
                 }
-                if self.core.is_protected() {
+                if self.core.is_isolated() {
                     v.push(
                         Item::new("lock", "Lock Space", Op::Lock)
                             .gap()
                             .hint("Ctrl Shift L"),
                     );
-                } else if self.core.is_isolated() {
-                    v.push(
-                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
-                            .hint("Ctrl Shift L")
-                            .gap(),
-                    );
+                    v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
                 } else {
                     v.extend(self.partition_entries());
                     v.push(Item::new("plus", "New Space", Show(Sheet::NewSpace)).gap());
@@ -348,18 +339,13 @@ impl Browser {
                         &s.space_engine
                     }),
                 );
-                if self.core.is_protected() {
+                if self.core.is_isolated() {
                     v.push(
                         Item::new("lock", "Lock Space", Op::Lock)
                             .gap()
                             .hint("Ctrl Shift L"),
                     );
-                } else if self.core.is_isolated() {
-                    v.push(
-                        Item::new("layers", "Back to Spaces", Op::ReturnToSpaces)
-                            .hint("Ctrl Shift L")
-                            .gap(),
-                    );
+                    v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
                 } else {
                     v.push(Item::new("layers", "Switch Space", Menu(Spaces)).gap());
                 }
@@ -602,13 +588,9 @@ impl Browser {
                     );
                 }
             }
-            Sync if self.core.is_protected() => {
-                v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
-            }
             Sync if self.core.is_isolated() => {
-                v.push(
-                    Item::new("layers", "Back to Spaces", Op::ReturnToSpaces).hint("Ctrl Shift L"),
-                );
+                v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
+                v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
             }
             Sync => {
                 let can_switch = !self.importing && self.core.can_switch_profile();
