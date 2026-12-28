@@ -639,11 +639,22 @@ fn webkit_cancelled_click_requires_a_new_target() -> Result<()> {
     tab.title("onea/safe")?;
     Ok(())
 }
+
 pub(super) const WATCH_CLICK: &str = r#"<!doctype html><title>Press</title>
 <style>body{margin:0;background:#1470d0}button{width:160px;height:60px}</style>
 <button id=theater>Full screen</button>
 <script>
-theater.onpointerdown = () => document.title = navigator.userActivation.isActive ? "Held" : "No click";
+if (location.pathname === "/watch-load") {
+    setTimeout(() => {
+        if (window.webkit?.messageHandlers?.page) document.title = "Visible channel";
+        else document.title = navigator.userActivation.hasBeenActive ? "Unexpected activation" : "Idle";
+    }, 300);
+}
+theater.onpointerdown = () => {
+    document.title = navigator.userActivation.isActive ? "Held" : "No click";
+    if (location.pathname === "/watch-history")
+        history.pushState(null, "", "/watch-history#movie");
+};
 theater.onclick = () => {
     if (!navigator.userActivation.isActive) {
         document.title = "Lost activation";
@@ -656,9 +667,42 @@ theater.onclick = () => {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_pulse_preserves_the_held_click() -> Result<()> {
+    held_click("watch-click", false)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_history_preserves_the_held_click() -> Result<()> {
+    held_click("watch-history", false)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_load_is_not_a_user_gesture() -> Result<()> {
     let a = Site::new(String::new())?;
-    let mut tab = private(&format!("{}/watch-click", a.origin))?;
+    let mut tab = private(&format!("{}/watch-load", a.origin))?;
+    tab.title("Idle")
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_restored_page_can_report_history() -> Result<()> {
+    held_click("watch-history", true)
+}
+
+fn held_click(path: &str, restore: bool) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let url = format!("{}/{path}", a.origin);
+    let mut tab = private(&url)?;
     tab.title("Press")?;
+    if restore {
+        tab.host.web(A::Load(format!("{}/corner", a.origin)));
+        tab.title("Corner")?;
+        tab.seen.clear();
+        tab.host.web(A::Back);
+        tab.address(&url, true)?;
+        tab.title("Press")?;
+    }
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.host.send(Input::Motion(30., 30.));
     let button = |down| A::Click {
@@ -669,9 +713,13 @@ fn webkit_pulse_preserves_the_held_click() -> Result<()> {
     };
     tab.host.web(button(true));
     tab.title("Held")?;
-    let id = std::num::NonZeroU32::MIN;
-    tab.host.pulse(id, true);
-    tab.wait(|e| *e == E::Pulse(id))?;
+    if path == "watch-history" {
+        tab.address(&format!("{url}#movie"), true)?;
+    } else {
+        let id = std::num::NonZeroU32::MIN;
+        tab.host.pulse(id, true);
+        tab.wait(|e| *e == E::Pulse(id))?;
+    }
     tab.host.web(button(false));
     tab.title("Playing")?;
     tab.wait(|e| *e == E::Fullscreen(true))?;

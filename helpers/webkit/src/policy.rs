@@ -1,9 +1,8 @@
 //! Only a confirmed main-frame GET may replace a shared address. WebKit
 //! also changes its active URI before load-started and during redirects.
-use crate::{
-    Output,
-    page::{WORLD, script},
-};
+mod bridge;
+use crate::Output;
+use bridge::Bridge;
 use mellow_surface::{WebEvent as Event, web_url};
 use std::{
     cell::{Cell, RefCell},
@@ -11,12 +10,13 @@ use std::{
 };
 use webkit6::{
     BackForwardListItem, LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationType,
-    NetworkError, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, WebView, gio,
-    prelude::*,
+    NetworkError, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, UserContentManager,
+    WebView, prelude::*,
 };
 
 #[derive(Default)]
 pub struct Navigation {
+    bridge: Bridge,
     pending: bool,
     response: Option<(String, bool)>,
     traversal: Option<String>,
@@ -28,6 +28,14 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub fn exit_fullscreen(&mut self) {
+        self.bridge.exit();
+    }
+
+    pub fn disconnect(&mut self) {
+        self.bridge = Bridge::default();
+    }
+
     pub fn edited(&mut self) {
         self.can_refresh = false;
     }
@@ -60,6 +68,7 @@ impl Navigation {
     }
 
     fn commit(&mut self, uri: &str, item: Option<BackForwardListItem>) -> Option<Event> {
+        self.disconnect();
         self.generation += 1;
         self.pending = false;
         let traversal = self.traversal.take();
@@ -258,56 +267,29 @@ fn title(web: &WebView, nav: &Navigation, out: Output) {
     }
 }
 
-fn history(web: &WebView, nav: &Rc<RefCell<Navigation>>, out: Output) {
-    let Some(uri) = web.uri().filter(|u| web_url(u)) else {
-        return;
-    };
-    let generation = {
-        let n = nav.borrow();
-        if n.pending || n.address.is_empty() || n.address == uri.as_str() {
-            return;
-        }
-        n.generation
-    };
-    // A provisional URI is not enough. Require the same isolated JS
-    // global in the live main document and a matching current location.
-    let expression = format!(
-        "globalThis.mellowDocument === {generation} && location.href.length<=8192 && location.href"
-    );
-    let nav = nav.clone();
-    let target = web.downgrade();
-    web.evaluate_javascript(
-        &expression,
-        Some(WORLD),
-        None,
-        gio::Cancellable::NONE,
-        move |result| {
-            if let Ok(value) = result
-                && value.is_string()
-                && value.to_str() == uri
-                && let Some(web) = target.upgrade()
-                && web.uri().as_ref() == Some(&uri)
-            {
-                let change = nav.borrow_mut().same(generation, &uri);
-                if let Some(event) = change {
-                    let item = web.back_forward_list().and_then(|list| list.current_item());
-                    nav.borrow_mut().remember(item);
-                    out.send(event);
-                    title(&web, &nav.borrow(), out);
-                    status(&web, out);
-                }
-            }
-        },
-    );
+fn history(web: &WebView, nav: &RefCell<Navigation>) {
+    let mut n = nav.borrow_mut();
+    // WebKit can publish a provisional URI before the load starts. Only
+    // change the shared address after the live document confirms it.
+    if !n.pending
+        && !n.address.is_empty()
+        && let Some(uri) = web.uri()
+        && uri.as_str() != n.address
+        && web_url(&uri)
+    {
+        n.bridge.address();
+    }
 }
 
 pub fn install(
     web: &WebView,
+    manager: &UserContentManager,
     out: Output,
     shield: Rc<Cell<bool>>,
     downloads: bool,
-) -> Rc<RefCell<Navigation>> {
+) -> anyhow::Result<Rc<RefCell<Navigation>>> {
     let state = Rc::new(RefCell::new(Navigation::default()));
+    bridge::install(web, manager, state.clone(), shield, out)?;
     let nav = state.clone();
     web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav, downloads));
     web.connect_create(move |_, action| {
@@ -317,7 +299,7 @@ pub fn install(
     let nav = state.clone();
     web.connect_title_notify(move |web| title(web, &nav.borrow(), out));
     let nav = state.clone();
-    web.connect_uri_notify(move |web| history(web, &nav, out));
+    web.connect_uri_notify(move |web| history(web, &nav));
     web.connect_is_loading_notify(move |web| status(web, out));
     let navigation = state.clone();
     web.connect_load_changed(move |web, stage| {
@@ -333,19 +315,10 @@ pub fn install(
                     return;
                 };
                 out.send(event);
-                script(
-                    web,
-                    &format!("globalThis.mellowDocument={}", state.borrow().generation),
-                );
-                if shield.get()
-                    && let Some(css) = mellow_blocking::cosmetic_script(&uri)
-                {
-                    script(web, &css);
-                }
             }
             LoadEvent::Finished => {
                 state.borrow_mut().pending = false;
-                history(web, &state, out);
+                history(web, &state);
                 title(web, &state.borrow(), out);
             }
             _ => {}
@@ -391,7 +364,7 @@ pub fn install(
         true
     });
     web.connect_show_notification(|_, _| true);
-    navigation
+    Ok(navigation)
 }
 
 #[cfg(test)]

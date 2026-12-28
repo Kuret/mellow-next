@@ -61,10 +61,6 @@ const SELECTION: &str = r#"
     document.addEventListener("select", schedule, true);
 })();"#;
 
-pub fn script(web: &WebView, source: &str) {
-    web.evaluate_javascript(source, Some(WORLD), None, gio::Cancellable::NONE, |_| {});
-}
-
 fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
     web.connect_favicon_notify(move |web| {
         if let Some(texture) = web.favicon()
@@ -218,7 +214,7 @@ impl Page {
             "WebKit did not attach the assigned session."
         );
         let shield = Rc::new(Cell::new(active));
-        let navigation = policy::install(&web, out, shield.clone(), files);
+        let navigation = policy::install(&web, &manager, out, shield.clone(), files)?;
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
             edits.borrow_mut().edited();
@@ -407,10 +403,7 @@ impl Page {
     }
 
     fn exit_fullscreen(&self) {
-        script(
-            &self.web,
-            "if(document.fullscreenElement){void document.exitFullscreen()}",
-        );
+        self.navigation.borrow_mut().exit_fullscreen();
     }
 
     fn action(&mut self, command: Action) {
@@ -524,6 +517,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.navigation.borrow_mut().disconnect();
         self.transfers.close();
         self.picker.hide(true);
         self.dropdown.dismiss();

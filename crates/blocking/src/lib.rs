@@ -88,6 +88,14 @@ fn stylesheet(url: &str) -> String {
     output
 }
 
+/// WebKit applies the CSS in a private content script after confirming
+/// the committed top-level origin. No script evaluation is required.
+#[cfg(feature = "webkit")]
+pub fn cosmetic_stylesheet(url: &str) -> Option<String> {
+    mellow_address::parse_web(url)?;
+    Some(stylesheet(url))
+}
+
 /// Inject the same fixed stylesheet installer into our two Chromium adapters.
 /// Origin comparison prevents a delayed callback affecting a different site.
 pub fn cosmetic_script(url: &str) -> Option<String> {
