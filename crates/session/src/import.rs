@@ -227,13 +227,42 @@ impl Session {
         Ok(())
     }
 
+    // Opening a remote Space for the first time starts a replay. Capturing
+    // the placeholder sidebar here would invalidate the review as soon as
+    // its actual name or the first imported tab arrives. Wait off the UI
+    // thread without holding grant or review locks. An unavailable relay
+    // must not prevent a local review. Commit still checks the exact model.
+    fn catch_up_for_import(&self) {
+        use mellow_sync::Connection;
+        use std::time::Duration;
+        if !self.paired
+            || !self.is_isolated()
+            || !self.client.network_enabled()
+            || tokio::runtime::Handle::try_current().is_ok()
+        {
+            return;
+        }
+        let mut view = self.client.subscribe();
+        let pending = |s: &mellow_sync::Snapshot| {
+            s.model.is_some()
+                && matches!(s.connection, Connection::Offline | Connection::Connecting)
+        };
+        if pending(&view.borrow()) {
+            self._runtime.block_on(async {
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(1), view.wait_for(|s| !pending(s)))
+                        .await;
+            });
+        }
+    }
+
     fn review_snapshot(
         &self,
         read: impl FnOnce() -> Result<Vec<u8>, LabError>,
     ) -> Result<ZenReport, LabError> {
         self.import_access()?;
         let ticket = Id::new_v4().to_string();
-        let base = {
+        {
             let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
             let base = self
                 .client
@@ -243,11 +272,18 @@ impl Session {
                 .ok_or(LabError::Locked)?;
             *active = Some(Draft {
                 ticket: ticket.clone(),
-                base: base.clone(),
+                base,
                 stage: Stage::Reading,
             });
-            base
-        };
+        }
+        self.catch_up_for_import();
+        self.import_access()?;
+        let base = self
+            .client
+            .snapshot()
+            .model
+            .clone()
+            .ok_or(LabError::Locked)?;
         let namespace = self.files.binding.stream.scope;
         let result = read().and_then(|bytes| {
             if self.is_isolated() {
@@ -265,6 +301,7 @@ impl Session {
             return Err(LabError::ZenChanged);
         }
         let mut draft = active.take().ok_or(LabError::ZenChanged)?;
+        draft.base = base;
         draft.stage = result?;
         draft.publish(self, &mut active, None)
     }

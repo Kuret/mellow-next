@@ -342,7 +342,12 @@ fn offline_import_reaches_only_the_matching_isolated_stream() {
     let id = x.isolated_id().unwrap();
     wait_for("the isolated Space", || !b.isolated_spaces().is_empty());
     let y = b.open_isolated(id).unwrap();
-    wait_for("initial name", || y.sidebar().space_name == "Trip");
+    // No initial sidebar poll between opening the Space and reviewing a
+    // file. The chooser should reflect the first replay on this connection.
+    let first = y.review_zen(mixed()).unwrap();
+    assert_eq!(first.destination.as_deref(), Some("Trip"));
+    let review = y.select_zen_source(first.ticket, 0).unwrap();
+    y.cancel_zen(review.ticket);
     a.set_online(false);
     wait_for("pause before import", || !x.sidebar().connected);
     let chooser = x.review_zen(mixed()).unwrap();
