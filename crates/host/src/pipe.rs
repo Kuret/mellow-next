@@ -7,6 +7,8 @@ pub use lifetime::wait_for_renderers;
 mod process;
 mod profile;
 #[cfg(target_os = "linux")]
+pub use profile::browse_webkit;
+#[cfg(target_os = "linux")]
 mod seat;
 mod temporary;
 mod upload;
@@ -164,6 +166,7 @@ pub enum Backend {
     #[cfg(target_os = "linux")]
     WebKit {
         filtering: bool,
+        dedicated: bool,
     },
 }
 
@@ -264,6 +267,7 @@ pub struct PipeHost {
     wake: SyncSender<()>,
     worker: Option<JoinHandle<()>>,
     profile: Option<std::sync::Weak<profile::Hub>>,
+    owner: Option<Box<profile::Pool>>,
     view: Option<mellow_surface::ViewId>,
     size: Size,
     monitor: Option<gecko::Monitor>,
@@ -319,6 +323,7 @@ impl PipeHost {
             wake,
             worker: Some(worker),
             profile: None,
+            owner: None,
             view: None,
             size,
             monitor: matches!(backend, Backend::Gecko { .. }).then(gecko::Monitor::default),
@@ -356,7 +361,9 @@ impl PipeHost {
 impl Host for PipeHost {
     fn web(&self, action: WebAction) {
         // Only dedicated, disposable views can take part in linked input.
-        if matches!(action, WebAction::Compare(_)) && (self.profile.is_some() || self.inspectable) {
+        if matches!(action, WebAction::Compare(_))
+            && (self.profile.is_some() && self.owner.is_none() || self.inspectable)
+        {
             return;
         }
         if self.web && action.valid() {

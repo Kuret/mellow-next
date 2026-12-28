@@ -21,6 +21,8 @@ pub use mellow_surface::{
 };
 pub use mellow_surface::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, UploadEvent, UploadId, UploadRequest};
 pub use mellow_surface::{PageNode, PageRole, PageSemantics};
+#[cfg(target_os = "linux")]
+pub use pipe::browse_webkit;
 use pipe::{Backend, PipeHost};
 pub use pipe::{
     FileSelection, PreparedUpload, SiteData, UploadTarget, cleanup_temporary_profiles,

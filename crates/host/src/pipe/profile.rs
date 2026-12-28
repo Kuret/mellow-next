@@ -149,7 +149,15 @@ impl SiteData {
             binary.is_absolute(),
             "The WebKit helper path must be absolute."
         );
-        self.open(binary, url, size, Backend::WebKit { filtering: shield })
+        self.open(
+            binary,
+            url,
+            size,
+            Backend::WebKit {
+                filtering: shield,
+                dedicated: false,
+            },
+        )
     }
 
     fn open(
@@ -170,7 +178,7 @@ impl SiteData {
             }
             Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
             #[cfg(target_os = "linux")]
-            Backend::WebKit { filtering } => (&mut self.webkit, Engine::WebKit, filtering),
+            Backend::WebKit { filtering, .. } => (&mut self.webkit, Engine::WebKit, filtering),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -200,7 +208,7 @@ impl SiteData {
                 self.restricted,
             )?);
         }
-        slot.as_mut().unwrap().open(url, size, shield)
+        Ok(Box::new(slot.as_mut().unwrap().open(url, size, shield)?))
     }
 }
 
@@ -537,7 +545,32 @@ impl Hub {
     }
 }
 
-struct Pool {
+/// A single, unsaved window for Preview or a linked comparison. It has
+/// neither a store lease nor a shared profile that could open another tab.
+#[cfg(target_os = "linux")]
+pub fn browse_webkit(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
+    ensure!(
+        binary.is_absolute(),
+        "The WebKit helper path must be absolute."
+    );
+    ensure!(web_url(&url), "This web address cannot open here.");
+    let mut pool = Box::new(Pool::start(
+        binary,
+        Backend::WebKit {
+            filtering: true,
+            dedicated: true,
+        },
+        Engine::WebKit,
+        None,
+        true,
+    )?);
+    let mut host = pool.open(url, size, true)?;
+    host.owner = Some(pool);
+    host.view = None;
+    Ok(Box::new(host))
+}
+
+pub(super) struct Pool {
     engine: Engine,
     saved: bool,
     hub: Arc<Hub>,
@@ -612,7 +645,7 @@ impl Pool {
             || !self.running()
     }
 
-    fn open(&mut self, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
+    fn open(&mut self, url: String, size: Size, shield: bool) -> Result<PipeHost> {
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
             output: self.hub.native.then(|| NativeOutput::new(size)),
@@ -646,19 +679,20 @@ impl Pool {
         let _ = self.wake.try_send(());
         #[cfg(target_os = "linux")]
         self.hub.notify();
-        Ok(Box::new(PipeHost {
+        Ok(PipeHost {
             state,
             control,
             wake: self.wake.clone(),
             worker: None,
             view: Some(id),
             profile: Some(Arc::downgrade(&self.hub)),
+            owner: None,
             size,
             monitor: (self.engine == Engine::Gecko).then(gecko::Monitor::default),
             web: true,
             inspectable: self.inspectable,
             capture: self.hub.can_capture,
-        }))
+        })
     }
 }
 
@@ -772,14 +806,15 @@ fn supervise(
             connection
         }
         #[cfg(target_os = "linux")]
-        Backend::WebKit { .. } => {
+        Backend::WebKit { dedicated, .. } => {
+            let suffix = if dedicated { "-private" } else { "" };
             let mut process = isolated(binary, dir.path());
             process
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .env(
                     "MELLOW_MODE",
-                    format!("{}-webkit", mellow_surface::WEB_PROTOCOL),
+                    format!("{}-webkit{suffix}", mellow_surface::WEB_PROTOCOL),
                 )
                 .env(
                     "MELLOW_WINDOWS",

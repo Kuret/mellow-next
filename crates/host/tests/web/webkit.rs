@@ -179,3 +179,40 @@ fn webkit_keeps_keyboard_focus_in_one_view() -> Result<()> {
     first.title("Typed c")?;
     Ok(())
 }
+fn private(url: &str) -> Result<Tab> {
+    let host = mellow_host::browse_webkit(
+        env::var("MELLOW_WEBKIT")?.into(),
+        url.into(),
+        Size::new(720, 460),
+    )?;
+    assert!(!host.can_request_capture());
+    assert!(!host.can_inspect());
+    Ok(Tab { host, seen: vec![] })
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_preview() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let read = format!("{}/read-state", a.origin);
+    let mut first = private(&format!("{}/write-saved", a.origin))?;
+    first.title("Ready cookie local page index cache worker")?;
+    let mut other = private(&read)?;
+    other.title("Ready guest - - - - -")?;
+    drop((first, other));
+    let mut fresh = private(&read)?;
+    fresh.title("Ready guest - - - - -")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_history() -> Result<()> {
+    history::check(private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_address_bar_history() -> Result<()> {
+    history::address_bar_history(private)
+}
