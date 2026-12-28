@@ -225,6 +225,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var ready = false
   private var queued: URL?
   private var showing = false
+  weak var mounted: UIView?
 
   init(_ page: BrowserPage, in browser: Browsing) {
     self.browser = browser
@@ -240,6 +241,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
           in: .defaultClient))
     }
     config.allowsInlineMediaPlayback = true
+    config.preferences.isElementFullscreenEnabled = true
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     config.preferences.isFraudulentWebsiteWarningEnabled = true
     view = WKWebView(frame: .zero, configuration: config)
@@ -308,7 +310,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func active(_ visible: Bool) {
     if visible != showing {
       showing = visible
-      if !visible { cancelRequests() }
+      if !visible {
+        cancelRequests()
+        view.closeAllMediaPresentations(completionHandler: nil)
+      }
       updatePlayback()
     }
   }
@@ -332,6 +337,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     view.navigationDelegate = nil
     view.uiDelegate = nil
     view.isHidden = true
+    mounted = nil
+    view.closeAllMediaPresentations(completionHandler: nil)
     view.stopLoading()
     view.pauseAllMediaPlayback()
     let user = view.configuration.userContentController
@@ -559,14 +566,22 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 /// One shell mount per pane. The WKWebView can outlive a mount or change
 /// panes without a new navigation or a reset of its back stack.
 struct WebSurface: UIViewRepresentable {
+  // WebKit can swap its view for a placeholder during native fullscreen.
+  // Keep the owner so locking or replacing a pane still ends presentation.
+  private final class Mount: UIView {
+    weak var owner: WebDriver?
+  }
+
   let page: BrowserPage
   let browser: Browsing
 
   func makeUIView(context: Context) -> UIView {
-    let mount = UIView()
+    let mount = Mount()
     guard !page.closed else { return mount }
     let driver = (page.driver as? WebDriver) ?? WebDriver(page, in: browser)
     page.driver = driver
+    mount.owner = driver
+    driver.mounted = mount
     let web = driver.view
     web.removeFromSuperview()
     web.frame = mount.bounds
@@ -578,8 +593,9 @@ struct WebSurface: UIViewRepresentable {
 
   func updateUIView(_ uiView: UIView, context: Context) {}
   static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-    guard let view = uiView.subviews.first as? WKWebView else { return }
-    (view.navigationDelegate as? WebDriver)?.active(false)
-    view.removeFromSuperview()
+    guard let driver = (uiView as? Mount)?.owner, driver.mounted === uiView else { return }
+    driver.mounted = nil
+    driver.active(false)
+    if driver.view.superview === uiView { driver.view.removeFromSuperview() }
   }
 }
