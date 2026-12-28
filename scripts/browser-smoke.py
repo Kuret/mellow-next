@@ -123,6 +123,15 @@ const source = document.createElement('canvas');
 source.width = 320; source.height = 192;
 const paint = source.getContext('2d');
 movie.srcObject = source.captureStream(12);
+movie.onclick = event => {
+    event.preventDefault();
+    if (document.fullscreenElement) document.exitFullscreen();
+    else movie.requestFullscreen();
+};
+document.onfullscreenchange = () => {
+    movie.play();
+    document.title = document.fullscreenElement ? 'At the cinema' : 'Lookout';
+};
 let frame = 0;
 setInterval(() => {
     paint.fillStyle = frame++ % 10 < 5 ? '#f01e72' : '#12d4e5';
@@ -1236,7 +1245,72 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     print("Changing the document address closed its old link menu.")
 
 
-def exercise_pointer(root, mixed, links=False):
+def exercise_fullscreen(left, right, send, base, visits):
+    def tap(x):
+        bounds = left.get()["rect"]
+        send(f"move {bounds['x'] + x} 275 {2 * WIDTH} {bounds['height']}")
+        send("press")
+        send("release")
+
+    def native(expected):
+        def match():
+            window = left.get()
+            return bool(window["fullscreen_mode"]) == expected and window["rect"][
+                "width"
+            ] == WIDTH * (2 if expected else 1)
+
+        wait(f"native full screen {expected}", match)
+
+    def verify():
+        left.title("At the cinema · Mellow Next")
+        native(True)
+        # One pixel in the old sidebar and one well beyond the old window.
+        left.pixel("f01e72", x=75, tolerance=7)
+        left.pixel("12d4e5", x=2 * WIDTH - 90, tolerance=7)
+
+    def split():
+        left.title("Lookout · Mellow Next")
+        left.pixel("12d4e5", x=390, tolerance=7)
+        left.pixel(PLUM, x=795)
+
+    key("t", value=base + "/ridge")
+    left.pixel(PLUM)
+    key("t", value=base + "/lookout")
+    left.pixel("12d4e5", tolerance=7)
+    key("s", shift=True, value="ridge")
+    split()
+    tap(390)
+    verify()
+    checked("wtype", "-k", "Escape")
+    native(False)
+    split()
+    print("Esc restored the split and sidebar after video filled the display.")
+    tap(390)
+    verify()
+    tap(560)
+    native(False)
+    split()
+    print("The page's exit control restored the original split.")
+    checked("wtype", "-k", "F11")
+    native(True)
+    left.pixel(PLUM, x=WIDTH + 280)
+    tap(370)
+    verify()
+    checked("wtype", "-k", "Escape")
+    left.title("Lookout · Mellow Next")
+    left.pixel(PLUM, x=WIDTH + 280)
+    native(True)
+    checked("wtype", "-k", "F11")
+    native(False)
+    split()
+    right.title(EMPTY)
+    assert visits == {"/lookout": 1, "/ridge": 1}, visits
+    print(
+        "An existing F11 session stayed full screen. Neither pane reloaded. The peer stayed on its start page."
+    )
+
+
+def exercise_pointer(root, mixed, links=False, fullscreen=False):
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -1295,6 +1369,8 @@ def exercise_pointer(root, mixed, links=False):
         left.focus()
         if mixed:
             default_engine(True)
+        if fullscreen:
+            return exercise_fullscreen(left, right, send, base, visits)
         if links:
             return exercise_links(left, right, send, base, visits, change, mixed)
         key("n", value="Trails")
@@ -2516,7 +2592,9 @@ def exercise_persistent(root, mixed):
         key("l", shift=True)
         wait("ordinary windows restored", no_protected_view)
         left.pixel(GREEN)
-        print("A saved protected sign-in survived a restart. Clearing it left the ordinary sign-in intact.")
+        print(
+            "A saved protected sign-in survived a restart. Clearing it left the ordinary sign-in intact."
+        )
         configure(clear=True, cancel=True)
         assert markers() == {initial}
         left.pixel(GREEN)
@@ -3631,7 +3709,9 @@ def exercise_protected(root, mixed):
         child.pixel(GREEN, x=420)
         if mixed:
             choose_engine(True)
-            wait("Gecko uses the same protected profile", lambda: requests["cookie"] == 2)
+            wait(
+                "Gecko uses the same protected profile", lambda: requests["cookie"] == 2
+            )
             time.sleep(0.35)
             child.pixel(GREEN, x=420)
         assert requests["cookie"] == (2 if mixed else 1)
@@ -3789,6 +3869,11 @@ if __name__ == "__main__":
         "--isolated", action="store_true", help="exercise isolated Spaces"
     )
     mode.add_argument(
+        "--fullscreen",
+        action="store_true",
+        help="check full-screen video inside a split",
+    )
+    mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"
     )
     mode.add_argument(
@@ -3817,8 +3902,8 @@ if __name__ == "__main__":
             if args.quit
             else exercise_link
             if args.link
-            else partial(exercise_pointer, links=args.links)
-            if args.organize or args.links
+            else partial(exercise_pointer, links=args.links, fullscreen=args.fullscreen)
+            if args.organize or args.links or args.fullscreen
             else exercise_offline
             if args.offline
             else exercise_history

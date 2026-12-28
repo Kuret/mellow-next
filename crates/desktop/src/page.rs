@@ -77,6 +77,7 @@ pub struct Page {
     pub selection: String,
     pub bounds: Bounds<Pixels>,
     pub visible: bool,
+    pub fullscreen: Option<Instant>,
     pub engine: &'static str,
     preview: bool,
     version: String,
@@ -292,6 +293,7 @@ impl Page {
             host,
             inspector: Default::default(),
             visible: true,
+            fullscreen: None,
             focused: true,
             char_key: None,
             size,
@@ -389,7 +391,18 @@ impl Page {
     pub fn crashed(&self) -> bool {
         self.host.is_none()
     }
+    pub fn leave_fullscreen(&mut self) {
+        if self.fullscreen.take().is_some()
+            && let Some(host) = &self.host
+        {
+            host.web(WebAction::ExitFullscreen);
+        }
+    }
+
     pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
+        if !visible {
+            self.leave_fullscreen();
+        }
         if let Some(replacement) = self.replacement.as_mut() {
             replacement.resize(visible, bounds, scale);
         }
@@ -455,6 +468,16 @@ impl Page {
             )
         {
             self.document.local_action();
+        }
+        if matches!(
+            action,
+            WebAction::Blocker(_)
+                | WebAction::Load(_)
+                | WebAction::Reload { .. }
+                | WebAction::Back
+                | WebAction::Forward
+        ) {
+            self.leave_fullscreen();
         }
         if matches!(action, WebAction::Blocker(_)) {
             self.close_inspector();
@@ -596,6 +619,13 @@ impl Page {
                     self.receive_download(event, core.is_protected(), out, cx)
                 }
                 WebEvent::Version(v) => self.version = v,
+                WebEvent::Fullscreen(true) => {
+                    self.fullscreen.get_or_insert_with(Instant::now);
+                    if !self.visible || self.panel != BlockerPanel::Closed {
+                        self.leave_fullscreen();
+                    }
+                }
+                WebEvent::Fullscreen(false) => self.fullscreen = None,
                 WebEvent::Pulse(_) => {}
                 WebEvent::Inspector(id, event) => {
                     if self.inspector.receive(id, event) {
@@ -620,6 +650,7 @@ impl Page {
                             self.document.loaded(core, self.failure.is_none());
                         }
                     } else {
+                        self.leave_fullscreen();
                         self.pending_input = PendingInput::default();
                         self.document.committed(core, url, share);
                     }
@@ -646,6 +677,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
+                    self.leave_fullscreen();
                     self.context = Arc::new(());
                     self.decline_capture();
                     self.cancel_dialog();

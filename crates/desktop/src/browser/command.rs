@@ -615,7 +615,9 @@ impl Browser {
             }
             Op::Fullscreen => {
                 self.peek = false;
-                w.toggle_fullscreen();
+                if !self.exit_presentation() {
+                    w.toggle_fullscreen();
+                }
             }
             Op::Minimize => w.minimize_window(),
             Op::ZoomWindow => super::frame::toggle_maximized(w),

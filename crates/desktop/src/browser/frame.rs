@@ -37,7 +37,8 @@ pub(super) fn toggle_maximized(w: &Window) {
 
 impl Browser {
     pub(super) fn docked(&self) -> bool {
-        self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full
+        !self.presenting()
+            && (self.preview.is_some() || self.sidebar.locked || !self.prefs.compact && !self.full)
     }
     fn motion(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Cx) {
         if self.closing.is_some()
@@ -84,7 +85,7 @@ impl Browser {
         if self.field.dragging {
             self.field_drag(e.position, w, cx);
         }
-        if !self.docked() && self.editing.is_none() && self.menu.is_none() {
+        if !self.presenting() && !self.docked() && self.editing.is_none() && self.menu.is_none() {
             if distance <= px(5.) && !self.peek {
                 self.edge.get_or_insert_with(Instant::now);
             } else {
@@ -205,7 +206,7 @@ impl Render for Browser {
         }
         #[cfg(windows)]
         self.sync_windows_capture(w, cx);
-        self.full = w.is_fullscreen();
+        self.update_presentation(w);
         let size = w.viewport_size();
         let title = self.title();
         if self.last_title != title {
@@ -293,7 +294,7 @@ impl Render for Browser {
                         ),
                 );
             }
-        } else {
+        } else if !self.presenting() {
             root = root.child(
                 div()
                     .id("peek-edge")
@@ -312,6 +313,9 @@ impl Render for Browser {
                         }),
                     ),
             );
+        }
+        if let Some(notice) = self.fullscreen_notice(cx) {
+            root = root.child(notice);
         }
         if !self.docked()
             && let Some(indicator) = self.media_indicator(cx)

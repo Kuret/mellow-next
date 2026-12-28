@@ -309,6 +309,8 @@ impl Browser {
                 }
                 self.layout = self.core.layout(self.active.clone());
                 self.prefs.sidebar_width = self.core.preferences().sidebar_width;
+            } else if self.exit_presentation() {
+                // The next frame restores the previous window mode and grid.
             } else if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
                 self.web(Web::Blocker(BlockerPanel::Closed));
             } else if self.preview.is_some() {

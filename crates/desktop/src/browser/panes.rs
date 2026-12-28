@@ -3,6 +3,9 @@ use super::*;
 use gpui::Styled;
 impl Browser {
     pub(super) fn rectangles(&self) -> Vec<(String, Rect)> {
+        if self.presenting() {
+            return vec![(self.active.clone(), self.content)];
+        }
         if let Some(layout) = &self.layout {
             layout
                 .panes
@@ -165,11 +168,13 @@ impl Browser {
     fn pane(&self, id: String, bounds: Rect, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let selected = self.active == id;
-        let radius = px(if self.full && self.layout.is_none() {
-            0.
-        } else {
-            10.
-        });
+        let radius = px(
+            if self.full && (self.layout.is_none() || self.presenting()) {
+                0.
+            } else {
+                10.
+            },
+        );
         let mut card = place(bounds)
             .id(format!("pane-{id}"))
             .bg(p.canvas)
@@ -268,7 +273,7 @@ impl Browser {
         } else {
             card = card.child(center().size_full().child(self.site_icon(&id, 27.)));
         }
-        if self.layout.is_some() && selected {
+        if !self.presenting() && self.layout.is_some() && selected {
             card = card.child(
                 div()
                     .absolute()
@@ -431,7 +436,9 @@ impl Browser {
         for (id, bounds) in rects {
             root = root.child(self.pane(id, bounds, cx));
         }
-        if let Some(grid) = &self.layout {
+        if !self.presenting()
+            && let Some(grid) = &self.layout
+        {
             let p = self.theme;
             for (i, d) in grid.dividers.iter().enumerate() {
                 let id = d.id.clone();

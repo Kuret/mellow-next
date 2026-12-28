@@ -17,6 +17,7 @@ mod keep;
 mod keys;
 mod menus;
 mod panes;
+mod presentation;
 mod preview;
 mod sidebar;
 mod site_data;
@@ -87,6 +88,7 @@ pub struct Browser {
     content: Rect,
     scale: f32,
     full: bool,
+    presentation: presentation::Presentation,
     peek: bool,
     edge: Option<Instant>,
     outlet: Option<Instant>,
@@ -189,6 +191,7 @@ impl Browser {
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
             full: false,
+            presentation: Default::default(),
             peek: false,
             edge: None,
             outlet: None,
@@ -500,6 +503,7 @@ impl Browser {
         }
         self.receive_link(cx);
         let mut change = self.reveal_switcher();
+        change |= self.presentation.hide_notice();
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
             self.clock_tick = Instant::now();
