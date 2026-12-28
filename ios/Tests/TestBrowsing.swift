@@ -259,6 +259,7 @@ func exerciseBrowser() async throws {
   try await exerciseZenPartitions()
   try await exerciseKeptLinks()
   try await exerciseIsolatedWindow()
+  try await exerciseSpaceRow()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
 }
@@ -750,6 +751,64 @@ private func exerciseIsolatedWindow() async throws {
   precondition(ordinary.side.rows.count == 1 && ordinary.dataStore == home)
   ordinary.dispose()
 }
+@MainActor
+private func exerciseSpaceRow() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let second = try root.createSpace(title: "Travel")
+  ordinary.refresh()
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  let first = ordinary.activeSpace
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  let draft = ordinary.active!
+  draft.input()
+  access.open(nil, title: "Journal", from: ordinary)
+  await ordinary.drain()
+  guard let journal = access.isolated else { fatalError("Missing journal") }
+  let id = journal.activeSpace
+  journal.submit("https://journal.test")
+  await journal.drain()
+  let note = journal.active!
+  note.input()
+  journal.reveal = true
+  journal.chooseVisible(second)
+  precondition(access.current === ordinary && ordinary.reveal && ordinary.activeSpace == second)
+  access.start(title: "Woody")
+  guard let prompt = access.prompt else { fatalError("Missing prompt") }
+  for _ in 1...2 {
+    prompt.password = "river walk on a sunny day"
+    await access.submit(prompt)
+  }
+  guard let secret = access.child else { fatalError("Missing protected view") }
+  let privateID = secret.activeSpace
+  precondition(secret.visibleSpaces.map(\.id) == [first, second, id, privateID])
+  precondition(secret.visibleSpaces.last?.label == "Protected Space 1")
+  secret.submit("https://private.test")
+  await secret.drain()
+  let privatePage = secret.active!
+  secret.chooseVisible(id)
+  precondition(access.current === journal && journal.active === note)
+  secret.chooseVisible(first)
+  precondition(access.current === journal)
+  journal.chooseVisible(privateID)
+  precondition(access.current === secret && secret.active === privatePage)
+  secret.chooseVisible(first)
+  precondition(access.current === ordinary && ordinary.active === draft)
+  access.close()
+  precondition(secret.side.locked && privatePage.closed && !note.closed && !draft.closed)
+  precondition(ordinary.visibleSpaces.map(\.id) == [first, second, id])
+  ordinary.chooseVisible(privateID)
+  precondition(access.current === ordinary)
+  ordinary.chooseVisible(id)
+  access.lock(journal)
+  precondition(access.current === ordinary && note.closed && !draft.closed)
+  precondition(ordinary.visibleSpaces.map(\.id) == [first, second])
+  ordinary.dispose()
+}
+
 @MainActor
 private func exerciseAddressMoves() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

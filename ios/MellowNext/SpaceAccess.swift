@@ -51,8 +51,8 @@ final class PasswordRequest {
   }
 }
 
-/// One local grant. Every request has a separate identity so a password job
-/// finishing after cancellation can neither populate nor reopen a later view.
+/// Keep each entered session and its local pages under the same window.
+/// A cancelled password task cannot populate or reopen a later view.
 @MainActor @Observable
 final class SpaceAccess {
   private let root: Session
@@ -61,6 +61,61 @@ final class SpaceAccess {
   private(set) var child: Browsing?
   private(set) var isolated: Browsing?
   @ObservationIgnored private var parked = [String: Browsing]()
+  private var entered = Set<String>()
+  var current: Browsing? { child ?? isolated ?? primary }
+  var spaces: [SpaceChoice] { root.openSpaces(partitions: Array(entered)) }
+
+  // Incoming-link reviews can read a folder list without adding a Space to the strip.
+  private func enteredSpace(_ window: Browsing) -> Browsing {
+    if let id = window.session.partitionId() { entered.insert(id) }
+    return window
+  }
+
+  func choose(_ id: String, from source: Browsing) {
+    guard source === current, prompt == nil, !source.side.locked,
+      source.preview == nil, source.sheet == nil, let primary,
+      let choice = spaces.first(where: { $0.id == id })
+    else { return }
+    let destination: Browsing
+    if choice.kind == .ordinary {
+      destination = primary
+    } else {
+      guard let target = parked[id], !target.session.sidebar().locked,
+        !target.protectedSpace || target.session.protectedActive()
+      else { return }
+      destination = target
+    }
+    request = nil
+    if source !== destination {
+      let reveal = source.reveal
+      source.cancelRequests()
+      source.dismissDownload()
+      source.reveal = false
+      source.offered = nil
+      child = destination.protectedSpace ? destination : nil
+      isolated = destination.isolatedID == nil ? nil : destination
+      destination.refresh()
+      destination.reveal = reveal
+    }
+    if choice.kind == .ordinary { destination.choose(id) }
+  }
+
+  func main(from source: Browsing) {
+    guard source === current, let primary else { return }
+    source.sheet = nil
+    choose(primary.side.spaceId, from: source)
+  }
+
+  func lock(_ window: Browsing) {
+    guard let id = window.session.partitionId(), parked[id] === window else { return }
+    if window === child { child = nil }
+    if window === isolated { isolated = nil }
+    entered.remove(id)
+    parked[id] = nil
+    window.dispose()
+    if !window.protectedSpace { try? window.session.lock() }
+  }
+
   var hasParkedEdits: Bool { parked.values.contains { $0.hasLocalEdits } }
 
   func drainParked() async {
@@ -75,6 +130,14 @@ final class SpaceAccess {
   func start(_ entry: ProtectedEntry? = nil, title: String = "", snapshot: URL? = nil) {
     guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
     request = nil
+    if let entry, let known = parked[entry.id], known.protectedSpace,
+      known.session.protectedActive()
+    {
+      known.refresh()
+      child = enteredSpace(known)
+      if let snapshot { known.reviewZen(snapshot) }
+      return
+    }
     prompt = PasswordRequest(entry: entry, title: title, snapshot: snapshot)
   }
 
@@ -87,9 +150,9 @@ final class SpaceAccess {
     parent.sheet = nil
     parent.reveal = false
     request = nil
-    if let id, let known = parked[id] {
+    if let id, let known = parked[id], !known.protectedSpace {
       known.refresh()
-      if !known.side.locked { isolated = known }
+      if !known.side.locked { isolated = enteredSpace(known) }
       return
     }
     let intent = UUID()
@@ -101,13 +164,16 @@ final class SpaceAccess {
       guard let self, request == intent, let id = session.isolatedId(), !session.sidebar().locked
       else { return }
       request = nil
-      isolated = park(session, id: id)
+      isolated = enteredSpace(park(session, id: id))
     }
   }
 
   private func park(_ session: Session, id: String) -> Browsing {
     let window = Browsing(session: session)
-    window.lockWindow = { [weak self] in self?.leave() }
+    window.lockWindow = { [weak self, weak window] in
+      guard let self, let window else { return }
+      if window.protectedSpace { lock(window) } else if window === isolated { leave() }
+    }
     window.linkAccess = self
     parked[id] = window
     return window
@@ -127,6 +193,7 @@ final class SpaceAccess {
   func reviewIsolated(_ id: String, from source: Browsing) async -> Browsing? {
     guard acceptsLink(from: source), let offer = source.offered else { return nil }
     if let window = parked[id] {
+      guard !window.protectedSpace else { return nil }
       window.refresh()
       return window.side.locked ? nil : window
     }
@@ -144,6 +211,14 @@ final class SpaceAccess {
     guard acceptsLink(from: source), source.offered?.link == link else { return }
     source.sheet = nil
     source.reveal = false
+    source.offered = nil
+    if let known = parked[entry.id], known.protectedSpace, known.session.protectedActive() {
+      known.refresh()
+      child = enteredSpace(known)
+      known.offered = IncomingLink(link, in: known, protectedLabel: entry.label)
+      known.sheet = .keep
+      return
+    }
     prompt = PasswordRequest(entry: entry, link: link)
   }
 
@@ -159,7 +234,7 @@ final class SpaceAccess {
       source.dismissDownload()
       source.reveal = false
       if source === isolated { leave() }
-      if destination !== primary { isolated = destination }
+      if destination !== primary { isolated = enteredSpace(destination) }
     }
     return true
   }
@@ -176,7 +251,7 @@ final class SpaceAccess {
 
   func trim() {
     for window in parked.values {
-      window.trim(window === isolated ? 2 : 0, parked: window !== isolated)
+      window.trim(window === current ? 2 : 0, parked: window !== current)
     }
   }
 
@@ -185,6 +260,7 @@ final class SpaceAccess {
     leave()
     for window in parked.values { window.dispose() }
     parked = [:]
+    entered.removeAll()
   }
 
   func submit(_ request: PasswordRequest) async {
@@ -211,9 +287,12 @@ final class SpaceAccess {
       let link = request.link
       request.clear()
       prompt = nil
-      let window = Browsing(session: session)
-      window.lockWindow = { [weak self] in self?.close() }
-      child = window
+      guard let id = session.partitionId() else {
+        try? session.lock()
+        return
+      }
+      let window = park(session, id: id)
+      child = enteredSpace(window)
       if let snapshot { window.reviewZen(snapshot) }
       if let link, let entry = request.entry {
         window.offered = IncomingLink(link, in: window, protectedLabel: entry.label)
@@ -227,27 +306,44 @@ final class SpaceAccess {
   }
 
   func poll() {
-    isolated?.refresh()
-    guard let child else { return }
-    let displaying = child.panes.contains { id in
-      guard let page = child.pages[id] else { return false }
-      return page.driver != nil && page.failure == nil
+    current?.refresh()
+    for window in Array(parked.values) where window.protectedSpace {
+      let displaying =
+        window === child
+        && window.panes.contains { id in
+          guard let page = window.pages[id] else { return false }
+          return page.driver != nil && page.failure == nil
+        }
+      if !window.session.protectedDisplay(showingPage: displaying) {
+        lock(window)
+      }
     }
-    guard child.session.protectedDisplay(showingPage: displaying) else {
-      close()
-      return
-    }
-    child.refresh()
   }
 
-  func close() {
+  func cancel() {
     request = nil
-    guard child != nil || prompt != nil else { return }
+    if let ticket = prompt?.ticket { try? root.cancelProtected(ticket: ticket) }
     prompt?.clear()
     prompt = nil
-    let window = child
-    child = nil
-    try? root.lockProtectedSpaces()
-    window?.dispose()
+  }
+
+  // Scene deactivation revokes all password grants. The ordinary and
+  // passwordless pages keep their independent local state.
+  func close() {
+    cancel()
+    for window in Array(parked.values) where window.protectedSpace {
+      lock(window)
+    }
+  }
+}
+
+extension Browsing {
+  var activeSpace: String { session.partitionId() ?? side.spaceId }
+  var visibleSpaces: [SpaceChoice] {
+    linkAccess?.spaces ?? []
+  }
+
+  func chooseVisible(_ id: String) {
+    linkAccess?.choose(id, from: self)
   }
 }

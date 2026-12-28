@@ -229,7 +229,7 @@ struct SidebarView: View {
   @Environment(\.look) private var look
 
   private var paging: Binding<String> {
-    Binding(get: { browser.side.spaceId }, set: { browser.choose($0) })
+    Binding(get: { browser.activeSpace }, set: { browser.chooseVisible($0) })
   }
 
   private var structure: some View {
@@ -244,15 +244,13 @@ struct SidebarView: View {
           browser: browser, action: .spaceEngine, target: browser.side.spaceId,
           value: browser.side.spaceEngine)
         Divider()
-        ForEach(browser.side.spaces, id: \.id) { space in
+        ForEach(browser.visibleSpaces, id: \.id) { space in
           Button {
-            browser.choose(space.id)
+            browser.chooseVisible(space.id)
           } label: {
-            if space.id == browser.side.spaceId {
-              Label(space.name, systemImage: "checkmark")
-            } else {
-              Text(space.name)
-            }
+            Label(
+              space.label, systemImage: space.id == browser.activeSpace ? "checkmark" : space.symbol
+            )
           }
         }
         if let space = browser.side.spaces.first(where: { $0.id == browser.side.spaceId }),
@@ -371,23 +369,53 @@ struct SidebarView: View {
   var body: some View {
     VStack(spacing: 5) {
       structure
+      let spaces = browser.visibleSpaces
       TabView(selection: paging) {
-        ForEach(browser.side.spaces, id: \.id) { space in
-          let current = space.id == browser.side.spaceId
-          SpaceList(
-            browser: browser,
-            side: current ? browser.side : browser.session.workspace(space: space.id)
-          )
-          .tag(space.id)
+        ForEach(spaces, id: \.id) { space in
+          Group {
+            if space.id == browser.activeSpace {
+              SpaceList(browser: browser, side: browser.side)
+            } else if space.kind == .ordinary && !browser.separate {
+              SpaceList(browser: browser, side: browser.session.workspace(space: space.id))
+            } else {
+              Label(space.label, systemImage: space.symbol).frame(
+                maxWidth: .infinity, maxHeight: .infinity)
+            }
+          }.tag(space.id)
         }
       }.tabViewStyle(.page(indexDisplayMode: .never))
-      if browser.side.spaces.count > 1 {
-        HStack(spacing: 6) {
-          ForEach(browser.side.spaces.prefix(9), id: \.id) { space in
-            Capsule().fill(look.sub.opacity(browser.side.spaceId == space.id ? 0.9 : 0.35))
-              .frame(width: browser.side.spaceId == space.id ? 16 : 5, height: 5)
-          }
-        }.accessibilityHidden(true).padding(.bottom, 6)
+      if spaces.count > 1 {
+        ScrollViewReader { reader in
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 3) {
+              ForEach(spaces, id: \.id) { space in
+                let current = space.id == browser.activeSpace
+                Button {
+                  browser.chooseVisible(space.id)
+                } label: {
+                  Group {
+                    if space.kind == .ordinary {
+                      Text(String(space.label.prefix(1)).uppercased()).font(
+                        .subheadline.weight(.semibold))
+                    } else {
+                      Image(systemName: space.symbol)
+                    }
+                  }.frame(width: 35, height: 35)
+                    .background(
+                      current ? look.sub.opacity(0.14) : Color.clear,
+                      in: RoundedRectangle(cornerRadius: 11)
+                    )
+                    .frame(width: 44, height: 44)
+                }.accessibilityLabel(space.label)
+                  .accessibilityAddTraits(current ? .isSelected : [])
+                  .id(space.id)
+              }
+            }
+          }.fixedSize(horizontal: false, vertical: true)
+            .onChange(of: browser.activeSpace, initial: true) { _, id in
+              reader.scrollTo(id, anchor: .center)
+            }
+        }
       }
       locations
       tools
@@ -395,5 +423,15 @@ struct SidebarView: View {
     .foregroundStyle(look.sub)
     .padding(.horizontal, 10).padding(.vertical, 6)
     .background(look.wash)
+  }
+}
+
+extension SpaceChoice {
+  fileprivate var symbol: String {
+    switch kind {
+    case .ordinary: "square.stack.3d.up"
+    case .isolated: "cube"
+    case .protected: "lock"
+    }
   }
 }

@@ -60,7 +60,7 @@ struct PasswordView: View {
       .font(.footnote).foregroundStyle(look.sub)
       HStack(spacing: 16) {
         Spacer()
-        Button("Cancel") { access.close() }
+        Button("Cancel") { access.cancel() }
         if busy {
           ProgressView()
         } else {
@@ -80,21 +80,22 @@ struct AccessControls: View {
 
   var body: some View {
     if let access = browser.access {
-      ForEach(browser.session.isolatedSpaces(), id: \.id) { item in
+      let shown = Set(access.spaces.map(\.id))
+      ForEach(browser.session.isolatedSpaces().filter { !shown.contains($0.id) }, id: \.id) {
+        item in
         Button(item.label, systemImage: "cube") { access.open(item.id, title: "", from: browser) }
       }
-      ForEach(browser.session.protectedSpaces(), id: \.id) { item in
+      ForEach(browser.session.protectedSpaces().filter { !shown.contains($0.id) }, id: \.id) {
+        item in
         Button(item.label, systemImage: "lock") {
           browser.sheet = nil
           access.start(item)
         }
       }
       Button("New isolated Space", systemImage: "cube") { browser.sheet = .createIsolated }
-    } else if browser.isolatedID != nil {
-      Button("Back to Spaces", systemImage: "square.stack.3d.up") { browser.hide() }
-        .keyboardShortcut("l", modifiers: [.command, .shift])
-    } else {
-      Button("Lock Space", systemImage: "lock") { browser.hide() }
+    } else if let window = browser.linkAccess {
+      Button("Back to Spaces", systemImage: "square.stack.3d.up") { window.main(from: browser) }
+      Button("Lock Space", systemImage: "lock") { window.lock(browser) }
         .keyboardShortcut("l", modifiers: [.command, .shift])
     }
   }
