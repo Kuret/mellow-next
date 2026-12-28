@@ -140,6 +140,7 @@ class ScreenReader:
             return self.call(self.bus, obj, ACCESSIBLE, name)[0]
 
         pending = list(get(REGISTRY, "GetChildren"))
+        controls = {}
         result = []
         while pending:
             elem = pending.pop()
@@ -152,9 +153,11 @@ class ScreenReader:
             )
             role = self.roles(get(elem, "GetRole"))
             states = get(elem, "GetState")
+            controls[name] = elem
             result.append((name, role, states[0]))
             pending.extend(reversed(get(elem, "GetChildren")))
             assert len(result) <= 1500
+        self.controls = controls
         return result
 
     def wait(self, check):
@@ -174,7 +177,21 @@ class ScreenReader:
         except TimeoutError as error:
             raise TimeoutError([(n, r.value_nick) for n, r, _ in last][:48]) from error
 
-    def read(self, focus):
+    def grab_focus(self, name):
+        assert self.call(
+            self.bus, self.controls[name], "org.a11y.atspi.Component", "GrabFocus"
+        ) == (True,)
+
+    def invoke(self, name):
+        assert self.call(
+            self.bus,
+            self.controls[name],
+            "org.a11y.atspi.Action",
+            "DoAction",
+            self.GL.Variant("(i)", (0,)),
+        ) == (True,)
+
+    def read(self, focus, checked=True):
         role = self.roles
 
         def ready(nodes):
@@ -195,7 +212,7 @@ class ScreenReader:
                 for name, r in required.items()
             ):
                 return False
-            if not by_name["Public"][1] & (1 << self.checked):
+            if bool(by_name["Public"][1] & (1 << self.checked)) != checked:
                 return False
             return focus in by_name and by_name[focus][1] & (1 << self.focused)
 

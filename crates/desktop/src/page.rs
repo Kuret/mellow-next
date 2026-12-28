@@ -570,6 +570,7 @@ impl Page {
             && matches!(
                 action,
                 WebAction::Click { down: true, .. }
+                    | WebAction::Assist { .. }
                     | WebAction::Key { down: true, .. }
                     | WebAction::Text(_)
                     | WebAction::Compose { .. }
@@ -597,6 +598,7 @@ impl Page {
         if matches!(
             action,
             WebAction::Click { down: true, .. }
+                | WebAction::Assist { .. }
                 | WebAction::Blocker(_)
                 | WebAction::Load(_)
                 | WebAction::Back

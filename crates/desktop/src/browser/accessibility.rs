@@ -47,7 +47,62 @@ fn role(value: R) -> Role {
     }
 }
 
-fn semantic(node: &N, focused: bool) -> Stateful<Div> {
+impl Browser {
+    fn assist(&mut self, generation: u32, id: u32, activate: bool, w: &mut Window, cx: &mut Cx) {
+        if !self.can_read(w) || (self.core.is_protected() && !self.core.protected_input()) {
+            return;
+        }
+        let Some(tab) = self
+            .rectangles()
+            .into_iter()
+            .map(|(tab, _)| tab)
+            .find(|tab| {
+                let Some(page) = self.pages.get(tab) else {
+                    return false;
+                };
+                page.visible
+                    && page.semantics().is_some_and(|doc| {
+                        doc.generation == generation
+                            && doc.nodes.iter().any(|node| {
+                                node.id == id
+                                    && if activate {
+                                        self.active == *tab && node.can_activate()
+                                    } else {
+                                        node.can_focus()
+                                    }
+                            })
+                    })
+            })
+        else {
+            return;
+        };
+        self.focus.focus(w, cx);
+        self.selection.clear();
+        if self.active != tab {
+            self.active = tab.clone();
+            self.saved();
+        }
+        if let Some(page) = self.pages.get_mut(&tab) {
+            page.display(true, true, page.bounds, self.scale);
+            page.action(Web::Assist {
+                generation,
+                id,
+                activate,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn can_read(&self, w: &Window) -> bool {
+        w.is_a11y_active()
+            && w.is_window_active()
+            && self.page_input_allowed()
+            && self.typing.is_none()
+            && self.linked.is_none()
+    }
+}
+
+fn semantic(node: &N, focused: bool, generation: u32, cx: &Cx) -> Stateful<Div> {
     let flag = |mask| node.flags & mask != 0;
     let mut child = div()
         .id(("web", node.id as usize))
@@ -73,6 +128,21 @@ fn semantic(node: &N, focused: bool) -> Stateful<Div> {
         .when(flag(N::EXPANDED | N::COLLAPSED), |el| {
             el.aria_expanded(flag(N::EXPANDED))
         });
+    let id = node.id;
+    if node.can_focus() {
+        let focus = cx.listener(move |this, _: &(), w, cx| {
+            this.assist(generation, id, false, w, cx);
+        });
+        child = child.on_a11y_action(AccessibleAction::Focus, move |_, w, cx| focus(&(), w, cx));
+    }
+    if focused && node.can_activate() {
+        let activate = cx.listener(move |this, _: &(), w, cx| {
+            this.assist(generation, id, true, w, cx);
+        });
+        child = child.on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
+            activate(&(), w, cx)
+        });
+    }
     if matches!(node.role, R::Switch | R::Radio | R::CheckBox) {
         child = child.aria_toggled(if flag(N::MIXED) {
             Toggled::Mixed
@@ -86,7 +156,7 @@ fn semantic(node: &N, focused: bool) -> Stateful<Div> {
     child
 }
 
-pub(super) fn document(page: &Page, focused: bool) -> Option<Stateful<Div>> {
+pub(super) fn document(page: &Page, focused: bool, cx: &Cx) -> Option<Stateful<Div>> {
     let doc = page.semantics()?;
     Some(
         div()
@@ -95,6 +165,10 @@ pub(super) fn document(page: &Page, focused: bool) -> Option<Stateful<Div>> {
             .inset_0()
             .role(Role::RootWebArea)
             .aria_label(page.document.title.clone())
-            .children(doc.nodes.iter().map(|node| semantic(node, focused))),
+            .children(
+                doc.nodes
+                    .iter()
+                    .map(|node| semantic(node, focused, doc.generation, cx)),
+            ),
     )
 }
