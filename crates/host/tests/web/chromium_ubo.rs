@@ -139,3 +139,9 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn chromium_dynamic_rule() -> Result<()> {
+    dynamic::check(launch)
+}
