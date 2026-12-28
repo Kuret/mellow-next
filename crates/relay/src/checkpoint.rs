@@ -4,9 +4,6 @@ use super::{
     WebSocket, WebSocketUpgrade, timeout,
 };
 use mellow_wire::checkpoint::{CHUNK, Reply, Request, VERSION};
-use tokio::sync::Semaphore;
-
-static TRANSFERS: Semaphore = Semaphore::const_new(4);
 
 pub(super) async fn upgrade(
     State(relay): State<Relay>,
@@ -18,8 +15,10 @@ pub(super) async fn upgrade(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let slot = TRANSFERS
-        .try_acquire()
+    let slot = relay
+        .transfers
+        .clone()
+        .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     Ok(ws
         .max_message_size(MAX_FRAME)

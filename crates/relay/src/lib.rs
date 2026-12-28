@@ -36,6 +36,7 @@ use tokio::{
 struct Relay {
     transport: Option<mellow_wire::link::Transport>,
     db: Arc<Mutex<Log>>,
+    transfers: Arc<tokio::sync::Semaphore>,
     events: broadcast::Sender<Arc<Entry>>,
     changes: tokio::sync::watch::Sender<mellow_wire::devices::Revision>,
     trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
@@ -65,6 +66,7 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
     routes.with_state(Relay {
         transport: db.transport().ok(),
         db: Arc::new(Mutex::new(db)),
+        transfers: Arc::new(tokio::sync::Semaphore::new(4)),
         events,
         changes: tokio::sync::watch::channel(Default::default()).0,
         trace,
@@ -351,6 +353,7 @@ mod tests {
         let relay = Relay {
             transport: db.transport().ok(),
             db: Arc::new(Mutex::new(db)),
+            transfers: Arc::new(tokio::sync::Semaphore::new(4)),
             events,
             changes: tokio::sync::watch::channel(Default::default()).0,
             trace: None,
