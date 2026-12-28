@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Try Android Autofill · Field notes</title>
+  <title>Try your password manager · Field notes</title>
   <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
   <link rel="stylesheet" href="/page.css">
 </head>
@@ -15,14 +15,17 @@
       <a href="/lake" class="return">Stillwater Lake →</a>
     </header>
     <div class="hero">
-      <h1>Try Android Autofill</h1>
-      <p>Use a made-up login. This practice form can’t sign you in or submit your login.</p>
+      <h1>Try your password manager</h1>
+      <p>Use a made-up login. This practice form can’t sign you in or send what you type.</p>
     </div>
   </div>
   <main>
     <article>
       <h2 id="practice">Practice login</h2>
-      <p id="guide">In the sidebar, tap the shield. Choose <strong>Android Autofill</strong>, check the origin and choose <strong>Allow Autofill for this page</strong>. Tap the username field to look for suggestions.</p>
+      <div id="guide">
+        <p><strong>On desktop</strong>, choose <strong>Page protections → Password manager</strong> or press Ctrl+Shift+P (⌘⇧P on Mac). Check the site, then choose <strong>Start sign-in mode</strong>. Click the username field before opening your password manager. Check the field again before you fill it. Choose <strong>Done</strong> or press Esc.</p>
+        <p><strong>On Android</strong>, tap the shield in the sidebar. Choose <strong>Android Autofill</strong>, check the site and choose <strong>Allow Autofill for this page</strong>. Tap the username field to look for suggestions.</p>
+      </div>
       <form aria-labelledby="practice" aria-describedby="guide">
         <label for="username">Test username</label>
         <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
@@ -31,7 +34,7 @@
         <button type="reset">Clear both fields</button>
       </form>
     </article>
-    <aside>Your password manager may skip this browser. Check the website in the suggestion before you fill anything. Never use a real login here.</aside>
+    <aside>Your password manager may not recognize this browser. Check the website before you fill anything. Never use a real login here.</aside>
   </main>
 </body>
 </html>
