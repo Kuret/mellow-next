@@ -6,7 +6,7 @@ use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
 use mellow_wire::devices::Revision;
-use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stream, VERSION};
+use mellow_wire::{Entry, Envelope, Header, Id, MAX_PAYLOAD, Seq, Stop, Stream, VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -101,6 +101,15 @@ pub struct Replica {
     counter: u64,
     state: Option<Unlocked>,
     outbox_verified: bool,
+    pub(crate) held: Option<Stop>,
+}
+
+pub(crate) fn decode_failure(error: &anyhow::Error) -> Stop {
+    if error.is::<serde_json::Error>() {
+        Stop::Unsupported
+    } else {
+        Stop::Invalid
+    }
 }
 
 fn check_header(header: &Header, binding: Binding) -> Result<()> {
@@ -206,6 +215,7 @@ impl Replica {
             counter,
             state: None,
             outbox_verified: false,
+            held: None,
         })
     }
 
@@ -248,6 +258,8 @@ impl Replica {
         self.verify_origin(&key, cursor, base.last_edit)?;
         let mut pending = VecDeque::new();
         let mut catch_up = recovery::CatchUp::default();
+        let mut read_through = cursor;
+        let mut held = None;
         {
             let mut query = self.db.prepare(
                 "SELECT seq,envelope,op,local_counter FROM journal WHERE seq>? OR seq IS NULL
@@ -265,21 +277,41 @@ impl Replica {
                         && local == (self.binding.device == h.author).then_some(h.counter),
                     "Mismatched journal entry."
                 );
-                let command: Command = key.open(("command", h), &envelope.sealed)?;
                 if let Some(seq) = seq {
-                    ensure!(seq == cursor + 1, "Gap in the local journal.");
+                    ensure!(seq == read_through + 1, "Gap in the local journal.");
+                    read_through = seq;
+                }
+                // A locked receiver checks headers and stores ciphertext before
+                // it can authenticate an edit. Keep the valid prefix usable if
+                // a peer sent something this version cannot apply. A wrong
+                // password, a broken applied prefix or a bad local edit is
+                // never recoverable this way.
+                if held.is_some() && local.is_none() {
+                    continue;
+                }
+                let command = match key.open::<Command>(("command", h), &envelope.sealed) {
+                    Ok(value) => value,
+                    Err(error) if local.is_none() && seq.is_some_and(|s| s > self.applied) => {
+                        held = Some(decode_failure(&error));
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if let Some(seq) = seq.filter(|_| held.is_none()) {
                     if seq > self.applied {
                         catch_up.observe(&base.model, self.binding.device, &h, &command);
                     }
                     base.apply(h, command, self.binding.device);
                     cursor = seq;
                 } else {
+                    // An acknowledged local edit beyond the first unverified
+                    // entry stays in the overlay. It must not be sent twice.
                     pending.push_back((h.op, command));
                 }
             }
         }
         ensure!(
-            cursor == self.received,
+            read_through == self.received && cursor >= self.applied,
             "Replay did not reach the saved cursor."
         );
         base.model.validate()?;
@@ -312,7 +344,8 @@ impl Replica {
             self.applied = cursor;
         }
         self.state = Some(state);
-        self.outbox_verified = true;
+        self.held = held;
+        self.outbox_verified = held.is_none();
         Ok(())
     }
 
@@ -545,6 +578,13 @@ impl Replica {
     }
 
     pub fn pending_count(&self) -> Result<usize> {
+        if self.held.is_some() {
+            return Ok(self.db.query_row(
+                "SELECT count(*) FROM journal WHERE local_counter IS NOT NULL AND (seq IS NULL OR seq>?)",
+                [self.applied],
+                |r| r.get(0),
+            )?);
+        }
         Ok(self
             .db
             .query_row("SELECT count(*) FROM journal WHERE seq IS NULL", [], |r| {
@@ -605,6 +645,7 @@ impl Replica {
         entries: &[Entry],
         revision: Revision,
     ) -> Result<()> {
+        ensure!(self.held.is_none(), "Unverified journal tail.");
         ensure!(
             revision == self.delivery
                 || (revision.valid() && revision.number > self.delivery.number),

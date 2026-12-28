@@ -46,7 +46,7 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, online: watch::Receiver<
 async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
     let mut wait = 100;
     loop {
-        if !*online.borrow_and_update() {
+        if !*online.borrow_and_update() || shared.view.borrow().held.is_some() {
             shared.status(Connection::Offline);
             if online.changed().await.is_err() {
                 return;

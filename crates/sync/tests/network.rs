@@ -361,3 +361,99 @@ async fn locked_stream_accumulates_ciphertext_without_delaying_the_same_devices_
     assert_eq!(y.snapshot().received, 95);
     task.abort();
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bad_locked_tail_pauses_only_that_space_even_on_reconnect_or_restart() {
+    use mellow_sync::Replica;
+    let dir = tempdir().unwrap();
+    let relay = dir.path().join("relay.sqlite");
+    let path = dir.path().join("child.sqlite");
+    let mut log = Log::create(&relay).unwrap();
+    let ordinary = log.add_stream().unwrap();
+    let child = mellow_wire::Stream {
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+        ..ordinary
+    };
+    let (device, token) = log.enroll(ordinary).unwrap();
+    let (writer, _) = log.enroll(ordinary).unwrap();
+    let (other, _) = log.enroll(ordinary).unwrap();
+    let secret = Key::generate().encode();
+    let key = || Key::decode(&secret).unwrap();
+    Replica::open(
+        &path,
+        Binding {
+            stream: child,
+            device,
+        },
+        key(),
+    )
+    .unwrap();
+    for (author, credential) in [(writer, key()), (other, Key::generate())] {
+        assert!(
+            log.follow_space(author, ordinary, child, 0, true)
+                .unwrap()
+                .is_ok()
+        );
+        let mut replica = Replica::open(
+            std::path::Path::new(":memory:"),
+            Binding {
+                stream: child,
+                device: author,
+            },
+            credential,
+        )
+        .unwrap();
+        log.append(author, child, replica.local(page()).unwrap())
+            .unwrap()
+            .unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router(log)).await.unwrap() });
+    let parent = Profile {
+        endpoint,
+        token,
+        binding: Binding {
+            device,
+            stream: ordinary,
+        },
+        key: Key::generate().encode(),
+    };
+    let root = Client::start_borrowed(&dir.path().join("root.sqlite"), &parent, true).unwrap();
+    let private = Client::resume_locked_space(&path, parent.credential(), child, true).unwrap();
+    until(&private, |s| {
+        s.received == 2 && s.connection == Connection::Connected
+    })
+    .await;
+    assert!(private.snapshot().model.is_none());
+    assert!(private.unlock(Key::generate()).is_err());
+    assert!(private.snapshot().model.is_none());
+    private.unlock(key()).unwrap();
+    let paused = |peer: &Client, count| {
+        let v = peer.snapshot();
+        assert_eq!(v.held, Some(Stop::Invalid));
+        assert_eq!(v.connection, Connection::Paused(Stop::Invalid));
+        assert_eq!((v.applied, v.received, v.pending), (1, 2, count));
+        assert_eq!(v.model.as_ref().unwrap().nodes.len(), count + 1);
+    };
+    paused(&private, 0);
+    private.edit(page()).unwrap();
+    private.set_online(false);
+    private.set_online(true);
+    root.edit(page()).unwrap();
+    until(&root, |s| s.applied == 1 && s.pending == 0).await;
+    paused(&private, 1);
+    private.checkpoint().unwrap();
+    drop(private);
+    let reopened = Client::start_space(&path, parent.credential(), child, key(), true).unwrap();
+    paused(&reopened, 1);
+    reopened.edit(page()).unwrap();
+    root.edit(page()).unwrap();
+    until(&root, |s| s.applied == 2 && s.pending == 0).await;
+    paused(&reopened, 2);
+    assert_eq!(
+        Log::open(&relay).unwrap().follow(device, child, 0).unwrap(),
+        Ok(2)
+    );
+    task.abort();
+}

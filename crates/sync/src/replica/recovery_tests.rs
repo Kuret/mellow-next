@@ -295,3 +295,104 @@ fn a_late_conflicting_operation_cannot_replace_an_accepted_local_address() {
         "https://sample.test/won"
     );
 }
+#[test]
+fn an_unreadable_remote_edit_received_while_locked_cannot_hide_local_work() {
+    // An authenticated prefix can include closes. An edit after the bad
+    // envelope can already be on the server when this device unlocks.
+    let (mut phone, mut desk, key) = peers();
+    let [gone, keep, ours, late] = std::array::from_fn(|_| Id::new_v4());
+    let initial = phone.local(open(gone)).unwrap();
+    desk.receive(Entry {
+        seq: 1,
+        envelope: initial,
+    })
+    .unwrap();
+    desk.checkpoint().unwrap();
+    let ours = desk.local(open(ours)).unwrap();
+    desk.lock();
+    let mut broken = phone.local(open(Id::new_v4())).unwrap();
+    broken.sealed.push('*');
+    let tail = [
+        phone.local(Command::Close { id: gone }).unwrap(),
+        phone.local(open(keep)).unwrap(),
+        broken,
+        ours.clone(),
+        phone.local(Command::Close { id: keep }).unwrap(),
+    ];
+    for (i, envelope) in tail.into_iter().enumerate() {
+        desk.receive(Entry {
+            seq: 2 + i as u64,
+            envelope,
+        })
+        .unwrap();
+    }
+    assert!(desk.unlock(Key::generate()).is_err());
+    assert!(desk.view().is_none());
+    desk.unlock(Key::decode(&key).unwrap()).unwrap();
+    let before = desk.view().unwrap();
+    assert!(before.tab(gone).is_none());
+    assert!(before.tab(keep).is_some());
+    assert_eq!(before.nodes.len(), 2);
+    assert!(!desk.settled(ours.header.op));
+    assert_eq!((desk.received(), desk.applied()), (6, 3));
+    let record: Vec<ClosedTab> = desk.read_local(CLOSED).unwrap();
+    assert_eq!(record.len(), 1);
+    let local = desk.local(open(late)).unwrap();
+    assert!(desk.pending().unwrap().is_empty());
+    assert_eq!(desk.pending_count().unwrap(), 2);
+    assert!(
+        desk.receive(Entry {
+            seq: 7,
+            envelope: local
+        })
+        .is_err()
+    );
+    desk.checkpoint().unwrap();
+    desk.lock();
+    desk.unlock(Key::decode(&key).unwrap()).unwrap();
+    assert_eq!(desk.view().unwrap().nodes.len(), 3);
+    assert_eq!(desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap(), record);
+}
+#[test]
+fn unknown_commands_pause_only_a_new_peer_tail() {
+    let (mut phone, mut desk, secret) = peers();
+    let key = || Key::decode(&secret).unwrap();
+    let mut next = phone.local(open(Id::new_v4())).unwrap();
+    next.sealed = key()
+        .seal(
+            ("command", next.header),
+            &serde_json::json!({"FutureEdit":{}}),
+        )
+        .unwrap();
+    desk.lock();
+    desk.receive(Entry {
+        seq: 1,
+        envelope: next,
+    })
+    .unwrap();
+    desk.unlock(key()).unwrap();
+    assert_eq!(desk.held, Some(Stop::Unsupported));
+    assert_eq!((desk.received(), desk.applied()), (1, 0));
+    desk.lock();
+    // Damage to a row the device already applied is not a newer command.
+    desk.applied = 1;
+    assert!(desk.unlock(key()).is_err());
+    assert!(desk.view().is_none());
+}
+
+#[test]
+fn own_unconfirmed_edits_cannot_be_ignored_during_unlock() {
+    let (_, mut desk, secret) = peers();
+    let mut changed = desk.local(open(Id::new_v4())).unwrap();
+    desk.lock();
+    changed.sealed.push('*');
+    desk.db
+        .execute(
+            "UPDATE journal SET envelope=?",
+            [serde_json::to_vec(&changed).unwrap()],
+        )
+        .unwrap();
+    assert!(desk.unlock(Key::decode(&secret).unwrap()).is_err());
+    assert!(desk.view().is_none());
+    assert!(desk.held.is_none());
+}

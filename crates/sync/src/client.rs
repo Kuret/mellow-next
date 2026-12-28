@@ -52,6 +52,9 @@ pub enum Connection {
 pub struct Snapshot {
     pub model: Option<Arc<Model>>,
     pub connection: Connection,
+    /// Replay stopped inside a previously locked journal. Reconnecting
+    /// cannot safely advance the cursor until that edit is understood.
+    pub held: Option<Stop>,
     pub pending: usize,
     pub conflicts: usize,
     pub received: Seq,
@@ -64,7 +67,8 @@ impl Snapshot {
     fn new(db: &Replica, connection: Connection) -> Result<Self> {
         Ok(Self {
             model: db.snapshot(),
-            connection,
+            connection: db.held.map_or(connection, Connection::Paused),
+            held: db.held,
             pending: db.pending_count()?,
             conflicts: db.lost().map_or(0, |v| v.len()),
             received: db.received(),
@@ -88,7 +92,7 @@ pub(crate) struct Shared {
 impl Shared {
     pub fn status(&self, connection: Connection) {
         self.view.send_if_modified(|snap| {
-            if snap.connection == connection {
+            if snap.held.is_some() || snap.connection == connection {
                 return false;
             }
             let view = Arc::make_mut(snap);
@@ -102,7 +106,7 @@ impl Shared {
         let mut next = Snapshot::new(db, Connection::Offline)?;
         self.monitor.queued(next.pending);
         self.view.send_modify(move |snap| {
-            next.connection = snap.connection;
+            next.connection = db.held.map_or(snap.connection, Connection::Paused);
             *snap = Arc::new(next);
         });
         Ok(())
@@ -110,6 +114,9 @@ impl Shared {
 
     pub fn receive(&self, entries: &mut [Entry]) -> Result<(), Stop> {
         let mut db = self.db.lock().map_err(|_| Stop::Invalid)?;
+        if let Some(reason) = db.held {
+            return Err(reason);
+        }
         let previous = db.received();
         if let Some(account) = self.account.get() {
             let keys = account.history();
@@ -123,9 +130,10 @@ impl Shared {
                 last = revision;
             }
             db.receive_delivered(entries, last)
-                .map_err(|_| Stop::Invalid)?;
+                .map_err(|e| crate::replica::decode_failure(&e))?;
         } else {
-            db.receive_batch(entries).map_err(|_| Stop::Invalid)?;
+            db.receive_batch(entries)
+                .map_err(|e| crate::replica::decode_failure(&e))?;
         }
         if previous != db.received() {
             self.publish(&db).map_err(|_| Stop::Invalid)?;
@@ -323,10 +331,17 @@ impl Client {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let was_held = db.held.is_some();
         db.unlock(key)?;
         self.shared.publish(&db)?;
-        // A connected, previously receive-only client may now have work.
-        self.shared.outgoing.send_replace(0);
+        if db.held.is_some() || was_held {
+            // Cancel a live receive-only connection before it can process
+            // more frames for this stream. The device may stay online.
+            self.online.send_modify(|_| {});
+        } else {
+            // A connected, previously receive-only client may now have work.
+            self.shared.outgoing.send_replace(0);
+        }
         Ok(())
     }
 
