@@ -9,6 +9,7 @@ import select
 import shlex
 import shutil
 import signal
+import ssl
 import struct
 import subprocess as sp
 import tempfile
@@ -194,7 +195,7 @@ def site_icon():
 
 
 @contextmanager
-def site(*, leave_page=None, finish_download=None):
+def site(*, leave_page=None, finish_download=None, webkit=False):
     visits = Counter()
     requests = Counter()
 
@@ -212,6 +213,11 @@ def site(*, leave_page=None, finish_download=None):
             )
 
         def do_GET(self):
+            if webkit:
+                agent = self.headers.get("User-Agent", "")
+                if "AppleWebKit/" not in agent or "Chrome/" in agent:
+                    self.send_error(412, "Expected WebKit")
+                    return
             requests[self.path] += 1
             if self.path == "/wait-for-review" and leave_page is not None:
                 self.send_response(204 if leave_page.wait(timeout=12) else 408)
@@ -474,10 +480,16 @@ def site(*, leave_page=None, finish_download=None):
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        scheme = "http"
+        if webkit and (directory := os.getenv("MELLOW_FIXTURE_TLS")):
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(Path(directory) / "site.crt", Path(directory) / "site.key")
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            scheme = "https"
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}", visits, requests
+            yield f"{scheme}://127.0.0.1:{server.server_port}", visits, requests
         finally:
             server.shutdown()
             thread.join()
@@ -555,9 +567,9 @@ def choose_engine(gecko):
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "80")
 
 
-def default_engine(gecko):
+def default_engine(gecko, *, webkit=False):
     key("t", value="> default engine")
-    steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
+    steps = ["-k", "Down", "-s", "75"] * (3 if webkit else 2 if gecko else 1)
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
 
 
@@ -1939,7 +1951,7 @@ def exercise_three(left, right, send, base, visits, mixed):
 
 
 def exercise_pointer(
-    root, mixed, links=False, fullscreen=False, groups=False, linked=False, three=False
+    root, mixed, links=False, fullscreen=False, groups=False, linked=False, three=False, webkit=False
 ):
     width = 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -1949,7 +1961,7 @@ def exercise_pointer(
         )
     change = Event()
     with (
-        site(leave_page=change) as (base, visits, _),
+        site(leave_page=change, webkit=webkit) as (base, visits, _),
         private_display(root, 2, width) as (start, db),
     ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
@@ -1998,8 +2010,8 @@ def exercise_pointer(
         left, right = (Window(client, width) for client in clients)
         time.sleep(0.35)
         left.focus()
-        if mixed:
-            default_engine(True)
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
         if three:
             return exercise_three(left, right, send, base, visits, mixed)
         if linked:
@@ -2697,11 +2709,11 @@ def exercise_reader(root, mixed):
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 
 
-def exercise_preedit(root, mixed):
+def exercise_preedit(root, mixed, *, webkit=False):
     binary = ROOT / "target/debug/examples/smoke-ime"
     assert binary.is_file(), "Build the smoke-ime example first."
     with (
-        site() as (base, visits, _),
+        site(webkit=webkit) as (base, visits, _),
         private_display(root, 2, WIDTH) as (start, db),
     ):
         ime = start("ime", binary, root, stdin=sp.PIPE)
@@ -2719,8 +2731,8 @@ def exercise_preedit(root, mixed):
             clients.append(process)
         left, right = map(Window, clients)
         left.focus()
-        if mixed:
-            default_engine(True)
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
         key("t", value=base + "/preedit")
         left.pixel(GECKO if mixed else BLUE)
         left.title("Preedit · Mellow Next")
@@ -3361,9 +3373,9 @@ def marker_counts(requests):
     )
 
 
-def exercise_device_sites(root, mixed):
+def exercise_device_sites(root, mixed, *, webkit=False):
     with (
-        site() as (base, visits, requests),
+        site(webkit=webkit) as (base, visits, requests),
         headless_display(root, WIDTH, keyring=True) as start,
     ):
         home = root / "managed"
@@ -3390,8 +3402,8 @@ def exercise_device_sites(root, mixed):
             window.pixel(GREEN)
 
         first, window = open_browser("peer-1")
-        if mixed:
-            default_engine(True)
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
         open_store(window)
         key("n", shift=True, value="Camera club")
         window.title(EMPTY)
@@ -4923,6 +4935,9 @@ if __name__ == "__main__":
     cli.add_argument(
         "--mixed", action="store_true", help="exercise live Chromium and Gecko panes"
     )
+    cli.add_argument(
+        "--webkit", action="store_true", help="use WebKit for this check"
+    )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
         "--quit", action="store_true", help="check unsaved edits on window close"
@@ -5028,7 +5043,11 @@ if __name__ == "__main__":
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
-    if args.three_engines and not os.getenv("MELLOW_WEBKIT"):
+    if args.webkit and (args.mixed or not (args.preedit or args.fullscreen or args.device_sites)):
+        cli.error("Use --webkit with --preedit, --fullscreen or --device-sites.")
+    if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
+        cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
+    if (args.webkit or args.three_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
     if (args.mixed or args.linked or args.three_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
@@ -5050,6 +5069,7 @@ if __name__ == "__main__":
                 groups=args.groups,
                 linked=args.linked,
                 three=args.three_engines,
+                webkit=args.webkit,
             )
             if args.organize
             or args.links
@@ -5071,7 +5091,7 @@ if __name__ == "__main__":
             if args.uploads
             else exercise_reader
             if args.reader
-            else exercise_preedit
+            else partial(exercise_preedit, webkit=args.webkit)
             if args.preedit
             else exercise_login
             if args.login
@@ -5081,7 +5101,7 @@ if __name__ == "__main__":
             if args.dialogs
             else exercise_downloads
             if args.downloads
-            else exercise_device_sites
+            else partial(exercise_device_sites, webkit=args.webkit)
             if args.device_sites
             else exercise_persistent
             if args.persistent
