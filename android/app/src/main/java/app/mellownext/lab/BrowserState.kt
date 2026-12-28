@@ -20,6 +20,7 @@ internal enum class Card {
     Selected,
     Space,
     Settings,
+    Updates,
     ImportZen,
     BeforeImport,
     CopyLocal,

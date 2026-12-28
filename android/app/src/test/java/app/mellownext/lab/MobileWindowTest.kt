@@ -1082,6 +1082,18 @@ class MobileWindowTest {
         }
 
     @Test
+    fun updateEntryOnlyAppearsInADirectReleaseBuild() = window {
+        compose.runOnIdle { show(Card.Settings) }
+        val entry = compose.onNodeWithText("Browser updates")
+        if (BuildConfig.RELEASE_UPDATES) {
+            entry.performScrollTo().performClick()
+            compose.onNodeWithText("Check for updates").assertIsDisplayed()
+            compose.onNodeWithText("Settings").performClick()
+            compose.runOnIdle { assertEquals(Card.Settings, sheet?.card) }
+        } else entry.assertDoesNotExist()
+    }
+
+    @Test
     fun automaticClearingNamesTheAffectedSpacesBeforeSavingADayLimit() = window {
         val original = compose.runOnIdle {
             show(Card.Settings)

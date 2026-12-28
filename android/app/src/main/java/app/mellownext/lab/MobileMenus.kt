@@ -130,6 +130,7 @@ private fun interval(days: Int) =
 private fun BrowserState.title(sheet: Sheet): String =
     when (sheet.card) {
         Card.Settings -> "Settings"
+        Card.Updates -> "Browser updates"
         Card.Info -> "About Mellow Next"
         Card.Appearance -> "Appearance"
         Card.SearchEngine -> "Search engine"
@@ -229,6 +230,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     else Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
                 }
                 Card.Settings -> Settings(state, actions)
+                Card.Updates -> {
+                    if (BuildConfig.RELEASE_UPDATES && !state.separate) {
+                        val app = LocalContext.current.applicationContext
+                        val scope = rememberCoroutineScope()
+                        val updates = remember(state) { MobileUpdates(app, scope) }
+                        UpdatePanel(updates) { state.show(Card.Settings) }
+                    }
+                }
                 Card.Appearance -> {
                     for (name in looks) {
                         val glyph =
@@ -739,6 +748,8 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     }
     Option(R.drawable.ic_history, "Sidebar before import") { state.imports.previous() }
     Divider()
+    if (BuildConfig.RELEASE_UPDATES && !state.separate)
+        Option(R.drawable.ic_download, "Browser updates") { state.show(Card.Updates) }
     Option(R.drawable.ic_info, "About Mellow Next") { state.show(Card.Info) }
 }
 
