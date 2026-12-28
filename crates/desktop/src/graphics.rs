@@ -86,12 +86,12 @@ impl ImageSource for Frame {
     fn import(&self, device: &Device, queue: &Queue) -> Result<Texture> {
         match self.native(device, queue) {
             Ok(texture) => {
-                trace::record(&texture, None);
+                trace::record((texture.width(), texture.height()), None);
                 Ok(texture)
             }
             Err(error) => {
                 let texture = self.fallback(device, queue)?;
-                trace::record(&texture, Some(error));
+                trace::record((texture.width(), texture.height()), Some(error));
                 Ok(texture)
             }
         }

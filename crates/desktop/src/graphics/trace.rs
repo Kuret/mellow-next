@@ -1,6 +1,5 @@
 //! Opt-in, process-wide imports to GPUI's image atlas. These timestamps
 //! describe texture availability, not monitor presentation or JS callbacks.
-use gpui_renderer_wgpu::wgpu::Texture;
 use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -17,17 +16,13 @@ struct Trace {
     intervals: Vec<Duration>,
 }
 
-pub(super) fn record(texture: &Texture, fallback: Option<anyhow::Error>) {
+pub(super) fn record(extent: (u32, u32), fallback: Option<anyhow::Error>) {
     static TRACE: OnceLock<Option<Mutex<Trace>>> = OnceLock::new();
     if let Some(state) = TRACE.get_or_init(|| {
         (std::env::var("MELLOW_GRAPHICS_TRACE").as_deref() == Ok("1")).then(Mutex::default)
     }) && let Ok(mut trace) = state.lock()
     {
-        trace.record(
-            Instant::now(),
-            (texture.width(), texture.height()),
-            fallback,
-        );
+        trace.record(Instant::now(), extent, fallback);
     }
 }
 
