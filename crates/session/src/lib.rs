@@ -9,6 +9,7 @@ pub mod document;
 pub use dialog::{DialogText, page_dialog, valid_page_reply};
 mod enrollment;
 pub use enrollment::{DeviceLink, LinkCommand, LinkStep, SyncDevice};
+mod health;
 mod icons;
 mod import;
 mod local_copy;
