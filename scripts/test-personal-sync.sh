@@ -14,6 +14,11 @@ else
     cargo build --locked --release -p mellow-relay
     program=scripts/mellow-sync
 fi
+current_program=$program
+if [[ -n ${MELLOW_DRILL_PREVIOUS:-} ]]; then
+    program=$MELLOW_DRILL_PREVIOUS
+    [[ -x $program && ! $program -ef $current_program ]]
+fi
 cargo test --locked --no-run -p mellow-sync --test devices
 work=$(mktemp -d)
 export MELLOW_RELAY_HOME="$work/relay"
@@ -40,6 +45,11 @@ if $direct; then
 else
     "$program" init "$port"
 fi
+stop_relay() {
+    kill "$server"
+    wait "$server" || [[ $? == 143 ]]
+    server=
+}
 start_relay() {
     "$program" serve &
     server=$!
@@ -68,6 +78,16 @@ if "$program" reissue >/dev/null 2>&1; then
     exit 1
 fi
 "$program" devices | awk 'NR > 1 { access[$2]++ } END { exit !(access["Active"]==5 && access["Revoked"]==2) }'
+if [[ -n ${MELLOW_DRILL_PREVIOUS:-} ]]; then
+    "$program" backup "$work/previous.sqlite"
+    "$program" devices >"$work/devices"
+    stop_relay
+    program=$current_program
+    "$program" verify "$work/previous.sqlite"
+    start_relay
+    "$program" devices >"$work/after"
+    cmp "$work/devices" "$work/after"
+fi
 if $direct; then
     # Keep the original one-time code for the restore. A move changes
     # the network key without invalidating the saved recovery envelope.
@@ -78,9 +98,7 @@ if $direct; then
 fi
 "$program" backup "$work/backup.sqlite"
 "$program" verify "$work/backup.sqlite"
-kill "$server"
-wait "$server" || [[ $? == 143 ]]
-server=
+stop_relay
 
 if [[ -n ${MELLOW_DRILL_RESCUE:-} ]]; then
     mode=()
