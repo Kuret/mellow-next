@@ -563,6 +563,8 @@ async fn personal_round_trip(code: &str, external: bool) {
 #[path = "devices/drill.rs"]
 mod drill;
 
+#[path = "devices/checkpoint.rs"]
+mod checkpoint;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;

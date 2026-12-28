@@ -3,9 +3,36 @@
 use super::KeyHistory;
 use crate::Key;
 use anyhow::{Result, ensure};
+use mellow_wire::checkpoint::{MAX_BYTES, Point};
 use mellow_wire::{Envelope, MAX_PAYLOAD, Stop, Stream, devices::Revision};
 
 impl KeyHistory {
+    pub(crate) fn includes(&self, revision: Revision) -> bool {
+        revision.valid()
+            && (revision.number == 0
+                || self
+                    .0
+                    .get(revision.number as usize - 1)
+                    .is_some_and(|generation| generation.0 == revision.id))
+    }
+
+    pub(crate) fn wrap_checkpoint(
+        &self,
+        account: Stream,
+        point: Point,
+        inner: String,
+    ) -> Result<String> {
+        ensure!(point.revision == self.revision() && inner.len() <= MAX_BYTES);
+        let Some(latest) = self.0.last() else {
+            return Ok(inner);
+        };
+        let key = Key::decode(&latest.1)?;
+        let context = ("personal-checkpoint", 1, account, point);
+        let sealed = key.seal(context, &inner)?;
+        ensure!(sealed.len() <= MAX_BYTES && key.open::<String>(context, &sealed)? == inner);
+        Ok(sealed)
+    }
+
     pub(crate) fn wrap(&self, account: Stream, inner: &Envelope) -> Result<String> {
         let Some(latest) = self.0.last() else {
             return Ok(inner.sealed.clone());

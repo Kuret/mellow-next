@@ -79,6 +79,7 @@ pub(crate) struct Shared {
     pub parent: Option<Stream>,
     pub account: OnceLock<Arc<crate::devices::Account>>,
     pub db: Mutex<Replica>,
+    pub snapshot_work: Mutex<()>,
     pub view: watch::Sender<Arc<Snapshot>>,
     pub outgoing: watch::Sender<u64>,
 }
@@ -218,6 +219,7 @@ impl Client {
             parent,
             account: OnceLock::new(),
             db: Mutex::new(db),
+            snapshot_work: Mutex::new(()),
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
         });
@@ -298,6 +300,11 @@ impl Client {
     }
 
     pub fn lock(&self) -> Result<()> {
+        let _guard = self
+            .shared
+            .snapshot_work
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut db = self
             .shared
             .db

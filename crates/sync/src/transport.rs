@@ -17,6 +17,7 @@ use tokio_tungstenite::{
     },
 };
 
+mod checkpoint;
 mod join;
 pub use join::join_trial;
 
@@ -33,6 +34,7 @@ pub fn validate_endpoint(endpoint: &str) -> Result<()> {
 
 pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
     let mut wait = 100;
+    let mut published = None;
     loop {
         if !*online.borrow_and_update() {
             shared.status(Connection::Offline);
@@ -49,6 +51,8 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                 continue;
             }
             outcome = cycle(&shared, &profile) => outcome,
+            _ = checkpoint::publish(&shared, &profile, &mut published),
+                if shared.account.get().is_some() => return,
         };
         match outcome {
             Ok(None) => {

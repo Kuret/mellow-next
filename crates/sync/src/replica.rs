@@ -1,4 +1,5 @@
 mod bootstrap;
+mod exchange;
 mod transit;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
@@ -35,7 +36,7 @@ struct Base {
 }
 
 struct Unlocked {
-    key: Key,
+    key: Arc<Key>,
     base: Base,
     pending: VecDeque<(Id, Command)>,
     overlay: Option<Arc<Model>>,
@@ -268,7 +269,7 @@ impl Replica {
         );
         base.model.validate()?;
         let mut state = Unlocked {
-            key,
+            key: Arc::new(key),
             base,
             pending,
             overlay: None,
