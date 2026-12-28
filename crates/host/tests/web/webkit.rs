@@ -437,31 +437,9 @@ fn webkit_protected_uploads() -> Result<()> {
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_sibling_scale() -> Result<()> {
-    let a = Site::new(String::new())?;
-    let mut profile = SiteData::default();
-    let mut live = vec![];
-    for scale in [1., 1., 1.5, 1.25] {
-        let size = Size::new(720, 460).scaled(scale);
-        let mut tab = Tab {
-            host: launch(&mut profile, format!("{}/screen", a.origin), size)?,
-            seen: vec![],
-        };
-        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
-        tab.click(128.);
-        tab.wait(|e| {
-            if let E::Title { title, .. } = e
-                && title.starts_with("click ")
-            {
-                assert_eq!(title, &format!("click {scale} 720 460"));
-                true
-            } else {
-                false
-            }
-        })?;
-        live.push(tab);
-    }
-    Ok(())
+    partitions::sibling_scale(launch)
 }
+
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {

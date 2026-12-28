@@ -492,3 +492,35 @@ pub(super) fn ordinary_and_two_isolated_profiles(
     protected.erase()?;
     Ok(())
 }
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "webkit-tests", feature = "ladybird-profiles")
+))]
+pub(super) fn sibling_scale(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut live = vec![];
+    for scale in [1., 1., 1.5, 1.25] {
+        let size = Size::new(720, 460).scaled(scale);
+        let mut tab = Tab {
+            host: launch(&mut profile, format!("{}/screen", a.origin), size)?,
+            seen: vec![],
+        };
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        tab.click(128.);
+        tab.wait(|e| {
+            if let E::Title { title, .. } = e
+                && title.starts_with("click ")
+            {
+                assert_eq!(title, &format!("click {scale} 720 460"));
+                true
+            } else {
+                false
+            }
+        })?;
+        live.push(tab);
+    }
+    Ok(())
+}
