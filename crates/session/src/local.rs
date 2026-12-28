@@ -84,9 +84,16 @@ fn available_in(tab: &ClosedTab, space: Id, model: &Model) -> bool {
 }
 
 impl Session {
+    pub(super) fn write_preferences(&self, prefs: Preferences) -> Result<(), LabError> {
+        self.client
+            .update_local(PREFS, |old| *old = prefs.normalized())
+            .map_err(|_| LabError::Save)
+    }
+
     /// Compare the address revision under the database writer lock, in
     /// the same transaction that saves the undo record and removes the tab.
     pub(super) fn close_at(&self, tab: String, revision: Option<Id>) -> Result<(), LabError> {
+        self.require_unlocked()?;
         let id = tab.parse().map_err(|_| LabError::Tab)?;
         self.client
             .edit_with(CLOSED, |m, list: &mut Vec<ClosedTab>| {
@@ -108,6 +115,9 @@ impl Session {
 #[uniffi::export]
 impl Session {
     pub fn preferences(&self) -> Preferences {
+        if self.require_unlocked().is_err() {
+            return Preferences::default();
+        }
         self.client
             .read_local::<Preferences>(PREFS)
             .unwrap_or_default()
@@ -115,16 +125,15 @@ impl Session {
     }
 
     pub fn save_preferences(&self, prefs: Preferences) -> Result<(), LabError> {
-        self.client
-            .update_local(PREFS, |old| *old = prefs.normalized())
-            .map_err(|_| LabError::Save)
+        self.require_unlocked()?;
+        self.write_preferences(prefs)
     }
 
     /// The caller records a visit on this device only after the engine has committed it.
     pub fn remember_visit(&self, tab: String, expected: String) -> Result<(), LabError> {
         let id = tab.parse().map_err(|_| LabError::Tab)?;
         let revision: Id = expected.parse().map_err(|_| LabError::Changed)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         let Some(t) = m.tab(id) else { return Ok(()) };
         if t.url.revision != revision || !self.preferences().remember_history {
@@ -149,10 +158,14 @@ impl Session {
     }
 
     pub fn recent(&self) -> Vec<Recent> {
+        if self.require_unlocked().is_err() {
+            return Vec::new();
+        }
         self.client.read_local(HISTORY).unwrap_or_default()
     }
 
     pub fn clear_history(&self) -> Result<(), LabError> {
+        self.require_unlocked()?;
         self.client
             .forget_local(HISTORY..=crate::icons::LAST_SLOT)
             .map_err(|_| LabError::Save)
@@ -167,7 +180,7 @@ impl Session {
     /// Entries are scoped to one encrypted stream. A token selected in a
     /// menu must not resolve to a different address when the list changes.
     pub fn saved_tabs(&self, space: String) -> Vec<SavedTab> {
-        let (Ok(space), Some(model)) = (space_id(&space), self.client.snapshot().model.clone())
+        let (Ok(space), Some(model)) = (space_id(&space), self.visible_snapshot().model.clone())
         else {
             return vec![];
         };
@@ -334,6 +347,7 @@ fn restore_group(
 impl Session {
     /// Each reopened tab gets a fresh ID. Only the last one is selected.
     fn restore_saved(&self, space: Id, token: Option<Id>) -> Result<Visit, LabError> {
+        self.require_unlocked()?;
         let mut focus = None;
         let committed = self
             .client

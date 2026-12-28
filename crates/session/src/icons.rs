@@ -87,7 +87,7 @@ impl Session {
 #[uniffi::export]
 impl Session {
     pub fn saved_icons(&self) -> Vec<SiteIcon> {
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let Some(model) = snap.model.as_ref() else {
             return Vec::new();
         };

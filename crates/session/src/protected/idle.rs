@@ -116,6 +116,59 @@ mod tests {
     }
 
     #[test]
+    fn delayed_undo_and_history_reads_cannot_outlive_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let id = child.partition_id().unwrap();
+        let url = "https://closed.test/";
+        let visit = child.open_url(String::new(), url.into()).unwrap();
+        child
+            .remember_visit(visit.id.clone(), visit.navigation_id)
+            .unwrap();
+        child.close_tab(visit.id).unwrap();
+        let token = child.saved_tabs(String::new())[0].token.clone();
+        let hidden = child
+            .open_url(String::new(), "https://hidden.test/".into())
+            .unwrap();
+        let expire = |s: &Session| {
+            let Access::Protected(timer) = &s.access else {
+                panic!()
+            };
+            timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        };
+        let open = || crate::protected::tests::unlock(&root, &id).unwrap();
+
+        expire(&child);
+        assert!(child.restore_tab(String::new(), token.clone()).is_err());
+        assert!(child.sidebar().locked);
+        drop(child);
+
+        let child = open();
+        assert_eq!(child.recent()[0].url, url);
+        expire(&child);
+        assert!(child.recent().is_empty());
+        assert!(child.sidebar().locked);
+        drop(child);
+
+        let child = open();
+        assert!(child.current_visit(hidden.id.clone()).is_some());
+        expire(&child);
+        assert!(child.current_visit(hidden.id).is_none());
+        assert!(child.sidebar().locked);
+        drop(child);
+
+        let child = open();
+        assert_eq!(child.sidebar().rows.len(), 1);
+        expire(&child);
+        let side = child.sidebar();
+        assert!(side.locked && side.rows.is_empty() && side.spaces.is_empty());
+        drop(child);
+        assert_eq!(open().restore_tab(String::new(), token).unwrap().url, url);
+        assert!(root.sidebar().rows.is_empty());
+    }
+
+    #[test]
     fn a_timed_lock_discards_the_zen_chooser() {
         let dir = tempfile::tempdir().unwrap();
         let root = Session::desktop(dir.path(), None).unwrap();

@@ -10,7 +10,7 @@ pub use transfer::{AddressMove, AddressTarget};
 mod tests;
 use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};
 use idle::Grant;
-use mellow_model::{Command, Id, ProtectedSpace};
+use mellow_model::{Command, HOME, Id, ProtectedSpace};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -159,7 +159,7 @@ impl Session {
             // Inherit this device's presentation and history policy once.
             // Selection, history and the actual page records stay separate.
             let p = self.preferences();
-            child.save_preferences(crate::Preferences {
+            child.write_preferences(crate::Preferences {
                 appearance: p.appearance,
                 search: p.search,
                 right_side: p.right_side,
@@ -260,7 +260,14 @@ impl Session {
             if let Some(name) = name {
                 // Commit the local child while it is offline. Publish its
                 // reference before allowing the first encrypted page upload.
-                child.rename_space(String::new(), name)?;
+                child
+                    .client
+                    .edit(Command::RenameSpace {
+                        id: HOME,
+                        prior: HOME,
+                        name,
+                    })
+                    .map_err(|_| LabError::Save)?;
                 self.client
                     .edit(Command::Protect(entry))
                     .map_err(|_| LabError::Save)?;

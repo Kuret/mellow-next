@@ -112,6 +112,7 @@ impl Session {
         picks: Vec<TabPick>,
         stacked: bool,
     ) -> Result<String, LabError> {
+        self.require_unlocked()?;
         let space = space_id(&source_space)?;
         if picks.len() < 2 {
             return Err(LabError::Pair);
@@ -163,6 +164,7 @@ impl Session {
         expected: Option<String>,
         edge: SplitEdge,
     ) -> Result<(), LabError> {
+        self.require_unlocked()?;
         let space = space_id(&source_space)?;
         self.client
             .edit_batch(|m, push| {

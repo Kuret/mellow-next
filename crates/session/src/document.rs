@@ -121,7 +121,7 @@ impl Document {
         if !self.detached() || origin.scope != core.files.binding.stream.scope {
             return None;
         }
-        let snapshot = core.client.snapshot();
+        let snapshot = core.visible_snapshot();
         let model = snapshot.model.as_ref()?;
         Some(
             if model.spaces.contains_key(&origin.space) {
@@ -155,7 +155,7 @@ impl Document {
         let Some(visit) = &self.visit else {
             return Change::Unchanged;
         };
-        let snapshot = core.client.snapshot();
+        let snapshot = core.visible_snapshot();
         let Some(model) = snapshot.model.as_ref() else {
             return Change::Retire;
         };

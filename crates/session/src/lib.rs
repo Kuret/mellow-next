@@ -224,13 +224,24 @@ impl Files {
 impl Session {
     // Check access before taking a review or storage lock. Expiry itself
     // clears open reviews and locks the local store.
-    fn require_unlocked(&self) -> Result<(), LabError> {
-        if (self.is_protected() && !self.protected_active())
-            || self.client.snapshot().model.is_none()
-        {
-            return Err(LabError::Locked);
+    fn visible_snapshot(&self) -> Arc<mellow_sync::Snapshot> {
+        if self.is_protected() && !self.protected_active() {
+            let mut hidden = self.client.snapshot();
+            // The grant is authoritative even if publishing the lock failed.
+            if hidden.model.is_some() {
+                Arc::make_mut(&mut hidden).model = None;
+            }
+            return hidden;
         }
-        Ok(())
+        self.client.snapshot()
+    }
+
+    fn require_unlocked(&self) -> Result<(), LabError> {
+        self.visible_snapshot()
+            .model
+            .as_ref()
+            .map(|_| ())
+            .ok_or(LabError::Locked)
     }
 
     fn inherited_engine(&self) -> Option<mellow_model::Engine> {
@@ -281,7 +292,7 @@ impl Session {
 
     pub fn workspace(&self, space: String) -> Sidebar {
         let selected = space.parse().unwrap_or(mellow_model::HOME);
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         if self.vault.is_some() {
             sidebar::with_default(&snap, self.paired, selected, self.inherited_engine())
         } else {
@@ -295,7 +306,7 @@ impl Session {
         selected: String,
         value: String,
     ) -> Result<String, LabError> {
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         // A global setting is always written to the ordinary stream. Pass
         // neither the selected tab nor the private Space identifier to it.
@@ -320,7 +331,7 @@ impl Session {
 
     /// Present shared split order without saving local focus or window size.
     pub fn pane_ids(&self, selected: String) -> Result<Vec<String>, LabError> {
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         let id = selected.parse().map_err(|_| LabError::Select)?;
         m.tab(id).ok_or(LabError::Tab)?;

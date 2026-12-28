@@ -55,7 +55,7 @@ impl Session {
 
     pub fn rename_space(&self, space: String, title: String) -> Result<(), LabError> {
         let id = space_id(&space)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let prior = snap
             .model
             .as_ref()
@@ -77,7 +77,7 @@ impl Session {
 
     pub fn remove_space(&self, space: String) -> Result<(), LabError> {
         let id = space_id(&space)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let target = snap
             .model
             .as_ref()
@@ -139,7 +139,7 @@ impl Session {
         anchor: String,
         origin: Option<(Id, Id)>,
     ) -> Result<(), LabError> {
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let id: Id = item.parse().map_err(|_| LabError::Select)?;
         let node = model.nodes.get(&id).ok_or(LabError::Select)?;
@@ -248,7 +248,7 @@ fn in_source(model: &Model, space: Id, id: Id) -> bool {
 impl Session {
     /// Finder only inspects the unlocked projection. A typed query never triggers a network request.
     pub fn find_tabs(&self, space: String, query: String, limit: u32) -> Vec<TabMatch> {
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let Some(model) = snap.model.as_ref() else {
             return vec![];
         };

@@ -104,7 +104,7 @@ fn resize(tree: &mut Pane, id: Id, percent: u8, stack: bool) -> bool {
 impl Session {
     pub fn layout(&self, tab: String) -> Option<Layout> {
         let tab = tab.parse().ok()?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref()?;
         let (id, grid) = model.grids.iter().find(|(_, g)| g.tree.contains(tab))?;
         let mut layout = Layout {
@@ -135,7 +135,7 @@ impl Session {
             "WebKit" => Engine::WebKit,
             _ => return Err(LabError::Tab),
         };
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         let tab = m.tab(source).ok_or(LabError::Tab)?;
         if tab.url.revision != navigation {
@@ -184,7 +184,7 @@ impl Session {
     pub fn split_tabs(&self, first: String, second: String, stacked: bool) -> Result<(), LabError> {
         let target = first.parse().map_err(|_| LabError::Tab)?;
         let other = second.parse().map_err(|_| LabError::Tab)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         let space = m.space_of(target).ok_or(LabError::Tab)?;
         if target == other
@@ -234,7 +234,7 @@ impl Session {
         let id = grid.parse().map_err(|_| LabError::Pair)?;
         let prior = expected.parse().map_err(|_| LabError::Changed)?;
         let divider = divider.parse().map_err(|_| LabError::Pair)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let g = snap
             .model
             .as_ref()

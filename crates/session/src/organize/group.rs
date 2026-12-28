@@ -97,7 +97,7 @@ impl Session {
         anchor: String,
     ) -> Result<(), LabError> {
         let source = space_id(&source_space)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let tabs = ordered_tabs(model, source, &picks)?;
         let moving = tabs.iter().copied().collect();
@@ -131,6 +131,7 @@ impl Session {
     ) -> Result<String, LabError> {
         let space = space_id(&space)?;
         let title = name(&title)?;
+        self.require_unlocked()?;
         let folder = Id::new_v4();
         self.client
             .edit_batch(|model, push| {

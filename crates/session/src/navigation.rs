@@ -130,7 +130,7 @@ impl Session {
     /// tab identity before a renderer event or a resume, even when it is hidden.
     pub fn current_visit(&self, tab: String) -> Option<Visit> {
         let id: Id = tab.parse().ok()?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let data = snap.model.as_ref()?.tab(id)?;
         Some(Visit {
             id: tab,
@@ -156,9 +156,7 @@ impl Session {
         link: String,
         engine: String,
     ) -> Result<Visit, LabError> {
-        if self.is_protected() && !self.protected_active() {
-            return Err(LabError::Locked);
-        }
+        self.require_unlocked()?;
         let space = space_id(&space)?;
         let source: Id = source.parse().map_err(|_| LabError::Tab)?;
         let revision: Id = revision.parse().map_err(|_| LabError::Changed)?;
@@ -221,11 +219,8 @@ impl Session {
     ) -> Result<Visit, LabError> {
         // A delayed Keep callback can run before the first watchdog tick
         // after resume. Recheck access without extending the idle deadline.
-        if self.is_protected() && !self.protected_active() {
-            return Err(LabError::Locked);
-        }
         let space = space_id(&space)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         if !model.spaces.contains_key(&space) {
             return Err(LabError::Space);
@@ -267,7 +262,7 @@ impl Session {
         let id: Id = tab.parse().map_err(|_| LabError::Tab)?;
         let prior: Id = expected.parse().map_err(|_| LabError::Changed)?;
         let url = page(&url).ok_or(LabError::Address)?.url;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let current = snap
             .model
             .as_ref()
@@ -298,7 +293,7 @@ impl Session {
     pub fn describe(&self, tab: String, expected: String, title: String) -> Result<bool, LabError> {
         let id = tab.parse().map_err(|_| LabError::Tab)?;
         let navigation = expected.parse().map_err(|_| LabError::Changed)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let Some(current) = model.tab(id) else {
             return Ok(false);

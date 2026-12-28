@@ -26,10 +26,7 @@ impl Session {
         space: String,
         picks: Vec<TabPick>,
     ) -> Result<CloseReview, LabError> {
-        if self.is_protected() && !self.protected_active() {
-            return Err(LabError::Locked);
-        }
-        let view = self.client.snapshot();
+        let view = self.visible_snapshot();
         let model = view.model.as_ref().ok_or(LabError::Locked)?;
         let space = space_id(&space)?;
         let tabs = ordered_tabs(model, space, &picks)?;
@@ -59,9 +56,7 @@ impl Session {
     }
 
     pub fn close_selected(&self, review: CloseReview) -> Result<(), LabError> {
-        if self.is_protected() && !self.protected_active() {
-            return Err(LabError::Locked);
-        }
+        self.require_unlocked()?;
         if review.scope != self.files.binding.stream.scope.to_string() || review.picks.len() < 2 {
             return Err(LabError::Changed);
         }

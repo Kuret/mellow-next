@@ -42,7 +42,7 @@ pub(super) fn new_space(root: &Session) -> Arc<Session> {
         .unwrap()
 }
 
-fn unlock(root: &Session, id: &str) -> Result<Arc<Session>, LabError> {
+pub(super) fn unlock(root: &Session, id: &str) -> Result<Arc<Session>, LabError> {
     root.open_protected(root.begin_protected().unwrap(), id.into(), PASSWORD.into())
 }
 
