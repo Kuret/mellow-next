@@ -55,6 +55,10 @@ Essentials follow you across ordinary Spaces. A split belongs to one Space, so m
 - On a phone or tablet, press and hold a tab, choose **Select tabs**, then tap the other tabs. Open **Selection options** for group actions.
 - Drag any selected tab to move the group in sidebar order. Choose **New folder with selection…** to group them in a new folder or **Add to folder…** to pick an existing one. To make an empty folder inside another folder, open the parent folder’s menu and choose **New subfolder**.
 
+To close a group, choose **Close selected tabs…** and check the count. If you use sync, the tabs close on every linked device. If a selected tab moves or changes address before you confirm, review the selection again.
+
+On the device where you closed the group, choose **Reopen closed tab** in the same Space to reopen the group in sidebar order. The tabs keep their names, folders and engine choices. Only the last tab in the group loads. You can also reopen individual tabs from **History → Recently closed** or **History → Closed** on Android. Other devices list each closed tab separately there. Reopening the tabs does not restore a previous split.
+
 ### Split a page
 
 Drag a tab onto a page. The highlight shows where the new pane will go. Release near the left, right, top or bottom edge. If the page is already in a split, aim at the pane you want to divide. On a phone, drag past the inner edge of the sidebar to reveal the page.
@@ -72,7 +76,7 @@ A new tab from another device appears in the sidebar. Select it to load the page
 - **Both devices browsed offline** · The first address the relay accepts for that version of the tab wins. On the other device, select the last address you visited under **History → Offline addresses** or **History → Offline** on Android. This opens a separate tab and leaves the shared tab unchanged.
 - **You were typing** · Look under **Recovered on this device** for a live copy in the original Space. Changing the address within a document, for example between steps of a form, keeps the draft marked as edited. Recovery depends on the engine reporting the edit. Copy your work out before quitting, locking a Space or hiding the session. A crash can lose unsaved text.
 
-Ordinary Spaces share a limit of 30 closed tabs and offline addresses on each device. Each isolated or protected Space has its own limit of 30. This works even with **Remember visits** off. Clearing history removes both lists and leaves recovered pages open.
+Each device keeps the last 30 closed tabs and offline addresses in one list for all ordinary Spaces. Each isolated Space has its own list. If the 30th entry belongs to a group, the list keeps the whole group. This works even with **Remember visits** off. Clearing history removes both lists and leaves recovered pages open.
 
 Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
 

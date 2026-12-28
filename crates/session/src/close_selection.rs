@@ -38,9 +38,9 @@ impl Session {
         }
         let title = format!("Close {} tabs?", tabs.len());
         let detail = if self.paired {
-            "These tabs will close on all linked devices. Choose Reopen closed tab here to restore them together."
+            "These tabs will close on all linked devices. Choose “Reopen closed tab” here to reopen them together."
         } else {
-            "Choose Reopen closed tab to restore these tabs together on this device."
+            "Choose “Reopen closed tab” to restore these tabs together."
         };
         Ok(CloseReview {
             scope: self.files.binding.stream.scope.to_string(),
