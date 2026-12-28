@@ -159,10 +159,18 @@ pub enum Backend {
     Gecko {
         inspector: bool,
     },
+    #[cfg(target_os = "linux")]
+    WebKit {
+        filtering: bool,
+    },
 }
 
 impl Backend {
     fn native(self) -> bool {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::WebKit { .. }) {
+            return true;
+        }
         cfg!(target_os = "linux")
             && matches!(self, Self::Gecko { .. })
             && !gecko::compositor_requested()
@@ -182,6 +190,8 @@ impl Backend {
         match self {
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
+            #[cfg(target_os = "linux")]
+            Self::WebKit { .. } => "WebKit",
         }
     }
 
@@ -194,6 +204,8 @@ impl Backend {
         native: bool,
     ) -> Result<Connection> {
         match self {
+            #[cfg(target_os = "linux")]
+            Self::WebKit { .. } => bail!("WebKit requires a profile."),
             Self::Gecko { inspector } => gecko::connect(
                 binary,
                 home,
@@ -230,12 +242,12 @@ impl Connection {
             .child
             .stdout
             .take()
-            .context("Missing CEF output pipe.")?;
+            .context("Missing browser output pipe.")?;
         let input = child
             .child
             .stdin
             .take()
-            .context("Missing CEF input pipe.")?;
+            .context("Missing browser input pipe.")?;
         Ok(Connection {
             child,
             output: Box::new(output),

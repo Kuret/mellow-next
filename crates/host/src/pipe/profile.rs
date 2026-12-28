@@ -15,6 +15,7 @@ pub struct SiteData {
     saved: Option<Store>,
     chromium: Option<Pool>,
     gecko: Option<Pool>,
+    webkit: Option<Pool>,
     draining: Vec<Pool>,
 }
 
@@ -56,6 +57,7 @@ impl SiteData {
         self.saved.is_some()
             || self.chromium.is_some()
             || self.gecko.is_some()
+            || self.webkit.is_some()
             || !self.draining.is_empty()
     }
 
@@ -68,6 +70,7 @@ impl SiteData {
             .chromium
             .iter()
             .chain(&retired.gecko)
+            .chain(&retired.webkit)
             .chain(&retired.draining)
         {
             pool.stop();
@@ -134,6 +137,21 @@ impl SiteData {
         )
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn webkit(
+        &mut self,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+        shield: bool,
+    ) -> Result<Box<dyn Host>> {
+        ensure!(
+            binary.is_absolute(),
+            "The WebKit helper path must be absolute."
+        );
+        self.open(binary, url, size, Backend::WebKit { filtering: shield })
+    }
+
     fn open(
         &mut self,
         binary: PathBuf,
@@ -151,6 +169,8 @@ impl SiteData {
                 (&mut self.chromium, Engine::Chromium, filtering)
             }
             Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
+            #[cfg(target_os = "linux")]
+            Backend::WebKit { filtering } => (&mut self.webkit, Engine::WebKit, filtering),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -523,7 +543,9 @@ impl Pool {
         let (wake, reader) = mpsc::sync_channel(1);
         let hub = Arc::new(Hub {
             native: backend.native(),
-            can_capture: !restricted && cfg!(any(target_os = "linux", target_os = "windows")),
+            can_capture: !restricted
+                && engine != Engine::WebKit
+                && cfg!(any(target_os = "linux", target_os = "windows")),
             ..Hub::default()
         });
         let target = hub.clone();
@@ -728,6 +750,31 @@ fn supervise(
             #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             let connection = Connection::piped(&mut process)?;
             connection
+        }
+        #[cfg(target_os = "linux")]
+        Backend::WebKit { .. } => {
+            let mut process = isolated(binary, dir.path());
+            process
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .env(
+                    "MELLOW_MODE",
+                    format!("{}-webkit", mellow_surface::WEB_PROTOCOL),
+                )
+                .env(
+                    "MELLOW_WINDOWS",
+                    namespace.as_deref().context("Missing WebKit display.")?,
+                )
+                .env("GDK_BACKEND", "wayland")
+                .env("WAYLAND_DISPLAY", "wayland-0")
+                .env("GSK_RENDERER", "cairo")
+                .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+                .env("GSETTINGS_BACKEND", "memory")
+                .env("GTK_A11Y", "none");
+            if let Some(lease) = &lease {
+                process.env("MELLOW_SITES", lease.path());
+            }
+            Connection::piped(&mut process)?
         }
         Backend::Probe { .. } => unreachable!(),
     };

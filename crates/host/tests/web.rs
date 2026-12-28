@@ -48,6 +48,9 @@ mod permissions;
 mod uploads;
 #[path = "web/video.rs"]
 mod video;
+#[cfg(target_os = "linux")]
+#[path = "web/webkit.rs"]
+mod webkit;
 
 struct Site {
     origin: String,
