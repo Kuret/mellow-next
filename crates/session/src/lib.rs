@@ -32,7 +32,7 @@ pub use local::{Preferences, Recent, SavedTab};
 mod layout;
 pub use layout::{Layout, Region};
 mod organize;
-pub use organize::{DropTarget, TabMatch};
+pub use organize::{DropTarget, TabMatch, TabPick};
 mod navigation;
 pub use navigation::{
     Address, DownloadDetails, Visit, address, blocked_request, download_details, filter_domains,
