@@ -32,7 +32,14 @@ pub fn validate_endpoint(endpoint: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn run(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
+pub async fn run(shared: Arc<Shared>, profile: Profile, online: watch::Receiver<bool>) {
+    tokio::select! {
+        _=checkpoint::save_local(&shared)=>{},
+        _=network(shared.clone(),profile,online)=>{},
+    }
+}
+
+async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Receiver<bool>) {
     let mut wait = 100;
     let mut published = None;
     loop {

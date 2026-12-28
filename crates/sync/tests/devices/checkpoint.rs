@@ -234,3 +234,48 @@ async fn isolated_space_uses_its_own_key_and_a_locked_receiver_only_takes_envelo
     locked.unlock(Key::decode(&key).unwrap()).unwrap();
     assert_eq!(locked.snapshot().model, a.snapshot().model);
 }
+// No server or network is needed for the periodic save. In particular
+// it must neither publish offline work nor forget the pending operation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_checkpoint_keeps_the_waiting_edit_out_of_the_confirmed_base() {
+    let (dir, owner) = setup().await;
+    fill(&owner.client).await;
+    let path = dir.path().join(owner.id().to_string());
+    let control = owner.client.snapshot().model.clone().unwrap();
+    owner.client.set_online(false);
+    until(&owner.client, |s| s.connection == Connection::Offline).await;
+    let pending = owner.client.edit(page()).unwrap();
+    let local = owner.client.snapshot();
+    timeout(Duration::from_secs(8), async {
+        let db = Db::open(&path).unwrap();
+        loop {
+            let at: u64 = db
+                .query_row("SELECT COALESCE(MAX(seq),0) FROM checkpoint", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            if at == INTERVAL {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(owner.client);
+    let reopened = Client::start_borrowed(&path, &owner.profile, false).unwrap();
+    reopened.enable_personal(&owner.profile, None).unwrap();
+    let recovered = reopened.snapshot();
+    assert_eq!(recovered.pending, 1);
+    assert_eq!(recovered.received, INTERVAL);
+    assert_eq!(recovered.last_edit, Some(pending));
+    assert_eq!(recovered.model, local.model);
+    assert_eq!(
+        recovered.model.as_ref().unwrap().nodes.len(),
+        control.nodes.len() + 1
+    );
+    reopened.set_online(true);
+    until(&reopened, |s| s.pending == 0 && s.applied == INTERVAL + 1).await;
+    assert_eq!(reopened.snapshot().model, local.model);
+    assert_eq!(reopened.snapshot().conflicts, 0);
+}

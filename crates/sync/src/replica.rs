@@ -1,5 +1,6 @@
 mod bootstrap;
 mod exchange;
+mod progress;
 mod transit;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
@@ -27,10 +28,10 @@ pub struct LostEdit {
     pub reason: Conflict,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Base {
     model: Arc<Model>,
-    lost: Vec<LostEdit>,
+    lost: Arc<Vec<LostEdit>>,
     #[serde(default)]
     last_edit: Option<Id>,
 }
@@ -62,7 +63,7 @@ impl Base {
         if let Err(reason) = Arc::make_mut(&mut self.model).apply(h.op, &command)
             && h.author == me
         {
-            self.lost.push(LostEdit {
+            Arc::make_mut(&mut self.lost).push(LostEdit {
                 op: h.op,
                 command,
                 reason,

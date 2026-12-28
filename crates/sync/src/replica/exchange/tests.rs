@@ -49,7 +49,7 @@ fn pair() -> Result<(Replica, Replica)> {
     device.receive_batch(&entries)?;
     assert!(device.view().unwrap().closed.contains(&id));
     device.write_local(6, &"Only on this device")?;
-    device.state.as_mut().unwrap().base.lost.push(LostEdit {
+    Arc::make_mut(&mut device.state.as_mut().unwrap().base.lost).push(LostEdit {
         op: Id::new_v4(),
         reason: Conflict::Stale,
         command: Command::CreateSpace {

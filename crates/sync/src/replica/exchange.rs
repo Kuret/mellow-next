@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 // Count the serialized bytes before allocating the plaintext. Allow for
 // the nonce, tag, base64url and a second sealed string after key rotation.
-struct Budget(usize);
+pub(super) struct Budget(pub(super) usize);
 
 impl Write for Budget {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
@@ -171,7 +171,7 @@ impl Recipient {
         model.validate()?;
         let base = Base {
             model: Arc::new(model),
-            lost: vec![],
+            lost: Arc::default(),
             last_edit: Some(point.op),
         };
         let sealed = base.seal(&self.key, self.binding, point.seq)?;

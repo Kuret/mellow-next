@@ -179,3 +179,37 @@ pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile) -> Result<()> 
     .await??;
     Ok(())
 }
+/// Keep the optimization optional. A failed save retries after more edits,
+/// never in a tight loop on a full disk or at every heartbeat.
+pub(super) async fn save_local(shared: &Arc<Shared>) {
+    let mut state = shared.view.subscribe();
+    let mut through = 0u64;
+    loop {
+        let (applied, delay) = {
+            let view = state.borrow_and_update();
+            let ready = view.model.is_some() && view.applied >= through.saturating_add(INTERVAL);
+            (
+                view.applied,
+                ready.then(|| Duration::from_secs(2).saturating_sub(view.changed_at.elapsed())),
+            )
+        };
+        match delay {
+            Some(duration) if duration.is_zero() => {
+                let weak = Arc::downgrade(shared);
+                through = tokio::task::spawn_blocking(move || {
+                    weak.upgrade().and_then(|s| s.checkpoint_progress().ok())
+                })
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(applied);
+            }
+            Some(duration) => sleep(duration).await,
+            None => {
+                if state.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
