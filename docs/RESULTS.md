@@ -6,6 +6,8 @@ The Linux package ran two live engines in one GPUI window. Five independent desk
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
+The [Ladybird experiment](LADYBIRD.md) ran separately on Linux with two pinned revisions and the signed Firefox build of uBlock Origin. It tested a local site in a temporary profile.
+
 ## Release rehearsal
 
 - The [signed update tests](UPDATES.md) verified seven personal packages over local HTTPS with temporary signing keys. The set included Linux, Windows and Android browsers, two static Linux relays and two container images. The verifier rejected an expired root, an incomplete signature set, an untrusted HTTPS certificate, redirects, modified or partial files and older releases. A root rotation succeeded. Six verifier tests also passed under Wine.

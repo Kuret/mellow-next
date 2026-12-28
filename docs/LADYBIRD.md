@@ -1,0 +1,46 @@
+# Ladybird in Mellow Next
+
+**28 December 2026 · Linux experiment**
+
+Ladybird can paint a page and accept input through Mellow's existing engine interface. The Linux lab runs one page at a time against a local test site. The desktop preview downloads still use Chromium and Gecko. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
+
+## Where it can run
+
+- **Linux** is the first target. Mellow's tests ran on x86-64 without a desktop session. A separate process owns the Ladybird event loop. Mellow reads frames, sends input and can close the process without linking the engine into the shell.
+- **macOS** also has an [upstream alpha](https://ladybird.org/download/). [Elaris](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/README.md) runs its own UI on Apple Silicon. The next step here is to run the same page tests with native process isolation, signed helper bundles and a Retina display.
+- **Windows** has [native Clang-CL instructions](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md#L174-L203). The Mellow cross-build uses LLVM-MinGW, which Ladybird does not support. Use a separate Visual Studio build for the engine. WSL can run the Linux experiment but tells us little about native input, graphics or process isolation.
+- **Android and iOS** have no supported embedding route in the upstream builds we checked. Keep the existing engines on mobile.
+
+## What Elaris showed
+
+The [Elaris bridge](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/bridge/README.md) keeps Ladybird as the top-level CMake project. It exposes a C interface, maps the browser’s tabs to engine views and decides which sessions can access extensions. It can also keep an optional spare renderer.
+
+Mellow adds its own [build target](../helpers/ladybird/project.cmake) to an unmodified source tree. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Only the helper needs to follow Ladybird's changing C++ API. The browser never hands it sync keys or a saved profile. No Elaris code is bundled.
+
+## Run the experiment
+
+Use the [upstream Linux build dependencies](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md) plus Rustup, bubblewrap, jq, patchelf and util-linux. The test machine used Qt 6.12, Clang 23 and Rust 1.98.0. Enable unprivileged user namespaces for the test account. The first run downloads build dependencies. Allow space for a separate build tree for each revision.
+
+```sh
+JOBS=8 scripts/ladybird-lab.sh
+JOBS=8 scripts/ladybird-lab.sh --snapshot
+```
+
+The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins [a later source snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55). The script checks the SHA-256 of both the source archive and the unmodified [uBlock Origin 1.78.2 package from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/). It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
+
+## What passed
+
+On both revisions, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
+
+The control run delivered the test requests to the server. With Ladybird's native blocker alone, direct and redirected ad requests disappeared from the server log. Service worker ad requests were also absent from the server log. The test ad disappeared from the page.
+
+In a separate run, Ladybird's native blocker was off. The signed Firefox extension registered its request listener. The test wrote rules through the uBlock Origin dashboard and read them back. The same requests were blocked and the ad disappeared. Only the extension run set the marker from the test scriptlet. A control request succeeded in every case.
+
+The alpha logged an exception involving `self.wrappedJSObject` despite passing the page tests. The snapshot includes [support for that property](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWeb/Bindings/Rust/src/web_extensions/page_access.rs#L92-L108). All ten repeated snapshot runs passed without that exception. One optional list from `pgl.yoyo.org` was unavailable offline. These results cover the test rules only. They leave list updates, extension upgrades, the popup, the picker and per-site exceptions open.
+
+## Before offering it in the engine menu
+
+1. Start with a disposable comparison pane. Verify focus, scrolling, click alignment, text input, zoom, video and object lifetimes with other engines in the same window. Measure first paint, frame cost and memory.
+2. Prove that ordinary Spaces share a session while each isolated Space has its own. Test cookies, storage, workers, caches, history, clearing, locking, process crashes and recovery. Confirm that extensions cannot see other partitions.
+3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
+4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.

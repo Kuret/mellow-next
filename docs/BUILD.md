@@ -159,6 +159,10 @@ bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
 
 On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). For the separate Linux build that runs upstream uBlock Origin, see [Full uBlock Origin on Chromium](CHROMIUM-UBO.md).
 
+### Ladybird on Linux
+
+The [Ladybird lab](LADYBIRD.md) builds a separate engine helper. Run it on an x86-64 Linux host with unprivileged user namespaces. The lab tests only local pages and leaves saved browser profiles untouched.
+
 ### Windows and macOS
 
 **Windows x64** · Use the MSVC Rust toolchain, Visual Studio C++ tools, a Windows SDK with the DirectX shader compiler, CMake and Python. In a developer PowerShell, build the release executables, then start the demo with the bundled CEF sandbox bootstrap.
