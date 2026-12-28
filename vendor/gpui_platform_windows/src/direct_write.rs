@@ -1,3 +1,4 @@
+// Modified by Mellow Next. Fall back to the collection's family lookup.
 use std::{
     borrow::Cow,
     ffi::{c_uint, c_void},
@@ -421,44 +422,66 @@ impl DirectWriteState {
         } else {
             gpui::font_name_with_fallbacks_shared(&family, &system_ui_font_name)
         };
-        let fontset = unsafe { collection.GetFontSet().log_err()? };
         let font_family_h = HSTRING::from(family.as_str());
-        let font = unsafe {
-            fontset
-                .GetMatchingFonts(
+        // Keep DirectWrite's normal selection whenever it can return a
+        // face. Some providers enumerate families but cannot match a font
+        // set. Ask the same collection for that family before giving up.
+        let face = maybe!({
+            let set = unsafe { collection.GetFontSet().ok()? };
+            let fonts = unsafe {
+                set.GetMatchingFonts(
                     &font_family_h,
                     font_weight_to_dwrite(weight),
                     DWRITE_FONT_STRETCH_NORMAL,
                     font_style_to_dwrite(style),
                 )
-                .log_err()?
-        };
-        let total_number = unsafe { font.GetFontCount() };
-        for index in 0..total_number {
-            let res = maybe!({
-                let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
-                let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
-                let direct_write_features =
-                    unsafe { Self::generate_font_features(factory, features).log_err()? };
-                let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
-                    Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
-                        .log_err()
-                        .flatten()
-                });
-                let font_info = FontInfo {
-                    font_family_h: font_family_h.clone(),
-                    font_face,
-                    features: direct_write_features,
-                    fallbacks,
-                    font_collection: collection.clone(),
-                };
-                Some(font_info)
-            });
-            if res.is_some() {
-                return res;
+                .ok()?
+            };
+            (0..unsafe { fonts.GetFontCount() }).find_map(|index| unsafe {
+                fonts
+                    .GetFontFaceReference(index)
+                    .ok()?
+                    .CreateFontFace()
+                    .ok()
+            })
+        })
+        .or_else(|| unsafe {
+            let mut index = 0;
+            let mut exists = BOOL(0);
+            collection
+                .FindFamilyName(&font_family_h, &mut index, &mut exists)
+                .log_err()?;
+            if !exists.as_bool() {
+                return None;
             }
-        }
-        None
+            collection
+                .GetFontFamily(index)
+                .log_err()?
+                .GetFirstMatchingFont(
+                    font_weight_to_dwrite(weight),
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    font_style_to_dwrite(style),
+                )
+                .log_err()?
+                .CreateFontFace()
+                .log_err()?
+                .cast::<IDWriteFontFace3>()
+                .log_err()
+        })?;
+        let direct_write_features =
+            unsafe { Self::generate_font_features(factory, features).log_err()? };
+        let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
+            Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
+                .log_err()
+                .flatten()
+        });
+        Some(FontInfo {
+            font_family_h,
+            font_face: face,
+            features: direct_write_features,
+            fallbacks,
+            font_collection: collection.clone(),
+        })
     }
 
     fn layout_line(
