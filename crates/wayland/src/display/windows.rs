@@ -24,6 +24,8 @@ pub(super) struct Windows {
     layout: Layout,
     changed: bool,
     focus: Option<WlSurface>,
+    pointer: Option<ViewId>,
+    buttons: Vec<u32>,
 }
 
 fn read_id(namespace: &str, title: &str) -> Option<ViewId> {
@@ -73,6 +75,13 @@ impl Windows {
         self.changed = true;
     }
 
+    fn target(&self, id: ViewId) -> Option<WlSurface> {
+        self.surfaces
+            .iter()
+            .find(|window| window.id == Some(id) && window.viewport.is_some_and(|v| !v.frozen))
+            .map(|w| w.top.wl_surface().clone())
+    }
+
     pub(super) fn extent(&self, top: &ToplevelSurface) -> Option<Size> {
         self.surfaces
             .iter()
@@ -105,14 +114,24 @@ impl Scene {
             layout: Layout::new(),
             changed: false,
             focus: None,
+            pointer: None,
+            buttons: vec![],
         });
     }
 
-    pub(crate) fn arrange(&mut self, channels: &Channels) {
+    pub(crate) fn arrange(&mut self, channels: &Channels, time: u32) {
+        let pending = std::mem::take(&mut *channels.pending.lock().unwrap());
+        self.layout(pending.layout, time);
+        for (id, event) in pending.events {
+            self.send_view(id, event, time);
+        }
+    }
+
+    fn layout(&mut self, layout: Option<Layout>, time: u32) {
         let Some(windows) = &mut self.windows else {
             return;
         };
-        if let Some(layout) = channels.layout.lock().unwrap().take() {
+        if let Some(layout) = layout {
             windows.layout = layout;
             windows.changed = true;
         }
@@ -136,13 +155,100 @@ impl Scene {
                 self.dirty = true;
             }
         }
+        let leave = windows
+            .pointer
+            .is_some_and(|id| windows.target(id).is_none());
         if focus != windows.focus {
             windows.focus = focus.clone();
-            self.seat
-                .get_keyboard()
-                .unwrap()
-                .set_focus(self, focus, SERIAL_COUNTER.next_serial());
+            let keyboard = self.seat.get_keyboard().unwrap();
+            // The new client would otherwise inherit held modifiers, or
+            // receive a pressed key that was meant for the previous page.
+            for code in keyboard.pressed_keys() {
+                keyboard.input::<(), _>(
+                    self,
+                    code,
+                    KeyState::Released,
+                    SERIAL_COUNTER.next_serial(),
+                    time,
+                    |_, _, _| FilterResult::Forward,
+                );
+            }
+            keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
         }
+        if leave {
+            self.clear_pointer(time);
+        }
+    }
+
+    fn clear_pointer(&mut self, time: u32) {
+        let windows = self.windows.as_mut().unwrap();
+        if windows.pointer.take().is_none() {
+            return;
+        }
+        let buttons = std::mem::take(&mut windows.buttons);
+        // An implicit grab lives until the last button is released. Move off
+        // the page before releasing it, so cancellation is never a click.
+        self.send_to(None, Input::Motion(-20., -20.), time);
+        for button in buttons {
+            self.send_to(None, Input::Button(button, false), time);
+        }
+    }
+
+    fn send_view(&mut self, id: ViewId, input: Input, time: u32) {
+        let windows = self.windows.as_mut().unwrap();
+        let Some(root) = windows.target(id) else {
+            return;
+        };
+        match input {
+            Input::Motion(x, y) => {
+                if !x.is_finite() || !y.is_finite() {
+                    return;
+                }
+                if windows.pointer != Some(id) {
+                    if x < 0. || y < 0. {
+                        return;
+                    }
+                    self.clear_pointer(time);
+                    self.windows.as_mut().unwrap().pointer = Some(id);
+                }
+            }
+            Input::Button(button, down) => {
+                if windows.pointer != Some(id) || !(0x110..=0x112).contains(&button) {
+                    return;
+                }
+                if down {
+                    if windows.buttons.contains(&button) {
+                        return;
+                    }
+                    windows.buttons.push(button);
+                } else if let Some(index) = windows.buttons.iter().position(|v| *v == button) {
+                    windows.buttons.swap_remove(index);
+                } else {
+                    return;
+                }
+            }
+            Input::Scroll(x, y) => {
+                if windows.pointer != Some(id) || !x.is_finite() || !y.is_finite() {
+                    return;
+                }
+            }
+            Input::Key(code, down) => {
+                if code > 767
+                    || windows.focus.as_ref() != Some(&root)
+                    || self
+                        .seat
+                        .get_keyboard()
+                        .unwrap()
+                        .pressed_keys()
+                        .contains(&(code + 8).into())
+                        == down
+                {
+                    return;
+                }
+            }
+            Input::Resize(_) => return,
+        }
+        self.send_to(Some(&root), input, time);
     }
 
     pub(crate) fn compose_windows(

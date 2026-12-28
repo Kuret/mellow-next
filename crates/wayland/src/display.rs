@@ -158,19 +158,23 @@ impl Scene {
             }
             return;
         }
-        let Some(top) = &self.surface else { return };
+        let Some(top) = self.surface.clone() else {
+            return;
+        };
+        self.send_to(Some(top.wl_surface()), input, time);
+    }
+
+    fn send_to(&mut self, root: Option<&WlSurface>, input: Input, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().unwrap();
         match input {
             Input::Motion(x, y) => {
                 let location = Point::from((x, y));
-                let hit = under_from_surface_tree(
-                    top.wl_surface(),
-                    location,
-                    (0, 0),
-                    WindowSurfaceType::ALL,
-                )
-                .map(|(surface, origin)| (surface, origin.to_f64()));
+                let hit = root
+                    .and_then(|surface| {
+                        under_from_surface_tree(surface, location, (0, 0), WindowSurfaceType::ALL)
+                    })
+                    .map(|(surface, origin)| (surface, origin.to_f64()));
                 pointer.motion(
                     self,
                     hit,

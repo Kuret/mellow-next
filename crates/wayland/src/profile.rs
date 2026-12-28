@@ -1,4 +1,4 @@
-//! A Gecko profile has one private Wayland connection and several independent
+//! A browser profile has one private Wayland display and several independent
 //! windows. Only the host chooses which view IDs are allowed to publish.
 use super::*;
 use mellow_surface::ViewId;
@@ -15,8 +15,14 @@ pub(crate) type Layout = BTreeMap<ViewId, Viewport>;
 
 #[derive(Default)]
 pub(crate) struct Channels {
-    pub layout: Mutex<Option<Layout>>,
+    pub pending: Mutex<Updates>,
     pub frames: Mutex<BTreeMap<ViewId, Frame>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Updates {
+    pub layout: Option<Layout>,
+    pub events: Vec<(ViewId, Input)>,
 }
 
 pub struct Profile {
@@ -63,12 +69,37 @@ impl Profile {
         &mut self,
         layout: BTreeMap<ViewId, Viewport>,
     ) -> Result<BTreeMap<ViewId, Frame>> {
+        self.dispatch(layout, Vec::new())
+    }
+
+    /// The compositor resolves each event against the latest trusted
+    /// viewport. A discarded or hidden target must never donate an event
+    /// to another page, even if it is now at exactly the same coordinates.
+    pub fn dispatch(
+        &mut self,
+        layout: BTreeMap<ViewId, Viewport>,
+        events: Vec<(ViewId, Input)>,
+    ) -> Result<BTreeMap<ViewId, Frame>> {
         if let Some(reason) = self.display.error() {
             bail!(reason);
         }
-        if layout != self.last {
-            *self.channels.layout.lock().unwrap() = Some(layout.clone());
-            self.last = layout;
+        if layout != self.last || !events.is_empty() {
+            let mut pending = self.channels.pending.lock().unwrap();
+            ensure!(
+                pending.events.len().saturating_add(events.len()) <= 2048,
+                "The display stopped accepting input."
+            );
+            if layout != self.last {
+                pending.events.retain(|(id, input)| {
+                    layout.get(id).is_some_and(|v| {
+                        !v.frozen && (!matches!(input, Input::Key(..)) || v.focused)
+                    })
+                });
+                pending.layout = Some(layout.clone());
+                self.last = layout;
+            }
+            pending.events.extend(events);
+            drop(pending);
             self.display.notify();
         }
         let mut frames = std::mem::take(&mut *self.channels.frames.lock().unwrap());
@@ -84,6 +115,16 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn excessive_input_is_refused_without_waiting_for_a_client() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut profile = Profile::attach(home.path(), "x".repeat(48))?;
+        let events = vec![(ViewId::MIN, Input::Key(14, true)); 2049];
+        assert!(profile.dispatch(Layout::new(), events).is_err());
+        assert!(profile.update(Layout::new())?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn only_a_current_visible_view_receives_a_frame() -> Result<()> {
         let home = tempfile::tempdir()?;
