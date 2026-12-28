@@ -143,7 +143,15 @@ ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView 
     if (!sent)
         return Error::from_string_literal("The uBlock Origin dashboard did not confirm the test filters.");
     options->on_title_change = nullptr;
+    // Finish unloading the dashboard before closing its renderer. The
+    // options page can still be waiting for extension API replies.
+    bool unloaded = false;
+    options->on_load_finish = [&](auto const& url) { unloaded = url == URL::about_blank(); };
+    options->load_from_browser_ui(URL::about_blank());
+    loop.spin_until([&] { return expired || unloaded; });
     options->on_load_finish = nullptr;
+    if (!unloaded)
+        return Error::from_string_literal("The uBlock Origin dashboard did not close.");
     warnln("uBlock Origin saved the fixture rules");
     return { };
 }
