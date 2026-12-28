@@ -23,6 +23,28 @@ fn ladybird_saved_profile() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_keeps_sockets_out_of_deeply_nested_site_storage() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let data = dir.path().join("managed/".repeat(18));
+    std::fs::create_dir_all(&data)?;
+    let store = mellow_sites::Store::reserve(&data, mellow_model::Id::new_v4())?;
+    let open = |path: &str, title: &str| -> Result<()> {
+        let mut profile = SiteData::restricted(Some(store.clone()));
+        let host = launch(
+            &mut profile,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        Tab { host, seen: vec![] }.title(title)
+    };
+    open("write-saved", "Ready cookie local page index cache worker")?;
+    open("read-state", "Ready cookie local - index cache worker")?;
+    store.erase()
+}
+
+#[test]
 fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
     let mut profile = SiteData::default();
     for url in [

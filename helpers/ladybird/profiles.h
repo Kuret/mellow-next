@@ -2,6 +2,8 @@
 
 #include <AK/HashMap.h>
 #include <AK/Queue.h>
+#include <AK/ScopeGuard.h>
+#include <sys/file.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CookieJar.h>
 
@@ -264,6 +266,26 @@ ErrorOr<int> run_profile_probe()
     if (saved.has_value() && (!saved->starts_with("/tmp/"sv) || !saved->ends_with("/ladybird-lab"sv)
             || LexicalPath { *saved }.string() != *saved))
         return 2;
+    // A custom --profile-path also locates the Unix socket under the data
+    // path. For a deep Space that exceeds sockaddr_un. Keep this helper's
+    // runtime files in the disposable home. The host already has a writer
+    // lease. Also exclude a second helper using the same profile directory,
+    // since each process has its own runtime directory.
+    int writer = -1;
+    ScopeGuard unlock = [&] {
+        if (writer >= 0)
+            ::close(writer);
+    };
+    if (saved.has_value()) {
+        writer = TRY(Core::System::open(*saved, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        if (flock(writer, LOCK_EX | LOCK_NB) < 0)
+            return 2;
+        using Core::Environment::Overwrite;
+        TRY(Core::Environment::set("XDG_CONFIG_HOME"sv, LexicalPath::join(*saved, "config"sv).string(), Overwrite::Yes));
+        TRY(Core::Environment::set("XDG_DATA_HOME"sv, LexicalPath::join(*saved, "data"sv).string(), Overwrite::Yes));
+        TRY(Core::Environment::set("XDG_CACHE_HOME"sv, LexicalPath::join(*saved, "cache"sv).string(), Overwrite::Yes));
+        TRY(Core::Environment::set("XDG_RUNTIME_DIR"sv, *home, Overwrite::Yes));
+    }
     auto input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     auto output = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
     if (input < 0 || output < 0 || !freopen("/dev/null", "r", stdin) || dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
@@ -273,13 +295,21 @@ ErrorOr<int> run_profile_probe()
         return 2;
     Core::EventLoop loop;
     StringView temporary[] = { "mellow-ladybird"sv, "--temporary-profile"sv };
-    StringView owned[] = { "mellow-ladybird"sv, "--profile-path"sv, saved.value_or(""sv) };
+    StringView owned[] = { "mellow-ladybird"sv, "--profile"sv, "m"sv };
     auto app = TRY(ProbeApp::create({ .strings = saved.has_value() ? Span<StringView> { owned } : Span<StringView> { temporary } }));
     if (app->should_exit_after_profile_coordination())
         return 2;
     auto const& profile = app->profile();
-    if (saved.has_value() ? profile.paths().identity != *saved : !profile.is_temporary())
+    if (saved.has_value()) {
+        auto expected = LexicalPath::join(*saved, "data/Ladybird/Profiles/m"sv).string();
+        if (profile.is_temporary() || profile.paths().identity != expected
+            || profile.paths().config != LexicalPath::join(*saved, "config/Ladybird/Profiles/m"sv).string()
+            || profile.paths().cache != LexicalPath::join(*saved, "cache/Ladybird/Profiles/m"sv).string()
+            || profile.paths().runtime != LexicalPath::join(*home, "Ladybird/Profiles/m"sv).string())
+            return 2;
+    } else if (!profile.is_temporary()) {
         return 2;
+    }
     auto& settings = app->settings();
     settings.set_background_networking_enabled(false);
     // A renderer shared by origin takes every open page on that site
