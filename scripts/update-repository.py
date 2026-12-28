@@ -18,6 +18,11 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = json.loads((ROOT / "crates/update/products.json").read_text())
 PRODUCTS = {name: key for key, name in NAMES.items()}
 LIMIT = 2 * 1024**3
+OPTIONAL_CEF = "Mellow-Next/cef-ubo/"
+BLOCKER = OPTIONAL_CEF + "mellow-ublock/"
+# Independent of the renderer. Match the relative path and byte digest of
+# every file in the pinned 1.78.2 Chromium extension before signing.
+BLOCKER_TREE = "625de6ccf84bbc8b6755afe08cdcc4a4000aa82ea427703d5dcc29eb8805c29b"
 
 
 def digest(path):
@@ -30,18 +35,54 @@ def validate_file(path):
         raise ValueError(f"Expected a regular release file at {path}.")
 
 
+def check_optional_chromium(files, contents):
+    if not any(path.startswith(OPTIONAL_CEF) for path in files):
+        return
+    required = {
+        OPTIONAL_CEF + name
+        for name in (
+            "mellowcef",
+            "libcef.so",
+            "resources.pak",
+            "locales/en-US.pak",
+            "NOTICE.txt",
+            "LICENSE.txt",
+            "Chromium-LICENSE.txt",
+            "CREDITS.html",
+            "mellow-ublock/LICENSE.txt",
+            "mellow-ublock/manifest.json",
+        )
+    }
+    tree = hashlib.sha256()
+    for name in sorted(contents):
+        tree.update(name.encode())
+        tree.update(b"\0")
+        tree.update(contents[name])
+    if not required <= files or tree.hexdigest() != BLOCKER_TREE:
+        raise ValueError("Check the Chromium helper and uBlock Origin files before signing.")
+
+
 def check_contents(path, product, build):
     # This is an extra check against accidentally including a paired test
     # package or a local profile. Build and verify the archive first.
     if product.startswith(("linux-", "relay-")):
         with tarfile.open(path, "r|gz") as archive:
             files = set()
+            contents = {}
             for item in archive:
                 if item.isdir():
                     continue
                 if not item.isfile() or item.name in files:
                     raise ValueError(f"Unsupported archive entry in {path.name}.")
+                if item.name.startswith(BLOCKER):
+                    if item.mode & 0o022 or item.size > 2_500_000 or len(contents) >= 669:
+                        raise ValueError("Unexpected uBlock Origin file.")
+                    contents[item.name.removeprefix(BLOCKER)] = hashlib.file_digest(
+                        archive.extractfile(item), "sha256"
+                    ).digest()
                 files.add(item.name)
+        if product == "linux-x64":
+            check_optional_chromium(files, contents)
         if product.startswith("relay-docker-"):
             required = {"oci-layout", "index.json", "manifest.json"}
         elif product.startswith("relay-linux-"):
