@@ -914,7 +914,11 @@ fn inspect_logger(tab: &mut Tab, title: &str) -> Result<()> {
     tab.title(title)?;
     // Its red request row confirms the logger stayed open, rather
     // than simply loading the page in place of the logger tab.
-    tab.paint(|f| {
+    // The pinned extension's filter textbox can show a menu over the
+    // middle of the logger. Check the right edge, beyond that menu.
+    let red_row = |f: &mellow_host::Frame, filtering: bool| {
+        let start = if filtering { 510 } else { 0 };
+        let threshold = if filtering { 165 } else { 415 };
         f.pixels
             .as_chunks::<4>()
             .0
@@ -923,16 +927,49 @@ fn inspect_logger(tab: &mut Tab, title: &str) -> Result<()> {
             .iter()
             .skip(90)
             .any(|row| {
-                row.iter()
+                row[start..]
+                    .iter()
                     .filter(|pixel| {
                         pixel[2] >= 215
                             && pixel[2].saturating_sub(pixel[1]) > 17
                             && pixel[0].abs_diff(pixel[1]) < 8
                     })
                     .count()
-                    > 415
+                    > threshold
             })
+    };
+    tab.paint(|f| red_row(f, false) && red_row(f, true))?;
+    tab.click_at(270., 64., Button::Left);
+    // The pinned extension shows a white menu over the middle of
+    // the table once its filter field has focus.
+    tab.paint(|f| {
+        f.pixels
+            .as_chunks::<4>()
+            .0
+            .as_chunks::<720>()
+            .0
+            .iter()
+            .skip(106)
+            .take(105)
+            .filter(|row| row[172..380].iter().filter(|p| **p == [255; 4]).count() > 190)
+            .count()
+            > 20
     })?;
+    for _ in 0..4 {
+        for down in [true, false] {
+            tab.host.web(A::Key {
+                code: 90,
+                modifiers: 0,
+                text: "z".into(),
+                down,
+            });
+        }
+    }
+    tab.paint(|f| !red_row(f, true))?;
+    for _ in 0..4 {
+        tab.key(8);
+    }
+    tab.paint(|f| red_row(f, true))?;
     Ok(())
 }
 
