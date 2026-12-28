@@ -16,11 +16,24 @@ impl Log {
         if let Err(stop) = self.follow(device, account, 0)? {
             return Ok(Err(stop));
         }
-        if Self::is_child(&self.db, account.scope)? || positions.len() > 64 {
+        Self::match_positions(&self.db, account, Some(current), positions)
+    }
+
+    /// During a key change the ordinary cursor has to match too. Use the
+    /// same snapshot as the device roster and the server key history.
+    pub(super) fn match_positions(
+        db: &super::Connection,
+        account: Stream,
+        current: Option<Id>,
+        positions: &[Position],
+    ) -> Result<Result<(), Stop>> {
+        if Self::is_child(db, account.scope)?
+            || positions.len() + usize::from(current.is_some()) > 65
+        {
             return Ok(Err(Stop::Invalid));
         }
-        let mut seen = BTreeSet::from([current]);
-        let mut check = self.db.prepare_cached(
+        let mut seen = BTreeSet::from_iter(current);
+        let mut check = db.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM streams s
                JOIN log l ON l.scope=s.scope AND l.seq=?3
                WHERE s.scope=?1 AND s.epoch=?2 AND s.head>=?3 AND l.op=?4

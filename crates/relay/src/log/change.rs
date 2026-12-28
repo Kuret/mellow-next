@@ -224,6 +224,96 @@ mod tests {
     }
 
     #[test]
+    fn the_new_server_must_recognize_the_device_and_every_saved_position() -> Result<()> {
+        use mellow_wire::{Envelope, Header, Id, Position, devices as d};
+        let home = tempfile::tempdir()?;
+        let mut db = Log::create(&home.path().join("relay.sqlite"))?;
+        let ticket = db.first_device(&endpoint(1), false)?.ticket();
+        let root = ticket.stream;
+        let author = db.add_test_device(ticket)?;
+        let space = Stream {
+            scope: Id::new_v4(),
+            epoch: Id::new_v4(),
+            ..root
+        };
+        assert_eq!(db.follow_space(author, root, space, 0, true)?, Ok(0));
+        let mut append = |stream: Stream| -> Result<Position> {
+            let op = Id::new_v4();
+            let header = Header {
+                version: mellow_wire::VERSION,
+                stream,
+                author,
+                counter: 1,
+                op,
+            };
+            assert!(
+                db.append(
+                    author,
+                    stream,
+                    Envelope {
+                        header,
+                        sealed: "b".repeat(56)
+                    }
+                )?
+                .is_ok()
+            );
+            Ok(Position {
+                scope: stream.scope,
+                epoch: stream.epoch,
+                seq: 1,
+                op,
+            })
+        };
+        let a = append(root)?;
+        let b = append(space)?;
+        let check = |previous, positions| d::Request {
+            version: d::VERSION,
+            account: root,
+            action: d::Action::CheckServer {
+                previous,
+                positions,
+            },
+        };
+        let request = || check([1; 32], vec![a, b]);
+        assert!(matches!(db.manage([22; 32], request())?, d::Reply::Changed));
+        db.replace_pin(root, [1; 32], [2; 32])?;
+        assert!(matches!(
+            db.manage([22; 32], request())?,
+            d::Reply::Devices(_)
+        ));
+        assert!(matches!(
+            db.manage([22; 32], check([3; 32], vec![]))?,
+            d::Reply::Changed
+        ));
+        for sample in [
+            vec![a, b, a],
+            vec![a, Position { seq: 2, ..b }],
+            vec![
+                Position {
+                    op: Id::new_v4(),
+                    ..a
+                },
+                b,
+            ],
+            vec![
+                a,
+                Position {
+                    epoch: Id::new_v4(),
+                    ..b
+                },
+            ],
+        ] {
+            assert!(matches!(
+                db.manage([22; 32], check([1; 32], sample))?,
+                d::Reply::Changed
+            ));
+        }
+        db.revoke(author)?;
+        assert!(matches!(db.manage([22; 32], request())?, d::Reply::Denied));
+        Ok(())
+    }
+
+    #[test]
     fn an_interrupted_replacement_never_authorizes_a_retired_key() -> Result<()> {
         let home = tempfile::tempdir()?;
         let mut db = Log::create(&home.path().join("db"))?;

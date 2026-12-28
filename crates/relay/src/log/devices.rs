@@ -218,6 +218,23 @@ impl Log {
         }
         let reply = match request.action {
             Action::List => Reply::Devices(members(&tx)?),
+            Action::CheckServer {
+                previous,
+                positions,
+            } => {
+                if matches!(
+                    setup::transport(&tx)?,
+                    mellow_wire::link::Transport::Direct(_)
+                ) && tx
+                    .prepare("SELECT 1 FROM retired_relay_keys WHERE pin=?")?
+                    .exists([previous])?
+                    && Self::match_positions(&tx, request.account, None, &positions)?.is_ok()
+                {
+                    Reply::Devices(members(&tx)?)
+                } else {
+                    Reply::Changed
+                }
+            }
             Action::Fetch => Reply::Current(current(&tx)?),
             Action::Remove(change) => remove(&tx, actor, change)?,
             Action::Reserve(create) => {

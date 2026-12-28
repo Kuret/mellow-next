@@ -100,6 +100,12 @@ pub struct Request {
 #[serde(deny_unknown_fields)]
 pub enum Action {
     List,
+    /// Read-only preflight by an existing device. Match the old public
+    /// identity and every durable cursor before switching to a new pin.
+    CheckServer {
+        previous: crate::link::Credential,
+        positions: Vec<crate::Position>,
+    },
     Fetch,
     Remove(Removal),
     Reserve(crate::recovery::Create),
