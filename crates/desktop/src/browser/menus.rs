@@ -51,7 +51,7 @@ impl Browser {
         {
             return None;
         }
-        let installed = Adapters::installed();
+        let installed = Adapters::installed().for_comparison(&row.url);
         (installed.supports(p.engine) && installed.available().count() > 1)
             .then_some((row, p.engine))
     }
@@ -594,13 +594,14 @@ impl Browser {
                         );
                         v.push(if n == 0 { entry.gap() } else { entry });
                     }
+                    let linked = adapters.for_comparison(&row.url);
                     v.push(Item::new(
                         "link-2",
                         "Compare with linked input…",
-                        Menu(if adapters.available().count() > 2 {
+                        Menu(if linked.available().count() > 2 {
                             LinkedEngines(id.clone(), row.navigation_id.clone())
                         } else {
-                            LinkedSetup(id.clone(), row.navigation_id.clone(), adapters)
+                            LinkedSetup(id.clone(), row.navigation_id.clone(), linked)
                         }),
                     ));
                 } else if matches!(action, Edit::TabEngine) && adapters.available().count() < 2 {
@@ -950,7 +951,10 @@ impl Browser {
             }
             LinkedEngines(id, revision) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
-                for engines in Adapters::installed().comparisons() {
+                let Some(row) = self.row(id).filter(|r| r.navigation_id == *revision) else {
+                    return v;
+                };
+                for engines in Adapters::installed().for_comparison(&row.url).comparisons() {
                     let names = engines.available().collect::<Vec<_>>().join(" · ");
                     v.push(Item::new(
                         "columns-2",
@@ -1102,6 +1106,10 @@ impl Browser {
             ),
             LinkedSetup(_, _, engines) => {
                 let names = engines.available().collect::<Vec<_>>().join(" · ");
+                #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+                if engines.supports("Ladybird") {
+                    return (names, "Ladybird opens only the local test page. In its pane, use the pointer and navigation keys. Typing is disabled.".into());
+                }
                 return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
             }
             DiscardComparison(reset) => (

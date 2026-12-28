@@ -49,7 +49,10 @@ impl Browser {
         cx: &mut Cx,
     ) {
         let Some((row, _)) = self.comparison_source(&id).filter(|(row, _)| {
-            Adapters::installed().comparisons().contains(&engines)
+            Adapters::installed()
+                .for_comparison(&row.url)
+                .comparisons()
+                .contains(&engines)
                 && pane < engines.available().count()
                 && row.navigation_id == revision
                 && self

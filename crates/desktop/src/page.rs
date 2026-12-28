@@ -207,10 +207,14 @@ impl Adapters {
     const CHROMIUM: u8 = 1;
     const GECKO: u8 = 2;
     const WEBKIT: u8 = 4;
+    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    const LADYBIRD: u8 = 8;
     const NAMES: &'static [(u8, &'static str)] = &[
         (Self::CHROMIUM, "Chromium"),
         (Self::GECKO, "Gecko"),
         (Self::WEBKIT, "WebKit"),
+        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        (Self::LADYBIRD, "Ladybird"),
     ];
 
     pub fn installed() -> Self {
@@ -225,6 +229,14 @@ impl Adapters {
             adapters.0 |= Self::WEBKIT;
         }
         adapters
+    }
+
+    pub fn for_comparison(self, _url: &str) -> Self {
+        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        if mellow_host::ladybird_fixture(_url).is_some() {
+            return Self(self.0 | Self::LADYBIRD);
+        }
+        self
     }
 
     pub fn supports(self, name: &str) -> bool {
@@ -1024,6 +1036,16 @@ mod tests {
                 assert!(option.available().all(|e| installed.supports(e)));
             }
         }
+    }
+
+    #[test]
+    fn ladybird_never_appears_in_ordinary_or_remote_tab_choices() {
+        let local = Adapters::installed();
+        assert!(!local.supports("Ladybird"));
+        assert_eq!(
+            local.for_comparison("https://example.test/case/compare"),
+            local
+        );
     }
 
     #[test]
