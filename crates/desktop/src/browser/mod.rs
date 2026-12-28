@@ -1,5 +1,6 @@
 //! Browser chrome for Windows, Linux and macOS. The page owns the whole
 //! canvas. Everything that persists on screen lives in one sidebar.
+mod accessibility;
 mod address_move;
 mod capture;
 mod close;

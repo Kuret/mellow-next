@@ -273,6 +273,7 @@ impl Browser {
         } else {
             card = card.child(center().size_full().child(self.site_icon(&id, 27.)));
         }
+        card = card.children(accessibility::document(page, selected));
         if !self.presenting() && self.layout.is_some() && selected {
             card = card.child(
                 div()
@@ -410,6 +411,10 @@ impl Browser {
     ) -> Stateful<Div> {
         let rects = self.rectangles();
         self.scale = w.scale_factor();
+        let reading = w.is_a11y_active()
+            && w.is_window_active()
+            && self.page_input_allowed()
+            && self.typing.is_none();
         for (id, page) in &mut self.pages {
             let shown = rects.iter().find(|(key, _)| key == id).map(|v| v.1);
             if id != &self.active {
@@ -430,6 +435,7 @@ impl Browser {
                 shown.unwrap_or_default(),
                 self.scale,
             );
+            page.read_page(reading);
         }
         if rects.is_empty() {
             return root.child(self.start_page(cx));
