@@ -16,6 +16,9 @@ use std::{
 #[path = "web/accessibility.rs"]
 mod accessibility;
 #[cfg(all(target_os = "linux", feature = "extension-tests"))]
+#[path = "web/blocker_exit.rs"]
+mod blocker_exit;
+#[cfg(all(target_os = "linux", feature = "extension-tests"))]
 #[path = "web/chromium_ubo.rs"]
 mod chromium_ubo;
 #[path = "web/comparison.rs"]

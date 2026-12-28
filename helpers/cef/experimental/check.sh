@@ -9,7 +9,7 @@ bundle=$(dirname "$helper")
 test -f "$bundle/mellow-ublock/manifest.json"
 testbin=$(
     cargo test -p mellow-host --locked --test web --features extension-tests \
-        --no-run --message-format=json \
+        --no-run --message-format=json-render-diagnostics \
         | jq -er 'select(.target.name=="web" and .executable!=null)|.executable'
 )
 test -x "$testbin"
@@ -23,9 +23,20 @@ if [[ -n ${MELLOW_GECKO:-} ]]; then
     suites+=(comparison:: dynamic::)
 fi
 ulimit -c 0
-exec bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
-    --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs /home \
-    --ro-bind "$bundle" "$bundle" --ro-bind "$testbin" /tmp/web \
-    --clearenv --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \
-    --setenv HOME /tmp --setenv MELLOW_CEF_UBO "$helper" --chdir /tmp \
-    "${fixtures[@]}" /tmp/web --ignored --test-threads 2 "${suites[@]}"
+sandbox=(
+    bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / /
+    --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --tmpfs /home
+    --ro-bind "$bundle" "$bundle" --ro-bind "$testbin" /tmp/web
+    --clearenv --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8
+    --setenv HOME /tmp --setenv MELLOW_CEF_UBO "$helper" --chdir /tmp
+)
+"${sandbox[@]}" "${fixtures[@]}" /tmp/web --ignored --test-threads 2 "${suites[@]}"
+
+# Only the private fixture can identify the background renderer for the
+# failure test. Keep it out of the application bundle and its profile.
+target="$PWD/target/cef-ubo-helper"
+CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" CARGO_TARGET_DIR="$target" \
+    cargo build --locked --release --manifest-path helpers/cef/Cargo.toml \
+    --features experimental-ubo --example observe-blocker
+exec "${sandbox[@]}" --ro-bind "$target/release/examples/observe-blocker" "$helper" \
+    --setenv MELLOW_ISOLATED_CHECK 1 /tmp/web --ignored --test-threads 1 blocker_exit::
