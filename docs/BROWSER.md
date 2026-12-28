@@ -29,6 +29,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+L | Leave an isolated Space or lock a protected one |
 | Ctrl+, | Open Settings |
+| Ctrl+Q | Close the current browser window |
 | F11 | Toggle full screen |
 
 Use Command on macOS, except for Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+M. To switch in sidebar order without Page Up and Page Down, use `Ctrl+Shift+[` or `Ctrl+Shift+]` (`Command+Shift+[` or `Command+Shift+]` on macOS). In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
@@ -59,6 +60,12 @@ Tabs sync when your devices reconnect. A remote change updates the address in th
 Ordinary Spaces share a limit of 30 closed tabs and offline addresses on each device. Each isolated or protected Space has its own limit of 30. This works even with **Remember visits** off. Clearing history removes both lists and leaves recovered pages open.
 
 Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
+
+## Close a window or hide a session
+
+On desktop, a close confirmation covers unsaved edits and downloads in every Space in the window. **Keep browsing** leaves your pages and downloads running. **Close window** discards unsaved work and local recovery copies. A protected Space still locks when it loses focus.
+
+On Android, pressing Back from the **Start page** while you have a draft sends Mellow Next to the background. Android can reclaim that memory and discard the draft. On iPhone and iPad, **Hide session** asks before discarding open pages and drafts. Save important work on the site before closing the window, hiding the session or leaving the page. Drafts stay on this device and don’t survive a process restart.
 
 ## Answer a website message
 
