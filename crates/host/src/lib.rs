@@ -207,7 +207,7 @@ pub fn compare_chromium(url: String, size: Size) -> Result<Box<dyn Host>> {
     if let Some(binary) = ubo_helper() {
         anyhow::ensure!(
             binary.is_absolute(),
-            "Use the experimental Chromium helper in an ordinary Space."
+            "The experimental Chromium helper path must be absolute."
         );
         return Ok(Box::new(PipeHost::launch(
             binary,

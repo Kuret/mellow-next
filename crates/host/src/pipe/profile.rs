@@ -86,8 +86,12 @@ impl SiteData {
         size: Size,
     ) -> Result<Box<dyn Host>> {
         ensure!(
-            !self.restricted && binary.is_absolute(),
-            "Use the experimental Chromium helper in an ordinary Space."
+            !self.restricted,
+            "This experimental Chromium helper only runs in ordinary Spaces."
+        );
+        ensure!(
+            binary.is_absolute(),
+            "The experimental Chromium helper path must be absolute."
         );
         self.open(
             binary,
