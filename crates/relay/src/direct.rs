@@ -97,7 +97,7 @@ impl Budget {
 pub async fn serve_direct(listener: TcpListener, db: Log, identity: Identity) -> Result<()> {
     ensure!(
         db.is_personal() && db.transport()? == Transport::Direct(identity.fingerprint()),
-        "The relay key does not match this database."
+        "The relay identity does not match this database."
     );
     let accept = TlsAcceptor::from(Arc::new(identity.server()?));
     let routes = router(db);
