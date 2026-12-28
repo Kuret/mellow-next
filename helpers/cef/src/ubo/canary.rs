@@ -8,10 +8,20 @@ const DOCUMENT: &str = r#"<!doctype html><meta charset="utf-8">
 <div id="slot" class="ad-slot">Probe</div>
 <script src="/ads/cbr.js"></script><script src="/normal.js"></script>
 <script>
-  addEventListener("load", () => setTimeout(() => {
-    const hidden = getComputedStyle(document.getElementById("slot")).display === "none";
-    document.title = window.control && !window.promoted && hidden ? "ready" : "retry";
-  }, 300));
+  addEventListener("load", () => {
+    const start = performance.now();
+    const slot = document.getElementById("slot");
+    const verify = () => {
+      if (window.control && !window.promoted && getComputedStyle(slot).display === "none") {
+        document.title = "ready";
+      } else if (performance.now() - start >= 300) {
+        document.title = "retry";
+      } else {
+        setTimeout(verify, window.promoted ? 300 : 16);
+      }
+    };
+    verify();
+  });
 </script>"#;
 
 fn body(url: &str) -> Option<(&'static str, &'static [u8])> {
