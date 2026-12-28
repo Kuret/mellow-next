@@ -837,12 +837,14 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     let transient = store.is_none();
     #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
     let store = Some(ubo::profile(&dir, store)?);
+    let root = store.as_deref().unwrap_or(&dir);
+    profile::check_path(root)?;
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");
     let settings = Settings {
         log_file: CefString::from(log_file.to_string_lossy().as_ref()),
-        root_cache_path: CefString::from(store.as_deref().unwrap_or(&dir)),
+        root_cache_path: CefString::from(root),
         // Use the default profile in this exclusive root. Keep cookies
         // without an expiry time session-only on both storage modes.
         cache_path: CefString::from(store.as_deref().unwrap_or_default()),
@@ -859,6 +861,7 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         "CEF initialization failed."
     );
     let result = (|| {
+        profile::check_root(root)?;
         if transient {
             profile::temporary_settings()?;
         }

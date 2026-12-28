@@ -218,6 +218,57 @@ fn gecko_partition_zoom() -> Result<()> {
     )?;
     check_gecko_zoom(Tab { host, seen: vec![] }, &url)
 }
+fn rejected_chromium_store(store: mellow_sites::Store) -> Result<()> {
+    let observer = TcpListener::bind("127.0.0.1:0")?;
+    observer.set_nonblocking(true)?;
+    let mut profile = SiteData::saved(store);
+    let host = profile.chromium(
+        env::var("MELLOW_CEF_OSR")?.into(),
+        format!("http://{}/private", observer.local_addr()?),
+        Size::new(720, 460),
+        true,
+    )?;
+    let start = Instant::now();
+    while host.error().is_none() {
+        ensure!(
+            start.elapsed() < Duration::from_secs(8),
+            "Chromium did not reject the profile."
+        );
+        thread::sleep(Duration::from_millis(8));
+    }
+    drop((host, profile));
+    assert_eq!(
+        observer.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_refuses_an_invalid_default_profile_before_loading() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let folder = store.claim(mellow_sites::Engine::Chromium)?;
+    let path = folder.path().join("Default");
+    std::fs::write(&path, "unrelated")?;
+    drop(folder);
+    rejected_chromium_store(store)?;
+    assert_eq!(std::fs::read_to_string(path)?, "unrelated");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_refuses_a_long_windows_path_before_loading() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let long = dir.path().join("profile".repeat(26));
+    std::fs::create_dir(&long)?;
+    let store = mellow_sites::Store::reserve(&long, mellow_model::Id::new_v4())?;
+    rejected_chromium_store(store)
+}
+
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_saved_profile() -> Result<()> {

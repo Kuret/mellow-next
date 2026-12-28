@@ -669,6 +669,8 @@ fn supervise(
             }
             process.env("MELLOW_PROFILE", "1");
             if let Some(lease) = &lease {
+                #[cfg(windows)]
+                mellow_surface::check_windows_chromium_root(lease.path())?;
                 process.env("MELLOW_SITES", lease.path());
             }
             #[cfg(any(target_os = "linux", target_os = "windows"))]

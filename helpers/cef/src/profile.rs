@@ -6,6 +6,58 @@ use std::collections::BTreeMap;
 
 const MAX_VIEWS: usize = 32;
 
+// The CEF settings alone do not identify the directory Chromium opened.
+// PK_USER_DATA reads chrome::DIR_USER_DATA from Chromium's PathService.
+pub(super) fn check_root(root: &str) -> Result<()> {
+    // CefString::default() passes null instead of writable storage.
+    let mut actual = CefString::from("");
+    ensure!(
+        get_path(PathKey::USER_DATA, Some(&mut actual)) != 0
+            && same_directory(
+                std::path::Path::new(root),
+                std::path::Path::new(&actual.to_string())
+            ),
+        "Chromium opened a different data folder."
+    );
+    Ok(())
+}
+
+fn same_directory(expected: &std::path::Path, actual: &std::path::Path) -> bool {
+    expected.is_absolute()
+        && actual.is_absolute()
+        && matches!((expected.canonicalize(), actual.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+pub(super) fn check_path(root: &str) -> Result<()> {
+    let root = std::path::Path::new(root);
+    ensure!(
+        root.is_absolute() && root.is_dir(),
+        "Site data folder is unavailable."
+    );
+    #[cfg(windows)]
+    mellow_surface::check_windows_chromium_root(root)?;
+    match root.join("Default").symlink_metadata() {
+        Ok(info) => {
+            ensure!(
+                info.is_dir() && !info.is_symlink(),
+                "Invalid Chromium profile folder."
+            );
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                ensure!(
+                    info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+                    "Invalid Chromium profile folder."
+                );
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
 // Mellow owns the (optional) local visit log. Saving a cookie jar should
 // not opt the user into a second history or a native password manager.
 fn restrict(profile: &RequestContext) -> Result<()> {

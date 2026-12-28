@@ -7,7 +7,19 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v16";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v17";
+
+/// Leave room for Chromium's Default directory, its subdirectories and
+/// SQLite sidecars in code paths that still use legacy Win32 APIs.
+#[cfg(windows)]
+pub fn check_windows_chromium_root(path: &std::path::Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    ensure!(
+        path.as_os_str().encode_wide().count() <= 210,
+        "The Windows path to the Chromium profile is too long. Use a shorter data folder."
+    );
+    Ok(())
+}
 
 pub const MAX_PACKET: usize = 96 * 1024;
 pub const MAX_TEXT: usize = 12 * 1024;
