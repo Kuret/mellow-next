@@ -558,7 +558,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         if (enable)
                             "Chromium will keep cookies and storage in this Space after locking. Android protects these files. The Space password does not encrypt them."
                         else
-                            "This signs you out of sites in this Space and turns off Chromium here."
+                            "This signs you out and turns off Chromium in this Space."
                     )
                     Note(
                         "GeckoView data stays temporary. Open pages will close. Unsaved edits and recovery copies will be lost."

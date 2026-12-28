@@ -425,7 +425,7 @@ internal fun BlockerConsent(blocker: Blocker, dismiss: () -> Unit) {
         title = { Text("Install uBlock Origin?") },
         text = {
             Text(
-                "The signed Firefox add-on can read and change pages, inspect tabs and block requests in ordinary Spaces. It won’t have access to private GeckoView tabs."
+                "The signed uBlock Origin extension can read and change pages, inspect tabs and block requests in ordinary Spaces. It has no access to private GeckoView tabs."
             )
         },
         confirmButton = {

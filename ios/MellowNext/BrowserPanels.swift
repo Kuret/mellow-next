@@ -307,8 +307,8 @@ private struct PreferencesView: View {
           } message: {
             Text(
               saved
-                ? "This signs you out of sites in this Space. New site data will be temporary. Open pages will close and unsaved edits will be lost."
-                : "This Space will start with a fresh WebKit store. Your device protects saved cookies and storage. The Space password does not encrypt them. Open pages will close and unsaved edits will be lost."
+                ? "This signs you out of sites in this Space. New site data will be temporary. Open pages will close. Unsaved edits and recovery copies will be lost."
+                : "This Space will start with empty cookies and storage. Your device protects those files. The Space password does not encrypt them. Open pages will close. Unsaved edits and recovery copies will be lost."
             )
           }
         }
