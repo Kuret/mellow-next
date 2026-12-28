@@ -22,6 +22,10 @@ struct EngineChoice: View {
       }
       if action == .globalEngine {
         Text("This sets the default for all Spaces. This device uses WebKit.")
+      } else if action == .tabEngine {
+        Text(
+          "Your choice syncs across devices. Only WebKit runs here. Linked input needs two engines on the same device."
+        )
       } else {
         Text("This device uses WebKit. Your choice syncs across devices.")
       }
