@@ -107,21 +107,31 @@ impl Store {
     }
 
     pub fn claim(&self, engine: Engine) -> Result<Lease> {
+        self.try_claim(engine)?
+            .context("This engine profile is already open.")
+    }
+
+    /// Only contention with a writer is transient. A failed ownership check,
+    /// erase in progress or filesystem error must stop the launch immediately.
+    /// No lock is kept by a waiting caller.
+    pub fn try_claim(&self, engine: Engine) -> Result<Option<Lease>> {
         let generation = self.lock(false)?;
         let base = self.root();
         ensure!(directory(&base)?, "The saved site data is missing.");
         let name = engine.directory();
         let writer = open_control(&base.join(format!("{name}.lock")), true)?;
-        writer
-            .try_lock()
-            .context("This engine profile is already open.")?;
+        match writer.try_lock() {
+            Ok(()) => (),
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
         let path = base.join(name);
         create_private(&path)?;
-        Ok(Lease {
+        Ok(Some(Lease {
             path,
             _writer: writer,
             _generation: generation,
-        })
+        }))
     }
 
     /// The marker lives outside the folder. After a partial recursive delete,
@@ -223,6 +233,7 @@ mod tests {
         let gecko = read.claim(Engine::Gecko)?;
         assert_ne!(cef.path(), gecko.path());
         assert!(read.claim(Engine::Chromium).is_err());
+        assert!(read.try_claim(Engine::Chromium)?.is_none());
         assert!(store.claim(Engine::Gecko).is_err());
         fs::write(gecko.path().join("entry"), b"value")?;
         assert!(read.erase().is_err());
@@ -236,6 +247,7 @@ mod tests {
         assert!(!store.marker().exists());
         store.erase()?;
         assert!(store.claim(Engine::Gecko).is_err());
+        assert!(store.try_claim(Engine::Gecko).is_err());
         Ok(())
     }
     #[test]

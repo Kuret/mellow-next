@@ -289,7 +289,7 @@ impl Browser {
         }
         self.history.retain(|_, id| !id.starts_with("local-"));
         self.tab_list.invalidate();
-        std::mem::take(&mut self.storage)
+        self.storage.retire()
     }
 
     pub(super) fn change_sites(&mut self, change: Change, cx: &mut Cx) {

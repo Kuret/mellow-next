@@ -7,6 +7,7 @@ use mellow_surface::{ProfileCommand, ProfileReply, ViewId};
 use std::collections::BTreeMap;
 
 const LIMIT: usize = 32;
+const SAVE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct SiteData {
@@ -56,6 +57,22 @@ impl SiteData {
             || self.chromium.is_some()
             || self.gecko.is_some()
             || !self.draining.is_empty()
+    }
+
+    /// Signal all supervisors before joining any of them. The caller drops
+    /// the returned profiles in the background after hiding the Space.
+    #[must_use]
+    pub fn retire(&mut self) -> Self {
+        let retired = std::mem::take(self);
+        for pool in retired
+            .chromium
+            .iter()
+            .chain(&retired.gecko)
+            .chain(&retired.draining)
+        {
+            pool.stop();
+        }
+        retired
     }
 
     pub fn chromium(
@@ -535,6 +552,14 @@ impl Pool {
         })
     }
 
+    fn stop(&self) {
+        self.hub.stop.store(true, Ordering::Release);
+        let _ = self.wake.try_send(());
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+    }
+
     fn running(&self) -> bool {
         self.worker.as_ref().is_some_and(|t| !t.is_finished())
     }
@@ -597,12 +622,31 @@ impl Pool {
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.hub.stop.store(true, Ordering::Release);
-        let _ = self.wake.try_send(());
+        self.stop();
         if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
             let _ = worker.join();
         }
+    }
+}
+
+// A Space can be unlocked again while the old process flushes cookies.
+// Wait only on the supervisor thread. Never substitute a different profile
+// or launch the requested URL after this Space has already closed again.
+fn claim_profile(
+    store: &Store,
+    engine: Engine,
+    stop: &AtomicBool,
+    wait: Duration,
+) -> Result<mellow_sites::Lease> {
+    let deadline = Instant::now() + wait;
+    loop {
+        ensure!(!stop.load(Ordering::Acquire), "The browser session ended.");
+        if let Some(lease) = store.try_claim(engine)? {
+            return Ok(lease);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "This engine profile is already open.");
+        thread::park_timeout(remaining.min(Duration::from_millis(25)));
     }
 }
 
@@ -617,7 +661,14 @@ fn supervise(
     // The writer lock must outlive the entire helper process, including
     // shutdown. Downloads, logs and IPC sockets remain temporary.
     let lease = store
-        .map(|(store, engine)| store.claim(engine))
+        .map(|(store, engine)| {
+            claim_profile(
+                &store,
+                engine,
+                &hub.stop,
+                SAVE_GRACE + Duration::from_secs(1),
+            )
+        })
         .transpose()?;
     let _gecko = if matches!(backend, Backend::Gecko { .. }) {
         lease
@@ -713,7 +764,7 @@ fn supervise(
         thread::park_timeout(Duration::from_millis(100));
     }
     let grace = if lease.is_some() && !hub.capture.releasing() {
-        Duration::from_secs(5)
+        SAVE_GRACE
     } else {
         Duration::from_millis(600)
     };
@@ -727,6 +778,35 @@ fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reopening_a_space_waits_for_the_previous_writer_on_its_worker() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let store = Store::reserve(home.path(), mellow_model::Id::new_v4())?;
+        let old = store.claim(Engine::Gecko)?;
+        let stop = AtomicBool::new(false);
+        let acquire = |wait| claim_profile(&store, Engine::Gecko, &stop, wait);
+        assert!(acquire(Duration::ZERO).is_err());
+        let next = thread::scope(|scope| {
+            let (send, receive) = mpsc::channel();
+            let worker = scope.spawn(move || {
+                send.send(()).unwrap();
+                acquire(Duration::from_secs(3))
+            });
+            receive.recv().unwrap();
+            thread::sleep(Duration::from_millis(55));
+            assert!(!worker.is_finished());
+            std::fs::write(old.path().join("entry"), b"last write")?;
+            drop(old);
+            worker.join().unwrap()
+        })?;
+        assert_eq!(std::fs::read(next.path().join("entry"))?, b"last write");
+        drop(next);
+        stop.store(true, Ordering::Release);
+        assert!(acquire(Duration::ZERO).is_err());
+        store.erase()?;
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn protected_and_isolated_spaces_cannot_launch_experimental_chromium() {

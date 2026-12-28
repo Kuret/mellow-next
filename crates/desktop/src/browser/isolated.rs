@@ -24,7 +24,7 @@ pub(super) fn clear_storage(storage: &mut mellow_host::SiteData, cx: &mut App) {
     // Drop the handle now, let the supervisor reap child processes and
     // remove temporary directories off the UI thread.
     if storage.in_use() {
-        let retired = std::mem::take(storage);
+        let retired = storage.retire();
         cx.background_executor()
             .spawn(async move { drop(retired) })
             .detach();
