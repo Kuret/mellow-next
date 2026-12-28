@@ -147,7 +147,7 @@ python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). If the startup probe fails, Chromium sends pixels through the usual pipe. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
 
-On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The fourth checks sign-in mode in both engines. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
+On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The next two check sign-in mode and linked input in both engines. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
@@ -156,6 +156,8 @@ MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --wheel
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --login
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --linked
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
 ```
@@ -238,6 +240,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --device-sites
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --device-sites
 for mode in history offline switcher organize groups fullscreen links cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
@@ -257,6 +261,8 @@ The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picke
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
+The `--linked` checks use [a local page](../crates/host/tests/web/compare.html) with the same button in different positions and lists of different lengths. They compare how far each list has scrolled after going down and back up. They also check that a mismatched button pauses input and that typing reaches only one pane in independent mode.
+
 The camera and microphone tests require `bwrap` from bubblewrap. The `--capture` run uses Chromium. Use `--mixed --capture` to run the same check in Gecko. Both runs and the [engine tests](../crates/host/tests/web/permissions.rs) use a simulated camera and microphone in an isolated device namespace. The two-window tests suspend each helper to check the shutdown deadline.
 
 The `--dialogs` runs answer a website’s alert, confirmation and text prompt in each engine. They open Finder, switch tabs and close the tab on a second device while a dialog is on screen. The [engine tests](../crates/host/tests/web/dialogs.rs) check which page can receive a reply, including a late reply after navigation.
@@ -264,6 +270,8 @@ The `--dialogs` runs answer a website’s alert, confirmation and text prompt in
 The `--downloads` runs create private home directories and exercise confirmation, cancellation, collision handling and direct attachments. The [engine tests](../crates/host/tests/web/downloads.rs) check redirects with cookies, stream interruption and consent that stays with the offering tab. The desktop app publishes the file only after [Windows Attachment Services](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iattachmentexecute-save) or macOS quarantine processing succeeds. Linux records the web origin on filesystems that support extended attributes.
 
 The [browser smoke test](../scripts/browser-smoke.py) starts two real windows, a relay and local web pages. It measures page requests, reads the displayed colors and enters text through the compositor. With `--mixed` it also switches engines and forces one replacement helper to fail. The additional runs exercise both engines’ developer tools, incoming links and cookie separation, a synthetic Zen import, keyboard navigation through 10,000 tabs and locked cross-device replay. The `--isolated` test has a peer close an isolated tab while the first device is in another Space, then checks that the draft is still editable. It also moves an address in both directions. The [transfer tests](../crates/session/src/protected/transfer/tests.rs) interrupt the move before and after the destination write, run retries in parallel and replay an offline round trip. The `--storage` test verifies that each engine shares sign-ins across ordinary Spaces and keeps a separate session for each isolated Space. It checks that restarting the browser clears those sign-ins by default. With `--persistent`, the test opts in for both ordinary and isolated Spaces. After a restart it checks for unsolicited page loads, then clears ordinary site data while the isolated Space stays signed in. The [storage tests](../crates/host/tests/web/partitions.rs) also check IndexedDB, local storage, the Cache API, service workers, tab-specific session storage and uBlock Origin rules. The `--stall` test uses Linux process handles to suspend a single helper. The protected Space test plays a muted video from a local canvas, suspends its helper, then locks the Space. Set `MELLOW_BIN` to an extracted package directory and `MELLOW_CEF_OSR` to its `cef/mellowcef` executable to run the Python checks directly against the package. Unset `MELLOW_GECKO` so the shell resolves its sibling Gecko build. The optional `browser_native_tools` test opens a native Chromium DevTools window. Run it on a separate test desktop with `MELLOW_TEST_NATIVE_INSPECTOR=1`. The [trace test](../scripts/wayland-timing.py) uses the separate instrumented lab view.
+
+The `--device-sites` tests use a private Secret Service keyring and a new desktop profile. They check a sign-in across ordinary Spaces, lock a passwordless isolated Space, restart the browser, turn off saving for just that Space and choose to save site data when creating a protected Space.
 
 To check scheduled clearing on Linux, set `MELLOW_TEST_CLOCK` to the absolute path of your installed `libfaketime.so.1` and run the `--persistent` test above. Repeat with `--mixed`. The test advances the desktop process clock by two days on one restart. The browser helpers, the relay and the host keep their normal clocks. Do not change the system clock.
 

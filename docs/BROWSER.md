@@ -176,9 +176,9 @@ Tap the device indicator to stop access without reloading. Mellow Next also asks
 
 **Ordinary Spaces share site data within each engine.** Each isolated Space has its own cookies and storage, with or without a password. If a site uses a cookie to remember your consent, another tab in that isolated Space can read it in the same engine. Chromium, Gecko and WebKit keep separate sign-ins. Site data stays on this device.
 
-**Desktop sessions are temporary by default.** Quitting clears temporary site data. Locking an isolated Space also clears that Space’s temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch. Preview always uses temporary storage.
+**New desktop profiles keep site data.** Ordinary Spaces share one store per engine. A new passwordless isolated Space gets its own store per engine, which survives locking and quitting. Existing profiles keep their current settings. Explicit `--profile` test sessions start with temporary storage. Preview always uses temporary storage.
 
-To keep a test sign-in, choose **Settings → Site data → Keep site data after quitting** or type `> site data` in Finder. Save any edits first. Confirming starts a fresh profile. Sign in after you turn the setting on. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit.
+Check that **Settings → Site data → Keep site data after quitting** is on, or type `> site data` in Finder. If it’s off, turn it on before signing in. Changing the setting starts a fresh profile. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit. Quitting or locking clears temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch.
 
 Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in both engines, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
 
@@ -277,11 +277,13 @@ From an ordinary Space, choose the Space name in the sidebar, then **New isolate
 
 **Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
 
+When you confirm the password, you can choose **Keep site data after locking**. On Android, the option is **Keep Chromium site data after locking** and needs a WebView that supports named profiles. It starts off. This choice applies only on the current device. You can change it later in Settings.
+
 - Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
 - On desktop, [Keep site data after quitting](#site-data-on-this-device) also keeps that Space’s saved sign-ins when you lock it.
 - On Android, GeckoView tabs share temporary site data in this Space. Tracking protection stays on and uBlock Origin stays out. If WebView supports [separate profiles](https://developer.android.com/reference/androidx/webkit/Profile), choose **Settings → Keep Chromium site data after locking** to enable Chromium for this Space. Chromium then becomes the platform default for this Space. Explicit engine preferences still apply. [Service workers cannot use the network](https://developer.android.com/reference/android/webkit/ServiceWorkerWebSettings#setBlockNetworkLoads%28boolean%29) in a protected Space. This may affect sites that rely on them.
 - On iOS, tabs share a temporary WebKit store in this Space. Turn on **Settings → Keep site data after locking** to give the Space a [named WebKit store](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init%28foridentifier%3A%29).
-- Each setting applies only to this Space on this device. Changing it closes pages and starts with empty site data. Turn it on before signing in. Turning it off signs you out and schedules removal of the old store.
+- Changing the setting closes this Space’s pages and starts with empty site data. Turn it on before signing in. Turning it off signs you out and schedules removal of the old store.
 - The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
 
 ## Connect your own devices
