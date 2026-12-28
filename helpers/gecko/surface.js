@@ -6,7 +6,9 @@ function makeSurface() {
   // Its negative margins are measured in the previous monitor's pixels.
   document.documentElement.style.setProperty("min-width", "0", "important");
   document.documentElement.style.setProperty("min-height", "0", "important");
-  if (nativeWayland) {
+  const direct =
+    !nativeWayland && env.get("MELLOW_HEADLESS_COMPOSITOR") === "1";
+  if (nativeWayland || direct) {
     for (const id of ["navigator-toolbox", "titlebar", "statuspanel"]) {
       document
         .getElementById(id)
@@ -41,6 +43,7 @@ function makeSurface() {
     willReadFrequently: true,
     alpha: false,
   });
+  const frames = direct ? compositorFrames(menu, canvas, ctx) : null;
   let generation = 0;
   let width = 0;
   let height = 0;
@@ -73,18 +76,29 @@ function makeSurface() {
     }
   }
   if (attached) window.addEventListener("FullZoomChange", rescale, true);
+  function setSize() {
+    if (frames) frames.resize(width, height, density);
+    else if (!nativeWayland) window.resizeTo(width, height);
+  }
   let attempts = 0;
   async function ready(source) {
     rescale();
     if (source === observed) return true;
     const rect = active.getBoundingClientRect();
-    const pageHeight = height - (toolbox?.getBoundingClientRect().height || 0);
+    const viewportWidth = frames
+      ? Math.round(width * density) / window.devicePixelRatio
+      : width;
+    const viewportHeight = frames
+      ? Math.round(height * density) / window.devicePixelRatio
+      : height;
+    const pageHeight =
+      viewportHeight - (toolbox?.getBoundingClientRect().height || 0);
     if (
-      Math.abs(rect.width - width) > 1 ||
+      Math.abs(rect.width - viewportWidth) > 1 ||
       Math.abs(rect.height - pageHeight) > 1 ||
       Math.abs(window.devicePixelRatio - 60 / Math.round(60 / density)) > 0.01
     ) {
-      window.resizeTo(width, height);
+      setSize();
       return false;
     }
     // Gecko works in whole app units (60 per CSS pixel). A requested 110%
@@ -105,10 +119,10 @@ function makeSurface() {
     if (Math.abs(ratio - target) >= 0.01) return false;
     // The privileged viewport values are fractional. A snapshot of
     // 720.8 CSS pixels is fine for 721 at 125%, but stale for 720.
-    if (zoom === 1 && !toolbox)
+    if (!frames && zoom === 1 && !toolbox)
       return Math.round(w) === width && Math.round(h) === height;
     return (
-      Math.abs(w * zoom - width) <= Math.max(1, zoom) &&
+      Math.abs(w * zoom - viewportWidth) <= Math.max(1, zoom) &&
       Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom)
     );
   }
@@ -136,6 +150,7 @@ function makeSurface() {
       return;
     }
     const before = generation;
+    const requestedPaint = invalid;
     const source = active.browsingContext?.currentWindowGlobal;
     const url = active.currentURI?.spec;
     const allowed =
@@ -179,6 +194,15 @@ function makeSurface() {
           owner.documentURI?.spec !== "about:devtools-toolbox"
         )
           throw new Error("Missing local toolbox.");
+      }
+      if (frames) {
+        if (frames.draw(width, height, density, requestedPaint)) {
+          failures = 0;
+          activeUntil = Date.now() + 110;
+        }
+        return;
+      }
+      if (toolbox) {
         snapshot =
           await window.browsingContext.currentWindowGlobal.drawSnapshot(
             new DOMRect(0, 0, width, height),
@@ -226,11 +250,7 @@ function makeSurface() {
       // Continue while pixels are changing, then return to the idle interval.
       activeUntil = Date.now() + 110;
       previous = pixels;
-      const header = new DataView(new ArrayBuffer(12));
-      header.setUint32(0, 0x4d4c5731); // MLW1
-      header.setUint32(4, canvas.width, true);
-      header.setUint32(8, canvas.height, true);
-      transmit(header.buffer, data.buffer);
+      sendFrame(canvas.width, canvas.height, data.buffer);
     } catch (error) {
       if (++failures > 25) quit(error);
     } finally {
@@ -238,13 +258,17 @@ function makeSurface() {
       busy = false;
       // Offscreen Gecko reports content paints via the window actor. A
       // slower fallback catches changes with no event, including add-on UI.
-      const interval = invalid
-        ? 18
-        : activeUntil > Date.now()
-          ? 28
-          : active === browser && !toolbox
-            ? 1400
-            : 240;
+      const interval = frames
+        ? invalid || activeUntil > Date.now()
+          ? 16
+          : 220
+        : invalid
+          ? 18
+          : activeUntil > Date.now()
+            ? 28
+            : active === browser && !toolbox
+              ? 1400
+              : 240;
       schedule(Math.max(5, last + interval - Date.now()));
     }
   }
@@ -322,7 +346,7 @@ function makeSurface() {
     point(x, y) {
       // The widget owns a whole number of physical pixels. Gecko's nearest
       // app-unit density can differ from the compositor's fractional scale.
-      if (!nativeWayland || !width || !height) return [x, y];
+      if ((!nativeWayland && !frames) || !width || !height) return [x, y];
       const rect = active.getBoundingClientRect();
       return [
         (x * rect.width) / width,
@@ -390,7 +414,7 @@ function makeSurface() {
           );
         }
       }
-      if (!nativeWayland) window.resizeTo(width, height);
+      setSize();
       wake();
     },
     suspend(value) {
@@ -398,7 +422,10 @@ function makeSurface() {
       ++generation;
       previous = null;
       frozen = value;
-      if (!value) wake();
+      if (!value) {
+        frames?.restore();
+        wake();
+      }
     },
   };
 }

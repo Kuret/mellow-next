@@ -117,6 +117,9 @@ function dropdown(wake) {
 
   return {
     hide,
+    get visible() {
+      return Boolean(current());
+    },
     motion(x, y) {
       if (!current()) return false;
       hover = hit(x, y);

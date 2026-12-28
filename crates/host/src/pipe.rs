@@ -165,6 +165,7 @@ impl Backend {
     fn native(self) -> bool {
         cfg!(target_os = "linux")
             && matches!(self, Self::Gecko { .. })
+            && !gecko::compositor_requested()
             && std::env::var("MELLOW_GECKO_WAYLAND").as_deref() != Ok("0")
     }
     fn inspectable(self) -> bool {

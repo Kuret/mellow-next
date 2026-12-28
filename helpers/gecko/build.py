@@ -52,6 +52,7 @@ SCRIPTS = (
     "download.js",
     "upload.js",
     "dropdown.js",
+    "compositor.js",
     "surface.js",
     "input.js",
     "accessibility.js",

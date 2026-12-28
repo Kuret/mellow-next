@@ -19,6 +19,10 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
+pub(super) fn compositor_requested() -> bool {
+    std::env::var("MELLOW_GECKO_COMPOSITOR").as_deref() == Ok("1")
+}
+
 const TOKEN_LEN: usize = 48;
 const LIMIT: Duration = Duration::from_secs(18);
 
@@ -138,6 +142,9 @@ pub(super) fn connect(
         // the synthetic monitor or waiting for a native window notification.
         prefs.write_all(b"\nuser_pref(\"full-screen-api.ignore-widgets\", true);\n")?;
         command.arg("--headless").env("MOZ_HEADLESS", "1");
+        if compositor_requested() {
+            command.env("MELLOW_HEADLESS_COMPOSITOR", "1");
+        }
     }
     #[cfg(target_os = "windows")]
     command.arg("--wait-for-browser");
