@@ -223,6 +223,31 @@ def site(*, leave_page=None, finish_download=None):
                 else:
                     self.wfile.write(TRAIL)
                 return
+            if self.path.startswith("/observe/"):
+                visits[self.path] += 1
+                self.send_response(204)
+                self.end_headers()
+                return
+            if self.path == "/compare":
+                visits[self.path] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(
+                    (ROOT / "crates/host/tests/web/compare.html").read_bytes()
+                )
+                self.wfile.write(b"""<script>
+                  const lane=CSS.supports("-moz-appearance","none")?1:0;
+                  const signal=name=>fetch("/observe/"+lane+"/"+name);
+                  document.getElementById("secret").oninput=()=>signal("typed");
+                  next.addEventListener("mouseenter",()=>signal("hover"));
+                  next.addEventListener("click",()=>signal("click"));
+                  rail.addEventListener("pointerup",()=>{if(dragging)signal("drag")});
+                  document.getElementById("list").addEventListener("scroll",()=>signal("scroll"));
+                  document.getElementById("other").addEventListener("click",()=>signal("wrong"));
+                </script>""")
+                return
             if self.path == "/mark.png":
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
@@ -1432,7 +1457,121 @@ def exercise_groups(left, right, send, base, visits, mixed):
     )
 
 
-def exercise_pointer(root, mixed, links=False, fullscreen=False, groups=False):
+def exercise_linked(left, right, send, base, visits, mixed):
+    bounds = left.get()["rect"]
+    height = bounds["height"]
+
+    def capture(name):
+        folder = os.getenv("MELLOW_COMPARISON_CAPTURE")
+        if folder:
+            checked(
+                "grim",
+                "-g",
+                f"{bounds['x']},0 {WIDTH}x{height}",
+                str(Path(folder) / f"{name}.png"),
+            )
+
+    def move(x, y):
+        send(f"move {bounds['x'] + x} {y} {2 * WIDTH} {height}")
+
+    def click(x, y):
+        move(x, y)
+        send("press")
+        send("release")
+
+    def both(label):
+        wait(label, lambda: all(visits[f"/observe/{i}/{label}"] for i in [0, 1]))
+
+    def choose(n):
+        checked("wtype", "-s", "150", *(["-k", "Down", "-s", "60"] * n), "-k", "Return")
+
+    key("t", value=base + "/compare")
+    left.pixel("1470d0", x=560, y=50)
+    time.sleep(0.35)
+    title = left.get()["name"]
+    assert visits["/compare"] == 1
+    key("e")
+    choose(5)
+    time.sleep(0.32)
+    capture("start")
+    assert visits["/compare"] == 1
+    choose(2 if mixed else 1)
+    left.title("Compare engines · Mellow Next")
+    try:
+        for x in (480, 840):
+            left.pixel("1470d0", x=x, y=50)
+        time.sleep(0.6)
+        capture("open")
+        assert visits["/compare"] == 3, visits
+        button = 805 if mixed else 299
+        x = 590 if mixed else 232
+        move(button, 117)
+        both("hover")
+        send("press")
+        send("release")
+        both("click")
+        time.sleep(0.2)
+        # Lead from the other engine for the drag and wheel phases.
+        click(72, 110 if mixed else 185)
+        x = 232 if mixed else 590
+        mixed = not mixed
+        time.sleep(0.18)
+        move(x + 54, 276)
+        send("press")
+        move(x + 230, 276)
+        send("release")
+        both("drag")
+        move(x + 160, 499)
+        send("wheel 3")
+        both("scroll")
+        time.sleep(0.55)
+        capture("after")
+        for lane in (0, 1):
+            for kind in ("click", "drag"):
+                assert visits[f"/observe/{lane}/{kind}"] == 1, visits
+        click(x + 181, 674)
+        time.sleep(0.4)
+        capture("mismatch")
+        assert not any("wrong" in path for path in visits), visits
+        # A hover mismatch must hold even a slightly delayed click until
+        # the user explicitly chooses to work separately.
+        click(x + 181, 674)
+        time.sleep(0.1)
+        assert not any("wrong" in path for path in visits), visits
+        click(95, 335)
+        time.sleep(0.1)
+        click(x + 181, 674)
+        wait("manual action", lambda: visits[f"/observe/{int(mixed)}/wrong"] == 1)
+        time.sleep(0.3)
+        assert not visits[f"/observe/{int(not mixed)}/wrong"], visits
+        click(x + 82, 674)
+        checked("wtype", "-s", "130", "x")
+        wait("local test field", lambda: visits[f"/observe/{int(mixed)}/typed"] == 1)
+        time.sleep(0.25)
+        assert not visits[f"/observe/{int(not mixed)}/typed"], visits
+        checked("wtype", "-s", "40", "-k", "Escape")
+        time.sleep(0.2)
+        capture("discard")
+        choose(1)
+        left.title(title)
+        left.pixel("1470d0", x=560, y=50)
+        right.focus()
+        key("1")
+        right.pixel("1470d0", x=560, y=50)
+        time.sleep(0.25)
+        assert visits["/compare"] == 4, visits
+        assert not any("click" in path and n > 1 for path, n in visits.items())
+    except Exception:
+        capture("error")
+        print(visits)
+        raise
+    print(
+        "Two local engines followed a hover, click, route change, drag and nested scroll."
+    )
+    print("Different controls paused both panes. The peer opened only the original tab.")
+
+
+def exercise_pointer(root, mixed, links=False, fullscreen=False, groups=False, linked=False):
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -1491,6 +1630,8 @@ def exercise_pointer(root, mixed, links=False, fullscreen=False, groups=False):
         left.focus()
         if mixed:
             default_engine(True)
+        if linked:
+            return exercise_linked(left, right, send, base, visits, mixed)
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed)
         if fullscreen:
@@ -4000,6 +4141,9 @@ if __name__ == "__main__":
         "--isolated", action="store_true", help="exercise isolated Spaces"
     )
     mode.add_argument(
+        "--linked", action="store_true", help="test linked input in two local engines"
+    )
+    mode.add_argument(
         "--groups",
         action="store_true",
         help="select multiple tabs and split panes by dragging",
@@ -4025,7 +4169,7 @@ if __name__ == "__main__":
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     args = cli.parse_args()
-    if args.mixed and not (
+    if (args.mixed or args.linked) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -4043,8 +4187,13 @@ if __name__ == "__main__":
                 links=args.links,
                 fullscreen=args.fullscreen,
                 groups=args.groups,
+                linked=args.linked,
             )
-            if args.organize or args.links or args.fullscreen or args.groups
+            if args.organize
+            or args.links
+            or args.fullscreen
+            or args.groups
+            or args.linked
             else exercise_offline
             if args.offline
             else exercise_history
