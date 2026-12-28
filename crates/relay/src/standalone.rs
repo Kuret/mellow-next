@@ -1,0 +1,167 @@
+//! The direct transport binds a TCP port only when explicitly requested.
+//! Keep staging, the private key and the initial enrollment file off stdout.
+use anyhow::{Context, Result, ensure};
+use mellow_relay::{
+    installation::{DirectRelay, PORT, directory, private_file, provision_direct},
+    serve_direct,
+};
+use mellow_wire::link::LinkCode;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use std::{
+    fs::{self, File, Permissions},
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::Path,
+};
+use tokio::net::TcpListener;
+use zeroize::Zeroizing;
+
+const SETUP: &str = "setup-code.txt";
+
+fn ready(dir: &Path) {
+    println!(
+        "Read {} privately. Use the code within one hour and delete the file after linking.",
+        dir.join(SETUP).display()
+    );
+}
+
+pub(super) fn init(dir: &Path, host: &str) -> Result<()> {
+    ensure!(
+        dir.file_name().is_some() && !dir.try_exists()?,
+        "Choose a new directory for the direct relay."
+    );
+    let parent = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".mellow-init-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(parent)?;
+    let endpoint = provision_direct(stage.path(), host)?;
+    let db = stage.path().join("relay.sqlite");
+    super::setup::write_code(&db, &endpoint, &stage.path().join(SETUP), false)?;
+    // Read back the pin from all three sources before publishing anything.
+    DirectRelay::open(stage.path())?;
+    directory(stage.path())?.sync_all()?;
+    renameat_with(CWD, stage.path(), CWD, dir, RenameFlags::NOREPLACE)?;
+    let _ = stage.keep();
+    File::open(parent)?.sync_all()?;
+    ready(dir);
+    Ok(())
+}
+
+pub(super) fn reissue(dir: &Path) -> Result<()> {
+    let home = directory(dir)?;
+    // Serialize competing renewals without taking the running service's lock.
+    let guard = private_file(&dir.join("endpoint"))?;
+    guard
+        .try_lock()
+        .context("Another setup request is in progress.")?;
+    let mut relay = DirectRelay::open(dir)?;
+    let path = dir.join(SETUP);
+    if path.try_exists()? || path.is_symlink() {
+        let mut old = Zeroizing::new(String::new());
+        private_file(&path)?.take(1024).read_to_string(&mut old)?;
+        ensure!(
+            LinkCode::parse(&old).is_some_and(|code| code.endpoint == relay.endpoint
+                && code.transfer_key().is_none()
+                && code.stream.server == relay.log.server),
+            "Move the existing file out of the way before replacing the setup code."
+        );
+    }
+    let mut output = tempfile::NamedTempFile::new_in(dir)?;
+    let code = relay.log.first_device(&relay.endpoint, true)?.encode();
+    writeln!(output, "{}", code.as_str())?;
+    output.as_file().sync_all()?;
+    output.persist(&path)?;
+    home.sync_all()?;
+    ready(dir);
+    Ok(())
+}
+
+pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
+    let address = match listen {
+        Some(s) => s
+            .parse::<SocketAddr>()
+            .context("Use an IP address and port for the listener.")?,
+        None => (Ipv4Addr::UNSPECIFIED, PORT).into(),
+    };
+    let guard = directory(dir)?;
+    guard.try_lock().context("This relay is already running.")?;
+    let relay = DirectRelay::open(dir)?;
+    let listener = TcpListener::bind(address).await?;
+    println!(
+        "Mellow relay listening with mutual TLS on {}",
+        listener.local_addr()?
+    );
+    serve_direct(listener, relay.log, relay.identity).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    #[test]
+    fn private_atomic_setup_can_renew_without_starting_another_server() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("private");
+        let dir = root.join("data");
+        assert!(init(&dir, "https://relay.example/password").is_err());
+        assert!(!dir.exists() && fs::read_dir(&root)?.next().is_none());
+        init(&dir, "relay.example")?;
+        assert!(init(&dir, "other.test").is_err());
+        for path in [&root, &dir] {
+            assert_eq!(fs::metadata(path)?.mode() & 0o777, 0o700);
+        }
+        let path = dir.join(SETUP);
+        let read = || LinkCode::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let initial = read();
+        assert!(
+            initial
+                .endpoint
+                .starts_with("wss://relay.example:8443/v1/direct/")
+        );
+        let guard = directory(&dir)?;
+        guard.try_lock()?;
+        reissue(&dir)?;
+        assert_eq!(initial.stream, read().stream);
+        assert!(initial.ticket() != read().ticket());
+        let target = root.join("other");
+        fs::rename(&path, &target)?;
+        symlink(&target, &path)?;
+        assert!(reissue(&dir).is_err());
+        fs::remove_file(&path)?;
+        reissue(&dir)?;
+        let locked = private_file(&dir.join("endpoint"))?;
+        locked.try_lock()?;
+        assert!(reissue(&dir).is_err());
+        drop(locked);
+        fs::write(&path, b"stay")?;
+        assert!(reissue(&dir).is_err());
+        assert_eq!(fs::read(path)?, b"stay");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_listener_per_directory() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("data");
+        init(&dir, "relay.example:9944")?;
+        let guard = directory(&dir)?;
+        guard.try_lock()?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            serve(&dir, Some("127.0.0.1:0")),
+        )
+        .await?;
+        assert!(result.is_err());
+        Ok(())
+    }
+}

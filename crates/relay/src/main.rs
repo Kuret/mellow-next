@@ -1,9 +1,13 @@
 mod setup;
+#[cfg(target_os = "linux")]
+mod standalone;
 
 use anyhow::{Result, bail, ensure};
 use axum::serve::ListenerExt;
 use mellow_relay::{Log, router};
 use mellow_wire::link::Transport;
+use std::{env, net::SocketAddr, path::Path};
+use tokio::net::TcpListener;
 
 fn proxy_relay(path: &Path) -> Result<Log> {
     let log = Log::open(path)?;
@@ -13,13 +17,31 @@ fn proxy_relay(path: &Path) -> Result<Log> {
     );
     Ok(log)
 }
-use std::{env, net::SocketAddr, path::Path};
-use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        #[cfg(target_os = "linux")]
+        [cmd, dir, host] if cmd == "init-direct" => standalone::init(Path::new(dir), host)?,
+        #[cfg(target_os = "linux")]
+        [cmd, dir] if cmd == "reissue-direct" => standalone::reissue(Path::new(dir))?,
+        #[cfg(target_os = "linux")]
+        [cmd, dir, rest @ ..] if cmd == "serve-direct" && rest.len() <= 1 => {
+            standalone::serve(Path::new(dir), rest.first().map(String::as_str)).await?;
+        }
+        [cmd] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
+            println!(
+                "mellow-relay init DB ENDPOINT CODE_FILE\nmellow-relay reissue DB ENDPOINT CODE_FILE\nmellow-relay serve DB ADDRESS"
+            );
+            #[cfg(target_os = "linux")]
+            println!(
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]"
+            );
+            println!(
+                "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"
+            );
+        }
         [cmd, db, endpoint, output] if matches!(cmd.as_str(), "init" | "reissue") => {
             ensure!(
                 Transport::parse(endpoint) == Some(Transport::Proxy),
@@ -77,9 +99,7 @@ async fn main() -> Result<()> {
                 info.server, info.streams, info.entries
             );
         }
-        _ => bail!(
-            "Use mellow-relay init DB ENDPOINT CODE_FILE, reissue DB ENDPOINT CODE_FILE, serve DB ADDRESS, devices DB, revoke DB DEVICE, backup DB DESTINATION or verify BACKUP."
-        ),
+        _ => bail!("Run mellow-relay --help for available commands."),
     }
     Ok(())
 }
