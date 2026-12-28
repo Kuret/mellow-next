@@ -1,5 +1,20 @@
 # Inject one local target without patching Ladybird or making it a subproject.
 function(mellow_probe_target)
+    # A self-contained target with no command channel or supplied URL.
+    # On macOS find the process bundle the same way upstream test-web does.
+    ladybird_utility(mellow-ladybird-check SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/local.cpp" LIBS
+        LibMain LibGfx LibIPC LibURL LibWebCommon LibWebView)
+    add_dependencies(mellow-ladybird-check ladybird)
+    if(APPLE)
+        add_dependencies(mellow-ladybird-check sign_ladybird_bundle)
+        target_compile_definitions(mellow-ladybird-check PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
+    elseif(WIN32)
+        target_link_libraries(mellow-ladybird-check PRIVATE LibDevTools)
+    endif()
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        return()
+    endif()
+
     ladybird_utility(mellow-ladybird SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/probe.cpp" LIBS
         LibMain LibGfx LibIPC LibURL LibWebCommon LibWebView)
     add_dependencies(mellow-ladybird ladybird)

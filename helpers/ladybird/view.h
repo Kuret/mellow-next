@@ -19,6 +19,13 @@ namespace {
 class ProbeApp final : public WebView::Application {
     WEB_VIEW_APPLICATION(ProbeApp)
 
+#ifdef LADYBIRD_BINARY_PATH
+    ProbeApp()
+        : WebView::Application(LADYBIRD_BINARY_PATH)
+    {
+    }
+#endif
+
     void create_platform_options(WebView::BrowserOptions& options, WebView::RequestServerOptions&, WebView::WebContentOptions&) override
     {
         // A saved store has an exclusive writer lease. LibWebView keeps
