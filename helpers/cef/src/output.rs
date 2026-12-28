@@ -189,6 +189,10 @@ impl Output {
                 (WebEvent::Hover(_), WebEvent::Hover(_))
                     | (WebEvent::Cursor(_), WebEvent::Cursor(_))
                     | (WebEvent::Selection(_), WebEvent::Selection(_))
+                    | (
+                        WebEvent::CompositionBounds { .. },
+                        WebEvent::CompositionBounds { .. }
+                    )
                     | (WebEvent::Title { .. }, WebEvent::Title { .. })
             )
         {

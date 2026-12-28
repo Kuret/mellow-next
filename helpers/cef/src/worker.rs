@@ -22,6 +22,8 @@ use url::Url;
 mod capture;
 #[path = "compare.rs"]
 mod compare;
+#[path = "composition.rs"]
+mod composition;
 #[path = "dialog.rs"]
 mod dialog;
 #[path = "display.rs"]
@@ -71,6 +73,7 @@ struct State {
     #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
     layer: ubo::Layer,
     web: bool,
+    composing: AtomicBool,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
     bootstrap: inspector::Bootstrap,
@@ -94,6 +97,7 @@ impl State {
             downloads: Mutex::default(),
             output,
             web,
+            composing: AtomicBool::new(false),
             navigation: Mutex::default(),
             tools: None,
             bootstrap: Default::default(),
@@ -311,6 +315,14 @@ wrap_render_handler! {
             info.rect=Rect { x:0, y:0, width, height };
             info.available_rect=info.rect.clone();
             1
+        }
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _range: Option<&Range>,
+            bounds: Option<&[Rect]>,
+        ) {
+            self.state.composition_bounds(bounds);
         }
         fn on_text_selection_changed(
             &self,
@@ -542,6 +554,7 @@ wrap_load_handler! {
             // the method inherited by a fragment or pushState on the old page.
             if frame.is_some_and(|f| f.is_main() == 1) {
                 self.state.cancel_capture();
+                self.state.composing.store(false, Ordering::Release);
                 self.state.navigation.lock().unwrap().load_start();
             }
         }

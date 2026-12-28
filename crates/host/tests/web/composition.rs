@@ -1,0 +1,67 @@
+use super::*;
+
+// A plain input checks native composition events, including the value a
+// site sees before commit. No access to the page from the test process.
+pub const EDITOR: &[u8] = br#"<!doctype html><meta charset=utf-8><title>Preedit</title>
+<style>body{margin:0;background:#1470d0}input{display:block;width:360px;height:48px}</style>
+<input autofocus id=note><input id=second>
+<script>
+let starts=0, ends=0;
+function report() {
+    document.title = starts + '/' + ends + ':' + note.value + '/' + second.value;
+}
+note.addEventListener("compositionstart", () => ++starts);
+note.addEventListener("compositionend", () => { ++ends; setTimeout(report, 0) });
+oninput = report;
+</script>"#;
+
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_composition() -> Result<()> {
+    check(Tab::open)
+}
+
+fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/ime", site.origin);
+    let mut tab = open(&url)?;
+    tab.title("Preedit")?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    let preedit = |text: &str, start, end, initial| A::Compose {
+        text: text.into(),
+        start,
+        end,
+        initial,
+    };
+    tab.host.web(preedit("に", 1, 1, true));
+    tab.title("1/0:に/")?;
+    tab.wait(|e| matches!(e, E::Edited))?;
+    tab.wait(|e| matches!(e, E::CompositionBounds {x, y, height} if *x < 100 && *y < 50 && (1..=48).contains(height)))?;
+    tab.host.web(preedit("にほん🗾", 0, 3, false));
+    tab.title("1/0:にほん🗾/")?;
+    tab.host.web(A::CommitComposition("日本".into()));
+    tab.title("1/1:日本/")?;
+    tab.host.web(preedit("や", 1, 1, true));
+    tab.title("2/1:日本や/")?;
+    tab.host.web(A::CancelComposition);
+    tab.title("2/2:日本/")?;
+    tab.host.web(preedit("語", 1, 1, true));
+    tab.title("3/2:日本語/")?;
+    tab.host.web(A::FinishComposition);
+    tab.title("3/3:日本語/")?;
+
+    // Late updates after a blur or another click are neither new
+    // transactions nor keystrokes for the next field.
+    tab.host.web(preedit("あ", 1, 1, true));
+    tab.title("4/3:日本語あ/")?;
+    tab.host.web(A::Focus(false));
+    tab.title("4/4:日本語/")?;
+    tab.host.web(A::Focus(true));
+    tab.click(74.);
+    tab.host.web(preedit("late", 4, 4, false));
+    tab.host.web(A::CommitComposition("late".into()));
+    tab.host.web(A::Text("!".into()));
+    tab.title("4/4:日本語/!")?;
+    Ok(())
+}

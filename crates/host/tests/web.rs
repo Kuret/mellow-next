@@ -18,6 +18,8 @@ use std::{
 mod chromium_ubo;
 #[path = "web/comparison.rs"]
 mod comparison;
+#[path = "web/composition.rs"]
+mod composition;
 #[path = "web/dialogs.rs"]
 mod dialogs;
 #[path = "web/downloads.rs"]
@@ -140,6 +142,7 @@ impl Site {
                             if save {status.push_str("; Max-Age=86400");}
                             partitions::page(create)
                         }
+                        "/ime" => composition::EDITOR.to_vec(),
                         "/editor" => history::ENTRY.to_vec(),
                         "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),
                         "/edit" => br#"<!doctype html>

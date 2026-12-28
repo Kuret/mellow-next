@@ -173,6 +173,9 @@ impl View {
             inspectable,
             ..
         } = *self;
+        if state.web && state.composition(host, &command, self.hidden) {
+            return;
+        }
         #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
         if self.blocker.route(&command, host, state, self.hidden) {
             return;
