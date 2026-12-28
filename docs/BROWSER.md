@@ -25,7 +25,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+H | Open recent history on this device |
 | Ctrl+J | Review a pending download or see this session’s files |
 | Ctrl+M | Mute or unmute this tab |
-| Ctrl+Shift+M | Review camera and microphone access in Chromium on Windows and Linux |
+| Ctrl+Shift+M | Review camera and microphone access on Windows and Linux |
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+Page Up or Ctrl+Shift+Page Down | Switch between open Spaces |
 | Ctrl+Shift+L | Lock an isolated Space, with or without a password |
@@ -144,13 +144,13 @@ Approval stays on this device. Preview, isolated and protected Spaces, recovered
 
 ## Review a camera or microphone request
 
-On Windows and Linux, Chromium blocks requests until you choose to review one. Use an ordinary Space and an HTTPS page or a local development page on loopback. Keep personal calls out of this preview.
+On Windows and Linux, Chromium and Gecko block camera and microphone requests until you choose to review one. Use an ordinary Space and an HTTPS page or a local development page on loopback. Keep personal calls out of this preview.
 
 1. Open **Page protections → Camera and microphone** or press **Ctrl+Shift+M**. Check the origin and choose **Review the next request**.
 2. Within a minute, click the site’s camera or microphone button. Requests from embedded frames stay blocked. Click **Review** on the indicator, or press **Ctrl+Shift+M** again.
 3. Check the origin and the devices. Choose **Block** or **Allow once**. Switching tabs before you approve, leaving the page or waiting 30 seconds cancels the request.
 
-Access can continue when you switch tabs. The indicator stays in the sidebar or floats over the page in compact mode. End camera or microphone use on the site to keep the page open. **Stop access and unload page** discards unsaved changes on that page and cancels its downloads. The shared tab stays in the sidebar. If the helper fails to confirm shutdown within three seconds, Mellow Next stops the local Chromium session. That can interrupt other tabs in the same profile.
+Access can continue when you switch tabs. The indicator stays in the sidebar or floats over the page in compact mode. End camera or microphone use on the site to keep the page open. **Stop access and unload page** discards unsaved changes on that page and cancels its downloads. The shared tab stays in the sidebar. If the helper fails to confirm shutdown within three seconds, Mellow Next stops that engine’s local session. That can interrupt other tabs in the same profile.
 
 ## Site data on this device
 
@@ -284,7 +284,7 @@ Only builds with a configured [signed release channel](UPDATES.md) have **Settin
 
 ## Limits of this build
 
-Use controlled HTTP or HTTPS pages and avoid personal accounts. Camera and microphone access is limited to the one-time Chromium flow above. Desktop helpers block screen sharing, location, notifications and links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). The preview still uses manual downloads.
+Use controlled HTTP or HTTPS pages and avoid personal accounts. Choose **Allow once** in the [desktop review](#review-a-camera-or-microphone-request) to give a page camera or microphone access. Desktop Gecko blocks WebRTC peer connections. Desktop helpers block screen sharing, location, notifications and links that launch external apps. Sandbox behavior, storage boundaries and update delivery need native verification before everyday use. You can recover synced tabs with a [recovery code](PERSONAL-SYNC.md#keep-a-recovery-code). The preview still uses manual downloads.
 
 ## Interface references
 

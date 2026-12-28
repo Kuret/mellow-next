@@ -229,6 +229,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --links
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --capture
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --capture
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --uploads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --dialogs
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
@@ -250,7 +251,7 @@ The `--cleanup` runs terminate one browser with its page helper suspended, then 
 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
 
-The Chromium camera and microphone tests require `bwrap` from bubblewrap. The `--capture` run and the [engine test](../crates/host/tests/web/permissions.rs) start Chromium with a simulated camera and microphone in an isolated device namespace. Chromium keeps its own sandbox enabled. The two-window test also suspends the helper to exercise the shutdown deadline.
+The camera and microphone tests require `bwrap` from bubblewrap. The `--capture` run uses Chromium. Use `--mixed --capture` to run the same check in Gecko. Both runs and the [engine tests](../crates/host/tests/web/permissions.rs) use a simulated camera and microphone in an isolated device namespace. The two-window tests suspend each helper to check the shutdown deadline.
 
 The `--dialogs` runs answer a website’s alert, confirmation and text prompt in each engine. They open Finder, switch tabs and close the tab on a second device while a dialog is on screen. The [engine tests](../crates/host/tests/web/dialogs.rs) check which page can receive a reply, including a late reply after navigation.
 
