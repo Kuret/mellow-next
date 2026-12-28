@@ -89,6 +89,12 @@ struct ProfileTest {
             if (pane.toolbar.has_value() && (key != selected || !focused) && !pane.toolbar->dismiss())
                 return false;
             window.view_ids.append(pane.view->view_id());
+            if (pane.toolbar.has_value()) {
+                if (auto tool = pane.toolbar->panel_id(); tool.has_value()) {
+                    window.current_index = window.view_ids.size();
+                    window.view_ids.append(*tool);
+                }
+            }
         }
         return WebView::ExtensionTabs::window_did_report(window);
     }
@@ -186,7 +192,8 @@ struct ProfileTest {
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
         if (pane->form)
             pane->composition.watch(stream, id);
-        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv)
+        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
+            || url->serialize_path() == "/write-filter"sv)
             pane->history.emplace(page, loop, stream, id, *url);
         if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
             pane->toolbar.emplace(page, loop, stream, id);
@@ -264,7 +271,11 @@ struct ProfileTest {
             return true;
         }
         if (pane.toolbar.has_value()) {
-            if (auto sent = pane.toolbar->intercept(*command); sent.has_value())
+            auto before = pane.toolbar->panel_id();
+            auto sent = pane.toolbar->intercept(*command);
+            if (pane.toolbar->panel_id() != before && !report_tabs())
+                return false;
+            if (sent.has_value())
                 return *sent;
         }
         if (auto input = command->get_object("Input"sv); input.has_value()) {
@@ -302,7 +313,7 @@ struct ProfileTest {
             if (auto panel = event->get_string("Blocker"sv); panel.has_value() && pane.toolbar.has_value()) {
                 if (*panel != "Closed"sv && (!focused || selected != id))
                     return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
-                return pane.toolbar->command(*panel, panes);
+                return pane.toolbar->command(*panel, panes, pane.bounds) && report_tabs();
             }
             if (auto load = event->get_string("Load"sv); pane.history.has_value() && load.has_value())
                 return pane.history->load(*load);

@@ -3,6 +3,7 @@
 #include <LibWebView/ExtensionPopup.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
+#include "extension_page.h"
 
 namespace {
 
@@ -23,8 +24,17 @@ public:
 
     ~ToolbarProbe() { close(); }
 
+    Optional<u64> panel_id()
+    {
+        if (m_tool.has_value())
+            return m_tool->view().view_id();
+        return {};
+    }
+
     bool present()
     {
+        if (m_tool.has_value())
+            return m_tool->present();
         auto* popup = Application::the().extension_popup_of_tab(m_page.view_id());
         if (!m_checked || !popup || popup->view().url() != m_url)
             return paint(m_page, m_stream, m_id);
@@ -35,10 +45,10 @@ public:
 
     bool dismiss()
     {
-        if (!m_open)
+        if (!m_open && !m_tool.has_value())
             return true;
         close();
-        return present() && protection(false, m_enabled);
+        return present() && protection("Closed"sv, m_enabled);
     }
 
     // Route all pointer events to the popup as long as it is visible.
@@ -51,6 +61,8 @@ public:
         auto input = command.get_object("Input"sv);
         if (input.has_value() && input->has_object("Resize"sv))
             return dismiss() ? Optional<bool> {} : false;
+        if (m_tool.has_value())
+            return m_tool->input(command);
         Optional<bool> down;
         if (web.has_value() && web->has_object("Click"sv)) {
             auto const& click = *web->get_object("Click"sv);
@@ -122,6 +134,10 @@ private:
     void close()
     {
         m_open = false;
+        if (m_tool.has_value()) {
+            m_tool.clear();
+            m_page.set_has_system_focus(true);
+        }
         m_pointer = {};
         m_pointer.position = { -1, -1 };
         m_checked = false;
@@ -130,18 +146,31 @@ private:
     }
 
 public:
-    bool command(StringView panel, auto const& panes)
+    bool command(StringView panel, auto const& panes, Gfx::IntSize bounds)
     {
         if (panel == "Closed"sv) {
             close();
-            return present() && protection(false, m_enabled);
+            return present() && protection("Closed"sv, m_enabled);
         }
         auto& app = Application::the();
-        if (panel != "Controls"sv || !Application::has_extension_registry()
-            || !Application::extension_registry().find_by_id(ublock))
+        if (!Application::has_extension_registry())
+            return refused();
+        auto addon = Application::extension_registry().find_by_id(ublock);
+        if (!addon)
             return refused();
 
         close();
+        if (panel == "Dashboard"sv || panel == "Logger"sv) {
+            m_tool.emplace(m_page, m_id, m_stream);
+            if (!m_tool->create(*addon, bounds, m_loop, [this](StringView tool) { return protection(tool, m_enabled); })
+                || !m_tool->open(panel)) {
+                close();
+                return refused();
+            }
+            return true;
+        }
+        if (panel != "Controls"sv)
+            return refused();
         m_expected.clear();
         for (auto const& item : panes) {
             auto const& tab = *item.value->view;
@@ -207,11 +236,11 @@ public:
 private:
     bool refused() { return Comparison::emit(m_stream, "Refused"sv, JsonValue {}, m_id); }
 
-    bool protection(bool showing, bool enabled)
+    bool protection(StringView panel, bool enabled)
     {
         JsonObject event;
         event.set("enabled"sv, enabled);
-        event.set("panel"sv, showing ? "Controls"sv : "Closed"sv);
+        event.set("panel"sv, panel);
         auto addon = Application::extension_registry().find_by_id(ublock);
         auto state = addon ? addon->action_state(m_page.view_id()) : Optional<WebView::ExtensionActionState> {};
         event.set("badge"sv, state.has_value() ? state->badge_text : String {});
@@ -223,7 +252,7 @@ private:
         auto status = title.to_well_formed_utf8();
         if (m_checked && (status == "filter:on"sv || status == "filter:off"sv)) {
             m_enabled = status == "filter:on"sv;
-            return protection(true, m_enabled);
+            return protection("Controls"sv, m_enabled);
         }
         if (!status.bytes_as_string_view().starts_with("fixture:"sv))
             return true;
@@ -257,7 +286,7 @@ private:
             return refused();
         m_enabled = report.get_bool("enabled"sv).value_or(false);
         m_checked = true;
-        return present() && protection(true, m_enabled);
+        return present() && protection("Controls"sv, m_enabled);
     }
 
     WebView::HeadlessWebView& m_page;
@@ -268,6 +297,7 @@ private:
     bool m_checked { false };
     bool m_open { false };
     bool m_captured { false };
+    Optional<ExtensionPage> m_tool;
     Pointer m_pointer;
     URL::URL m_url;
     Gfx::IntRect m_bounds;

@@ -418,6 +418,40 @@ fn ladybird_picker() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_dashboard_logger() -> Result<()> {
+    use mellow_host::BlockerPanel::*;
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store);
+    let url = format!("{}/write-filter", site.origin);
+    let host = launch(&mut profile, url.clone(), Size::new(720, 780))?;
+    let mut tab = Tab { host, seen: vec![] };
+    tab.host.web(A::Focus(true));
+    let title = "blocked hidden marked";
+    tab.title(title)?;
+    tab.seen.clear();
+    for panel in [Dashboard, Logger] {
+        tab.host.web(A::Blocker(panel));
+        expect_panel(&mut tab, panel, true)?;
+        if panel == Logger {
+            inspect_logger(&mut tab, title)?;
+        }
+        tab.host.web(A::Blocker(Closed));
+        expect_panel(&mut tab, Closed, true)?;
+        tab.painted([0xff; 4])?;
+    }
+    tab.seen.extend(tab.host.events());
+    ensure!(tab.seen.iter().all(|e| match e {
+        E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
+        E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
+        _ => true,
+    }));
+    Ok(())
+}
+
+#[test]
 #[ignore = "Requires both offline Ladybird extension builds"]
 fn ladybird_extension_upgrade() -> Result<()> {
     use mellow_model::Id;
