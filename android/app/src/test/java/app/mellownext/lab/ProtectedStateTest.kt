@@ -15,6 +15,7 @@ class ProtectedStateTest {
         val phrase = "along a quiet wooded trail"
         Session.open(folder.newFolder().path, null).use { root ->
             val ordinary = BrowserState(root)
+            var previousContext: String? = null
             try {
                 root.createProtected(root.beginProtected(), phrase).use { child ->
                     val model = BrowserState(child)
@@ -33,7 +34,11 @@ class ProtectedStateTest {
                     assertNull(model.comparison(one.id))
                     assertTrue(runCatching { ChromiumPage(page) }.isFailure)
                     model.select(two.id)
-                    assertNotEquals(page.privateContext, model.current?.privateContext)
+                    assertEquals(page.privateContext, model.current?.privateContext)
+                    previousContext = page.privateContext
+                    assertSame(page.partition, model.current?.partition)
+                    var erasures = 0
+                    requireNotNull(page.partition).erase = { erasures++ }
                     page.committed("https://closed-window.test/", true)
                     page.finished(true)
                     model.show(Card.NewSpace)
@@ -43,8 +48,11 @@ class ProtectedStateTest {
                     assertTrue(ordinary.side.rows.isEmpty())
                     assertTrue(root.recent().isEmpty())
                     assertTrue(root.findTabs("", "closed-window", 8u).isEmpty())
+                    assertEquals(0, erasures)
+                    assertEquals(page.url, child.recent().single().url)
                     child.lock()
                     model.observe()
+                    assertEquals(1, erasures)
                     assertTrue(model.tabs.isEmpty())
                     assertFalse(page.alive)
                     page.userInput()
@@ -54,9 +62,14 @@ class ProtectedStateTest {
                     assertTrue(child.sidebar().locked)
                     assertTrue(runCatching { child.unlock() }.isFailure)
                     model.close()
+                    assertEquals(1, erasures)
                 }
                 val id = root.protectedSpaces().single().id
                 root.openProtected(root.beginProtected(), id, phrase).use { child ->
+                    val reopened = BrowserState(child)
+                    assertNotEquals(previousContext, reopened.sitePartition?.context)
+                    assertEquals("https://closed-window.test/", child.recent().single().url)
+                    reopened.close()
                     assertEquals(2, child.sidebar().rows.size)
                     assertTrue(child.sidebar().rows.none { it.title == "Stale title" })
                     child.lock()

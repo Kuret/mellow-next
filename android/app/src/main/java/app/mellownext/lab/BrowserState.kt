@@ -95,8 +95,9 @@ internal class BrowserState(
 ) {
     val protectedSpace = core.isProtected()
     val sites = if (protectedSpace) null else MobileSites(core.mobileSiteId())
-    val partition = core.isolatedId()?.let { MobilePartition(it, requireNotNull(sites).webView) }
-    val separate = protectedSpace || partition != null
+    val sitePartition = core.partitionId()?.let { MobilePartition(it, sites?.webView) }
+    val partition = sitePartition.takeUnless { protectedSpace }
+    val separate = sitePartition != null
     val canUseChromium = !protectedSpace && profiles
 
     // A renderer without disposable storage cannot host protected tabs.
@@ -313,7 +314,10 @@ internal class BrowserState(
             if (candidate.id != selected || row?.requested?.let(::localEngine) != candidate.engine)
                 cancelSwitch()
         }
-        if (side.locked) clearPages()
+        if (side.locked) {
+            clearPages()
+            sitePartition?.close()
+        }
     }
 
     private fun preserve(
@@ -394,7 +398,7 @@ internal class BrowserState(
         writer = null
         pending.cancel()
         clearPages()
-        partition?.close()
+        sitePartition?.close()
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
@@ -456,15 +460,11 @@ internal class BrowserState(
                 },
                 { source, url -> openPageLink(source, url, null, false) },
                 sites = sites,
-                partition = partition,
+                partition = sitePartition,
                 downloads = if (protectedSpace) null else downloads,
                 privateContext =
-                    when {
-                        protectedSpace -> "protected-" + java.util.UUID.randomUUID()
-                        partition != null && localEngine(row.requested) == Engine.Gecko ->
-                            partition.context
-                        else -> null
-                    },
+                    if (localEngine(row.requested) == Engine.Gecko) sitePartition?.context
+                    else null,
                 formOwner = {
                     active &&
                         foreground &&

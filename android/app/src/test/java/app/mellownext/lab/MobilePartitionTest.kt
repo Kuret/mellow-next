@@ -137,7 +137,7 @@ class MobilePartitionTest {
                     val other = requireNotNull(spaces.current.partition)
                     assertNotEquals(context.profile, other.profile)
                     assertNotEquals(context.context, other.context)
-                    assertFalse(other.profile.contains("Gallery"))
+                    assertFalse(requireNotNull(other.profile).contains("Gallery"))
                     val view = spaces.current
                     view.open("https://gallery.test")
                     view.drain()
