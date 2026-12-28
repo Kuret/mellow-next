@@ -3982,7 +3982,6 @@ dependencies = [
  "rustix",
  "tempfile",
  "tokio",
- "uds_windows",
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "zeroize",

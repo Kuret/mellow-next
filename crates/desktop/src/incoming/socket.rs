@@ -1,7 +1,9 @@
 use super::{MAX_ADDRESS, Sender, TIMEOUT};
 use anyhow::{Result, ensure};
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::{
+    fs::FileTypeExt,
+    net::{UnixListener, UnixStream},
+};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -13,22 +15,10 @@ use std::{
     thread,
     time::Duration,
 };
-#[cfg(windows)]
-use uds_windows::{UnixListener, UnixStream};
 
 pub(super) fn listen(path: PathBuf, tx: Sender) -> Result<Server> {
     if let Ok(meta) = path.symlink_metadata() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt;
-            ensure!(meta.file_type().is_socket());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            const REPARSE_POINT: u32 = 0x400;
-            ensure!(!meta.is_symlink() && meta.file_attributes() & REPARSE_POINT != 0);
-        }
+        ensure!(meta.file_type().is_socket());
         fs::remove_file(&path)?;
     }
     let listener = short_path(&path, |p| UnixListener::bind(p))?;
@@ -77,7 +67,6 @@ impl Drop for Server {
 // A socket pathname is limited to 104 or 108 bytes. Resolve a long profile
 // through a short, private directory symlink only during bind or connect.
 fn short_path<T>(path: &Path, action: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
-    #[cfg(unix)]
     if path.as_os_str().len() >= 103 {
         let temp = tempfile::tempdir_in("/tmp")?;
         let link = temp.path().join("d");

@@ -9,8 +9,10 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::Duration,
 };
-mod socket;
-use socket::{self as transport, Server};
+#[cfg_attr(unix, path = "incoming/socket.rs")]
+#[cfg_attr(windows, path = "incoming/pipe.rs")]
+mod transport;
+use transport::Server;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const CAPACITY: usize = 8;
@@ -74,13 +76,17 @@ fn endpoint(data: &Path, profile: Option<&Path>) -> Result<PathBuf> {
         let root = data.metadata()?;
         ensure!(root.mode() & 0o022 == 0 && root.uid() == meta.uid() && meta.mode() & 0o077 == 0);
     }
-    Ok(dir.join(if let Some(p) = profile {
+    let slot = if let Some(p) = profile {
         let mut h = DefaultHasher::new();
         fs::canonicalize(p)?.hash(&mut h);
         format!("{:016x}", h.finish())
     } else {
         String::from("web")
-    }))
+    };
+    // Avoid reusing a stale socket from the former AF_UNIX listener.
+    #[cfg(windows)]
+    let slot = format!("{slot}.pipe");
+    Ok(dir.join(slot))
 }
 
 /// Never retry after writing. A lost acknowledgment could otherwise open
@@ -161,7 +167,6 @@ mod tests {
         assert!(Inbox::default().listen(dir.path(), None).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "keep");
     }
-    #[cfg(unix)]
     #[test]
     fn long_profile_paths_work_without_a_public_alias() {
         let dir = tempfile::tempdir().unwrap();
