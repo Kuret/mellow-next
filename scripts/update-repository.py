@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Build a signed TUF repository in a new directory. Never upload it."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NAMES = json.loads((ROOT / "crates/update/products.json").read_text())
+PRODUCTS = {name: key for key, name in NAMES.items()}
+LIMIT = 2 * 1024**3
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def validate_file(path):
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= LIMIT:
+        raise ValueError(f"Expected a regular release file at {path}.")
+
+
+def check_contents(path, product):
+    # This is an extra check against accidentally including a paired test
+    # package or a local profile. Build and verify the archive first.
+    if product.startswith(("linux-", "relay-")):
+        with tarfile.open(path, "r|gz") as archive:
+            files = set()
+            for item in archive:
+                if item.isdir():
+                    continue
+                if not item.isfile() or item.name in files:
+                    raise ValueError(f"Unsupported archive entry in {path.name}.")
+                files.add(item.name)
+        if product.startswith("relay-docker-"):
+            required = {"oci-layout", "index.json", "manifest.json"}
+        elif product.startswith("relay-linux-"):
+            required = {
+                f"Mellow-Next-Relay/{tool}"
+                for tool in (
+                    "mellow-sync",
+                    "mellow-rescue",
+                    "mellow-relay",
+                    "PERSONAL-SYNC.md",
+                )
+            }
+        else:
+            required = {
+                f"Mellow-Next/{tool}"
+                for tool in (
+                    "Mellow-Next",
+                    "mellow-desktop",
+                    "cef/mellowcef",
+                    "gecko/firefox",
+                )
+            }
+    else:
+        with zipfile.ZipFile(path) as archive:
+            files = set(archive.namelist())
+            if len(files) != len(archive.infolist()) or archive.testzip():
+                raise ValueError(f"Damaged or ambiguous ZIP at {path}.")
+        if product == "android":
+            subprocess.run(["apksigner", "verify", path], check=True)
+            data = subprocess.check_output(["aapt2", "dump", "badging", path])
+            if not data.startswith(b"package: name='app.mellownext' "):
+                raise ValueError("Choose the personal Android APK.")
+            required = {"AndroidManifest.xml", "lib/arm64-v8a/libmellow_session.so"}
+        elif product.startswith("macos-"):
+            required = {"Mellow Next.app/Contents/MacOS/mellow-desktop"}
+        else:
+            required = {"mellow-desktop.exe", "cef/mellowcef.dll", "gecko/firefox.exe"}
+
+    if not required <= files or any(
+        name.startswith("/")
+        or "\\" in name
+        or ".." in name.split("/")
+        or name.endswith(
+            (
+                ".sqlite",
+                ".mellow.json",
+                "setup-code.txt",
+                "recovery-code.txt",
+                "Mellow-Next.exe",
+            )
+        )
+        for name in files
+    ):
+        raise ValueError(f"Check the contents of {path.name} before signing.")
+
+
+def checked_inputs(paths):
+    seen = set()
+    for path in paths:
+        product = PRODUCTS.get(path.name)
+        if product is None or product in seen:
+            raise ValueError(f"Unknown or duplicate release package at {path}.")
+        validate_file(path)
+        seen.add(product)
+        yield product, path
+
+
+def create(args, work):
+    # Only the listed regular files enter the repository. No folder walks
+    # through a build or key directory, and no references to mutable files.
+    packages = work / "packages"
+    packages.mkdir()
+    repo = work / "repository"
+    expected = {}
+    for product, path in checked_inputs(args.package):
+        name = f"{args.channel}-{args.build}-{path.name}"
+        copy = packages / name
+        shutil.copyfile(path, copy)
+        check_contents(copy, product)
+        expected[product] = (name, digest(copy))
+
+    command = [
+        "tuftool",
+        "create",
+        "--root",
+        args.root.resolve(strict=True),
+        "--outdir",
+        repo,
+        "--add-targets",
+        packages,
+        "--jobs",
+        "4",
+    ]
+    for key in args.key:
+        command.extend(["--key", key.resolve(strict=True)])
+    for role, expiry in (
+        ("timestamp", "in 48 hours"),
+        ("snapshot", "in 7 days"),
+        ("targets", "in 28 days"),
+    ):
+        command.extend(
+            [f"--{role}-version", str(args.revision), f"--{role}-expires", expiry]
+        )
+    subprocess.run(command, check=True)
+
+    # Root rotations must remain verifiable from older installations.
+    current = json.loads(args.root.read_bytes())["signed"]["version"]
+    if current > 1:
+        if not args.previous_metadata:
+            raise ValueError("Provide the earlier root metadata for this key rotation.")
+        for n in range(1, current):
+            root = args.previous_metadata / f"{n}.root.json"
+            validate_file(root)
+            if json.loads(root.read_bytes())["signed"]["version"] != n:
+                raise ValueError(f"Incorrect root version in {root.name}.")
+            shutil.copyfile(root, repo / "metadata" / root.name)
+
+    # tuftool creates symlinks by default. Materialize the exact bytes
+    # it signed before the source directory goes away.
+    for product, (name, sha) in expected.items():
+        dest = repo / "targets" / f"{sha}.{name}"
+        if dest.is_symlink():
+            dest.unlink()
+            (packages / name).rename(dest)
+        validate_file(dest)
+        if digest(dest) != sha:
+            raise ValueError(f"Package changed during signing at {name}.")
+        cmd = [
+            args.verifier,
+            "--root",
+            args.root,
+            "--repository",
+            repo,
+            "--product",
+            product,
+            "--state",
+            work / "check",
+            "--channel",
+            args.channel,
+            "--installed",
+            "0",
+            "check",
+        ]
+        for anchor in ([repo / "metadata/1.root.json"] if current > 1 else []) + [
+            args.root
+        ]:
+            cmd[2] = anchor
+            verified = json.loads(subprocess.check_output(cmd))
+            if verified["sha256"] != sha or verified["build"] != args.build:
+                raise ValueError(f"Couldn’t verify the signed target for {product}.")
+    if len(list((repo / "targets").iterdir())) != len(expected) or any(
+        item.is_symlink() for item in repo.rglob("*")
+    ):
+        raise ValueError("The release contains unexpected files or links.")
+    return repo
+
+
+def number(text):
+    value = int(text)
+    if not 0 < value < 2**64 or str(value) != text:
+        raise argparse.ArgumentTypeError(
+            "Use a positive integer without leading zeros."
+        )
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root", required=True, type=Path, help="Signed public root metadata"
+    )
+    parser.add_argument(
+        "--previous-metadata",
+        type=Path,
+        help="Previous metadata directory for root rotation",
+    )
+    parser.add_argument(
+        "--key",
+        required=True,
+        type=Path,
+        action="append",
+        help="Local signing key for a release role. Repeat for each key.",
+    )
+    parser.add_argument("--channel", choices=("preview", "stable"), required=True)
+    parser.add_argument(
+        "--build", required=True, type=number, help="Build number of these packages"
+    )
+    parser.add_argument(
+        "--revision",
+        required=True,
+        type=number,
+        help="New metadata version, including for renewals",
+    )
+    parser.add_argument(
+        "--package",
+        required=True,
+        type=Path,
+        action="append",
+        help="Unpaired package. Repeat for each platform.",
+    )
+    parser.add_argument(
+        "--out",
+        required=True,
+        type=Path,
+        help="New directory for metadata and packages",
+    )
+    parser.add_argument(
+        "--verifier", type=Path, default=ROOT / "target/release/mellow-update"
+    )
+    args = parser.parse_args()
+    os.umask(0o077)
+    output = args.out.absolute()
+    if output.exists() or output.is_symlink():
+        parser.error("Choose a new output directory.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # Keep key paths, private build files and unverified staging data
+        # outside any served directory.
+        with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+            repo = create(args, Path(temp))
+            if output.exists() or output.is_symlink():
+                raise ValueError("The output directory is already in use.")
+            repo.rename(output)
+    except (
+        ValueError,
+        KeyError,
+        OSError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        subprocess.CalledProcessError,
+    ) as error:
+        parser.error(str(error))
+    print(output)
+
+
+if __name__ == "__main__":
+    main()
