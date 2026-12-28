@@ -440,6 +440,22 @@ impl Page {
         ) {
             self.keep_current();
         }
+        if self.panel == BlockerPanel::Closed
+            && !self.tools_focused()
+            && matches!(
+                action,
+                WebAction::Click { down: true, .. }
+                    | WebAction::Key { down: true, .. }
+                    | WebAction::Text(_)
+                    | WebAction::Paste(_)
+                    | WebAction::Back
+                    | WebAction::Forward
+                    | WebAction::Reload { .. }
+                    | WebAction::Load(_)
+            )
+        {
+            self.document.local_action();
+        }
         if matches!(action, WebAction::Blocker(_)) {
             self.close_inspector();
         }
