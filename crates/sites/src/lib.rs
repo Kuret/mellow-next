@@ -17,6 +17,7 @@ pub struct Store {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     Chromium,
+    ChromiumUblock,
     Gecko,
 }
 
@@ -24,6 +25,7 @@ impl Engine {
     fn directory(self) -> &'static str {
         match self {
             Self::Chromium => "chromium",
+            Self::ChromiumUblock => "chromium-ubo",
             Self::Gecko => "gecko",
         }
     }
@@ -236,6 +238,24 @@ mod tests {
         assert!(store.claim(Engine::Gecko).is_err());
         Ok(())
     }
+    #[test]
+    fn experimental_chromium_cannot_open_the_stock_profiles_cookies() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        let stock = store.claim(Engine::Chromium)?;
+        fs::write(stock.path().join("Cookies"), b"ordinary")?;
+        let experiment = store.claim(Engine::ChromiumUblock)?;
+        assert!(!experiment.path().join("Cookies").exists());
+        assert_ne!(experiment.path(), stock.path());
+        assert!(store.claim(Engine::ChromiumUblock).is_err());
+        drop(stock);
+        assert!(store.erase().is_err());
+        drop(experiment);
+        store.erase()?;
+        assert!(!store.root().exists());
+        Ok(())
+    }
+
     #[test]
     fn erasure_requires_both_the_record_and_matching_owner() -> Result<()> {
         let dir = tempfile::tempdir()?;
