@@ -251,6 +251,7 @@ pub struct PipeHost {
     profile: Option<std::sync::Weak<profile::Hub>>,
     view: Option<mellow_surface::ViewId>,
     size: Size,
+    monitor: Option<gecko::Monitor>,
     web: bool,
     inspectable: bool,
     capture: bool,
@@ -305,6 +306,7 @@ impl PipeHost {
             profile: None,
             view: None,
             size,
+            monitor: matches!(backend, Backend::Gecko { .. }).then(gecko::Monitor::default),
             web,
             inspectable: backend.inspectable(),
             capture: false,
@@ -464,6 +466,11 @@ impl Host for PipeHost {
             if self.size == size {
                 return;
             }
+            if size.factor() != self.size.factor()
+                && let Some(monitor) = &self.monitor
+            {
+                monitor.changed();
+            }
             self.size = size;
             #[cfg(target_os = "linux")]
             if let Some(output) = self.state.output.as_ref() {
@@ -491,12 +498,17 @@ impl Host for PipeHost {
         {
             return None;
         }
-        self.state
-            .frame
-            .lock()
-            .unwrap()
-            .take()
-            .filter(|frame| self.size.accepts(frame.size()))
+        let mut slot = self.state.frame.lock().unwrap();
+        if !self.size.accepts(slot.as_ref()?.size()) {
+            slot.take();
+            return None;
+        }
+        if let Some(monitor) = &self.monitor
+            && !monitor.ready(Instant::now())
+        {
+            return None;
+        }
+        slot.take()
     }
     fn error(&self) -> Option<String> {
         self.state.error.lock().unwrap().clone().or_else(|| {

@@ -1,10 +1,12 @@
 //! Gecko's chrome process connects once at startup. The listener is dropped
 //! before the first navigation. No debugging or automation service is enabled.
 mod saved;
+mod scale;
 use super::{Connection, Process, isolated};
 use anyhow::{Result, bail, ensure};
 use rand::{Rng, distributions::Alphanumeric, rngs::OsRng};
 pub(super) use saved::Saved;
+pub(super) use scale::Monitor;
 use std::{
     fs,
     io::{self, Read},

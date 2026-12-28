@@ -41,14 +41,32 @@ fn browser_animation() -> Result<()> {
     );
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
-    let mut size = Size::new(1280, 720);
-    let mut host = profile.chromium(
+    let size = Size::new(1280, 720);
+    let host = profile.chromium(
         env::var("MELLOW_CEF_OSR")?.into(),
         format!("{}/animation", site.origin),
         size,
         true,
     )?;
     ensure!(host.can_inspect(), "The helper started without a display.");
+    measure_animation(host, size, true)
+}
+
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_animation() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let size = Size::new(1280, 720);
+    let host = profile.gecko(
+        env::var("MELLOW_GECKO")?.into(),
+        format!("{}/animation", site.origin),
+        size,
+    )?;
+    measure_animation(host, size, false)
+}
+
+fn measure_animation(mut host: Box<dyn Host>, mut size: Size, chromium: bool) -> Result<()> {
     let start = Instant::now();
     loop {
         if let Some(reason) = host.error() {
@@ -62,7 +80,7 @@ fn browser_animation() -> Result<()> {
         });
         if let Some(name) = renderer {
             eprintln!("Animation renderer {name}");
-            if let Ok(expected) = env::var("MELLOW_RENDERER_MATCH") {
+            if chromium && let Ok(expected) = env::var("MELLOW_RENDERER_MATCH") {
                 ensure!(
                     name.starts_with("WebGL2 ") && !expected.is_empty() && name.contains(&expected),
                     "Unexpected renderer {name}"
@@ -118,7 +136,7 @@ fn browser_animation() -> Result<()> {
             "Too few distinct frames at {scale}x, {} of {count}",
             distinct.len()
         );
-        if env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
+        if chromium && env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
             ensure!(textures >= 10, "No hardware buffers at {scale}x");
         }
         let mut gaps = distinct.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
@@ -137,16 +155,27 @@ fn browser_animation() -> Result<()> {
 #[test]
 #[ignore = "requires a separate Windows or Wayland display with the Chromium helper"]
 fn browser_animation_sibling() -> Result<()> {
+    animation_sibling(true)
+}
+
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_animation_sibling() -> Result<()> {
+    animation_sibling(false)
+}
+
+fn animation_sibling(chromium: bool) -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let mut open = |path: &str, size: Size| -> Result<Tab> {
+        let url = format!("{}/{}", site.origin, path);
+        let host = if chromium {
+            profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
+        } else {
+            profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
+        };
         Ok(Tab {
-            host: profile.chromium(
-                env::var("MELLOW_CEF_OSR")?.into(),
-                format!("{}/{}", site.origin, path),
-                size,
-                true,
-            )?,
+            host,
             seen: Vec::new(),
         })
     };

@@ -587,6 +587,7 @@ impl Pool {
             view: Some(id),
             profile: Some(Arc::downgrade(&self.hub)),
             size,
+            monitor: (self.engine == Engine::Gecko).then(gecko::Monitor::default),
             web: true,
             inspectable: self.inspectable,
             capture: self.hub.can_capture,
