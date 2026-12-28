@@ -21,6 +21,8 @@ pub struct Document {
     origin: Option<Origin>,
     has_commit: bool,
     replaced: Option<String>,
+    follow_replacement: bool,
+    following: bool,
     pub url: String,
     pub title: String,
     pub dirty: bool,
@@ -39,6 +41,8 @@ impl Document {
             origin: None,
             has_commit: false,
             replaced: None,
+            follow_replacement: false,
+            following: false,
             private_result: false,
             record: false,
             may_cache_icon: false,
@@ -55,6 +59,8 @@ impl Document {
             origin: None,
             has_commit: false,
             replaced: None,
+            follow_replacement: false,
+            following: false,
             private_result: true,
             record: false,
             may_cache_icon: false,
@@ -65,6 +71,21 @@ impl Document {
         self.visit
             .as_ref()
             .map(|visit| visit.navigation_id.as_str())
+    }
+    /// A cleanly ordered peer navigation. Only an already displayed pane
+    /// should start its new renderer. Opening a tab remotely is still lazy.
+    pub fn should_follow(&self) -> bool {
+        self.follow_replacement
+    }
+    /// A page loaded in response to a peer edit can redirect differently on
+    /// each device. It stays a reader until a local action starts browsing.
+    pub fn follow_peer(&mut self) {
+        if !self.has_commit && self.visit.is_some() {
+            self.following = true;
+        }
+    }
+    pub fn local_action(&mut self) {
+        self.following = false;
     }
     pub fn was_replaced(&self) -> bool {
         self.replaced.is_some()
@@ -159,18 +180,24 @@ impl Document {
             }
             return Change::Unchanged;
         }
-        // A visible, clean document can lend its back stack to a local
-        // recovery copy. The tab itself keeps the new, unloaded address.
-        self.replaced = (self.has_commit
-            && !self.dirty
-            && !self.private_result
-            && visit
-                .id
-                .parse()
-                .ok()
-                .and_then(|id| model.tab(id))
-                .is_some_and(|tab| tab.url.value != self.url))
-        .then(|| visit.id.clone());
+        let replacement = visit.id.parse().ok().and_then(|id| model.tab(id));
+        if let Some(tab) = replacement {
+            self.follow_replacement = !core.paired
+                || visit
+                    .navigation_id
+                    .parse()
+                    .is_ok_and(|id| core.client.settled(id));
+            // An unaccepted local revision is a real conflict. Preserve a
+            // visible back stack instead of automatically loading the winner.
+            if !self.follow_replacement
+                && self.has_commit
+                && !self.dirty
+                && !self.private_result
+                && tab.url.value != self.url
+            {
+                self.replaced = Some(visit.id.clone());
+            }
+        }
         self.detach();
         if self.dirty || self.private_result {
             Change::Preserve
@@ -232,7 +259,7 @@ impl Document {
         self.private_result = !share;
         self.record = false;
         self.may_cache_icon = false;
-        if !share {
+        if !share || self.following {
             return;
         }
         if let Some(v) = &self.visit
@@ -273,6 +300,7 @@ impl Document {
         self.title = title;
         if let Some(v) = &self.visit
             && !self.private_result
+            && !self.following
             && v.url == url
         {
             let _ = core.describe(v.id.clone(), v.navigation_id.clone(), self.title.clone());
@@ -309,6 +337,15 @@ impl LiveDocument {
     pub fn detach(&self) {
         self.0.lock().unwrap().detach();
     }
+    pub fn should_follow(&self) -> bool {
+        self.0.lock().unwrap().should_follow()
+    }
+    pub fn follow_peer(&self) {
+        self.0.lock().unwrap().follow_peer();
+    }
+    pub fn local_action(&self) {
+        self.0.lock().unwrap().local_action();
+    }
     pub fn was_replaced(&self) -> bool {
         self.0.lock().unwrap().was_replaced()
     }
@@ -334,7 +371,9 @@ impl LiveDocument {
         }
     }
     pub fn user_input(&self) {
-        self.0.lock().unwrap().dirty = true;
+        let mut d = self.0.lock().unwrap();
+        d.local_action();
+        d.dirty = true;
     }
     pub fn change(&self, session: &Session) -> Change {
         self.0.lock().unwrap().reconcile(session)
@@ -405,6 +444,43 @@ mod tests {
         Document::new(v, "First".into())
     }
     #[test]
+    fn a_followed_redirect_cannot_navigate_the_originating_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let initial = core
+            .open_url(String::new(), "https://first.example/".into())
+            .unwrap();
+        let page = LiveDocument::new(initial.clone(), "First".into());
+        page.follow_peer();
+        page.commit(&core, initial.url.clone(), true);
+        page.title(
+            &core,
+            initial.url.clone(),
+            "A title from a different device".into(),
+        );
+        page.commit(&core, "https://mobile.example/".into(), true);
+        page.history_changed(&core, "https://mobile.example/redirect".into(), true);
+        page.finish(&core, true);
+        assert_eq!(
+            core.current_visit(initial.id.clone()).unwrap().url,
+            initial.url
+        );
+        assert_ne!(
+            core.sidebar().rows[0].title,
+            "A title from a different device"
+        );
+        assert!(core.recent().is_empty());
+        page.local_action();
+        page.history_changed(&core, "https://mobile.example/next".into(), true);
+        page.finish(&core, true);
+        assert_eq!(
+            core.current_visit(initial.id).unwrap().url,
+            "https://mobile.example/next"
+        );
+        assert_eq!(core.recent().len(), 1);
+    }
+
+    #[test]
     fn late_callbacks_after_remote_changes_never_recreate_or_overwrite() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
@@ -432,7 +508,7 @@ mod tests {
         assert!(core.recent().is_empty());
     }
     #[test]
-    fn only_a_replaced_clean_page_can_be_parked_for_later() {
+    fn a_new_address_can_be_followed_even_when_a_draft_needs_saving() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
         for (loaded, close, dirty) in [
@@ -465,7 +541,8 @@ mod tests {
                     Change::Retire
                 }
             );
-            assert_eq!(page.was_replaced(), loaded && !close && !dirty);
+            assert_eq!(page.should_follow(), !close);
+            assert!(!page.was_replaced());
             page.committed(&core, "https://old.example/".into(), true);
             assert_eq!(
                 core.current_visit(v.id).map(|v| v.url),

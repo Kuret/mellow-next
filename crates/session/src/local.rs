@@ -360,6 +360,8 @@ mod tests {
                 .unwrap()
         };
         let latest = change(&desk, &change(&desk, &tab, "first"), "draft");
+        let mut local = crate::document::Document::new(latest.clone(), "Draft".into());
+        local.committed(&desk, latest.url.clone(), true);
         let winner = change(&phone, &tab, "on-phone");
         wait_for("online navigation", || phone.sidebar().pending == 0);
         desk.set_online(true);
@@ -369,6 +371,8 @@ mod tests {
                     .current_visit(tab.id.clone())
                     .is_some_and(|v| v.url == winner.url)
         });
+        assert_eq!(local.reconcile(&desk), crate::document::Change::Retire);
+        assert!(local.was_replaced() && !local.should_follow());
         assert!(desk.reopen(String::new()).is_err());
         assert!(desk.recent().is_empty() && phone.saved_tabs(String::new()).is_empty());
         let saved = desk.saved_tabs(String::new());
