@@ -4081,6 +4081,7 @@ dependencies = [
  "mellow-wire",
  "rand 0.8.8",
  "rusqlite",
+ "rustix",
  "serde_json",
  "tempfile",
  "tokio",
