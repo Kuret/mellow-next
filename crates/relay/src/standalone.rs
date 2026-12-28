@@ -2,10 +2,12 @@
 //! Keep staging, the private key and the initial enrollment file off stdout.
 use anyhow::{Context, Result, ensure};
 use mellow_relay::{
-    installation::{DirectRelay, PORT, directory, private_file, provision_direct},
-    serve_direct,
+    installation::{
+        DirectRelay, DirectService, PORT, directory, private_file, provision_direct, renew,
+    },
+    serve_direct_until,
 };
-use mellow_wire::link::{LinkCode, Transport};
+use mellow_wire::link::{LinkCode, ServerChange, Transport};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     fs::{self, File, Permissions},
@@ -72,7 +74,7 @@ pub(super) fn reissue(dir: &Path) -> Result<()> {
     let guard = private_file(&dir.join("endpoint"))?;
     guard
         .try_lock()
-        .context("Another setup request is in progress.")?;
+        .context("Another setup or server key change is in progress.")?;
     let mut relay = DirectRelay::open(dir)?;
     let path = dir.join(SETUP);
     if path.try_exists()? || path.is_symlink() {
@@ -102,24 +104,43 @@ pub(super) fn finish(dir: &Path) -> Result<()> {
     let guard = private_file(&dir.join("endpoint"))?;
     guard
         .try_lock()
-        .context("Another setup request is in progress.")?;
+        .context("Another setup or server key change is in progress.")?;
     let relay = DirectRelay::open(dir)?;
     let path = dir.join(SETUP);
     let mut raw = Zeroizing::new(String::new());
     private_file(&path)?.take(1024).read_to_string(&mut raw)?;
+    let code = LinkCode::parse(&raw).context("The setup file is invalid.")?;
     ensure!(
-        LinkCode::parse(&raw).is_some_and(|code| code.endpoint == relay.endpoint
-            && code.transfer_key().is_none()
-            && code.stream.server == relay.log.server)
-            && relay
-                .log
-                .devices()?
-                .iter()
-                .any(|d| d.issuer.is_none() && !d.recovery),
+        code.transfer_key().is_none() && relay.log.first_device_joined(code.ticket())?,
         "Link the first device before removing its setup file."
     );
     fs::remove_file(path)?;
     home.sync_all()?;
+    Ok(())
+}
+
+pub(super) async fn replace(dir: &Path, host: Option<&str>) -> Result<()> {
+    let relay = renew(dir, host).await?;
+    identify(&relay.endpoint);
+    println!(
+        "The server key has changed. Use server-qr or server-code to update each linked device."
+    );
+    Ok(())
+}
+
+pub(super) fn labels(relay: &DirectRelay, change: &ServerChange) -> Result<String> {
+    let current = Transport::direct_label(&relay.endpoint).context("Invalid direct address.")?;
+    Ok(format!(
+        "Previous server ID {}\n{current}",
+        change.previous_id()
+    ))
+}
+
+pub(super) fn code(dir: &Path, previous: Option<&str>) -> Result<()> {
+    let relay = DirectRelay::open(dir)?;
+    let change = relay.log.server_change(&relay.endpoint, previous)?;
+    eprintln!("{}", labels(&relay, &change)?);
+    println!("{}", change.encode());
     Ok(())
 }
 
@@ -130,9 +151,8 @@ pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
             .context("Use an IP address and port for the listener.")?,
         None => (Ipv4Addr::UNSPECIFIED, PORT).into(),
     };
-    let guard = directory(dir)?;
-    guard.try_lock().context("This relay is already running.")?;
-    let relay = DirectRelay::open(dir)?;
+    let service = DirectService::lock(dir)?;
+    let mut relay = service.load()?;
     // A scratch container runs the relay as PID 1. Linux ignores its
     // default termination signal, so explicitly handle docker stop here.
     let mut stop = signal(SignalKind::terminate())?;
@@ -143,10 +163,14 @@ pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
         "Mellow relay listening with mutual TLS on {}",
         listener.local_addr()?
     );
-    tokio::select! {
-        result = serve_direct(listener, relay.log, relay.identity) => result,
-        _ = stop.recv() => Ok(()),
-        _ = interrupt.recv() => Ok(()),
+    loop {
+        tokio::select! {
+            result = serve_direct_until(&listener, relay.log, relay.identity,service.wait_for_change()) => result?,
+            _ = stop.recv() => return Ok(()),
+            _ = interrupt.recv() => return Ok(()),
+        }
+        relay = service.load()?;
+        identify(&relay.endpoint);
     }
 }
 

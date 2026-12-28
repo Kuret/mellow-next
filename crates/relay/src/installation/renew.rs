@@ -24,7 +24,7 @@ fn stage(dir: &Path, authority: Option<&str>) -> Result<ServerChange> {
     let guard = private_file(&dir.join(ADDRESS))?;
     guard
         .try_lock()
-        .context("Another setup request is in progress.")?;
+        .context("Another setup or server key change is in progress.")?;
     let relay = DirectRelay::open(dir)?;
     relay.log.can_renew()?;
     let mut seed = Zeroizing::new([0u8; 32]);
@@ -199,14 +199,14 @@ pub async fn renew(dir: &Path, authority: Option<&str>) -> Result<DirectRelay> {
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "The key change is pending. Restart the relay to finish it."
+            "A server key change is pending. Restart the relay to finish it."
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let relay = DirectRelay::open(dir)?;
     ensure!(
         relay.log.server_change(&relay.endpoint, None)? == change,
-        "The relay changed again. Check the current server ID."
+        "The server key changed again. Check the current server ID."
     );
     Ok(relay)
 }

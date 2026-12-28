@@ -39,6 +39,18 @@ async fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         [cmd, dir] if cmd == "reissue-direct" => standalone::reissue(Path::new(dir))?,
         #[cfg(target_os = "linux")]
+        [cmd, dir, rest @ ..] if cmd == "renew-direct" && rest.len() <= 1 => {
+            standalone::replace(Path::new(dir), rest.first().map(String::as_str)).await?;
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, dir, rest @ ..] if cmd == "server-code" && rest.len() <= 1 => {
+            standalone::code(Path::new(dir), rest.first().map(String::as_str))?;
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, dir, rest @ ..] if cmd == "server-qr" && rest.len() <= 1 => {
+            setup_qr::server(Path::new(dir), rest.first().map(String::as_str)).await?;
+        }
+        #[cfg(target_os = "linux")]
         [cmd, dir, rest @ ..] if cmd == "serve-direct" && rest.len() <= 1 => {
             standalone::serve(Path::new(dir), rest.first().map(String::as_str)).await?;
         }
@@ -48,7 +60,7 @@ async fn main() -> Result<()> {
             );
             #[cfg(target_os = "linux")]
             println!(
-                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]"
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay renew-direct DIRECTORY [HOST[:PORT]]\nmellow-relay server-qr DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay server-code DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]"
             );
             println!(
                 "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"

@@ -27,12 +27,22 @@ fn last(db: &Connection, label: Option<&str>) -> Result<Credential> {
             break;
         }
     }
-    choice.context("No previous server key found for this device.")
+    choice.context("No previous server key found.")
 }
 
 impl Log {
     pub(crate) fn account(&self) -> Result<Stream> {
         setup::personal(&self.db, self.server)?.context("Choose a personal sync relay.")
+    }
+
+    /// A consumed bootstrap file belongs to this installation even when
+    /// its address no longer matches the relay after a key change.
+    pub fn first_device_joined(&self, ticket: mellow_wire::link::Ticket) -> Result<bool> {
+        Ok(self.account()? == ticket.stream
+            && self
+                .db
+                .prepare("SELECT 1 FROM admissions WHERE issuer IS NULL AND permit=?")?
+                .exists([ticket.permit])?)
     }
 
     pub(crate) fn can_renew(&self) -> Result<()> {
@@ -104,7 +114,7 @@ impl Log {
             "Check that the server key matches the relay address."
         );
         let pin = last(&self.db, previous_id)?;
-        ServerChange::new(self.account()?, pin, endpoint).context("Invalid server change code.")
+        ServerChange::new(self.account()?, pin, endpoint).context("Invalid server key change.")
     }
 }
 #[cfg(test)]

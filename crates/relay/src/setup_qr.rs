@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use mellow_relay::{
     Log,
-    installation::{directory, private_file},
+    installation::{DirectRelay, directory, private_file},
 };
 use mellow_wire::link::{LinkCode, MAX_CODE, Transport};
 use qrcode::{Color, QrCode};
@@ -88,15 +88,37 @@ impl Drop for Screen {
     }
 }
 
-pub(super) async fn show(dir: &Path) -> Result<()> {
+fn terminal() -> Result<()> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
-        "Open a private interactive terminal to show the setup QR code."
+        "Open a private interactive terminal to show the QR code."
     );
+    Ok(())
+}
+
+pub(super) async fn show(dir: &Path) -> Result<()> {
+    terminal()?;
     let (log, code) = active(dir)?;
     let label = Transport::direct_label(&code.endpoint).unwrap_or_else(|| code.endpoint.clone());
-    let qr =
-        QrCode::new(code.encode().as_bytes()).context("Could not create the setup QR code.")?;
+    display(&label, code.encode().as_bytes(), || {
+        log.recognizes_link(&code.ticket().permit)
+    })
+    .await
+}
+
+pub(super) async fn server(dir: &Path, previous: Option<&str>) -> Result<()> {
+    terminal()?;
+    let relay = DirectRelay::open(dir)?;
+    let change = relay.log.server_change(&relay.endpoint, previous)?;
+    let label = super::standalone::labels(&relay, &change)?;
+    display(&label, change.encode().as_bytes(), || {
+        Ok(relay.log.transport()? == Transport::Direct(relay.identity.fingerprint()))
+    })
+    .await
+}
+
+async fn display(label: &str, data: &[u8], valid: impl Fn() -> Result<bool>) -> Result<()> {
+    let qr = QrCode::new(data).context("Could not create the QR code.")?;
     let size = rustix::termios::tcgetwinsize(io::stdout())?;
     let width = qr.width() + 2 * QUIET;
     let cols = width + 1;
@@ -108,7 +130,7 @@ pub(super) async fn show(dir: &Path) -> Result<()> {
             .sum::<usize>();
     ensure!(
         usize::from(size.ws_col) >= cols && usize::from(size.ws_row) >= rows,
-        "Enlarge the terminal to at least {cols} columns and {rows} rows, or paste the setup code."
+        "Enlarge the terminal to at least {cols} columns and {rows} rows, or paste the code."
     );
     let mut stop = signal(SignalKind::terminate())?;
     let mut cancel = signal(SignalKind::interrupt())?;
@@ -142,7 +164,7 @@ pub(super) async fn show(dir: &Path) -> Result<()> {
             _ = resize.recv() => break,
             _ = &mut expires => break,
             _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                if !log.recognizes_link(&code.ticket().permit)? { break; }
+                if !valid()? { break; }
             }
         }
     }
