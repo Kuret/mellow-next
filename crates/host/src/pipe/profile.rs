@@ -224,6 +224,7 @@ struct Route {
 pub(super) struct Hub {
     pub(super) capture: capture::Watch,
     can_capture: bool,
+    can_download: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
@@ -448,7 +449,7 @@ impl Hub {
     fn receive(&self, input: impl Read, wake: SyncSender<()>) -> Result<()> {
         let mut reader = BufReader::new(input);
         while !self.stop.load(Ordering::Acquire) {
-            let Some(ProfileReply { id, packet }) = ProfileReply::read(&mut reader)? else {
+            let Some(ProfileReply { id, mut packet }) = ProfileReply::read(&mut reader)? else {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
@@ -500,6 +501,23 @@ impl Hub {
                 let Some(route) = routes.get(&id) else {
                     continue;
                 };
+                // A protected profile may still receive an offer from an
+                // engine. Never mint an acceptance ticket for that offer.
+                if !self.can_download
+                    && let Some(Packet::Event(WebEvent::Download(crate::DownloadEvent::Offer(
+                        offer,
+                    )))) = &packet
+                {
+                    if route
+                        .control
+                        .push(Control::Download(crate::DownloadCommand::Cancel(offer.id)))
+                    {
+                        let _ = wake.try_send(());
+                        #[cfg(target_os = "linux")]
+                        self.notify();
+                    }
+                    packet = Some(Packet::Event(WebEvent::Refused));
+                }
                 route.state.clone()
             };
             // A late frame from a closed or replaced browser has no route
@@ -626,6 +644,7 @@ impl Pool {
             native: backend.native(),
             #[cfg(target_os = "linux")]
             seat: (engine == Engine::WebKit).then(Mutex::default),
+            can_download: !restricted,
             can_capture: !restricted
                 && engine != Engine::WebKit
                 && cfg!(any(target_os = "linux", target_os = "windows")),

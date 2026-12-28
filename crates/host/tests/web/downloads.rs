@@ -25,7 +25,9 @@ fn offer(tab: &mut Tab) -> Result<DownloadOffer> {
     Ok(found.into_inner().unwrap())
 }
 
-fn exercise(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+pub(super) fn exercise(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/files", site.origin);
     let mut profile = SiteData::default();
@@ -146,4 +148,53 @@ fn gecko_saved_downloads() -> Result<()> {
             .any(|item| item.path().join("transfers").exists())
     );
     Ok(())
+}
+pub(super) fn restricted(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let a = Site::new(String::new())?;
+    let root = format!("{}/files", a.origin);
+    let path = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(path.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::restricted(Some(store));
+    let mut page = Tab {
+        host: launch(&mut profile, root.clone(), Size::new(720, 460))?,
+        seen: vec![],
+    };
+    page.title("Transfers")?;
+    page.address(&root, true)?;
+    page.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for y in [22., 125.] {
+        page.seen.retain(|e| *e != E::Refused);
+        page.click(y);
+        page.wait(|e| {
+            assert!(!matches!(e, E::Download(_)), "{e:?}");
+            *e == E::Refused
+        })?;
+    }
+    page.click(221.);
+    page.title("Interactive")?;
+    assert!(
+        !page
+            .seen
+            .iter()
+            .any(|e| matches!(e, E::Download(_) | E::Address { .. } | E::Open { .. })),
+        "{:?}",
+        page.seen
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the Chromium helper"]
+fn browser_protected_downloads() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    restricted(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+}
+
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_protected_downloads() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    restricted(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
