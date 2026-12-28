@@ -1,4 +1,7 @@
 //! Real sockets and separate SQLite files. No trial provisioning.
+#[cfg(target_os = "linux")]
+#[path = "devices/change.rs"]
+mod change;
 use mellow_model::{Command, HOME, Id, Placement};
 use mellow_relay::{Log, router};
 use mellow_sync::{

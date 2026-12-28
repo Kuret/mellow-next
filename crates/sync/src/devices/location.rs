@@ -1,16 +1,20 @@
 //! Slot 41 used to hold just the address from the OS-wrapped device file.
 //! Keep that shape until a change is approved. A changed address has to
 //! trace back to the same file. Older builds cannot read the new shape.
-use super::Account;
+use super::{Account, DeviceError};
 use crate::{Client, Profile, Replica};
 use anyhow::{Result, ensure};
-use mellow_wire::link::{Credential, Transport};
+use mellow_wire::{
+    Stream,
+    devices::{Action, Reply},
+    link::{Credential, ServerChange, Transport},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const PERSONAL: u32 = 41;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 pub(super) enum Location {
     Original(String),
@@ -51,6 +55,26 @@ impl Location {
         }
     }
 
+    fn next(&self, stream: Stream, change: &ServerChange) -> Option<(Credential, Self)> {
+        let endpoint = change.destination(stream, self.endpoint())?.to_owned();
+        let Transport::Direct(previous) = Transport::parse(self.endpoint())? else {
+            return None;
+        };
+        let (origin, mut retired) = match self {
+            Self::Original(address) => (address, Vec::new()),
+            Self::Changed {
+                origin, retired, ..
+            } => (origin, retired.clone()),
+        };
+        retired.push(previous);
+        let next = Self::Changed {
+            origin: origin.clone(),
+            endpoint,
+            retired,
+        };
+        next.matches(origin).then_some((previous, next))
+    }
+
     pub(super) fn load(db: &Replica, profile: &Profile) -> Result<Self> {
         if let Some(saved) = db.read_local::<Option<Self>>(PERSONAL)? {
             ensure!(
@@ -83,6 +107,84 @@ impl Client {
             return None;
         }
         self.shared.account.get().map(|account| account.endpoint())
+    }
+
+    /// Local inspection only. A change code is public and does not by
+    /// itself authorize a connection or provide a new device credential.
+    pub fn server_destination(&self, change: &ServerChange) -> Option<String> {
+        if !self.is_personal_root() || self.snapshot().model.is_none() {
+            return None;
+        }
+        let account = self.shared.account.get()?;
+        let location = account.location.read().ok()?;
+        let (_, next) = location.next(account.auth.binding.stream, change)?;
+        Some(next.endpoint().to_owned())
+    }
+
+    /// The owner must first match the address and server ID with the
+    /// operator's trusted display. Never call this on receipt of a code.
+    pub async fn confirm_server(&self, change: &ServerChange) -> Result<(), DeviceError> {
+        let account = self.manage()?;
+        let previous = account
+            .location
+            .read()
+            .map_err(|_| DeviceError::Storage)?
+            .clone();
+        let (pin, next) = previous
+            .next(account.auth.binding.stream, change)
+            .ok_or(DeviceError::Invalid)?;
+        let continuity = self.shared.continuity();
+        let change = continuity.begin_switch().ok_or(DeviceError::Changed)?;
+        let _connections = continuity.connections.write().await;
+        let _admin = account.refresh.lock().await;
+        self.manage()?;
+        let check = Action::CheckServer {
+            previous: pin,
+            positions: continuity.positions(),
+        };
+        let Reply::Devices(roster) = account.request_at(next.endpoint(), check).await? else {
+            return Err(DeviceError::Invalid);
+        };
+        let revision = roster.revision;
+        account.check_members(roster)?;
+        let current = account.history();
+        if revision != current.revision() {
+            if revision.number <= current.revision().number {
+                return Err(DeviceError::Changed);
+            }
+            // A device can miss a removal at the same time as a key
+            // change. Verify the key history without installing it. Normal
+            // replay fetches it again after the new address is durable.
+            let Reply::Current(Some(package)) =
+                account.request_at(next.endpoint(), Action::Fetch).await?
+            else {
+                return Err(DeviceError::Invalid);
+            };
+            let history = account
+                .installation
+                .receive(&account.key, account.auth.binding.stream, &package)
+                .map_err(|_| DeviceError::Invalid)?;
+            if history.revision() != revision || !history.extends(&current) {
+                return Err(DeviceError::Changed);
+            }
+        }
+        self.manage()?;
+        let db = self.shared.db.lock().map_err(|_| DeviceError::Storage)?;
+        let mut active = account.location.write().map_err(|_| DeviceError::Storage)?;
+        if *active != previous
+            || db
+                .read_local::<Option<Location>>(PERSONAL)
+                .map_err(|_| DeviceError::Storage)?
+                .as_ref()
+                != Some(&previous)
+        {
+            return Err(DeviceError::Changed);
+        }
+        db.write_local(PERSONAL, &next)
+            .map_err(|_| DeviceError::Storage)?;
+        *active = next;
+        change.confirmed();
+        Ok(())
     }
 
     /// The original address and token in the OS-wrapped profile stay fixed.

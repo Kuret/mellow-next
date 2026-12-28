@@ -45,6 +45,33 @@ pub async fn run(shared: Arc<Shared>, profile: Profile, online: watch::Receiver<
 }
 
 async fn network(shared: Arc<Shared>, mut profile: Profile, mut online: watch::Receiver<bool>) {
+    // A locked child inherits its parent's continuity before going online.
+    // Wait for that handoff before creating any shared state here.
+    while !*online.borrow_and_update() {
+        shared.status(Connection::Offline);
+        if online.changed().await.is_err() {
+            return;
+        }
+    }
+    let continuity = shared.continuity();
+    let mut changing = continuity.switching();
+    while changing.wait_for(|busy| !*busy).await.is_ok() {
+        let _active = continuity.connections.read().await;
+        // Changing the pin interrupts every socket, retry delay and paused
+        // connection, including the checkpoint publisher on each stream.
+        tokio::select! {
+            biased;
+            _ = changing.changed() => continue,
+            _ = active_network(&shared,&mut profile,&mut online) => return,
+        }
+    }
+}
+
+async fn active_network(
+    shared: &Arc<Shared>,
+    profile: &mut Profile,
+    online: &mut watch::Receiver<bool>,
+) {
     let mut wait = 100;
     loop {
         if !*online.borrow_and_update() || shared.view.borrow().held.is_some() {
@@ -87,8 +114,8 @@ async fn network(shared: Arc<Shared>, mut profile: Profile, mut online: watch::R
                 wait = 100;
                 continue;
             }
-            outcome = cycle(&shared, &profile,&cached) => outcome,
-            _ = checkpoint::publish(&shared, &profile, &cached),
+            outcome = cycle(shared, profile,&cached) => outcome,
+            _ = checkpoint::publish(shared, profile, &cached),
                 if shared.account.get().is_some() => return,
         };
         match outcome {

@@ -39,13 +39,17 @@ type Result<T> = std::result::Result<T, DeviceError>;
 
 impl Account {
     pub(super) async fn request(&self, action: Action) -> Result<Reply> {
+        self.request_at(&self.endpoint(), action).await
+    }
+
+    pub(super) async fn request_at(&self, endpoint: &str, action: Action) -> Result<Reply> {
         let request = Request {
             version: VERSION,
             account: self.auth.binding.stream,
             action,
         };
         match link::remote::exchange(
-            &self.endpoint(),
+            endpoint,
             "/v1/devices",
             &self.auth.token,
             &request,
@@ -95,6 +99,16 @@ impl Account {
         }
         if roster.revision != self.history().revision() {
             return Err(DeviceError::Changed);
+        }
+        self.check_members(roster)
+    }
+
+    pub(super) fn check_members(
+        &self,
+        roster: Roster,
+    ) -> Result<(DeviceList, Vec<Option<Recipient>>)> {
+        if !roster.revision.valid() || !(1..=LIMIT).contains(&roster.members.len()) {
+            return Err(DeviceError::Invalid);
         }
         let me = self.auth.binding;
         let mut keys = vec![];

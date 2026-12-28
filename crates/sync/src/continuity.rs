@@ -17,6 +17,8 @@ pub(crate) enum Check {
 #[derive(Clone)]
 pub(crate) struct Continuity {
     decision: watch::Sender<Check>,
+    switching: watch::Sender<bool>,
+    pub(crate) connections: Arc<tokio::sync::RwLock<()>>,
     positions: Arc<Mutex<BTreeMap<Id, Position>>>,
 }
 
@@ -33,6 +35,8 @@ impl Shared {
             };
             Continuity {
                 decision: watch::channel(initial).0,
+                switching: watch::channel(false).0,
+                connections: Arc::default(),
                 positions: Arc::default(),
             }
         })
@@ -70,7 +74,36 @@ impl Shared {
     }
 }
 
+// Cancelling a change before the journal commit resumes the old
+// connections. Only an explicit success resets a previous identity pause.
+pub(crate) struct Switch<'a>(&'a Continuity);
+impl Switch<'_> {
+    pub fn confirmed(&self) {
+        self.0.decision.send_replace(Check::Waiting);
+    }
+}
+impl Drop for Switch<'_> {
+    fn drop(&mut self) {
+        self.0.switching.send_replace(false);
+    }
+}
+
 impl Continuity {
+    pub fn switching(&self) -> watch::Receiver<bool> {
+        self.switching.subscribe()
+    }
+    pub fn begin_switch(&self) -> Option<Switch<'_>> {
+        self.switching
+            .send_if_modified(|busy| {
+                if *busy {
+                    return false;
+                }
+                *busy = true;
+                true
+            })
+            .then(|| Switch(self))
+    }
+
     pub fn remember(&self, stream: Stream, seq: Seq, op: Id) {
         let mut positions = self.positions.lock().unwrap();
         if positions.get(&stream.scope).is_none_or(|old| old.seq < seq) {
@@ -95,6 +128,10 @@ impl Continuity {
 
     /// Keep the full overlap check for our own stream. Each sibling costs
     /// only one previously disclosed position in the existing handshake.
+    pub fn positions(&self) -> Vec<Position> {
+        self.positions.lock().unwrap().values().copied().collect()
+    }
+
     pub fn siblings(&self, current: Id) -> Vec<Position> {
         self.positions
             .lock()
