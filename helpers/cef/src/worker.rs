@@ -75,7 +75,7 @@ struct State {
     #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
     layer: ubo::Layer,
     web: bool,
-    composing: AtomicBool,
+    ime: Mutex<composition::Ime>,
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -100,7 +100,7 @@ impl State {
             downloads: Mutex::default(),
             output,
             web,
-            composing: AtomicBool::new(false),
+            ime: Mutex::default(),
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
@@ -565,7 +565,7 @@ wrap_load_handler! {
             // the method inherited by a fragment or pushState on the old page.
             if frame.is_some_and(|f| f.is_main() == 1) {
                 self.state.cancel_capture();
-                self.state.composing.store(false, Ordering::Release);
+                self.state.ime.lock().unwrap().abandon();
                 self.state.navigation.lock().unwrap().load_start();
             }
         }
@@ -701,7 +701,8 @@ wrap_client! {
             if source == ProcessId::RENDERER && let Some(message) = message {
                 match CefString::from(&message.name()).to_string().as_str() {
                     edits::EDITED => self.state.emit(WebEvent::Edited),
-                    edits::IME_BLUR => self.state.composing.store(false, Ordering::Release),
+                    edits::IME_BLUR => self.state.ime.lock().unwrap().abandon(),
+                    edits::IME_READY => self.state.ime.lock().unwrap().ready(),
                     _ => return 0,
                 }
                 return 1;

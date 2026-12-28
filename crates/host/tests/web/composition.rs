@@ -103,6 +103,12 @@ pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
 }
 
 #[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_focus_during_composition() -> Result<()> {
+    change_focus(Tab::open, "otp")
+}
+
+#[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_focus_during_composition() -> Result<()> {
     change_focus(Tab::gecko, "otp")

@@ -126,6 +126,7 @@ impl View {
         }
         #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
         self.blocker.poll(&self.host, &self.state, self.hidden);
+        self.flush_ime();
         self.state.expire_dialog();
         self.state.expire_download();
         self.state.expire_files();
@@ -161,7 +162,35 @@ impl View {
         });
     }
 
+    fn flush_ime(&mut self) {
+        loop {
+            let next = self.state.ime.lock().unwrap().next();
+            match next {
+                Ok(None) => break,
+                Ok(Some(action)) => self.apply(Control::Web(action)),
+                Err(()) => {
+                    self.host.ime_cancel_composition();
+                    self.state.emit(WebEvent::InputInterrupted);
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn dispatch(&mut self, command: Control) {
+        if self.closing || self.closed() {
+            return;
+        }
+        if self.state.web {
+            self.flush_ime();
+            if self.state.ime.lock().unwrap().defer(&command) {
+                return;
+            }
+        }
+        self.apply(command);
+    }
+
+    fn apply(&mut self, command: Control) {
         if self.closing || self.closed() {
             return;
         }

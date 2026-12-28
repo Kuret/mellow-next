@@ -2,13 +2,81 @@
 //! late final string must not become ordinary input in the next document.
 use super::*;
 
+#[derive(Default)]
+pub(super) struct Ime {
+    active: bool,
+    waiting: Option<Instant>,
+    queue: std::collections::VecDeque<WebAction>,
+}
+
+impl Ime {
+    pub(super) fn abandon(&mut self) {
+        self.active = false;
+        self.ready();
+        self.queue.clear();
+    }
+
+    pub(super) fn ready(&mut self) {
+        self.waiting = None;
+    }
+
+    fn begin(&mut self, initial: bool) -> bool {
+        if !self.active && !initial {
+            return false;
+        }
+        self.active = true;
+        self.waiting = Some(Instant::now());
+        true
+    }
+
+    fn end(&mut self) -> bool {
+        self.ready();
+        std::mem::take(&mut self.active)
+    }
+
+    // Only keyboard input depends on a pending preedit. A focus change,
+    // a navigation, a hidden view or an explicit cancel must cut ahead.
+    pub(super) fn defer(&mut self, command: &Control) -> bool {
+        use WebAction::*;
+        if self.waiting.is_some()
+            && let Control::Web(
+                action @ (Compose { .. }
+                | CommitComposition(_)
+                | FinishComposition
+                | Text(_)
+                | Edit(_)
+                | Paste(_)
+                | Key { .. }),
+            ) = command
+        {
+            self.queue.push_back(action.clone());
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn next(&mut self) -> Result<Option<WebAction>, ()> {
+        if let Some(sent) = self.waiting {
+            if self.queue.len() >= 64 || sent.elapsed() >= Duration::from_secs(2) {
+                self.abandon();
+                return Err(());
+            }
+            return Ok(None);
+        }
+        Ok(self.queue.pop_front())
+    }
+}
+
 impl State {
     fn stop_composition(&self) -> bool {
-        self.composing.swap(false, Ordering::AcqRel)
+        self.ime.lock().unwrap().end()
     }
 
     fn cancel_composition(&self, host: &BrowserHost) {
-        if self.stop_composition() {
+        let mut ime = self.ime.lock().unwrap();
+        if ime.active {
+            ime.abandon();
+            drop(ime);
             host.ime_cancel_composition();
         }
     }
@@ -41,8 +109,8 @@ impl State {
                 }
                 if *initial {
                     self.cancel_composition(host);
-                    self.composing.store(true, Ordering::Release);
-                } else if !self.composing.load(Ordering::Acquire) {
+                }
+                if !self.ime.lock().unwrap().begin(*initial) {
                     return true;
                 }
                 let line = CompositionUnderline {
@@ -94,7 +162,7 @@ impl State {
     }
 
     pub(super) fn composition_bounds(&self, glyphs: Option<&[Rect]>) {
-        if !self.composing.load(Ordering::Acquire) || self.covered() {
+        if !self.ime.lock().unwrap().active || self.covered() {
             return;
         }
         let Some(first) = glyphs.and_then(|rects| rects.first()) else {
@@ -106,5 +174,44 @@ impl State {
             y: first.y.clamp(0, height - 1) as u32,
             height: first.height.clamp(1, height) as u32,
         });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_confirmed_preedit_releases_the_key_queue() {
+        let mut ime = Ime::default();
+        let commit = WebAction::CommitComposition("日本".into());
+        let next = WebAction::Text("!".into());
+        assert!(!ime.begin(false));
+        assert!(ime.begin(true));
+        for action in [&commit, &next] {
+            assert!(ime.defer(&Control::Web(action.clone())));
+        }
+        assert!(!ime.defer(&Control::Freeze(true)));
+        assert!(!ime.defer(&Control::Web(WebAction::CancelComposition)));
+        assert!(ime.next().unwrap().is_none());
+        ime.ready();
+        assert_eq!(ime.next().unwrap(), Some(commit.clone()));
+        assert!(ime.end());
+        assert_eq!(ime.next().unwrap(), Some(next));
+        assert!(ime.begin(true));
+        assert!(ime.defer(&Control::Web(commit)));
+        ime.abandon();
+        ime.ready();
+        assert!(ime.next().unwrap().is_none());
+        assert!(!ime.end());
+    }
+
+    #[test]
+    fn a_stalled_preedit_cannot_replay_a_late_commit() {
+        let mut ime = Ime::default();
+        assert!(ime.begin(true));
+        assert!(ime.defer(&Control::Web(WebAction::CommitComposition("late".into()))));
+        ime.waiting = Some(Instant::now() - Duration::from_secs(3));
+        assert_eq!(ime.next(), Err(()));
+        assert!(!ime.active);
+        assert!(ime.queue.is_empty());
     }
 }

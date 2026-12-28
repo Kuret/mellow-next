@@ -19,19 +19,38 @@ pub fn reply(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
 
 pub const EDITED: &str = "MellowInput";
 pub const IME_BLUR: &str = "MellowCompositionBlur";
+pub const IME_READY: &str = "MellowCompositionReady";
 
 // Create the listener in a closure before any page script runs. No global
-// bridge object is installed. Neither message contains page text.
+// bridge object is installed. None of the messages contain page text.
 const LISTENER: &str = r#"(notify => {
     // A site may focus another field during composition. Chromium commits
     // the old preedit itself on blur. Invalidate any late IME updates even
     // if compositionend has already run by the time blur fires.
-    let composing;
+    let composing, revision = 0, active = false;
     addEventListener("compositionstart", event => {
-        if (event.isTrusted) composing = event.target;
+        if (!event.isTrusted) return;
+        composing = event.target;
+        active = true;
+        revision++;
+    }, true);
+    // A conversion and its commit can arrive together. A site may
+    // change focus in its input listener. A task (not a microtask)
+    // runs after the edit, its listeners and the resulting blur.
+    const { port1, port2 } = new MessageChannel();
+    const acknowledge = port2.postMessage.bind(port2);
+    port1.onmessage = event => {
+        if (active && event.data === revision) notify(false, false);
+    };
+    addEventListener("compositionupdate", event => {
+        if (event.isTrusted && active && composing === event.target) acknowledge(++revision);
+    }, true);
+    addEventListener("compositionend", event => {
+        if (event.isTrusted && composing === event.target) active = false;
     }, true);
     addEventListener("blur", event => {
         if (!event.isTrusted || composing !== event.target) return;
+        active = false;
         composing = undefined;
         notify(true);
     }, true);
@@ -59,7 +78,11 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> i32 {
-            let kind = if arguments.is_some_and(|args| !args.is_empty()) { IME_BLUR } else { EDITED };
+            let kind = match arguments.map_or(0, |args| args.len()) {
+                0 => EDITED,
+                1 => IME_BLUR,
+                _ => IME_READY,
+            };
             if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame())
                 && let Some(mut message) = process_message_create(Some(&CefString::from(kind))) {
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
