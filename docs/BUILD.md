@@ -1,6 +1,6 @@
 # Build Mellow Next
 
-Run commands from the repository root. Rustup reads the toolchain pin. Keep Cargo’s default `target` directory. The scripts use it for generated bindings, native libraries and downloaded browser components. The main workspace and the optional CEF helper have separate lockfiles.
+Run commands from the repository root. Rustup reads the toolchain pin. Keep Cargo’s default `target` directory. The scripts use it for generated bindings, native libraries and downloaded browser components. The main workspace, CEF helper and WebKitGTK helper each have their own lockfile.
 
 ## Core and relay
 
@@ -158,6 +158,25 @@ bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
 ```
 
 On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). For the separate Linux build that runs upstream uBlock Origin, see [Full uBlock Origin on Chromium](CHROMIUM-UBO.md).
+
+### WebKitGTK on Linux
+
+Install the development packages for GTK 4.18 or later and [WebKitGTK 6.0](https://webkitgtk.org/reference/webkitgtk/stable/) version 2.54.6 or later. The helper uses the distribution’s WebKitGTK libraries and sandbox. The build script compiles the pinned request filters before the first page opens.
+
+```sh
+scripts/webkit-lab.sh
+MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh
+```
+
+The first command builds the debug helper and runs the WebKit tests. For the [three-engine check](RESULTS.md#linux-webkit), build the pointer and run this from the repository root with `MELLOW_BIN` pointing to the extracted `Mellow-Next` directory. Use the same private display tools as the other desktop checks below.
+
+```sh
+cargo build --locked -p mellow-wayland --example smoke-pointer
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
+MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit" python3 scripts/browser-smoke.py --three-engines
+```
+
+The optional package contains the helper and its compiled filters. Install WebKitGTK separately. Use `./Mellow-Next --webkit` to enable the helper in the extracted build.
 
 ### Ladybird on Linux
 

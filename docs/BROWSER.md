@@ -39,7 +39,7 @@ Use Command on macOS, except for Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+M. To switch 
 
 Right-click a link on desktop, or press and hold it on Android, iPhone or iPad. Choose **Open link in new tab** to load it now. Choose **Open in background** to save the tab without loading the page on any device. On desktop, middle-clicking a link does the same. Select the tab when you’re ready to load it.
 
-New tabs from links appear next to the original tab in the same folder. Links from Essentials go to the current Space’s main list. On desktop and Android, if both engines are available, **Open link in Chromium** and **Open link in Gecko** set the engine for the new tab only. On iPhone and iPad, the link menu is available in ordinary Spaces only.
+New tabs from links appear next to the original tab in the same folder. Links from Essentials go to the current Space’s main list. When available, **Open link in Chromium**, **Open link in Gecko** and **Open link in WebKit** set the engine for the new tab only. On iPhone and iPad, the link menu is available in ordinary Spaces only.
 
 Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press **Tab** repeatedly to see the list. Release **Ctrl** to switch to the highlighted tab or press **Escape** to stay on the current tab. The list includes Essentials, tabs inside folders and recovered pages in the current Space. Highlighting a tab makes no requests. Only your final choice can load a page or its split. Each device keeps its own order.
 
@@ -100,14 +100,14 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 
 | Build | Local engines and filtering |
 |---|---|
-| Linux and Windows with both helpers | Chromium through CEF by default. Gecko with full uBlock Origin is available from the engine picker. |
+| Linux and Windows | Chromium through CEF by default. If Gecko is installed, choose it for full uBlock Origin. Some Linux packages also let you [enable WebKit](#try-webkit-on-linux). |
 | macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Both engines still need native Mac testing. |
 | Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
-**Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. **Compare with Gecko** or **Compare with Chromium** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
+**Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. Choosing **Compare with Chromium**, **Compare with Gecko** or **Compare with WebKit** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
 
-On desktop, ordinary Spaces share one profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium has separate cookies and storage.
+On desktop, ordinary Spaces share one profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium or WebKit has separate cookies and storage.
 
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.
 
@@ -121,17 +121,23 @@ If the extracted Linux x64 package includes `cef-ubo`, quit Mellow Next and run 
 
 The experimental helper has its own Chromium profile. Ordinary Spaces share that profile, so you may need to sign in again the first time you launch with this helper. Linked comparisons still use fresh profiles. Preview and isolated Spaces keep using their standard helpers. If uBlock Origin stops, Chromium tabs in that profile stop too. Choose **Try again** to repeat the blocker check. Save your work before you try this helper.
 
+### Try WebKit on Linux
+
+If the extracted package has a `webkit` folder, install the [WebKitGTK 6.0](https://webkitgtk.org/) runtime, version 2.54.6 or later. Quit Mellow Next, run `./Mellow-Next --webkit` and choose **WebKit** under **Ctrl+E**. You can combine this with `--chromium-ubo`. Launch without `--webkit` to return to the usual engine choices. Other devices keep their requested engine even when this device uses a fallback.
+
+This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. File transfers, site prompts, camera, microphone and developer tools are unavailable in this helper.
+
 ### Compare with linked input
 
-Use this to test a site you control. **A click can make a real change twice.** Start with a test account or a page that needs no sign-in. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
+Use this to test a site you control. **A click can make a real change in every pane.** Start with a test account or a page that needs no sign-in. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
 
 1. Open a tab in an ordinary Space and load a test page. On desktop press **Ctrl+E**. On Android, press and hold the tab and choose **Tab engine**.
-2. Choose **Compare with linked input…**, then **Lead with Chromium** or **Lead with Gecko**. Each engine opens the address in a fresh profile on this device. The test pages stay on this device and leave history and the saved split unchanged.
-3. Use the leading pane. Try a click or tap, a drag, scrolling inside a list and hovering with a mouse. Both engines check the page, the focused element and the target control before either pane acts. A button can sit in different places in the two layouts. After a scroll, the other pane can adjust to the same percentage.
+2. Choose **Compare with linked input…**. If three engines are available, choose a pair or all three. Pick the engine that will lead. Each engine opens the address in a fresh profile on this device. The test pages stay on this device and leave history and the saved split unchanged.
+3. Use the leading pane. Try a click or tap, a drag, scrolling inside a list and hovering with a mouse. Mellow checks the page, the focused element and the target control in every engine before sending the action. The button can sit in a different place in each layout. After a scroll, the other panes can adjust to the same percentage.
 4. To change the leading engine, select it in the comparison sidebar or tap its header on Android. Choose **Pause linked input** on desktop or **Use separately** on Android before typing. Text, clipboard contents and browser shortcuts stay local to the pane you use.
-5. If input pauses, check the page in each engine. Choose **Use separately** to work in just one pane. Once the pages agree again, choose **Link input** on desktop or **Link** on Android. **Restart both** reloads the starting address in fresh profiles. Closing the comparison discards both test pages.
+5. If input pauses, check the page in each engine. Choose **Use separately** to work in just one pane. Once the pages agree again, choose **Link input** on desktop or **Link** on Android. Choose **Restart comparison** on desktop or **Restart both** on Android to reload the starting address in fresh profiles. Closing the comparison discards all test pages.
 
-A match can’t predict what a site’s code will do. Mellow pauses at known sensitive controls, including password fields and submit buttons. It also pauses at embedded frames and some custom controls. Choose **Compare with Gecko** or **Compare with Chromium** for two independent tabs you want to keep.
+A match can’t predict what a site’s code will do. Mellow pauses at known sensitive controls, including password fields and submit buttons. It also pauses at embedded frames and some custom controls. Choose **Compare with Chromium**, **Compare with Gecko** or **Compare with WebKit** for two independent tabs you want to keep.
 
 Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
 
@@ -192,7 +198,7 @@ Tap the device indicator to stop access without reloading. Mellow Next also asks
 
 Check that **Settings → Site data → Keep site data after quitting** is on, or type `> site data` in Finder. If it’s off, turn it on before signing in. Changing the setting starts a fresh profile. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit. Quitting or locking clears temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch.
 
-Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in both engines, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
+Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in every engine, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
 
 **Earlier Windows previews** · Under Wine, a long path caused Chromium to use its default profile in two isolated Spaces. If you saved site data in an earlier Windows preview, use each affected site’s account settings to sign out of all sessions for that test account. The current build checks the site data folder before opening pages. It leaves Chromium’s default profile alone because other apps may use it. If an earlier isolated Space still uses a long path, **Clear site data** in that Space creates a fresh store at a shorter path. This clears both engines in the selected isolated Space.
 

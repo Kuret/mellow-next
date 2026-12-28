@@ -2,7 +2,7 @@
 
 **28 December 2026 · Private test build**
 
-The Linux package ran two live engines in one GPUI window. Five independent desktop processes also stayed in sync on the same host. A run on all five physical devices is still pending. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
+An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one GPUI window. Five independent desktop processes also stayed in sync on the same host. A run on all five physical devices is still pending. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
@@ -15,6 +15,15 @@ The [Ladybird experiment](LADYBIRD.md) ran separately on Linux with two pinned r
 - In the [Android rehearsal](UPDATES.md#check-the-android-menu), opening **Browser updates** in build 41 sent no request. A check fetched metadata only. Cancelling removed the partial file. A retry saved a byte-for-byte copy of the signed build 42 APK. Neither the file picker nor the menu launched an installer. Robolectric supplied the Android package records and picker. The verifier ran on Linux. Both APKs passed `apksigner` checks.
 - In an offline [engine upgrade test](UPDATES.md#check-both-engine-upgrades), Chromium 158.0.8127.89 and Gecko 162.0.1 wrote data to disposable profiles. Chromium 158.0.8127.108 and Gecko 162.0.2 from the verified archive reopened the saved data. A second profile started clean and kept its data after the first profile was erased. The stock Chromium test used the same helper with two CEF runtimes. In Gecko and the optional Chromium build, uBlock Origin kept an element picker rule across the update from 1.78.0 to 1.78.2. Linux and Windows under Wine both rejected missing, older and damaged replacements for the signed Gecko extension, leaving the installed file intact.
 - These tests use private test keys. Production signing, a release mirror and native operating system update checks remain open.
+
+## Linux WebKit
+
+The [optional Linux helper](BUILD.md#webkitgtk-on-linux) ran with WebKitGTK 2.54.6 on a private Wayland display. The test host loaded the libraries from a separate staging directory. The Linux package relies on the target distribution to supply them.
+
+- All 21 helper integration tests passed. Ordinary Spaces shared a profile and two isolated Spaces kept separate cookies, local storage, IndexedDB, cache entries and service workers. The tests also exercised clearing and reopening profiles, Preview, wheel input, rapid edits, selection, history, muting, full-screen video and find in page.
+- WebKit compiled 124,384 request rules and exceptions. In the test page, enabling protection blocked a script and hid the ad. Disabling protection restored both. Changing protection preserved an edited draft and a form result.
+- In one GPUI window, WebKit led Chromium and Gecko through a hover and a click. All three reached the same address. Chromium then led a drag and nested scrolling in both directions. When one page said **Keep** where the others said **Remove**, input paused before the click reached any pane.
+- Selecting just Gecko and WebKit opened that pair. The other browser window received only the original tab. These checks used local pages, a software renderer and synthetic profiles.
 
 ## Browser checks
 
