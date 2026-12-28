@@ -362,6 +362,126 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             raise
 
 
+def check_site_data(engine, key, title, pixel, restart, owners):
+    # Reuse the private Wayland tests' same-origin cookie + localStorage check.
+    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+
+    def enter(value):
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    def new(value):
+        key("ctrl+t")
+        enter(value)
+
+    def shown(expected):
+        wait_for(lambda: matches(pixel(), expected), 25)
+
+    def orchard():
+        wait_for(lambda: "Orchard" in title())
+
+    def back():
+        key("ctrl+shift+l")
+        wait_for(lambda: "Loose stone" in title())
+        shown(green)
+
+    initial, green, purple = (
+        tuple(bytes.fromhex(checks[color]))
+        for color in ("GECKO" if engine == "Gecko" else "BLUE", "GREEN", "PLUM")
+    )
+    with checks["site"]() as (base, visits, requests):
+
+        def remember():
+            new(base + "/stay")
+            shown(initial)
+            new(base + "/article")
+            shown(green)
+
+        try:
+            if engine == "Gecko":
+                new("> default engine")
+                key("Down")
+                key("Down")
+                key("Return")
+            remember()
+            key("ctrl+shift+n")
+            enter("Camera club")
+            wait_for(lambda: title() == "Mellow Next")
+            new(base + "/article")
+            shown(green)
+            assert requests["cookie"] == 2
+            print(f"{engine} kept the same sign-in across two ordinary Spaces.")
+            new("> new isolated")
+            enter("Orchard")
+            orchard()
+            remember()
+            assert requests["cookie"] == 3
+            back()
+            new("> new isolated")
+            enter("River")
+            wait_for(lambda: "River" in title())
+            new(base + "/article")
+            shown(purple)
+            assert requests["cookie"] == 3
+            back()
+            new("> orchard")
+            orchard()
+            key("ctrl+2")
+            shown(green)
+            assert requests["cookie"] == 4
+            back()
+            before = visits.copy()
+            restart()
+            assert visits == before
+            key("ctrl+1")
+            shown(green)
+            new("> orchard")
+            orchard()
+            key("ctrl+2")
+            shown(green)
+            print(f"{engine} reopened the isolated sign-in after lock and restart.")
+            assert requests["cookie"] == 6
+            before_clear = owners()
+            assert len(before_clear) == 3
+            new("> site data")
+            key("Down")
+            key("Return")
+            key("Down")
+            key("Return")
+
+            def rotated():
+                now = owners()
+                return len(now) == 3 and len(now & before_clear) == 2
+
+            wait_for(rotated, 15)
+            time.sleep(0.25)
+            key("ctrl+2")
+            shown(purple)
+            assert requests["cookie"] == 6
+            new(base + "/stay")
+            shown(initial)
+            key("ctrl+2")
+            key("ctrl+r")
+            shown(green)
+            assert requests["cookie"] == 7
+            new("> site data")
+            key("Return")
+            key("Down")
+            key("Return")
+            wait_for(lambda: len(owners()) == 2, 15)
+            time.sleep(0.25)
+            key("ctrl+2")
+            shown(purple)
+            back()
+            key("ctrl+r")
+            wait_for(lambda: requests["cookie"] == 8)
+            shown(green)
+            print("Clearing the isolated Space left both ordinary Spaces signed in.")
+        except Exception:
+            print("Site data check failed", visits, requests, owners())
+            raise
+
+
 def check_window(options, start, env, root):
     gpu = options.proton is not None
     scale = options.scale
@@ -384,7 +504,7 @@ def check_window(options, start, env, root):
     def find():
         alive()
         result = sp.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "^Mellow Next$"],
+            ["xdotool", "search", "--onlyvisible", "--name", "Mellow Next$"],
             check=False,
             capture_output=True,
             timeout=3,
@@ -396,16 +516,22 @@ def check_window(options, start, env, root):
         alive()
         return ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
 
-    window = wait_for(find, 30)
-    checked("xdotool", "windowactivate", "--sync", window)
-    time.sleep(0.5)
-    geometry = dict(
-        line.split("=", 1)
-        for line in checked("xdotool", "getwindowgeometry", "--shell", window)
-        .decode()
-        .splitlines()
-    )
-    left, top, width, height = (int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+    def locate():
+        window = wait_for(find, 30)
+        checked("xdotool", "windowactivate", "--sync", window)
+        time.sleep(0.5)
+        geometry = dict(
+            line.split("=", 1)
+            for line in checked("xdotool", "getwindowgeometry", "--shell", window)
+            .decode()
+            .splitlines()
+        )
+        left, top, width, height = (
+            int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")
+        )
+        return window, left, top, width, height
+
+    window, left, top, width, height = locate()
 
     def pixel(image, x, y):
         return image.getpixel((left + round(x), top + round(y)))
@@ -434,6 +560,33 @@ def check_window(options, start, env, root):
             and matches(center(image), (64, None, 191))
             and not covered(image)
         )
+
+    if options.device_sites:
+
+        def restart():
+            nonlocal process, window, left, top, width, height
+            key("alt+F4")
+            if process.wait(timeout=18) != 0:
+                raise RuntimeError("The first window closed with an error.")
+            process = start(
+                "peer-restored", "wine", APP, *profile, "--exit-after", "100", env=env
+            )
+            window, left, top, width, height = locate()
+
+        drive = Path(env["WINEPREFIX"]) / "drive_c"
+        check_site_data(
+            options.device_sites,
+            key,
+            lambda: checked("xdotool", "getwindowname", window).decode().strip(),
+            lambda: pixel(snapshot(), width - 64 * scale, 70 * scale),
+            restart,
+            lambda: set((drive / DATA[3:]).rglob("*.owner")),
+        )
+        key("alt+F4")
+        if process.wait(timeout=18) != 0:
+            raise RuntimeError("The restored window closed with an error.")
+        assert not list((drive / "users").glob("*/AppData/Local/Chromium/User Data"))
+        return
 
     if options.linked:
 
@@ -708,6 +861,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--login", action="store_true")
@@ -721,10 +875,10 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
     if args.system_wine and not (
-        args.proton and (args.wheel or args.login or args.linked)
+        args.proton and (args.wheel or args.login or args.linked or args.device_sites)
     ):
         parser.error(
-            "Use --system-wine with --proton and --wheel, --linked or --login."
+            "Use --system-wine with --proton and --wheel, --linked, --login or --device-sites."
         )
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
