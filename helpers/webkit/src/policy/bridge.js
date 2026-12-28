@@ -32,6 +32,10 @@
                 try { result = JSON.stringify(mellowTarget(document, JSON.parse(cmd.slice(8)))); }
                 catch { /* An empty reply pauses linked input. */ }
             }
+            if (cmd.startsWith("choose ")) {
+                try { result = String(globalThis.mellowChoose(...JSON.parse(cmd.slice(7)))); }
+                catch { /* Missing input or cancelled dialog. */ }
+            }
             if (cmd === "exit" && document.fullscreenElement)
                 document.exitFullscreen().catch(() => {});
             // An address request just asks for the next current location.

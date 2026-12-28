@@ -1,6 +1,6 @@
 //! Route a file request through the desktop review. Each path given to
 //! WebKit is a copy in the supervisor's temporary per-view staging area.
-use crate::{Output, page::WORLD};
+use crate::{Output, page::WORLD, policy::Navigation};
 use mellow_surface::{
     UploadEvent as Event, UploadId, UploadReply, UploadRequest, WebEvent, dialog_origin,
     upload_folder,
@@ -12,7 +12,7 @@ use std::{
 };
 use webkit6::{
     FileChooserRequest, LoadEvent, UserContentInjectedFrames, UserContentManager, UserScript,
-    UserScriptInjectionTime, WebView, gio, glib, prelude::*,
+    UserScriptInjectionTime, WebView, glib, prelude::*,
 };
 
 pub struct Picker {
@@ -20,6 +20,7 @@ pub struct Picker {
     hidden: Cell<bool>,
     next: Cell<u32>,
     current: RefCell<Option<Pending>>,
+    navigation: Rc<RefCell<Navigation>>,
 }
 
 struct Pending {
@@ -34,6 +35,7 @@ impl Picker {
     pub fn install(
         web: &WebView,
         manager: &UserContentManager,
+        navigation: Rc<RefCell<Navigation>>,
         out: Output,
         enabled: bool,
     ) -> Rc<Self> {
@@ -42,6 +44,7 @@ impl Picker {
             hidden: Cell::new(false),
             next: Cell::new(0),
             current: RefCell::new(None),
+            navigation,
         });
         if enabled {
             manager.add_script(&UserScript::for_world(
@@ -136,43 +139,33 @@ impl Picker {
 
     fn check(self: &Rc<Self>, web: &WebView, request: &UploadRequest, answer: Option<UploadReply>) {
         let id = request.id;
-        let script = format!(
-            "globalThis.mellowChoose({id}, {}, {})",
-            request.multiple,
-            answer.is_some()
-        );
+        let command = format!("choose [{id},{},{}]", request.multiple, answer.is_some());
         let owner = Rc::downgrade(self);
         let weak = web.downgrade();
-        web.evaluate_javascript(
-            &script,
-            Some(WORLD),
-            None,
-            gio::Cancellable::NONE,
-            move |result| {
-                let Some(p) = owner.upgrade() else { return };
-                let mut current = p.current.borrow_mut();
-                let Some(job) = current.as_mut().filter(|j| j.request.id == id) else {
-                    return;
-                };
-                if !result.is_ok_and(|v| v.is_boolean() && v.to_boolean())
-                    || !weak
-                        .upgrade()
-                        .is_some_and(|w| w.is_mapped() && w.uri().as_deref() == Some(&job.page))
-                    || p.hidden.get()
-                    || job.started.elapsed() >= Duration::from_secs(180)
-                {
-                    drop(current);
-                    p.cancel();
-                } else if let Some(reply) = answer {
-                    drop(current);
-                    p.finish(paths(p.out, reply));
-                } else {
-                    job.shown = true;
-                    p.out
-                        .send(WebEvent::Upload(Event::Show(job.request.clone())));
-                }
-            },
-        );
+        self.navigation.borrow_mut().query(command, move |result| {
+            let Some(p) = owner.upgrade() else { return };
+            let mut current = p.current.borrow_mut();
+            let Some(job) = current.as_mut().filter(|j| j.request.id == id) else {
+                return;
+            };
+            if result.as_deref() != Some("true")
+                || !weak
+                    .upgrade()
+                    .is_some_and(|w| w.is_mapped() && w.uri().as_deref() == Some(&job.page))
+                || p.hidden.get()
+                || job.started.elapsed() >= Duration::from_secs(180)
+            {
+                drop(current);
+                p.cancel();
+            } else if let Some(reply) = answer {
+                drop(current);
+                p.finish(paths(p.out, reply));
+            } else {
+                job.shown = true;
+                p.out
+                    .send(WebEvent::Upload(Event::Show(job.request.clone())));
+            }
+        });
     }
 
     pub fn hide(&self, hidden: bool) {

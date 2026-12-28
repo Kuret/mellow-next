@@ -255,7 +255,7 @@ impl Page {
             order,
             window,
             transfers: crate::download::Transfers::new(&web, out, files),
-            picker: crate::upload::Picker::install(&web, &manager, out, files),
+            picker: crate::upload::Picker::install(&web, &manager, navigation.clone(), out, files),
             web,
             manager,
             filter: filter.clone(),
