@@ -2990,7 +2990,10 @@ def exercise_downloads(root, mixed):
         print("A direct attachment works in a new tab without visiting it on the peer.")
 
 
-def exercise_storage(root, mixed):
+def exercise_storage(root, mixed, *, packaged_ubo=False):
+    command = [BIN / "mellow-desktop"]
+    if packaged_ubo:
+        command = [BIN / "Mellow-Next", "--chromium-ubo"]
     with (
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
@@ -2999,7 +3002,7 @@ def exercise_storage(root, mixed):
         def launch(i, name):
             return start(
                 name,
-                BIN / "mellow-desktop",
+                *command,
                 "--data",
                 root / f"db-{i}",
                 "--profile",
@@ -3019,7 +3022,7 @@ def exercise_storage(root, mixed):
         left.pixel(GREEN)
         assert requests["cookie"] == 1
         assert visits == Counter({"/entry": 1, "/article": 1})
-        if os.environ.get("MELLOW_CEF_UBO"):
+        if packaged_ubo or os.environ.get("MELLOW_CEF_UBO"):
             key("t", value="> logger")
             wait("Chromium logger", lambda: left.logger_toolbar(245))
             checked("wtype", "-s", "90", "-k", "Escape")
@@ -4709,6 +4712,9 @@ if __name__ == "__main__":
         "--stall", action="store_true", help="suspend a page helper on Linux"
     )
     mode.add_argument(
+        "--packaged-ubo", action="store_true", help="check the optional Linux uBlock Origin launcher"
+    )
+    mode.add_argument(
         "--storage", action="store_true", help="check site data across Spaces"
     )
     mode.add_argument(
@@ -4813,8 +4819,8 @@ if __name__ == "__main__":
             if args.device_sites
             else exercise_persistent
             if args.persistent
-            else exercise_storage
-            if args.storage
+            else partial(exercise_storage, packaged_ubo=args.packaged_ubo)
+            if args.storage or args.packaged_ubo
             else exercise_tools
             if args.tools
             else exercise_isolated
