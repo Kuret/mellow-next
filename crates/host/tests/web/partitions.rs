@@ -421,3 +421,74 @@ pub(super) fn mute(
     check(&mut left, false, false)?;
     Ok(())
 }
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_ordinary_and_two_isolated_profiles() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    ordinary_and_two_isolated_profiles(|profile, url, size| {
+        profile.chromium(binary.clone().into(), url, size, true)
+    })
+}
+
+#[test]
+#[ignore = "requires the Gecko helper"]
+fn gecko_ordinary_and_two_isolated_profiles() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    ordinary_and_two_isolated_profiles(|profile, url, size| {
+        profile.gecko(binary.clone().into(), url, size)
+    })
+}
+
+pub(super) fn ordinary_and_two_isolated_profiles(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let reserve = || mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4());
+    let ordinary = reserve()?;
+    let isolated = reserve()?;
+    let protected = reserve()?;
+    let mut regular = SiteData::saved(ordinary.clone());
+    let mut first = SiteData::saved(isolated.clone());
+    let mut second = SiteData::restricted(Some(protected.clone()));
+    let open = |profile: &mut SiteData, write: bool, expected: &str| -> Result<()> {
+        let path = if write { "write-saved" } else { "read-state" };
+        let host = launch(
+            profile,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        if profile.is_restricted() {
+            assert!(!host.can_request_capture());
+            assert!(!host.can_inspect());
+        }
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title(expected)
+    };
+    const NEW: &str = "Ready guest - - - - -";
+    const WRITE: &str = "Ready cookie local page index cache worker";
+    const SIGNED_IN: &str = "Ready cookie local - index cache worker";
+    open(&mut regular, true, WRITE)?;
+    open(&mut regular, false, SIGNED_IN)?;
+    open(&mut first, false, NEW)?;
+    open(&mut first, true, WRITE)?;
+    open(&mut first, false, SIGNED_IN)?;
+    open(&mut second, false, NEW)?;
+    open(&mut second, true, WRITE)?;
+    drop(first.retire());
+    drop(second.retire());
+    first = SiteData::saved(isolated.clone());
+    second = SiteData::restricted(Some(protected.clone()));
+    open(&mut first, false, SIGNED_IN)?;
+    open(&mut second, false, SIGNED_IN)?;
+    drop(first.retire());
+    isolated.erase()?;
+    first = SiteData::saved(reserve()?);
+    open(&mut first, false, NEW)?;
+    open(&mut second, false, SIGNED_IN)?;
+    open(&mut regular, false, SIGNED_IN)?;
+    drop((first, second, regular));
+    ordinary.erase()?;
+    protected.erase()?;
+    Ok(())
+}

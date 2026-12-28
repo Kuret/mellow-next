@@ -42,3 +42,8 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
     }
     assert!(!profile.in_use());
 }
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_ordinary_and_two_isolated_profiles() -> Result<()> {
+    partitions::ordinary_and_two_isolated_profiles(launch)
+}
