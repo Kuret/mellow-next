@@ -7,6 +7,8 @@ publish.workspace = true
 [features]
 # These opt-in checks require a separate build of CEF.
 extension-tests = []
+# A second, older engine may only run inside the offline rehearsal.
+patch-tests = []
 
 [dependencies]
 anyhow.workspace = true

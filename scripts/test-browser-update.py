@@ -16,6 +16,7 @@ from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
 from release_fixture import ROOT, Authority, mirror
+from release_patch import compare
 
 
 def demo(directory):
@@ -139,6 +140,7 @@ def inspect(work, browser, server, package, output):
         print(
             "The desktop waited for the update check and the download, verified the archive and saved it in a temporary Downloads folder."
         )
+        return waited
 
 
 def main():
@@ -149,7 +151,21 @@ def main():
         type=Path,
         help="Use a real unpaired Linux package instead of fixtures.",
     )
+    parser.add_argument(
+        "--prior-cef",
+        type=Path,
+        help="Test the upgrade from the earlier CEF Linux client archive.",
+    )
+    parser.add_argument(
+        "--prior-gecko",
+        action="store_true",
+        help="Test the upgrade from the separate Gecko fixture.",
+    )
     args = parser.parse_args()
+    if (args.prior_cef or args.prior_gecko) and not args.package:
+        parser.error(
+            "Provide the browser archive with --package for an engine upgrade."
+        )
     if not __debug__ or any(
         k.startswith("MELLOW_RELEASE_") or k == "MELLOW_TRIAL" for k in os.environ
     ):
@@ -176,7 +192,7 @@ def main():
                 subprocess.run(
                     build, cwd=ROOT, env={**os.environ, **channel}, check=True
                 )
-                inspect(
+                download = inspect(
                     work,
                     ROOT / "target/release/mellow-desktop",
                     server,
@@ -186,6 +202,8 @@ def main():
             finally:
                 # Restore the normal build without the throwaway trust anchor.
                 subprocess.run(build, cwd=ROOT, check=True)
+        if args.prior_cef or args.prior_gecko:
+            compare(work, download, args.prior_cef, args.prior_gecko)
 
 
 if __name__ == "__main__":

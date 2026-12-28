@@ -32,6 +32,9 @@ mod graphics;
 mod history;
 #[path = "web/partitions.rs"]
 mod partitions;
+#[cfg(all(target_os = "linux", feature = "patch-tests"))]
+#[path = "web/patch.rs"]
+mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
 #[path = "web/uploads.rs"]
