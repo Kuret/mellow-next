@@ -177,6 +177,27 @@ class MobileSiteDataTest {
         }
 
     @Test
+    fun aGeckoOnlyDeviceCanClearSitesRepeatedlyWithoutWaitingForAnAbsentProvider() = runBlocking {
+        val path = folder.newFolder().path
+        repeat(20) {
+            Session.open(path, null).use { core ->
+                val state = BrowserState(core, profiles = false)
+                val previous = state.sites!!.key
+                state.clearSites()
+                state.drain()
+                assertNotEquals(previous, state.sites?.key)
+                state.removeRetiredSites { old, separate ->
+                    assertFalse(separate)
+                    assertEquals(previous, old.key)
+                    !old.webViewPossible
+                }
+                assertTrue(core.retiredMobileSites().isEmpty())
+                state.close()
+            }
+        }
+    }
+
+    @Test
     fun clearingProtectedPagesReplacesTheirSharedPrivateContext() = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             core.createProtected(core.beginProtected(), "Test phrase for protected browser").use {

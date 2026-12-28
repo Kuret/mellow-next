@@ -11,7 +11,8 @@ import kotlinx.coroutines.*
 internal suspend fun LabApplication.eraseSites(sites: MobileSites, separate: Boolean): Boolean {
     if (!separate) blocker.runtime.storageController.clearDataForSessionContext(sites.gecko)
     // A provider may have been downgraded since this profile was created.
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return false
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+        return !sites.webViewPossible
     val store = ProfileStore.getInstance()
     if (sites.webView !in store.allProfileNames) return true
     try {

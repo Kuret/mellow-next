@@ -12,6 +12,16 @@ const MAX_PENDING: usize = 16;
 struct Record {
     active: Option<Id>,
     retired: Vec<Id>,
+    // Absent in older records, which may have used both engines. Only
+    // fresh stores created without named WebView support can opt out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gecko_only: Vec<Id>,
+}
+
+#[derive(uniffi::Record)]
+pub struct RetiredAndroidSite {
+    pub key: String,
+    pub webview: bool,
 }
 
 #[derive(Default)]
@@ -31,17 +41,32 @@ impl Session {
     /// Ordinary Spaces share their local store. A password-protected Space
     /// stays temporary until the user explicitly opts in on this device.
     pub fn mobile_site_storage(&self) -> Result<Option<String>, LabError> {
+        self.android_site_storage(true)
+    }
+
+    pub fn android_site_storage(&self, named_profiles: bool) -> Result<Option<String>, LabError> {
         self.require_site_access()?;
-        let mut current = self
+        let saved = self
             .client
             .read_local::<Record>(MOBILE)
-            .map_err(|_| LabError::Save)?
-            .active;
-        if current.is_none() && !self.is_protected() {
-            let new = Id::new_v4();
+            .map_err(|_| LabError::Save)?;
+        let mut current = saved.active;
+        let create = current.is_none() && !self.is_protected();
+        let upgrade = named_profiles && current.is_some_and(|id| saved.gecko_only.contains(&id));
+        if create || upgrade {
             self.client
                 .update_local(MOBILE, |record: &mut Record| {
-                    current = Some(*record.active.get_or_insert(new));
+                    if create && record.active.is_none() {
+                        let new = Id::new_v4();
+                        record.active = Some(new);
+                        if !named_profiles {
+                            record.gecko_only.push(new);
+                        }
+                    }
+                    current = record.active;
+                    if named_profiles {
+                        record.gecko_only.retain(|id| Some(*id) != current);
+                    }
                 })
                 .map_err(|_| LabError::Save)?;
         }
@@ -60,6 +85,15 @@ impl Session {
         &self,
         expected: Option<String>,
         remember: bool,
+    ) -> Result<Option<String>, LabError> {
+        self.change_android_sites(expected, remember, true)
+    }
+
+    pub fn change_android_sites(
+        &self,
+        expected: Option<String>,
+        remember: bool,
+        named_profiles: bool,
     ) -> Result<Option<String>, LabError> {
         self.require_site_access()?;
         if expected.is_none() && !remember
@@ -84,6 +118,9 @@ impl Session {
                     }
                     record.retired.push(id);
                 }
+                if !named_profiles && let Some(id) = next {
+                    record.gecko_only.push(id);
+                }
                 record.active = next;
                 applied = Ok(next.map(|id| id.to_string()));
             })
@@ -92,6 +129,14 @@ impl Session {
     }
 
     pub fn retired_mobile_sites(&self) -> Result<Vec<String>, LabError> {
+        Ok(self
+            .retired_android_sites()?
+            .into_iter()
+            .map(|site| site.key)
+            .collect())
+    }
+
+    pub fn retired_android_sites(&self) -> Result<Vec<RetiredAndroidSite>, LabError> {
         self.require_site_access()?;
         let record = self
             .client
@@ -103,7 +148,10 @@ impl Session {
         Ok(record
             .retired
             .into_iter()
-            .map(|id| id.to_string())
+            .map(|id| RetiredAndroidSite {
+                key: id.to_string(),
+                webview: !record.gecko_only.contains(&id),
+            })
             .collect())
     }
 
@@ -114,6 +162,7 @@ impl Session {
             .update_local(MOBILE, |record: &mut Record| {
                 if record.active != Some(id) {
                     record.retired.retain(|old| *old != id);
+                    record.gecko_only.retain(|old| *old != id);
                 }
             })
             .map_err(|_| LabError::Save)
@@ -336,6 +385,41 @@ mod tests {
         assert!(work.retired_mobile_sites().unwrap().is_empty());
         assert_eq!(work.mobile_site_id().unwrap(), next);
         assert_eq!(core.mobile_site_id().unwrap(), regular);
+    }
+
+    #[test]
+    fn only_a_generation_that_never_had_webview_can_skip_its_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let first = core.android_site_storage(false).unwrap().unwrap();
+        let second = core
+            .change_android_sites(Some(first.clone()), true, false)
+            .unwrap()
+            .unwrap();
+        drop(core);
+
+        let core = Session::desktop(dir.path(), None).unwrap();
+        assert_eq!(core.android_site_storage(true).unwrap().unwrap(), second);
+        // The same store is now available to WebView. Downgrading the
+        // provider must not forget a profile it might have created.
+        assert_eq!(core.android_site_storage(false).unwrap().unwrap(), second);
+        let fresh = core
+            .change_android_sites(Some(second.clone()), true, false)
+            .unwrap()
+            .unwrap();
+        let retired = core.retired_android_sites().unwrap();
+        assert_eq!(retired.len(), 2);
+        assert_eq!(retired[0].key, first);
+        assert!(!retired[0].webview);
+        assert_eq!(retired[1].key, second);
+        assert!(retired[1].webview);
+        core.finish_mobile_reset(first).unwrap();
+        core.finish_mobile_reset(fresh.clone()).unwrap();
+        core.change_android_sites(Some(fresh), true, false).unwrap();
+        let retired = core.retired_android_sites().unwrap();
+        assert_eq!(retired.len(), 2);
+        assert!(retired[0].webview);
+        assert!(!retired[1].webview);
     }
 
     #[test]

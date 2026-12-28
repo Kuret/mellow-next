@@ -100,7 +100,7 @@ internal class BrowserState(
 ) {
     var window: BrowserPartitions? = null
     val protectedSpace = core.isProtected()
-    var sites by mutableStateOf(core.mobileSiteStorage()?.let(::MobileSites))
+    var sites by mutableStateOf(core.androidSiteStorage(profiles)?.let { MobileSites(it) })
         private set
 
     var sitePartition =
@@ -270,7 +270,9 @@ internal class BrowserState(
                 if (prior == null && !remember) null
                 else
                     withContext(io) {
-                        core.changeMobileSites(prior?.key, remember)?.let(::MobileSites)
+                        core.changeAndroidSites(prior?.key, remember, profiles)?.let {
+                            MobileSites(it)
+                        }
                     }
             if (!active || side.locked || prior !== sites || scope !== sitePartition) return@queue
             clearPages()
@@ -292,12 +294,12 @@ internal class BrowserState(
         val current = sites
         if (!active || side.locked) return
         try {
-            val retired = withContext(io) { core.retiredMobileSites() }
+            val retired = withContext(io) { core.retiredAndroidSites() }
             if (retired.isEmpty()) return
             var pending = false
-            for (key in retired) {
+            for ((key, webview) in retired) {
                 if (!active || sites !== current || key == current?.key) return
-                if (erase(MobileSites(key), separate)) {
+                if (erase(MobileSites(key, webview), separate)) {
                     if (!active) return
                     withContext(io) { core.finishMobileReset(key) }
                 } else pending = true
