@@ -70,7 +70,33 @@ impl SiteData {
             size,
             Backend::Chromium {
                 filtering: shield,
+                ublock: false,
                 inspector: !self.restricted && desktop_available(),
+            },
+        )
+    }
+
+    /// A separately built Chromium, deliberately unavailable in Preview,
+    /// isolated and password-protected Spaces.
+    #[cfg(target_os = "linux")]
+    pub fn chromium_ubo(
+        &mut self,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        ensure!(
+            !self.restricted && binary.is_absolute(),
+            "Choose the experimental Chromium helper for a regular Space."
+        );
+        self.open(
+            binary,
+            url,
+            size,
+            Backend::Chromium {
+                filtering: false,
+                inspector: desktop_available(),
+                ublock: true,
             },
         )
     }
@@ -96,12 +122,20 @@ impl SiteData {
         ensure!(web_url(&url), "This web address cannot open here.");
         self.draining.retain(Pool::running);
         let (slot, engine, shield) = match backend {
+            Backend::Chromium { ublock: true, .. } => {
+                (&mut self.chromium, Engine::ChromiumUblock, false)
+            }
             Backend::Chromium { filtering, .. } => {
                 (&mut self.chromium, Engine::Chromium, filtering)
             }
             Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
+        ensure!(
+            slot.as_ref()
+                .is_none_or(|pool| pool.stopped() || pool.engine == engine),
+            "Restart Mellow Next to change the Chromium build."
+        );
         if slot.as_ref().is_none_or(Pool::stopped) {
             if let Some(old) = slot.take() {
                 self.draining.push(old);
@@ -110,16 +144,19 @@ impl SiteData {
             // another tab. The explicit fresh-session restart must not
             // open a second writer or interrupt that sibling.
             let suspended = self.draining.iter().any(|old| {
-                old.saved == Some(engine)
+                old.engine == engine
+                    && old.saved
                     && old.hub.retired.load(Ordering::Acquire)
                     && old.running()
             });
-            let store = self
-                .saved
-                .clone()
-                .filter(|_| !suspended)
-                .map(|s| (s, engine));
-            *slot = Some(Pool::start(binary, backend, store, self.restricted)?);
+            let store = self.saved.clone().filter(|_| !suspended);
+            *slot = Some(Pool::start(
+                binary,
+                backend,
+                engine,
+                store,
+                self.restricted,
+            )?);
         }
         slot.as_mut().unwrap().open(url, size, shield)
     }
@@ -444,7 +481,8 @@ impl Hub {
 }
 
 struct Pool {
-    saved: Option<Engine>,
+    engine: Engine,
+    saved: bool,
     hub: Arc<Hub>,
     worker: Option<JoinHandle<()>>,
     wake: SyncSender<()>,
@@ -456,10 +494,12 @@ impl Pool {
     fn start(
         binary: PathBuf,
         backend: Backend,
-        store: Option<(Store, Engine)>,
+        engine: Engine,
+        store: Option<Store>,
         restricted: bool,
     ) -> Result<Self> {
-        let saved = store.as_ref().map(|(_, engine)| *engine);
+        let saved = store.is_some();
+        let store = store.map(|s| (s, engine));
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a browser host executable.");
         let (wake, reader) = mpsc::sync_channel(1);
@@ -483,6 +523,7 @@ impl Pool {
                 let _ = done.try_send(());
             })?;
         Ok(Self {
+            engine,
             saved,
             hub,
             worker: Some(worker),
@@ -614,8 +655,14 @@ fn supervise(
                 saved: lease.as_ref().map(|lease| lease.path()),
             },
         )?,
-        Backend::Chromium { .. } => {
-            let mut process = command(binary, dir.path(), None, true, backend.inspectable());
+        Backend::Chromium { ublock, .. } => {
+            let mut process = command(binary, dir.path(), None, !ublock, backend.inspectable());
+            if ublock {
+                process.env(
+                    "MELLOW_MODE",
+                    format!("{}-ubo", mellow_surface::WEB_PROTOCOL),
+                );
+            }
             process.env("MELLOW_PROFILE", "1");
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());
@@ -677,6 +724,19 @@ fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn protected_and_isolated_spaces_cannot_launch_experimental_chromium() {
+        let mut restricted = SiteData::restricted(None);
+        let result = restricted.chromium_ubo(
+            std::env::current_exe().unwrap(),
+            "https://example.test/".into(),
+            Size::new(720, 460),
+        );
+        assert!(result.is_err());
+        assert!(!restricted.in_use());
+    }
+
     fn insert(hub: &Hub, id: ViewId) -> (Arc<State>, Arc<Pending>) {
         let state = Arc::new(State::default());
         let control = Arc::new(Pending::default());

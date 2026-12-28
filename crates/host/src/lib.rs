@@ -128,6 +128,7 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
         size,
         Backend::Chromium {
             filtering: shield,
+            ublock: false,
             inspector: false,
         },
     )?))
@@ -146,6 +147,7 @@ pub fn browse_inspectable(
         size,
         Backend::Chromium {
             filtering: shield,
+            ublock: false,
             inspector: pipe::desktop_available(),
         },
     )?))

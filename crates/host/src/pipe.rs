@@ -111,9 +111,17 @@ impl Pending {
 
 #[derive(Clone, Copy)]
 pub enum Backend {
-    Probe { filtering: bool },
-    Chromium { filtering: bool, inspector: bool },
-    Gecko { inspector: bool },
+    Probe {
+        filtering: bool,
+    },
+    Chromium {
+        filtering: bool,
+        inspector: bool,
+        ublock: bool,
+    },
+    Gecko {
+        inspector: bool,
+    },
 }
 
 impl Backend {
@@ -802,6 +810,7 @@ mod tools {
             Backend::Gecko { inspector: false },
             Backend::Chromium {
                 filtering: true,
+                ublock: false,
                 inspector: false,
             },
         ] {
@@ -810,6 +819,7 @@ mod tools {
         assert!(
             Backend::Chromium {
                 filtering: true,
+                ublock: false,
                 inspector: true
             }
             .inspectable()
