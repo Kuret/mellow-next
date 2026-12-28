@@ -306,3 +306,81 @@ async fn changed_old_tip_still_pauses_before_installing_a_good_checkpoint() {
         .unwrap();
     assert_eq!(writes, 0);
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn first_sync_can_be_followed_by_two_gaps_and_recovery_across_the_tail() {
+    let (dir, desktop) = setup().await;
+    let stream = desktop.profile.binding.stream;
+    let peer = &desktop.client;
+    let missed = |client: &Client| {
+        client
+            .edit_batch(|_, add| {
+                filler(add);
+                Ok(())
+            })
+            .unwrap()
+    };
+    missed(peer);
+    settled(peer, INTERVAL).await;
+    stored(&dir, stream, INTERVAL, Revision::default()).await;
+
+    let phone = desktop.add(&dir).await;
+    let file = dir.path().join(phone.id().to_string());
+    let me = &phone.client;
+    assert_eq!(journal(&file), (INTERVAL, 1));
+    let tab = Id::new_v4();
+    let prior = me.edit(opened(tab, "start")).unwrap();
+    let first = INTERVAL + 1;
+    settled(me, first).await;
+    settled(peer, first).await;
+    offline(me).await;
+
+    let visit = |path: &str| Command::Navigate {
+        id: tab,
+        prior,
+        url: format!("https://control.test/{path}"),
+    };
+    me.edit(visit("pending")).unwrap();
+    peer.edit_batch(|_, add| {
+        add(visit("winner"));
+        filler(add);
+        Ok(())
+    })
+    .unwrap();
+    let checkpoint = first + INTERVAL + 1;
+    settled(peer, checkpoint).await;
+    stored(&dir, stream, checkpoint, Revision::default()).await;
+    peer.edit(Command::Close { id: tab }).unwrap();
+    settled(peer, checkpoint + 1).await;
+    me.set_online(true);
+    let joined = checkpoint + 2;
+    settled(me, joined).await;
+    settled(peer, joined).await;
+    assert_eq!(journal(&file), (INTERVAL, 5));
+    assert_eq!(me.snapshot().conflicts, 1);
+    let undo = me.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert_eq!(undo.len(), 1);
+    assert!(!undo[0].displaced);
+    assert!(undo[0].url.ends_with("/pending"));
+
+    offline(me).await;
+    missed(peer);
+    let last = joined + INTERVAL;
+    settled(peer, last).await;
+    stored(&dir, stream, last, Revision::default()).await;
+    me.set_online(true);
+    settled(me, last).await;
+    assert_eq!(journal(&file), (INTERVAL, 6));
+    me.lock().unwrap();
+    drop(phone.client);
+
+    let restored = Client::start_borrowed(&file, &phone.profile, false).unwrap();
+    assert_eq!(restored.snapshot().model, peer.snapshot().model);
+    assert_eq!(restored.snapshot().conflicts, 1);
+    assert_eq!(restored.read_local::<Vec<ClosedTab>>(CLOSED).unwrap(), undo);
+    restored.enable_personal(&phone.profile, None).unwrap();
+    restored.edit(page()).unwrap();
+    restored.set_online(true);
+    settled(&restored, last + 1).await;
+    settled(peer, last + 1).await;
+    assert_eq!(restored.snapshot().model, peer.snapshot().model);
+}
