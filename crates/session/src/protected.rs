@@ -378,9 +378,15 @@ impl Session {
         self.admit(attempt, entry, key, None)
     }
 
-    /// Only actual local input events in this Space may renew the grant.
+    /// Local input in this Space also counts while its sidebar is empty.
     pub fn protected_input(&self) -> bool {
         self.check_grant(true, None)
+    }
+
+    /// Only the foreground shell can attest that a page is on screen. Do not
+    /// derive this from the selected tab ID, remote edits or renderer events.
+    pub fn protected_display(&self, showing_page: bool) -> bool {
+        self.check_grant(showing_page, None)
     }
 
     pub fn protected_active(&self) -> bool {

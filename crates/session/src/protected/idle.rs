@@ -11,7 +11,7 @@ const WATCHDOG: Duration = Duration::from_secs(5);
 
 pub(crate) struct Grant {
     id: Id,
-    interaction: Instant,
+    last_active: Instant,
     check: Instant,
     wall: SystemTime,
 }
@@ -21,16 +21,16 @@ impl Grant {
         let now = Instant::now();
         Self {
             id: Id::new_v4(),
-            interaction: now,
+            last_active: now,
             check: now,
             wall: SystemTime::now(),
         }
     }
 
-    fn valid(&mut self, now: Instant, wall: SystemTime, input: bool) -> bool {
+    fn valid(&mut self, now: Instant, wall: SystemTime, active: bool) -> bool {
         // A sleeping device can advance either clock. Expire early across a
         // paused program, a backwards wall clock or a missed watchdog interval.
-        if now.duration_since(self.interaction) >= LIMIT
+        if now.duration_since(self.last_active) >= LIMIT
             || now.duration_since(self.check) >= WATCHDOG
             || !matches!(wall.duration_since(self.wall),Ok(elapsed) if elapsed < WATCHDOG)
         {
@@ -38,8 +38,8 @@ impl Grant {
         }
         self.wall = wall;
         self.check = now;
-        if input {
-            self.interaction = now;
+        if active {
+            self.last_active = now;
         }
         true
     }
@@ -71,7 +71,7 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn check_grant(&self, input: bool, only: Option<Id>) -> bool {
+    pub(super) fn check_grant(&self, active: bool, only: Option<Id>) -> bool {
         let Access::Protected(timer) = &self.access else {
             return false;
         };
@@ -84,7 +84,7 @@ impl Session {
         if only.is_some_and(|id| id != grant.id) {
             return false;
         }
-        if grant.valid(Instant::now(), SystemTime::now(), input) {
+        if grant.valid(Instant::now(), SystemTime::now(), active) {
             return self.client.snapshot().model.is_some();
         }
         *guard = None;
@@ -131,6 +131,33 @@ mod tests {
         assert!(!child.protected_active());
         assert!(child.zen.lock().unwrap().is_none());
         assert!(child.select_zen_source(choices.ticket, 0).is_err());
+    }
+
+    #[test]
+    fn reading_for_an_hour_is_active_then_the_full_idle_period_starts() {
+        let mut grant = Grant::new();
+        let (start, wall) = (grant.check, grant.wall);
+        for i in 1..3600 + LIMIT.as_secs() {
+            let d = Duration::from_secs(i);
+            assert!(grant.valid(start + d, wall + d, i <= 3600));
+        }
+        let deadline = Duration::from_secs(3600) + LIMIT;
+        assert!(!grant.valid(start + deadline, wall + deadline, true));
+    }
+
+    #[test]
+    fn a_display_report_cannot_reopen_a_closed_or_suspended_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        assert!(child.protected_display(true));
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        assert!(!child.protected_display(true));
+        assert!(child.sidebar().locked);
+        assert!(!child.protected_display(false));
     }
 
     #[test]
