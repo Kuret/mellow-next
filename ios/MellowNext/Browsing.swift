@@ -245,9 +245,9 @@ final class Browsing {
   init(session: Session) {
     self.session = session
     protectedSpace = session.isProtected()
-    // Never use the default WebKit store. A protected or unavailable
-    // profile falls back to a nonpersistent WKWebsiteDataStore.
-    dataStore = (try? session.mobileSiteId()).flatMap(UUID.init(uuidString:))
+    // Never fall back to WebKit's default store. Only an explicit local
+    // opt-in gives a protected Space its own persistent identifier.
+    dataStore = (try? session.mobileSiteStorage()).flatMap(UUID.init(uuidString:))
     isolatedID = session.isolatedId()
     access = session.isIsolated() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()
@@ -677,12 +677,21 @@ final class Browsing {
       persist()
       return
     }
+    replaceSiteStore(previous, remember: true)
+  }
+
+  func keepSitesAfterLock(_ remember: Bool) {
+    guard live, protectedSpace, !side.locked, remember != (dataStore != nil) else { return }
+    replaceSiteStore(dataStore, remember: remember)
+  }
+
+  private func replaceSiteStore(_ previous: UUID?, remember: Bool) {
     write({ core in
-      try core.resetMobileSites(expected: previous.uuidString)
+      try core.changeMobileSites(expected: previous?.uuidString, remember: remember)
     }) { [weak self] key in
       guard let self, self.dataStore == previous else { return }
       self.clear()
-      self.dataStore = UUID(uuidString: key)
+      self.dataStore = key.flatMap(UUID.init(uuidString:))
       self.persist()
     }
   }
@@ -690,7 +699,8 @@ final class Browsing {
   // Destruction of the previous web view may lag behind the new sidebar
   // frame. The encrypted journal retains failed deletions for next launch.
   func clearRetiredSites(_ erase: (UUID) async throws -> Void) async {
-    guard live, let active = dataStore, !side.locked else { return }
+    guard live, !side.locked else { return }
+    let active = dataStore
     do {
       for key in try session.retiredMobileSites() {
         guard live, !Task.isCancelled, dataStore == active, let old = UUID(uuidString: key),

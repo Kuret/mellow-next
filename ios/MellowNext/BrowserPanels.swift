@@ -258,6 +258,7 @@ private struct PreferencesView: View {
   let lab: () -> Void
   @State private var question = false
   @State private var clearSites = false
+  @State private var changePersistence = false
   @State private var confirmHide = false
   @State private var chooseZen = false
 
@@ -286,6 +287,31 @@ private struct PreferencesView: View {
         LabeledContent("On this device", value: "WebKit")
         Label("Tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
+        if browser.protectedSpace {
+          let saved = browser.dataStore != nil
+          Toggle(
+            "Keep site data after locking",
+            isOn: Binding(
+              get: { saved },
+              set: { _ in changePersistence = true }
+            )
+          )
+          .confirmationDialog(
+            saved ? "Clear saved site data?" : "Keep site data after locking?",
+            isPresented: $changePersistence, titleVisibility: .visible
+          ) {
+            Button(saved ? "Clear and turn off" : "Turn on", role: saved ? .destructive : nil) {
+              browser.keepSitesAfterLock(!saved)
+            }
+            Button("Cancel", role: .cancel) {}
+          } message: {
+            Text(
+              saved
+                ? "This signs you out of sites in this Space. New site data will be temporary. Open pages will close and unsaved edits will be lost."
+                : "This Space will start with a fresh WebKit store. Your device protects saved cookies and storage. The Space password does not encrypt them. Open pages will close and unsaved edits will be lost."
+            )
+          }
+        }
         Button("Clear site data", role: .destructive) { clearSites = true }
           .confirmationDialog(
             "Clear site data?", isPresented: $clearSites, titleVisibility: .visible

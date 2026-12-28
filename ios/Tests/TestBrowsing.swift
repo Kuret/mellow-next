@@ -261,6 +261,7 @@ func exerciseBrowser() async throws {
   try await exerciseIsolatedWindow()
   try await exerciseSpaceRow()
   try await exerciseSiteReset()
+  try await exerciseProtectedSiteStorage()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
 }
@@ -795,6 +796,59 @@ private func exerciseSiteReset() async throws {
   await ordinary.drain()
   await ordinary.clearRetiredSites { removed.append($0) }
   precondition(removed == [original, main] && draft.closed && ordinary.dataStore != main)
+  ordinary.dispose()
+}
+
+@MainActor
+private func exerciseProtectedSiteStorage() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  let main = ordinary.dataStore!
+  let password = "Private site storage test phrase"
+  let id: String
+  let saved: UUID
+  let fresh: UUID
+  do {
+    let first = Browsing(
+      session: try root.createProtected(ticket: root.beginProtected(), password: password))
+    id = first.session.partitionId()!
+    precondition(first.dataStore == nil)
+    first.submit("https://lake.test")
+    await first.drain()
+    let initial = first.active!
+    first.keepSitesAfterLock(true)
+    await first.drain()
+    saved = first.dataStore!
+    precondition(initial.closed && first.pages.isEmpty && saved != main)
+    first.dispose()
+  }
+  func reopen() throws -> Browsing {
+    try Browsing(
+      session: root.openProtected(ticket: root.beginProtected(), space: id, password: password))
+  }
+  do {
+    let next = try reopen()
+    precondition(next.dataStore == saved)
+    next.resetSites()
+    await next.drain()
+    fresh = next.dataStore!
+    precondition(fresh != saved && fresh != main)
+    next.keepSitesAfterLock(false)
+    await next.drain()
+    precondition(next.dataStore == nil)
+    next.dispose()
+  }
+  let clean = try reopen()
+  var retired = [UUID]()
+  await clean.clearRetiredSites { retired.append($0) }
+  await clean.clearRetiredSites { retired.append($0) }
+  precondition(retired == [saved, fresh] && clean.dataStore == nil)
+  ordinary.keepSitesAfterLock(false)
+  await ordinary.drain()
+  precondition(ordinary.dataStore == main && ordinary.side.rows.isEmpty)
+  clean.dispose()
   ordinary.dispose()
 }
 
