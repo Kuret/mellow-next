@@ -165,6 +165,7 @@ async function runBrowser() {
   });
   const owners = new Map();
   const media = installMedia(owners);
+  if (manager) installDropdownScale(owners);
   installPageDialogs(owners);
   installFilePicker(owners);
   const transfers = await installDownloads(owners);

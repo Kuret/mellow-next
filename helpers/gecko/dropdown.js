@@ -1,3 +1,38 @@
+// Firefox expects system scale in browser chrome. A shared Mellow profile
+// emulates each monitor with a different zoom on each window. SelectParent
+// already includes that scale in both the screen rect and the option fonts.
+// Remove it once, before Gecko positions or clips the native widget.
+function installDropdownScale(owners) {
+  const { SelectParentHelper: helper } = ChromeUtils.importESModule(
+    "moz-src:///toolkit/actors/SelectParent.sys.mjs",
+  );
+  const { populate, open } = helper;
+  helper.populate = function (menu, items, styles, index, zoom, ...rest) {
+    const win = menu.ownerDocument.defaultView;
+    const target = win?.gBrowser?.selectedBrowser;
+    if (owners.has(target)) {
+      // Updates pass the previous popup zoom back into populate. Derive
+      // the scale from the live browser to avoid dividing it twice.
+      zoom = target.browsingContext.fullZoom / win.browsingContext.fullZoom;
+    }
+    return populate.call(this, menu, items, styles, index, zoom, ...rest);
+  };
+  helper.open = function (target, menu, rect, ...rest) {
+    if (owners.has(target)) {
+      const scale = menu.ownerDocument.defaultView.browsingContext.fullZoom;
+      if (scale !== 1) {
+        rect = {
+          left: rect.left / scale,
+          top: rect.top / scale,
+          width: rect.width / scale,
+          height: rect.height / scale,
+        };
+      }
+    }
+    return open.call(this, target, menu, rect, ...rest);
+  };
+}
+
 // Gecko displays HTML select menus in a separate native popup. Its bounds
 // and buttons live in browser chrome, outside the page's paint surface.
 // Mirror only the browser's own select list. Do not capture other windows or

@@ -180,6 +180,9 @@ fn animation_sibling(chromium: bool) -> Result<()> {
         })
     };
     let mut animated = open("animation", Size::new(519, 335))?;
+    animated.wait(|event| {
+        matches!(event, E::Title { title, .. } if title.starts_with("WebGL2 ") || title == "Canvas2D")
+    })?;
     animated.paint(|f| f.pixels[0] == 191)?;
     let mut still = open("select", Size::new(721, 461).scaled(1.25))?;
     still.title("Pick")?;
@@ -187,17 +190,31 @@ fn animation_sibling(chromium: bool) -> Result<()> {
     for scale in [1.25, 1.0, 1.5, 2.0] {
         let size = Size::new(721, 461).scaled(scale);
         still.host.send(Input::Resize(size));
-        let menu = |frame: &mellow_host::Frame| {
+        let painted = |frame: &mellow_host::Frame, x: f32| {
             let at =
-                ((frame.size.width() * (106. * scale) as u32 + (40. * scale) as u32) * 4) as usize;
+                ((frame.size.width() * (106. * scale) as u32 + (x * scale) as u32) * 4) as usize;
             frame.pixels[at..at + 4] != blue
         };
-        still.paint(|f| size.accepts(f.size) && f.pixels.ends_with(&blue) && !menu(f))?;
+        let plain = |f: &mellow_host::Frame| {
+            size.accepts(f.size) && f.pixels.ends_with(&blue) && !painted(f, 40.)
+        };
+        still.paint(plain)?;
         still.click(18.);
-        still.paint(menu)?;
+        let overlay = still.paint(|f| size.accepts(f.size) && painted(f, 40.))?;
+        if !chromium {
+            // The field is 224 CSS pixels wide on every monitor. Include
+            // room for the shadow, but catch a second application of DPI.
+            ensure!(
+                painted(&overlay, 190.) && !painted(&overlay, 265.),
+                "Incorrect popup scale at {scale}x"
+            );
+        }
         animated.paint(|f| f.pixels[0] == 191)?;
         still.click(106.);
-        still.paint(|f| f.pixels.ends_with(&blue) && !menu(f))?;
+        if !chromium && scale == 1.25 {
+            still.title("Chosen Guillemot")?;
+        }
+        still.paint(plain)?;
     }
     // A close racing an in-flight image must release that exact image.
     drop(animated);
