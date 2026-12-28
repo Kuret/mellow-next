@@ -492,7 +492,8 @@ impl Tab {
                 let start = (y * 720 + x) * 4;
                 &f.pixels[start..start + 4]
             };
-            at(2, 2)[2] > 170
+            // The page can remain visible to the left of the popup.
+            at(500, 50)[2] > 170
                 && (42..144)
                     .filter(|y| {
                         (542..646).any(|x| {
