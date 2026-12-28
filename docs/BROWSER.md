@@ -27,7 +27,8 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+M | Mute or unmute this tab |
 | Ctrl+Shift+M | Review camera and microphone access in Chromium on Windows and Linux |
 | Ctrl+B | Collapse or dock the sidebar |
-| Ctrl+Shift+L | Leave an isolated Space or lock a protected one |
+| Ctrl+Shift+Page Up or Ctrl+Shift+Page Down | Switch between open Spaces |
+| Ctrl+Shift+L | Lock an isolated Space, with or without a password |
 | Ctrl+, | Open Settings |
 | Ctrl+Q | Close the current browser window |
 | F11 | Toggle full screen |
@@ -48,6 +49,20 @@ On a phone or tablet, use **Move to… → Choose position…** to search for a 
 
 Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
+### Select and move several tabs
+
+- On desktop, hold **Ctrl** (**Command** on macOS) and click tabs to add them to the selection or remove them. Use **Shift** to select a range. Right-click a selected tab for the selection menu. **Escape** clears the selection.
+- On a phone or tablet, press and hold a tab, choose **Select tabs**, then tap the other tabs. Open **Selection options** for group actions.
+- Drag any selected tab to move the group in sidebar order. Choose **New folder with selection…** to group them in a new folder or **Add to folder…** to pick an existing one. To make an empty folder inside another folder, open the parent folder’s menu and choose **New subfolder**.
+
+### Split a page
+
+Drag a tab onto a page. The highlight shows where the new pane will go. Release near the left, right, top or bottom edge. If the page is already in a split, aim at the pane you want to divide. On a phone, drag past the inner edge of the sidebar to reveal the page.
+
+To start a split with several tabs, select them and choose **Split side by side** or **Split top and bottom**. Essentials cannot join this split. Move them into the tab list first. If a tab already belongs to another split, remove it from that split before adding it.
+
+A video’s full-screen button hides the sidebar and other panes. Leave full screen with the player’s controls, **Escape** on desktop or **Back** on Android. Your split and sidebar return to their previous layout.
+
 ## When two devices change the same tab
 
 A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. A redirect during that automatic load stays on this device and does not change the shared address.
@@ -63,7 +78,7 @@ Choose **Reopen address in a new tab** to share a fresh tab while keeping your d
 
 ## Close a window or hide a session
 
-On desktop, a close confirmation covers unsaved edits and downloads in every Space in the window. **Keep browsing** leaves your pages and downloads running. **Close window** discards unsaved work and local recovery copies. A protected Space still locks when it loses focus.
+On desktop, a close confirmation covers unsaved edits and downloads in every Space in the window. **Keep browsing** leaves your pages and downloads running. **Close window** discards unsaved work and local recovery copies. When the desktop window loses focus, all open protected Spaces in it lock.
 
 On Android, pressing Back from the **Start page** while you have a draft sends Mellow Next to the background. Android can reclaim that memory and discard the draft. On iPhone and iPad, **Hide session** asks before discarding open pages and drafts. Save important work on the site before closing the window, hiding the session or leaving the page. Drafts stay on this device and don’t survive a process restart.
 
@@ -125,15 +140,17 @@ Access can continue when you switch tabs. The indicator stays in the sidebar or 
 
 ## Site data on this device
 
-**Desktop sessions are temporary by default.** Closing a tab leaves its sign-ins available to other tabs in the same profile. Quitting clears them. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch. Preview and protected Spaces always use temporary profiles.
+**Ordinary Spaces share site data within each engine.** Each isolated Space has its own cookies and storage, with or without a password. If a site uses a cookie to remember your consent, another tab in that isolated Space can read it in the same engine. Chromium, Gecko and WebKit keep separate sign-ins. Site data stays on this device.
+
+**Desktop sessions are temporary by default.** Quitting clears temporary site data. Locking an isolated Space also clears that Space’s temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch. Preview always uses temporary storage.
 
 To keep a test sign-in, choose **Settings → Site data → Keep site data after quitting** or type `> site data` in Finder. Save any edits first. Confirming starts a fresh profile. Sign in after you turn the setting on. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit.
 
 Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in both engines, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
 
-**Engine files rely on your operating system for protection.** The browser encrypts its own sync credentials separately. Use disposable accounts only. If old files are still in use, Mellow Next starts with empty site data and retries removal the next time you open that profile.
+**Engine files rely on your operating system for protection.** A Space password protects the records Mellow Next stores and syncs. It does not encrypt the engine’s cookies or cache. Use disposable accounts only. If old files are still in use, Mellow Next starts with empty site data and retries removal the next time you open that profile.
 
-Android and iOS keep separate site data for local and paired profiles. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
+On Android and iOS, **Clear site data** signs you out of sites in the current isolated Space or in all ordinary Spaces together. It closes the affected pages. Tabs, history and downloaded files stay. Local and paired profiles have separate stores. After an upgrade from a build that shared stores, you may need to sign in again. Mellow Next leaves the old files in app storage. Android uses GeckoView when System WebView can’t provide separate profiles.
 
 ## Save a file
 
@@ -192,11 +209,13 @@ The importer preserves eligible Essentials, folder order and supported split lay
 
 ## Keep browsing separate without a password
 
-Choose the name of the current Space in the sidebar, then **New isolated Space**. Try opening the same test site in both Spaces. Each has its own tabs, Essentials, history, recently closed tabs and site data. **Back to Spaces** returns to the ordinary sidebar. Switching preserves open drafts on this device. A tab that changes on a peer while you’re away goes into **Recovered on this device** in the original Space if it has unsaved edits.
+From an ordinary Space, choose the Space name in the sidebar, then **New isolated Space**. Enter a name and choose **Create without password**. Anyone who can use your ordinary profile can open this Space. For a password, choose **Set password…** during creation.
+
+Open isolated Spaces appear alongside ordinary Spaces at the bottom of the same sidebar. Select an icon or swipe across the switcher. **Back to Spaces** returns to the ordinary sidebar and leaves the isolated Space open. Switching preserves drafts on this device. If a peer changes a tab with unsaved edits, look in **Recovered on this device** in the original Space.
+
+Choose **Lock Space** to close the pages and remove the icon from the switcher. Save your work first. Locking discards unsaved edits. To reopen the Space, select it from the Space menu. Its tabs, history, recently closed list and Essentials stay separate.
 
 On another device, choose **Isolated Space 1**. The name appears after that device opens the Space and catches up. Select a tab to load its page. The global engine default applies to all Spaces unless a Space or tab overrides it.
-
-Anyone with the ordinary profile keys can open these Spaces. For a separate password, create a protected Space instead.
 
 - On desktop, each isolated Space has a separate profile per engine and its own [site data setting](#site-data-on-this-device).
 - Android keeps GeckoView tabs in a private [session context](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSessionSettings.Builder.html) with tracking protection. These tabs share sign-ins only inside the same Space for this browser session. Extensions, including uBlock Origin, stay out. Chromium keeps a separate [WebView profile](https://developer.android.com/reference/androidx/webkit/Profile) for each Space. Devices without WebView profile support use GeckoView here.
@@ -212,12 +231,12 @@ After an interruption, open **Unfinished moves** in the original Space’s menu.
 
 ## Test a protected Space
 
-Choose the name of the current Space in the sidebar, then **New protected Space**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
+From an ordinary Space, choose the Space name in the sidebar, then **New isolated Space**. Enter a name and choose **Set password…**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
 
-**Locking closes all pages in the Space and discards unsaved edits.** Choose the lock button, press **Ctrl+Shift+L** on desktop or switch away. Desktop uses a separate window that locks on loss of focus. Android closes the protected activity when it loses foreground control. The iOS client locks when its scene stops being active. A protected Space stays unlocked while you read or watch a video, even without further input. The five-minute idle timer runs when the Space is open with no page on screen. A suspended process or clock change can lock it sooner.
+**Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
 
 - Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
-- Desktop helpers always use temporary profiles for protected Spaces. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. The iOS client uses nonpersistent WebKit stores.
+- On desktop, [Keep site data after quitting](#site-data-on-this-device) also keeps that Space’s saved sign-ins when you lock it. Android protected pages use private GeckoView sessions with tracking protection and no uBlock Origin. Requested engines still sync for compatible devices. On iOS, tabs in the same protected Space share a temporary WebKit store until you lock it.
 - The password protects the records Mellow Next stores and syncs for this Space. Engine cache files, OS snapshots and the clipboard depend on device protections. Use only disposable test data. Device lock, capture protection and process cleanup need checks on each operating system.
 
 ## Connect your own devices
