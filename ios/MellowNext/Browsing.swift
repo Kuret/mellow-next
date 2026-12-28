@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+#if os(iOS)
+  import WebKit
+#endif
+
 enum Panel: Hashable, Identifiable {
   case newTab, location, newFolder, createSpace, createIsolated, renameSpace
   case rename(String)
@@ -148,6 +152,17 @@ final class Browsing {
   var separate: Bool { access == nil }
 
   let dataStore: UUID?
+  #if os(iOS)
+    @ObservationIgnored private var currentStore: WKWebsiteDataStore?
+
+    func websiteData(for page: BrowserPage) -> WKWebsiteDataStore {
+      guard !page.preview else { return .nonPersistent() }
+      if let currentStore { return currentStore }
+      let store = dataStore.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
+      currentStore = store
+      return store
+    }
+  #endif
   @ObservationIgnored var lockWindow: (() -> Void)?
   private(set) var side: Sidebar
   private(set) var selected: String {
@@ -655,6 +670,9 @@ final class Browsing {
     offered = nil
     for page in pages.values { page.close() }
     pages = [:]
+    #if os(iOS)
+      currentStore = nil
+    #endif
     suspendedTabs.removeAll()
     copies = []
     pendingMoves = []

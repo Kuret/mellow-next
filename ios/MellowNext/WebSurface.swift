@@ -230,11 +230,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     self.browser = browser
     self.page = page
     let config = WKWebViewConfiguration()
-    if !page.preview, let profile = browser.dataStore {
-      config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
-    } else {
-      config.websiteDataStore = .nonPersistent()
-    }
+    config.websiteDataStore = browser.websiteData(for: page)
     if !page.preview {
       let user = config.userContentController
       user.add(EditListener(page), contentWorld: .defaultClient, name: "edited")
