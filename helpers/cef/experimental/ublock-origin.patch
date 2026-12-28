@@ -87,7 +87,7 @@
 +#include "extensions/browser/manifest_v2_util.h"
  #include "extensions/common/manifest_constants.h"
  #include "extensions/common/manifest_handlers/incognito_info.h"
-@@ -2885,12 +2887,19 @@
+@@ -2885,12 +2887,24 @@
    bool success = tabs_util::GetTabById(execute_tab_id_, browser_context(),
                                         include_incognito_information(), &window,
 -                                       &contents, nullptr, error) &&
@@ -100,14 +100,19 @@
    }
 -
 -  return TabHelper::FromWebContents(contents)->script_executor();
-+  // Alloy browser tabs have no Chrome WindowController. This exception
-+  // is only for CSS in their primary contents, after the normal extension
-+  // permission, tab, frame and URL checks in CanExecuteScriptOnPage.
-+  if (!window && !((ShouldInsertCSS() || ShouldRemoveCSS()) &&
-+                   extension() &&
-+                   manifest_v2_util::IsMellowUblockPath(extension()->path()) &&
-+                   cef::IsAlloyContents(contents, /*primary_only=*/true))) {
-+    return nullptr;
++  // Alloy tabs have no Chrome WindowController. Allow uBO's CSS and
++  // packaged script files (picker, logger, etc.) in the primary browser.
++  // CanExecuteScriptOnPage and the renderer still enforce permissions.
++  if (!window) {
++    const bool packaged_script =
++        details_ && details_->file && !details_->code &&
++        contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS();
++    if (!(ShouldInsertCSS() || ShouldRemoveCSS() || packaged_script) ||
++        !extension() ||
++        !manifest_v2_util::IsMellowUblockPath(extension()->path()) ||
++        !cef::IsAlloyContents(contents, /*primary_only=*/true)) {
++      return nullptr;
++    }
 +  }
 +  auto* helper = TabHelper::FromWebContents(contents);
 +  return helper ? helper->script_executor() : nullptr;
