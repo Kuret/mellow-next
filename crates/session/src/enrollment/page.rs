@@ -173,10 +173,10 @@ impl DeviceLink {
         let direct = mellow_wire::link::Transport::direct_label(&endpoint);
         let detail = match step {
             First if direct.is_some() => {
-                "Match the address and server ID with the ones on your relay. This device will create the vault key and start a new synced profile. Local tabs stay separate."
+                "Match the address and server ID with those shown on your relay. This device will create the vault key and start a new synced profile. Your local tabs stay separate."
             }
             Review if direct.is_some() => {
-                "Check the address and server ID on your linked device. Linked devices share tab addresses, names and layout. Local tabs stay separate."
+                "Check the address and server ID on your linked device. Linked devices share tab addresses, names and layout. Your local tabs stay separate."
             }
             Restore if direct.is_some() => {
                 "Check the address and server ID on your relay. The recovery code works once. Protected Spaces still need their passwords. Local tabs stay separate."

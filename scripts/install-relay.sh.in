@@ -38,7 +38,7 @@ fetch() {
     else
         fail "Install sha256sum or OpenSSL to verify the download."
     fi
-    [ "$hash" = "$expected" ] || fail "The archive checksum doesn’t match. Download the installer again."
+    [ "$hash" = "$expected" ] || fail "The archive checksum doesn’t match. Download the installer and archive again."
 }
 
 install_relay() {
@@ -66,7 +66,7 @@ install_relay() {
     case "$dest" in /*) ;; *) fail "Use an absolute installation path." ;; esac
     mkdir -p "$dest"
     dest=$(cd -P "$dest" && pwd -P)
-    [ "$dest" != / ] || fail "Choose a directory below /."
+    [ "$dest" != / ] || fail "Choose a directory other than /."
     check_parent "$dest"
     programs='mellow-relay mellow-rescue mellow-sync'
     for tool in $programs; do check_link "$tool"; done
@@ -75,8 +75,8 @@ install_relay() {
     check_parent "$releases"
     if [ -L "$releases/current" ]; then
         active=$(readlink "$releases/current")
-        case "$active" in *[!0-9a-f]*) fail "The active release link has changed." ;; esac
-        [ "${#active}" = 64 ] || fail "The active release link has changed."
+        case "$active" in *[!0-9a-f]*) fail "The active release link is not valid." ;; esac
+        [ "${#active}" = 64 ] || fail "The active release link is not valid."
     elif [ -e "$releases/current" ]; then
         fail "The active release path is in use."
     fi

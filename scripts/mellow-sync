@@ -10,7 +10,7 @@ usage() {
 Usage
   mellow-sync init [PORT]         Create a personal relay. The default port is 9445.
   mellow-sync init-direct HOST[:PORT]
-                                  Create a relay with mutual TLS. The default port is 8443.
+                                  Create a direct TLS relay. The default port is 8443.
   mellow-sync serve               Run the configured relay until you press Ctrl+C.
   mellow-sync qr                  Show a QR code for the first device in a private terminal.
   mellow-sync reissue             Replace the setup code before the first device joins.
@@ -23,7 +23,7 @@ END
 
 case "${1:-}" in
     help|-h|--help) usage; exit 0 ;;
-    init-direct) (( $# == 2 )) || fail "Pass the hostname or IP address your devices will use." ;;
+    init-direct) (( $# == 2 )) || fail "Pass the hostname or IP address your devices will use, optionally followed by a port." ;;
     init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
     serve|reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
     revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;

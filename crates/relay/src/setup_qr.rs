@@ -95,7 +95,8 @@ pub(super) async fn show(dir: &Path) -> Result<()> {
     );
     let (log, code) = active(dir)?;
     let label = Transport::direct_label(&code.endpoint).unwrap_or_else(|| code.endpoint.clone());
-    let qr = QrCode::new(code.encode().as_bytes()).context("Could not draw the setup code.")?;
+    let qr =
+        QrCode::new(code.encode().as_bytes()).context("Could not create the setup QR code.")?;
     let size = rustix::termios::tcgetwinsize(io::stdout())?;
     let width = qr.width() + 2 * QUIET;
     let cols = width + 1;
@@ -125,7 +126,10 @@ pub(super) async fn show(dir: &Path) -> Result<()> {
             "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H{label}\r\n{}",
             draw(&qr).as_str()
         )?;
-        writeln!(out, "Scan in Mellow Next. Press Enter to hide the code.")?;
+        writeln!(
+            out,
+            "Scan this code in Mellow Next. Press Enter to hide it."
+        )?;
         out.flush()?;
     }
     let expires = tokio::time::sleep(Duration::from_secs(60));
