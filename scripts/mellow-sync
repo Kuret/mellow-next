@@ -12,6 +12,7 @@ Usage
   mellow-sync init-direct HOST[:PORT]
                                   Create a relay with mutual TLS. The default port is 8443.
   mellow-sync serve               Run the configured relay until you press Ctrl+C.
+  mellow-sync qr                  Show a QR code for the first device in a private terminal.
   mellow-sync reissue             Replace the setup code before the first device joins.
   mellow-sync devices             List devices and recovery codes by ID.
   mellow-sync revoke DEVICE_ID    Block a credential on the relay.
@@ -24,7 +25,7 @@ case "${1:-}" in
     help|-h|--help) usage; exit 0 ;;
     init-direct) (( $# == 2 )) || fail "Pass the hostname or IP address your devices will use." ;;
     init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
-    serve|reissue|devices) (( $# == 1 )) || fail "This command takes no arguments." ;;
+    serve|reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
     revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -89,6 +90,7 @@ fi
 private "$state" 700
 private "$db" 600
 case $1 in
+    qr) exec "$relay" qr "$state" ;;
     devices) exec "$relay" devices "$db" ;;
     revoke) exec "$relay" revoke "$db" "$2" ;;
     backup)

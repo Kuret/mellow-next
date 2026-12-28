@@ -1,5 +1,7 @@
 mod setup;
 #[cfg(target_os = "linux")]
+mod setup_qr;
+#[cfg(target_os = "linux")]
 mod standalone;
 
 use anyhow::{Result, bail, ensure};
@@ -23,6 +25,8 @@ async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         #[cfg(target_os = "linux")]
+        [cmd, dir] if cmd == "qr" => setup_qr::show(Path::new(dir)).await?,
+        #[cfg(target_os = "linux")]
         [cmd, dir, host] if cmd == "init-direct" => standalone::init(Path::new(dir), host)?,
         #[cfg(target_os = "linux")]
         [cmd, dir] if cmd == "reissue-direct" => standalone::reissue(Path::new(dir))?,
@@ -36,7 +40,7 @@ async fn main() -> Result<()> {
             );
             #[cfg(target_os = "linux")]
             println!(
-                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]"
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY"
             );
             println!(
                 "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"

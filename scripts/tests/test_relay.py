@@ -1,6 +1,8 @@
 """Run the foreground launcher against the real relay and a local Serve stand-in."""
 
+import importlib.util
 import os
+import re
 import shutil
 import socket
 import subprocess as sp
@@ -142,3 +144,60 @@ class PersonalRelay(unittest.TestCase):
             server.terminate()
             self.assertEqual(server.wait(timeout=5), 0)
         self.assertFalse(path.parent.exists())
+
+    def test_direct_command_keeps_the_setup_code_out_of_pipes(self):
+        (self.root / "tailscale").write_text("#!/bin/sh\nexit 42\n")
+        first = self.invoke("init-direct", "sync.example")
+        self.assertIn(b"sync.example:8443\nServer ID ", first)
+        self.assertFalse(self.invoke("qr", fail=True))
+        self.invoke("init-direct", "sync.example", fail=True)
+        self.assertEqual(self.invoke("reissue"), first)
+        self.assertFalse(self.invoke("qr", fail=True))
+        self.invoke("serve", MELLOW_LISTEN="invalid", fail=True)
+        self.assertFalse(self.path.exists())
+
+    @unittest.skipUnless(
+        shutil.which("zbarimg") and importlib.util.find_spec("pexpect"),
+        "Requires a terminal driver and QR decoder",
+    )
+    def test_scan_the_terminal_after_reissuing(self):
+        import pexpect
+
+        self.invoke("init-direct", "sync.example")
+        self.invoke("reissue")
+        child = pexpect.spawn(
+            str(self.program), ["qr"], env=self.env, dimensions=(60, 110), timeout=5
+        )
+        try:
+            child.expect_exact(b"Press Enter")
+            screen = child.before
+            child.sendline()
+            child.expect_exact(b"\x1b[?1049l")
+            child.expect(pexpect.EOF)
+        except pexpect.ExceptionPexpect:
+            self.fail("The QR screen did not open or close.")
+        finally:
+            child.close(force=True)
+        self.assertEqual(child.exitstatus, 0)
+        self.assertIn(b"sync.example:8443", screen)
+        self.assertNotIn(b"mellow-setup-v1:", screen)
+        # Reconstruct the two vertical modules in each terminal cell and
+        # scan with a separate decoder. No test QR is printed or saved.
+        rows = re.findall(r"\x1b\[30;107m([ ▄▀█]+)\x1b\[0m", screen.decode())
+        self.assertGreater(len(rows), 20)
+        image = bytearray(f"P5\n{len(rows[0]) * 5} {len(rows) * 10}\n255\n".encode())
+        for row in rows:
+            for dark in ("▀█", "▄█"):
+                stripe = b"".join(
+                    (b"\x00" if ch in dark else b"\xff") * 5 for ch in row
+                )
+                image.extend(stripe * 5)
+        code = sp.run(
+            ["zbarimg", "--quiet", "--raw", "--nodbus", "-"],
+            input=image,
+            capture_output=True,
+            check=True,
+        ).stdout
+        self.assertTrue(
+            code.strip() == (self.state / "setup-code.txt").read_bytes().strip()
+        )
