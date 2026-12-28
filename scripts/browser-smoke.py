@@ -56,6 +56,11 @@ function show(){
 field.addEventListener("compositionstart", () => ++spans);
 field.addEventListener("compositionend", () => {++ends; setTimeout(show, 0)});
 field.oninput=show;
+let stale = "";
+addEventListener("keyup", event => {
+  if (["Enter","Escape","c"].includes(event.key)) stale += event.key;
+  if (event.key === "b") document.title = stale ? "Stray " + stale : "Released b";
+});
 </script>"""
 # Leave enough bytes for MIME detection before pausing the last chunk.
 TRAIL = b"North ridge. 887 metres. Clear sky.\n" * 2048
@@ -2790,9 +2795,12 @@ def exercise_preedit(root, mixed, *, webkit=False):
         left.title("Edits 4/4 · Mellow Next")
         left.pixel("994494")
         step("latin", "994494")
+        # Mellow consumes Ctrl+C. The page should receive both halves of
+        # the next keystroke without a stray release for the shortcut.
+        key("c")
         checked("wtype", "-s", "160", "b")
         left.pixel("617448")
-        left.title("Edits 4/4 · Mellow Next")
+        left.title("Released b · Mellow Next")
         right.title(EMPTY)
         assert visits == {"/preedit": 1}, visits
         print("Preedit, conversion, cancellation, focus change and single commits passed.")

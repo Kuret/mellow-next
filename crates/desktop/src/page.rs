@@ -627,7 +627,11 @@ impl Page {
         }
     }
     pub fn action(&mut self, action: WebAction) {
-        if self.question.is_some() || self.upload.is_some() || self.stalled().is_some() {
+        if self.question.is_some()
+            || self.upload.is_some()
+            || self.stalled().is_some()
+            || !self.text_focus.accepts(&action)
+        {
             return;
         }
         if !matches!(

@@ -81,7 +81,9 @@ impl Pane {
         }
     }
     fn web(&self, action: Web) {
-        if let Some(host) = self.host.as_ref() {
+        if let Some(host) = self.host.as_ref()
+            && self.text_focus.accepts(&action)
+        {
             host.web(action);
         }
     }
@@ -271,7 +273,8 @@ impl Comparison {
             self.focus = leader;
             self.mismatch = None;
             self.char_key = None;
-            for pane in &self.panes {
+            for pane in &mut self.panes {
+                pane.text_focus.reset();
                 pane.web(Web::Focus(true));
             }
         }

@@ -1,12 +1,15 @@
 //! Geometry and identity for the local OS text service. No field contents,
 //! selection text or document offsets are required from a renderer.
 use crate::layout::{Pos, Rect, rect};
+use mellow_host::WebAction;
+use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
 #[derive(Default)]
 pub struct TextFocus {
     session: Arc<()>,
     glyph: Option<(u32, u32, u32)>,
+    held: Cell<[u64; 4]>,
 }
 
 impl TextFocus {
@@ -16,9 +19,32 @@ impl TextFocus {
 
     pub(super) fn reset(&mut self) {
         self.glyph = None;
+        self.held.set([0; 4]);
         if Arc::weak_count(&self.session) != 0 {
             self.session = Arc::new(());
         }
+    }
+
+    // A shell shortcut or another tab can consume the press. Match
+    // releases to this view's keys without retaining any typed text.
+    pub(super) fn accepts(&self, action: &WebAction) -> bool {
+        let WebAction::Key { code, down, .. } = action else {
+            return true;
+        };
+        let mut held = self.held.get();
+        let Some(word) = held.get_mut(usize::from(*code) / 64) else {
+            return false;
+        };
+        let bit = 1u64 << (*code % 64);
+        if *down {
+            *word |= bit;
+        } else if *word & bit != 0 {
+            *word &= !bit;
+        } else {
+            return false;
+        }
+        self.held.set(held);
+        true
     }
 
     pub(super) fn place(&mut self, x: u32, y: u32, height: u32) {
@@ -60,6 +86,33 @@ mod tests {
         focus.reset();
         assert!(!old.ptr_eq(&focus.session()));
         assert!(old.upgrade().is_none());
+    }
+
+    #[test]
+    fn only_a_matching_key_press_in_this_focus_can_release() {
+        let mut page = TextFocus::default();
+        let other = TextFocus::default();
+        let key = |code, down| WebAction::Key {
+            code,
+            down,
+            modifiers: 0,
+            text: String::new(),
+        };
+        // Finder consumed Return. Holding a page key produces repeats,
+        // followed by exactly one release.
+        assert!(!page.accepts(&key(13, false)));
+        for code in [0, 13, 65, 127, 128, 222, 255] {
+            assert!(page.accepts(&key(code, true)));
+            assert!(page.accepts(&key(code, true)));
+            assert!(!other.accepts(&key(code, false)));
+        }
+        for code in [0, 65, 127, 128, 222, 255] {
+            assert!(page.accepts(&key(code, false)));
+            assert!(!page.accepts(&key(code, false)));
+        }
+        page.reset();
+        assert!(!page.accepts(&key(13, false)));
+        assert!(!page.accepts(&key(256, true)));
     }
 
     #[test]
