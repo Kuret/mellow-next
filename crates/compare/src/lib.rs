@@ -113,6 +113,10 @@ pub struct Reply {
 }
 
 impl Reply {
+    pub fn json(self) -> String {
+        serde_json::to_string(&self).expect("serializable comparison answer")
+    }
+
     pub fn stopped(id: NonZeroU32, reason: Reason) -> Self {
         Self {
             id,

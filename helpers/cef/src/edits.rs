@@ -66,6 +66,12 @@ wrap_render_process_handler! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             if source == ProcessId::BROWSER
+                && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
+                && frame.is_main()==1 && super::compare::inspect(frame, message)
+            {
+                return 1;
+            }
+            if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame, message)
                 && frame.is_main() == 1
                 && reply(message).is_some()

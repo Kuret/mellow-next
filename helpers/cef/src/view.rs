@@ -218,6 +218,9 @@ impl View {
         match command {
             Control::Input(Input::Resize(size)) => state.resize(host, size),
             Control::Input(input) => seat.apply(input, host),
+            Control::Web(WebAction::Compare(query)) if web && !inspectable && !self.hidden => {
+                compare::query(browser, state, query);
+            }
             Control::Web(WebAction::Mute(value)) if web => {
                 self.muted = value;
                 self.sound();

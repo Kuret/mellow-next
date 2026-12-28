@@ -20,6 +20,8 @@ use url::Url;
 
 #[path = "capture.rs"]
 mod capture;
+#[path = "compare.rs"]
+mod compare;
 #[path = "dialog.rs"]
 mod dialog;
 #[path = "display.rs"]
@@ -656,6 +658,13 @@ wrap_client! {
             #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
             if source == ProcessId::RENDERER &&
                 ubo::links::receive(&self.state, _frame.as_deref(), message.as_deref()) {
+                return 1;
+            }
+            if source == ProcessId::RENDERER && self.state.tools.is_none()
+                && _frame.as_deref().is_some_and(|frame|frame.is_main()==1)
+                && let Some(reply) = message.as_deref().and_then(compare::receive)
+            {
+                self.state.emit(WebEvent::Compared(reply));
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()
