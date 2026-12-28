@@ -1,4 +1,7 @@
+// Modified by Mellow Next. Support externally backed atlas images on Windows.
 #![cfg(target_os = "windows")]
+
+pub mod external;
 
 mod directx_atlas;
 mod directx_devices;

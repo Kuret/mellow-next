@@ -1,3 +1,4 @@
+// Modified by Mellow Next. Import one dedicated texture per external image.
 use etagere::AtlasAllocator;
 use parking_lot::Mutex;
 use windows::Win32::Graphics::{
@@ -39,6 +40,7 @@ pub(crate) struct DirectXAtlas {
 }
 
 struct DirectXAtlasTextures {
+    importing: Option<ID3D11Texture2D>,
     device: ID3D11Device,
     device_context: ID3D11DeviceContext,
     monochrome_textures: AtlasTextureList<DirectXAtlasTexture>,
@@ -61,6 +63,7 @@ struct DirectXAtlasTexture {
 impl DirectXAtlas {
     pub(crate) fn new(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Self {
         let state = AtlasState::new(DirectXAtlasTextures {
+            importing: None,
             device: device.clone(),
             device_context: device_context.clone(),
             monochrome_textures: Default::default(),
@@ -110,7 +113,68 @@ impl PlatformAtlas for DirectXAtlas {
             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
         >,
     ) -> anyhow::Result<Option<AtlasTile>> {
-        self.state.lock().get_or_insert_with(key, build)
+        let mut state = self.state.lock();
+        if let AtlasKey::Image(params) = &key
+            && params.frame_index == 0
+            && !state.contains(&key)
+            && let Some(source) = crate::external::lookup(params.image_id)
+        {
+            // SAFETY: this is the same serialized renderer path that uploads
+            // packed atlas pixels through the immediate context.
+            let imported = unsafe { source.import(&state.backend.device)? };
+            let (width, height) = match &imported {
+                crate::external::Image::Texture(texture) => {
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    // SAFETY: the live interface fills one descriptor.
+                    unsafe { texture.GetDesc(&mut desc) };
+                    anyhow::ensure!(
+                        desc.SampleDesc.Count == 1
+                            && desc.MipLevels == 1
+                            && desc.ArraySize == 1
+                            && matches!(
+                                desc.Format,
+                                DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM
+                            )
+                            && desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 != 0
+                            && unsafe { texture.GetDevice()? } == state.backend.device,
+                        "Unsupported Direct3D atlas texture."
+                    );
+                    (desc.Width, desc.Height)
+                }
+                crate::external::Image::Bgra { width, height, .. } => (*width, *height),
+            };
+            anyhow::ensure!(
+                (1..=MAX_ATLAS_SIZE.width.0 as u32).contains(&width)
+                    && (1..=MAX_ATLAS_SIZE.height.0 as u32).contains(&height),
+                "Invalid external image size."
+            );
+            let size = Size {
+                width: DevicePixels(width as i32),
+                height: DevicePixels(height as i32),
+            };
+            match imported {
+                crate::external::Image::Texture(texture) => {
+                    // The atlas is locked and the key is vacant. The
+                    // synchronous insert takes ownership of this texture.
+                    state.backend.importing = Some(texture);
+                    let result = state.get_or_insert_with(key, &mut || {
+                        Ok(Some((size, std::borrow::Cow::Borrowed(&[]))))
+                    });
+                    state.backend.importing = None;
+                    return result;
+                }
+                crate::external::Image::Bgra { pixels, .. } => {
+                    anyhow::ensure!(
+                        pixels.len() == width as usize * height as usize * 4,
+                        "Invalid external image data."
+                    );
+                    return state.get_or_insert_with(key, &mut || {
+                        Ok(Some((size, std::borrow::Cow::Borrowed(&pixels))))
+                    });
+                }
+            }
+        }
+        state.get_or_insert_with(key, build)
     }
 
     fn remove(&self, key: &AtlasKey) {
@@ -138,6 +202,16 @@ impl AtlasBackend for DirectXAtlasTextures {
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> anyhow::Result<AtlasTile> {
+        if let Some(texture) = self.importing.take() {
+            anyhow::ensure!(
+                is_image && kind == AtlasTextureKind::Polychrome,
+                "Invalid external image type."
+            );
+            return self
+                .push_texture(size, kind, true, true, Some(texture))
+                .and_then(|entry| entry.allocate(size))
+                .ok_or_else(|| anyhow::anyhow!("Failed to register a Direct3D image."));
+        }
         let tile = self
             .allocate(size, kind, is_image)
             .ok_or_else(|| anyhow::anyhow!("failed to allocate"))?;
@@ -210,7 +284,7 @@ impl DirectXAtlasTextures {
             }
         }
 
-        let texture = self.push_texture(size, texture_kind, dedicated, is_image)?;
+        let texture = self.push_texture(size, texture_kind, dedicated, is_image, None)?;
         texture.allocate(size)
     }
 
@@ -220,6 +294,7 @@ impl DirectXAtlasTextures {
         kind: AtlasTextureKind,
         dedicated: bool,
         is_image: bool,
+        imported: Option<ID3D11Texture2D>,
     ) -> Option<&mut DirectXAtlasTexture> {
         let size = if dedicated {
             min_size.min(&MAX_ATLAS_SIZE)
@@ -261,22 +336,25 @@ impl DirectXAtlasTextures {
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
-        let mut texture: Option<ID3D11Texture2D> = None;
-        unsafe {
-            // This only returns None if the device is lost, which we will recreate later.
-            // So it's ok to return None here.
-            self.device
-                .CreateTexture2D(&texture_desc, None, Some(&mut texture))
-                .ok()?;
-        }
-        let texture = texture.unwrap();
+        let texture = if let Some(texture) = imported {
+            texture
+        } else {
+            let mut texture: Option<ID3D11Texture2D> = None;
+            unsafe {
+                // This only returns None if the device is lost, which we will recreate later.
+                // So it's ok to return None here.
+                self.device
+                    .CreateTexture2D(&texture_desc, None, Some(&mut texture))
+                    .ok()?;
+            }
+            texture?
+        };
 
         let texture_list = match kind {
             AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
             AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
             AtlasTextureKind::Subpixel => &mut self.subpixel_textures,
         };
-        let index = texture_list.free_list.pop();
         let view = unsafe {
             let mut view = None;
             self.device
@@ -284,6 +362,7 @@ impl DirectXAtlasTextures {
                 .ok()?;
             [view]
         };
+        let index = texture_list.free_list.pop();
         let byte_size = (size.width.0 as usize)
             .saturating_mul(size.height.0 as usize)
             .saturating_mul(bytes_per_pixel as usize);
@@ -433,6 +512,107 @@ mod tests {
         }
         .ok()?;
         Some(DirectXAtlas::new(&device?, &device_context?))
+    }
+
+    #[test]
+    #[ignore = "requires a Direct3D device"]
+    fn external_images_use_their_real_extent_and_reimport_after_device_loss() {
+        use crate::external::{Image, ImageSource, Registration};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct External(AtomicUsize, bool);
+        impl ImageSource for External {
+            unsafe fn import(&self, device: &ID3D11Device) -> anyhow::Result<Image> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                if self.1 {
+                    return Ok(Image::Bgra {
+                        width: 169,
+                        height: 125,
+                        pixels: vec![93; 169 * 125 * 4],
+                    });
+                }
+                let mut texture = None;
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: 169,
+                    Height: 125,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    ..Default::default()
+                };
+                let bytes = vec![113u8; 169 * 125 * 4];
+                let data = windows::Win32::Graphics::Direct3D11::D3D11_SUBRESOURCE_DATA {
+                    pSysMem: bytes.as_ptr().cast(),
+                    SysMemPitch: 169 * 4,
+                    SysMemSlicePitch: 0,
+                };
+                // SAFETY: exactly one tightly packed texture with 125 rows.
+                unsafe {
+                    device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
+                }
+                Ok(Image::Texture(texture.unwrap()))
+            }
+        }
+        let create = || {
+            let (mut device, mut commands) = (None, None);
+            unsafe {
+                D3D11CreateDevice(
+                    None,
+                    windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut commands),
+                )
+            }
+            .unwrap();
+            (device.unwrap(), commands.unwrap())
+        };
+        let (device, commands) = create();
+        let atlas = DirectXAtlas::new(&device, &commands);
+        let source = Arc::new(External(AtomicUsize::new(0), false));
+        let id = ImageId(1234);
+        let registration = Registration::new(id, source.clone());
+        let access = |key| {
+            atlas
+                .get_or_insert_with(key, &mut || panic!("placeholder accessed"))
+                .unwrap()
+                .unwrap()
+        };
+        let tile = access(make_image_key(1234));
+        assert_eq!(tile.bounds.size.width.0, 169);
+        assert_eq!(tile.bounds.size.height.0, 125);
+        assert_eq!(access(make_image_key(1234)).texture_id, tile.texture_id);
+        assert_eq!(source.0.load(Ordering::SeqCst), 1);
+        assert_eq!(atlas.texture_bytes(tile.texture_id), 169 * 125 * 4);
+        assert!(atlas.get_texture_view(tile.texture_id).is_some());
+        let (next, context) = create();
+        atlas.handle_device_lost(&next, &context);
+        assert!(atlas.get_texture_view(tile.texture_id).is_none());
+        let tile = access(make_image_key(1234));
+        assert_eq!(source.0.load(Ordering::SeqCst), 2);
+        let _fallback =
+            Registration::new(ImageId(1235), Arc::new(External(AtomicUsize::new(0), true)));
+        let pixels = access(make_image_key(1235));
+        assert_ne!(pixels.texture_id, tile.texture_id);
+        assert_eq!(pixels.bounds.size, tile.bounds.size);
+        atlas.remove(&make_image_key(1234));
+        drop(registration);
+        assert!(crate::external::lookup(id).is_none());
+        assert!(atlas.get_texture_view(tile.texture_id).is_none());
+        assert!(atlas.get_texture_view(pixels.texture_id).is_some());
     }
 
     fn make_image_key(image_id: usize) -> AtlasKey {
