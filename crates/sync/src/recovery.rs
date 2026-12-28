@@ -6,7 +6,7 @@ use mellow_model::{Command, Engine, Id, Model, Placement};
 use mellow_wire::Header;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -75,21 +75,16 @@ impl ClosedTab {
     pub(crate) fn push_selection(model: &Model, tabs: &[Id], list: &mut Vec<Self>) -> Result<()> {
         ensure!(tabs.len() > 1, "Expected several tabs.");
         let group = Id::new_v4();
-        let mut before = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         let mut batch = Vec::with_capacity(tabs.len());
-        // The caller supplies tree order. Use the first surviving neighbor
-        // to the right, even when the immediate neighbor is also closing.
-        for &id in tabs.iter().rev() {
+        for &id in tabs {
+            ensure!(seen.insert(id), "Repeated tab.");
             let mut item = Self::from_model(model, id).context("This tab is missing.")?;
             item.group = Some(group);
             item.original = Some(id);
-            if let Some(anchor) = item.at.before.and_then(|id| before.get(&id)) {
-                item.at.before = *anchor;
-            }
-            ensure!(before.insert(id, item.at.before).is_none(), "Repeated tab.");
             batch.push(item);
         }
-        list.splice(0..0, batch.into_iter().rev());
+        list.splice(0..0, batch);
         Self::trim(list);
         Ok(())
     }

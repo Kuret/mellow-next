@@ -30,7 +30,9 @@ pub use protected::{
 };
 pub use storage::DeviceStorage;
 pub use upload::{UploadPolicy, upload_policy, valid_upload_name};
+mod close_selection;
 mod local;
+pub use close_selection::CloseReview;
 #[cfg(test)]
 mod peers;
 pub use local::{Preferences, Recent, SavedTab};
@@ -297,7 +299,11 @@ impl Session {
             return Ok(id.to_string());
         }
         let (id, command) = sidebar::build(m, action, &selected, value)?;
-        self.client.edit(command).map_err(|_| LabError::Save)?;
+        if matches!(action, Action::Close) && m.tab(id).is_some() {
+            self.close_at(selected, None)?;
+        } else {
+            self.client.edit(command).map_err(|_| LabError::Save)?;
+        }
         Ok(id.to_string())
     }
 

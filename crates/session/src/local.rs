@@ -198,50 +198,116 @@ impl Session {
     }
 }
 
-impl Session {
-    /// A fresh ID keeps delayed events for the closed tab from modifying its replacement.
-    fn restore_saved(&self, space: Id, token: Option<Id>) -> Result<Visit, LabError> {
+/// Resolve a closed neighbor through its siblings. Replacing an individual
+/// tab from a group rewrites its neighbors' anchors for the next undo.
+fn restore_group(
+    model: &Model,
+    list: &mut Vec<ClosedTab>,
+    space: Id,
+    token: Option<Id>,
+) -> Result<Vec<Command>, LabError> {
+    use std::collections::BTreeMap;
+    let first = list
+        .iter()
+        .position(|tab| {
+            available_in(tab, space, model)
+                && match token {
+                    Some(id) => tab.token == Some(id),
+                    None => !tab.displaced,
+                }
+        })
+        .ok_or(if token.is_some() {
+            LabError::Changed
+        } else {
+            LabError::NoClosed
+        })?;
+    let group = list[first].group;
+    let mut before = BTreeMap::new();
+    let mut after = BTreeMap::new();
+    if group.is_some() {
+        for entry in list.iter().rev().filter(|v| v.group == group) {
+            if let Some(old) = entry.original {
+                let next = entry.at.before;
+                before.insert(
+                    old,
+                    next.and_then(|id| before.get(&id).copied()).unwrap_or(next),
+                );
+            }
+        }
+    }
+    let mut commands = Vec::new();
+    let mut fresh = BTreeMap::new();
+    let mut remain = Vec::new();
+    for (index, entry) in list.drain(..).enumerate() {
+        let member = group.is_some() && group == entry.group;
+        let chosen =
+            index == first || (token.is_none() && member && available_in(&entry, space, model));
+        let mut at = entry.at;
+        if member && let Some(old) = entry.original {
+            at.before = before[&old];
+            at.after = at
+                .after
+                .and_then(|id| after.get(&id).copied())
+                .unwrap_or(at.after);
+            after.insert(old, at.after);
+        }
+        if !chosen {
+            remain.push(entry);
+            continue;
+        }
+        if !model.spaces.contains_key(&at.space)
+            || matches!(at.parent, Parent::Folder(folder) if model.space_of(folder) != Some(space))
+        {
+            at = Placement::end(space);
+        }
         let id = Id::new_v4();
-        let mut url = None;
+        if let Some(old) = entry.original {
+            fresh.insert(old, id);
+            after.insert(old, Some(id));
+        }
+        commands.push(Command::Reopen {
+            id,
+            at,
+            url: entry.url,
+            title: entry.title,
+            engine: entry.engine,
+            renamed: entry.renamed,
+        });
+    }
+    for entry in &mut remain {
+        if entry.group == group {
+            for id in [&mut entry.at.before, &mut entry.at.after]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(&next) = fresh.get(id) {
+                    *id = next;
+                }
+            }
+        }
+    }
+    *list = remain;
+    Ok(commands)
+}
+
+impl Session {
+    /// Each reopened tab gets a fresh ID. Only the last one is selected.
+    fn restore_saved(&self, space: Id, token: Option<Id>) -> Result<Visit, LabError> {
+        let mut focus = None;
         let op = self
             .client
-            .edit_with(CLOSED, |m, list: &mut Vec<ClosedTab>| {
-                let pos = list
-                    .iter()
-                    .position(|c| {
-                        available_in(c, space, m) && match token {
-                            Some(value) => c.token == Some(value),
-                            None => !c.displaced,
-                        }
-                    })
-                    .context("There is no recently closed tab.")?;
-                let entry = list.remove(pos);
-                let mut at = entry.at;
-                if !m.spaces.contains_key(&at.space) ||
-                    matches!(at.parent, Parent::Folder(folder) if m.space_of(folder) != Some(space))
-                {
-                    at = Placement::end(space);
+            .edit_list_with(CLOSED, |model, list| {
+                let commands = restore_group(model, list, space, token)?;
+                if let Some(Command::Reopen { id, url, .. }) = commands.last() {
+                    focus = Some((*id, url.clone()));
                 }
-                url = Some(entry.url.clone());
-                Ok(Command::Reopen {
-                    id,
-                    at,
-                    url: entry.url,
-                    title: entry.title,
-                    engine: entry.engine,
-                    renamed: entry.renamed,
-                })
-            });
-        let Some(url) = url else {
-            return Err(if token.is_some() {
-                LabError::Changed
-            } else {
-                LabError::NoClosed
-            });
-        };
+                Ok(commands)
+            })
+            .map_err(|e| e.downcast().unwrap_or(LabError::Save))?;
+        let (id, url) = focus.ok_or(LabError::NoClosed)?;
         Ok(Visit {
             id: id.to_string(),
-            navigation_id: op.map_err(|_| LabError::Save)?.to_string(),
+            navigation_id: op.to_string(),
             url,
         })
     }

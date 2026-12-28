@@ -490,10 +490,10 @@ fn closing_a_reviewed_set_retains_the_whole_local_undo_or_nothing() {
     let list = owner.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
     assert_eq!(list.len(), 41);
     assert!(list[0].group.is_some());
-    for (item, id) in list.iter().zip(targets) {
+    for (offset, (item, id)) in list.iter().zip(targets).enumerate() {
         assert_eq!(item.original, Some(*id));
         assert_eq!(item.group, list[0].group);
-        assert_eq!(item.at.before, ids.last().copied());
+        assert_eq!(item.at.before, Some(ids[offset + 2]));
     }
     let mut list = list;
     for _ in 0..29 {
