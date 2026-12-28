@@ -11,6 +11,58 @@ class MobilePartitionTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun onlyEnteredSpacesJoinTheStripAndLockingOneRetainsTheOtherDrafts() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val spaces = BrowserPartitions(root)
+            try {
+                root.open("https://lake.test")
+                root.drain()
+                val tab = requireNotNull(root.current)
+                tab.userInput()
+                val first = spaces.spaces().single()
+                spaces.open(null, "Field", chromium = false)
+                val child = spaces.current
+                val field = spaces.spaces().last()
+                assertEquals(SpaceKind.ISOLATED, field.kind)
+                child.revealing = true
+                assertTrue(spaces.choose(child, first))
+                assertTrue(root.revealing)
+                assertSame(tab, root.current)
+                val protected =
+                    BrowserState(
+                        core.createNamedProtected(
+                            core.beginProtected(),
+                            "Secret title",
+                            "Long and unique test phrase",
+                        )
+                    )
+                assertTrue(spaces.enterProtected(root, protected))
+                val last = spaces.spaces().last()
+                assertEquals(SpaceKind.PROTECTED, last.kind)
+                assertEquals("Protected Space 1", last.label)
+                assertEquals(3, spaces.spaces().size)
+                assertFalse(spaces.choose(root, field))
+                assertTrue(spaces.choose(protected, field))
+                spaces.expireProtected(force = true)
+                assertSame(child, spaces.current)
+                assertFalse(spaces.choose(child, last))
+                assertEquals(listOf(first, field), spaces.spaces())
+                spaces.lock(child)
+                assertEquals(listOf(first), spaces.spaces())
+                assertSame(tab, root.current)
+                assertFalse(spaces.choose(root, field))
+                spaces.open(field.id, "", chromium = false)
+                assertNotSame(child, spaces.current)
+                assertEquals(field, spaces.spaces().last())
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun reviewingAnotherSpacesFoldersKeepsTheCurrentDraftAliveUntilConfirmation() = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             val root = BrowserState(core, profiles = false)
@@ -22,6 +74,7 @@ class MobilePartitionTest {
                 draft.userInput()
                 val id = core.createIsolated("Office").use { requireNotNull(it.isolatedId()) }
                 val office = requireNotNull(spaces.reviewIsolated(id))
+                assertFalse(spaces.spaces().any { it.id == id })
                 assertSame(root, spaces.current)
                 assertFalse(office.foreground)
                 assertTrue(office.tabs.isEmpty())

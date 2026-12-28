@@ -2,6 +2,8 @@ package app.mellownext.lab
 
 import androidx.compose.runtime.*
 import app.mellownext.core.Session
+import app.mellownext.core.SpaceChoice
+import app.mellownext.core.SpaceKind
 import java.util.UUID
 import kotlinx.coroutines.*
 
@@ -33,10 +35,14 @@ internal class BrowserPartitions(
     private val scope: CoroutineScope? = null,
 ) {
     init {
+        root.window = this
         scope?.let(root::start)
     }
 
     val states = mutableStateListOf(root)
+    // Reviewing a folder or an import must never put the destination on
+    // the Space strip. Names and Home tab IDs belong to a single Session.
+    private val entered = mutableStateListOf<String>()
     var current by mutableStateOf(root)
         private set
 
@@ -92,6 +98,7 @@ internal class BrowserPartitions(
                 child.close()
                 return null
             }
+            child.window = this
             states.add(child)
             scope?.let(child::start)
             opened = null
@@ -106,9 +113,91 @@ internal class BrowserPartitions(
         if (!closed && current !== root) switchTo(root)
     }
 
-    private fun switchTo(next: BrowserState) {
+    fun spaces(): List<SpaceChoice> {
+        if (closed) return emptyList()
+        return root.core.openSpaces(entered.toList())
+    }
+
+    fun choose(source: BrowserState, space: SpaceChoice): Boolean {
+        if (closed || opening || source !== current || source.reviewing || root.side.locked)
+            return false
+        if (spaces().none { it.id == space.id && it.kind == space.kind }) return false
+        val target =
+            when (space.kind) {
+                SpaceKind.ORDINARY -> root
+                else -> states.firstOrNull { it.sitePartition?.id == space.id } ?: return false
+            }
+        if (target.protectedSpace && !target.core.protectedActive()) {
+            lock(target)
+            return false
+        }
+        if (target !== current) switchTo(target, keepSidebar = true)
+        if (target === root) target.changeSpace(space.id) else target.dismiss()
+        return true
+    }
+
+    fun protectedState(id: String): BrowserState? = states.firstOrNull {
+        it.protectedSpace && it.sitePartition?.id == id && it.core.protectedActive()
+    }
+
+    // Only the foreground window that collected the password can take
+    // ownership. The caller releases an unused grant on cancellation.
+    fun enterProtected(source: BrowserState, next: BrowserState): Boolean {
+        if (
+            closed ||
+                opening ||
+                source !== current ||
+                !source.foreground ||
+                root.core.sidebar().locked ||
+                !next.protectedSpace ||
+                !next.core.protectedActive()
+        )
+            return false
+        val id = next.sitePartition?.id ?: return false
+        if (next !in states) {
+            if (
+                next.window != null ||
+                    states.any { it.sitePartition?.id == id } ||
+                    root.core.protectedSpaces().none { it.id == id }
+            )
+                return false
+            next.window = this
+            states.add(next)
+            scope?.let(next::start)
+        }
+        if (next !== current) switchTo(next)
+        return true
+    }
+
+    fun lock(state: BrowserState) {
+        if (state === root || state !in states) return
+        if (current === state) switchTo(root)
+        state.sitePartition?.let { entered.remove(it.id) }
+        states.remove(state)
+        state.closePartition()
+    }
+
+    fun secureWindow() = states.any { it.protectedSpace }
+
+    fun expireProtected(force: Boolean, visible: Boolean = false) {
+        for (state in states.filter { it.protectedSpace }) {
+            val displaying =
+                visible &&
+                    state === current &&
+                    state.foreground &&
+                    state.panes.any { id ->
+                        state.tabs[id]?.let { it.visible && it.failure == null } == true
+                    }
+            if (force || !state.core.protectedDisplay(displaying)) lock(state)
+        }
+    }
+
+    private fun switchTo(next: BrowserState, keepSidebar: Boolean = false) {
         val previous = current
+        val revealed = keepSidebar && previous.revealing
         previous.park()
+        next.sitePartition?.let { if (it.id !in entered) entered.add(it.id) }
+        next.revealing = revealed
         next.observe()
         next.foreground = true
         current = next
@@ -142,16 +231,12 @@ internal class BrowserPartitions(
 
     fun clearIsolated() {
         main()
-        for (state in states.drop(1)) {
-            state.close()
-            state.core.close()
-        }
-        states.removeAll { it !== root }
+        for (state in states.drop(1)) lock(state)
     }
 
     fun close() {
-        closed = true
         clearIsolated()
+        closed = true
         root.close()
     }
 }

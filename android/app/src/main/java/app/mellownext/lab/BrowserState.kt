@@ -93,6 +93,7 @@ internal class BrowserState(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     profiles: Boolean = !core.isIsolated(),
 ) {
+    var window: BrowserPartitions? = null
     val protectedSpace = core.isProtected()
     val sites = if (protectedSpace) null else MobileSites(core.mobileSiteId())
     val sitePartition = core.partitionId()?.let { MobilePartition(it, sites?.webView) }
@@ -392,7 +393,16 @@ internal class BrowserState(
         tabs.values.toList().forEach { it.lifecycle(false, false) }
     }
 
+    fun closePartition() {
+        check(separate)
+        val serving = writer
+        runCatching { core.lock() }
+        close()
+        if (serving == null) core.close() else serving.invokeOnCompletion { core.close() }
+    }
+
     fun close() {
+        window = null
         active = false
         writer?.cancel()
         writer = null
