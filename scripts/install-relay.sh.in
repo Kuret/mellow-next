@@ -1,0 +1,127 @@
+#!/bin/sh
+# The release builder inserts both archive digests and the HTTPS base URL.
+# Keep the entire program inside functions until the download is complete.
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+check_parent() {
+    [ ! -L "$1" ] && [ -d "$1" ] && [ "$(stat -c %u "$1")" = "$(id -u)" ] ||
+        fail "Choose an installation directory you own."
+    case "$(stat -c %a "$1")" in
+        *[2367]?|*[2367]) fail "Use a directory only you can write to." ;;
+    esac
+}
+
+check_link() {
+    link=$dest/$1
+    [ ! -e "$link" ] && [ ! -L "$link" ] && return 0
+    [ -L "$link" ] && [ "$(readlink "$link")" = ".mellow-next-relay/current/$1" ] ||
+        fail "The installer won’t replace $link. Choose another MELLOW_INSTALL_DIR."
+}
+
+fetch() {
+    url='@BASE_URL@'/$archive
+    if [ -n "$source_dir" ]; then
+        cp "$source_dir/$archive" "$tmp/package"
+    elif command -v curl >/dev/null 2>&1; then
+        curl -qfsSL --proto '=https' --proto-redir '=https' -o "$tmp/package" "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$tmp/package" "$url"
+    else
+        fail "Install curl or wget, or pass --from with the directory holding the Linux archive."
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        result=$(sha256sum <"$tmp/package")
+        hash=${result%% *}
+    elif command -v openssl >/dev/null 2>&1; then
+        result=$(openssl dgst -sha256 <"$tmp/package")
+        hash=${result##* }
+    else
+        fail "Install sha256sum or OpenSSL to verify the download."
+    fi
+    [ "$hash" = "$expected" ] || fail "The archive checksum doesn’t match. Download the installer again."
+}
+
+install_relay() {
+    set -eu
+    unset CDPATH
+    umask 077
+    source_dir=
+    case "$#-${1:-}" in
+        0-) ;;
+        2---from)
+            case "$2" in ''|-*) fail "Pass a directory after --from." ;; esac
+            source_dir=$(cd -P "$2" && pwd -P)
+            ;;
+        1---help) printf '%s\n' 'Usage: sh install.sh [--from DIRECTORY]' 'Set MELLOW_INSTALL_DIR to choose a directory. The default is ~/.local/bin.'; return ;;
+        *) fail "Run sh install.sh --help for usage." ;;
+    esac
+    [ "$(uname -s)" = Linux ] || fail "This installer runs on Linux."
+    case "$(uname -m)" in
+        x86_64|amd64) arch=x64; expected='@SHA256_X64@' ;;
+        aarch64|arm64) arch=arm64; expected='@SHA256_ARM64@' ;;
+        *) fail "Use an x86-64 or ARM64 Linux host." ;;
+    esac
+    archive="Mellow-Next-Relay-Linux-$arch.tar.gz"
+    dest=${MELLOW_INSTALL_DIR:-"$HOME/.local/bin"}
+    case "$dest" in /*) ;; *) fail "Use an absolute installation path." ;; esac
+    mkdir -p "$dest"
+    dest=$(cd -P "$dest" && pwd -P)
+    [ "$dest" != / ] || fail "Choose a directory below /."
+    check_parent "$dest"
+    programs='mellow-relay mellow-rescue mellow-sync'
+    for tool in $programs; do check_link "$tool"; done
+    releases=$dest/.mellow-next-relay
+    mkdir -p "$releases"
+    check_parent "$releases"
+    if [ -L "$releases/current" ]; then
+        active=$(readlink "$releases/current")
+        case "$active" in *[!0-9a-f]*) fail "The active release link has changed." ;; esac
+        [ "${#active}" = 64 ] || fail "The active release link has changed."
+    elif [ -e "$releases/current" ]; then
+        fail "The active release path is in use."
+    fi
+    tmp=$(mktemp -d "$releases/.install.XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    fetch
+    tar -xzf "$tmp/package" -C "$tmp"
+    app=$tmp/Mellow-Next-Relay
+    for tool in $programs; do
+        [ -f "$app/$tool" ] && [ ! -L "$app/$tool" ] && [ -x "$app/$tool" ] ||
+            fail "The package is missing $tool."
+    done
+    [ -f "$app/PERSONAL-SYNC.md" ] && [ ! -L "$app/PERSONAL-SYNC.md" ] ||
+        fail "The package is missing the setup guide."
+    "$app/mellow-relay" --help >/dev/null
+    "$app/mellow-rescue" --help >/dev/null
+    release=$releases/$expected
+    if [ -e "$release" ] || [ -L "$release" ]; then
+        check_parent "$release"
+        for tool in $programs PERSONAL-SYNC.md; do
+            if [ -L "$release/$tool" ] || [ ! -f "$release/$tool" ] ||
+                ! cmp -s "$app/$tool" "$release/$tool"; then
+                fail "The installed files have changed."
+            fi
+        done
+    else
+        mv -T "$app" "$release"
+    fi
+    for tool in $programs; do
+        check_link "$tool"
+        if [ ! -L "$dest/$tool" ]; then
+            ln -s ".mellow-next-relay/current/$tool" "$dest/$tool"
+        fi
+    done
+    ln -s "$expected" "$tmp/current"
+    mv -fT "$tmp/current" "$releases/current"
+    printf 'Mellow Next relay installed in %s\n' "$dest"
+    printf 'Setup guide: %s/current/PERSONAL-SYNC.md\n' "$releases"
+    if command -v bash >/dev/null 2>&1; then
+        printf 'Run "%s/mellow-sync" help for setup options.\n' "$dest"
+    else
+        printf 'Run "%s/mellow-relay" --help for direct TLS. The Tailscale launcher needs Bash.\n' "$dest"
+    fi
+    printf '%s\n' 'No relay was started. If you updated a running relay, restart it to use this version.'
+}
+
+install_relay "$@"
