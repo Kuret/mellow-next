@@ -25,7 +25,7 @@ fn gecko_history() -> Result<()> {
     check(Tab::gecko)
 }
 
-pub(super) fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
+pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let at = |path: &str| format!("{}{path}", site.origin);
     let mut tab = open(&at("/editor"))?;
@@ -76,7 +76,7 @@ fn gecko_address_bar_history() -> Result<()> {
     address_bar_history(Tab::gecko)
 }
 
-pub(super) fn address_bar_history(open: fn(&str) -> Result<Tab>) -> Result<()> {
+pub(super) fn address_bar_history(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     let b = Site::new(String::new())?;
     let first = format!("{}/corner", a.origin);
@@ -105,10 +105,14 @@ pub(super) fn address_bar_history(open: fn(&str) -> Result<Tab>) -> Result<()> {
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_history_while_loading() -> Result<()> {
+    while_loading(Tab::open)
+}
+
+pub(super) fn while_loading(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let first = format!("{}/corner", site.origin);
     let next = format!("{}/stream-page", site.origin);
-    let mut tab = Tab::open(&first)?;
+    let mut tab = open(&first)?;
     tab.address(&first, true)?;
     tab.title("Corner")?;
     tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
