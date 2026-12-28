@@ -1,8 +1,10 @@
 //! The relay is shared by ordinary and isolated Spaces. A restored copy can
-//! be missing just one stream. Share only the continuity decision, never an
-//! unlocked model, a password or a cursor, across those connections.
+//! be missing just one stream. Share only opaque positions and the decision
+//! across connections. Neither the browser model nor a Space key is needed.
 use crate::client::Shared;
-use mellow_wire::Stop;
+use mellow_wire::{Id, Position, Seq, Stop, Stream};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -13,7 +15,10 @@ pub(crate) enum Check {
 }
 
 #[derive(Clone)]
-pub(crate) struct Continuity(watch::Sender<Check>);
+pub(crate) struct Continuity {
+    decision: watch::Sender<Check>,
+    positions: Arc<Mutex<BTreeMap<Id, Position>>>,
+}
 
 impl Shared {
     pub fn continuity(&self) -> &Continuity {
@@ -26,13 +31,16 @@ impl Shared {
             } else {
                 Check::Waiting
             };
-            Continuity(watch::channel(initial).0)
+            Continuity {
+                decision: watch::channel(initial).0,
+                positions: Arc::default(),
+            }
         })
     }
 
     pub fn verified_account(&self) {
         if self.parent.is_none() {
-            self.continuity().0.send_if_modified(|check| {
+            self.continuity().decision.send_if_modified(|check| {
                 if *check != Check::Waiting {
                     return false;
                 }
@@ -48,7 +56,7 @@ impl Shared {
         {
             // A network change or a new child must never clear this. Opening
             // the profile afresh checks the relay against its saved tip again.
-            self.continuity().0.send_if_modified(|check| {
+            self.continuity().decision.send_if_modified(|check| {
                 if matches!(check, Check::Paused(_)) {
                     return false;
                 }
@@ -63,11 +71,45 @@ impl Shared {
 }
 
 impl Continuity {
+    pub fn remember(&self, stream: Stream, seq: Seq, op: Id) {
+        let mut positions = self.positions.lock().unwrap();
+        if positions.get(&stream.scope).is_none_or(|old| old.seq < seq) {
+            positions.insert(
+                stream.scope,
+                Position {
+                    scope: stream.scope,
+                    epoch: stream.epoch,
+                    seq,
+                    op,
+                },
+            );
+        }
+    }
+
+    pub fn load(&self, db: &crate::Replica) -> anyhow::Result<()> {
+        if let Some(op) = db.received_op()? {
+            self.remember(db.binding().stream, db.received(), op);
+        }
+        Ok(())
+    }
+
+    /// Keep the full overlap check for our own stream. Each sibling costs
+    /// only one previously disclosed position in the existing handshake.
+    pub fn siblings(&self, current: Id) -> Vec<Position> {
+        self.positions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|position| position.scope != current)
+            .copied()
+            .collect()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<Check> {
-        self.0.subscribe()
+        self.decision.subscribe()
     }
 
     pub fn paused(&self) -> bool {
-        matches!(*self.0.borrow(), Check::Paused(_))
+        matches!(*self.decision.borrow(), Check::Paused(_))
     }
 }

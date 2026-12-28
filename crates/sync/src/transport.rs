@@ -274,6 +274,7 @@ async fn connected(
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
     let stream = profile.binding.stream;
+    let positions = shared.continuity().siblings(stream.scope);
     let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
         Request::FollowLinked {
             version: VERSION,
@@ -284,7 +285,7 @@ async fn connected(
             revision,
             card: account.card().to_owned(),
             checkpoint: can_join.then_some(mellow_wire::checkpoint::VERSION),
-            positions: vec![],
+            positions,
         }
     } else {
         match shared.parent {
@@ -293,14 +294,14 @@ async fn connected(
                 parent,
                 stream,
                 cursor: cursor.saturating_sub(1),
-                positions: vec![],
+                positions,
                 create: cursor == 0,
             },
             None => Request::Follow {
                 version: VERSION,
                 stream,
                 cursor: cursor.saturating_sub(1),
-                positions: vec![],
+                positions,
             },
         }
     };

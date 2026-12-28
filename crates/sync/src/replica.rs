@@ -417,6 +417,20 @@ impl Replica {
     pub fn received(&self) -> Seq {
         self.received
     }
+    /// One indexed lookup on startup. A cold locked journal can make the
+    /// same continuity claim without access to decrypted commands.
+    pub(crate) fn received_op(&self) -> Result<Option<Id>> {
+        if self.received == 0 {
+            return Ok(None);
+        }
+        let op: String =
+            self.db
+                .query_row("SELECT op FROM journal WHERE seq=?", [self.received], |r| {
+                    r.get(0)
+                })?;
+        Ok(Some(op.parse()?))
+    }
+
     pub fn applied(&self) -> Seq {
         self.applied
     }

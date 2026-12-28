@@ -124,24 +124,23 @@ impl Client {
             .lock()
             .map_err(|_| anyhow!("Storage unavailable."))?
             .binding();
+        let db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow!("Storage unavailable."))?;
         ensure!(
             !self.network_enabled()
                 && root.shared.parent.is_none()
                 && self.shared.parent == Some(binding.stream)
-                && self
-                    .shared
-                    .db
-                    .lock()
-                    .map_err(|_| anyhow!("Storage unavailable."))?
-                    .binding()
-                    .device
-                    == binding.device,
+                && db.binding().device == binding.device,
             "Wrong parent for this Space."
         );
         self.shared
             .continuity
             .set(root.shared.continuity().clone())
             .map_err(|_| anyhow!("Space already configured."))?;
+        self.shared.continuity().load(&db)?;
         if let Some(account) = root.shared.account.get() {
             self.shared
                 .account

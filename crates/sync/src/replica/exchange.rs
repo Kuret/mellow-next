@@ -294,6 +294,8 @@ impl Shared {
         // If a reconnect already began from zero it owns the journal.
         ensure!(active() && account.history().revision() == point.revision);
         db.install(verified)?;
+        self.continuity()
+            .remember(point.stream, point.seq, point.op);
         self.publish(&db)
     }
 }

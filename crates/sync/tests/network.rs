@@ -526,10 +526,9 @@ async fn detecting_a_rewound_log_stops_the_whole_profile() {
             false,
         )
         .unwrap();
-        for client in [&a, &b] {
-            client.inherit_delivery(&parent).unwrap();
-        }
+        b.inherit_delivery(&parent).unwrap();
         if root_lost_edits {
+            a.inherit_delivery(&parent).unwrap();
             // Startup can schedule waiting children before the root. Neither
             // may create a new branch on an older copy of this account.
             a.edit(page()).unwrap();
@@ -542,6 +541,7 @@ async fn detecting_a_rewound_log_stops_the_whole_profile() {
             parent.set_online(true);
             b.set_online(true);
             until(&b, |v| v.connection == Connection::Connected).await;
+            a.inherit_delivery(&parent).unwrap();
             a.set_online(true);
         }
         let paused = |s: &Snapshot| s.connection == Connection::Paused(Stop::Rollback);
@@ -559,6 +559,18 @@ async fn detecting_a_rewound_log_stops_the_whole_profile() {
         for stream in [root, child, other] {
             assert_eq!(db.follow(device, stream, 0).unwrap(), Ok(0));
         }
+        drop((parent, a, b));
+        // A restart shouldn't need a Space password or any child connection
+        // to notice a rollback before sending ordinary edits.
+        let parent = Client::start_borrowed(&ordinary, &profile, false).unwrap();
+        let cold =
+            Client::resume_locked_space(&private, profile.credential(), child, false).unwrap();
+        cold.inherit_delivery(&parent).unwrap();
+        parent.set_online(true);
+        until(&parent, |s| paused(s) || s.pending == 0).await;
+        assert!(paused(&parent.snapshot()));
+        assert!(cold.snapshot().model.is_none());
+        assert_eq!(db.follow(device, root, 0).unwrap(), Ok(0));
         task.abort();
     }
 }

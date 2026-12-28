@@ -137,6 +137,13 @@ impl Shared {
                 .map_err(|e| crate::replica::decode_failure(&e))?;
         }
         if previous != db.received() {
+            let last = entries
+                .iter()
+                .rev()
+                .find(|e| e.seq == db.received())
+                .ok_or(Stop::Invalid)?;
+            self.continuity()
+                .remember(db.binding().stream, last.seq, last.envelope.header.op);
             self.publish(&db).map_err(|_| Stop::Invalid)?;
         }
         Ok(())
@@ -236,6 +243,9 @@ impl Client {
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
         });
+        if parent.is_none() {
+            shared.continuity().load(&shared.db.lock().unwrap())?;
+        }
         let (online, control) = watch::channel(enabled);
         let task = tokio::runtime::Handle::try_current()
             .context("Start the client in a Tokio runtime.")?
