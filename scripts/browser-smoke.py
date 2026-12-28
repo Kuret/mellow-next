@@ -3399,17 +3399,20 @@ def marker_counts(requests):
     )
 
 
-def exercise_device_sites(root, mixed, *, webkit=False):
+def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
     with (
         site(webkit=webkit) as (base, visits, requests),
         headless_display(root, WIDTH, keyring=True) as start,
     ):
         home = root / "managed"
+        shell = os.environ.copy()
+        if ladybird:
+            shell["MELLOW_LADYBIRD_SITE_PORT"] = base.rsplit(":", 1)[1]
 
         def open_browser(name):
             start("keyboard-" + name, "wtype", "-k", "Escape", "-s", "3600000")
             time.sleep(0.25)
-            peer = start(name, BIN / "mellow-desktop", "--data", home)
+            peer = start(name, BIN / "mellow-desktop", "--data", home, env=shell)
             window = Window(peer)
             window.focus()
             time.sleep(0.4)
@@ -3437,17 +3440,28 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         window.pixel(GREEN)
         assert requests["cookie"] == 2
         assert marker_counts(requests) == [2]
+        if ladybird:
+            binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
+            main_profile = renderer_children(first, binary)
+            assert len(main_profile) == 1
         key("t", value="> new isolated")
         checked("wtype", "-s", "150", "-d", "10", "Orchard", "-s", "70", "-k", "Return")
         window.title("Orchard · Isolated Space · Mellow Next")
         open_store(window)
         assert requests["cookie"] == 3
+        if ladybird:
+            assert len(renderer_children(first, binary) - main_profile) == 1
         key("l", shift=True)
         window.title("Loose stone · Mellow Next")
         window.pixel(GREEN)
+        if ladybird:
+            wait("isolated renderer exit", lambda: renderer_children(first, binary) == main_profile)
         open_separate(window)
         assert requests["cookie"] == 4
         assert marker_counts(requests) == [2, 2]
+        if ladybird:
+            assert len(list(home.rglob("ladybird-lab.lock"))) == 2
+            assert not list(home.rglob("chromium*.lock"))
         if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
             stores = list(home.rglob("chromium-ubo.lock"))
             assert len(stores) == 2, stores
@@ -3503,6 +3517,9 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         key("l", shift=True)
         window.pixel(GREEN)
         prior = requests["cookie"]
+        if ladybird:
+            wait("ordinary profile only", lambda: len(renderer_children(third, binary)) == 1)
+            main_profile = renderer_children(third, binary)
         start_password_setup()
         type_password()
         key("s")
@@ -3513,8 +3530,12 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         window.title(PROTECTED_TITLE)
         open_store(window)
         assert len(list(home.rglob("*.owner"))) == 2
+        if ladybird:
+            assert len(renderer_children(third, binary) - main_profile) == 1
         key("l", shift=True)
         window.pixel(GREEN)
+        if ladybird:
+            wait("protected renderer exit", lambda: renderer_children(third, binary) == main_profile)
         key("t", value="> protected space 1")
         type_password()
         window.title(PROTECTED_TITLE)
@@ -3522,6 +3543,9 @@ def exercise_device_sites(root, mixed, *, webkit=False):
         window.pixel(GREEN)
         assert requests["cookie"] == prior + 2, requests
         assert marker_counts(requests) == [2, 3, 4], requests
+        if ladybird:
+            assert len(list(home.rglob("ladybird-lab.lock"))) == 2
+            assert not list(home.rglob("chromium*.lock"))
         if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
             assert len(list(home.rglob("chromium-ubo.lock"))) == 1
             assert len(list(home.rglob("chromium.lock"))) == 1
@@ -5056,6 +5080,11 @@ if __name__ == "__main__":
         help="compare Chromium, Gecko and WebKit",
     )
     mode.add_argument(
+        "--ladybird-sites",
+        action="store_true",
+        help="test Ladybird site data in the offline lab",
+    )
+    mode.add_argument(
         "--four-engines",
         action="store_true",
         help="include Ladybird in the offline comparison",
@@ -5094,7 +5123,9 @@ if __name__ == "__main__":
         cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads or --device-sites.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
-    if args.four_engines and not os.getenv("MELLOW_LADYBIRD"):
+    if args.ladybird_sites and args.mixed:
+        cli.error("Use --ladybird-sites on its own.")
+    if (args.four_engines or args.ladybird_sites) and not os.getenv("MELLOW_LADYBIRD"):
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
@@ -5152,8 +5183,8 @@ if __name__ == "__main__":
             if args.dialogs
             else partial(exercise_downloads, webkit=args.webkit)
             if args.downloads
-            else partial(exercise_device_sites, webkit=args.webkit)
-            if args.device_sites
+            else partial(exercise_device_sites, webkit=args.webkit, ladybird=args.ladybird_sites)
+            if args.device_sites or args.ladybird_sites
             else exercise_persistent
             if args.persistent
             else partial(exercise_storage, packaged_ubo=args.packaged_ubo)

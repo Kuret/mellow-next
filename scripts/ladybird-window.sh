@@ -21,6 +21,19 @@ cargo build --locked -p mellow-wayland --example smoke-pointer
 cargo build --locked --release -p mellow-desktop --features ladybird-lab --target-dir target/ladybird/desktop
 desktop="$PWD/target/ladybird/desktop/release/mellow-desktop"
 runtime=()
+test_mode=--four-engines
+if [[ ${1:-} == --sites && $# == 1 ]]; then
+    test_mode=--ladybird-sites
+    # Give the test bus its own identity without mounting /etc/passwd
+    # or the host's machine ID. The test unlocks a disposable keyring.
+    exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"
+    exec 4<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
+    runtime+=(--ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/machine-id)
+    runtime+=(--ro-bind "$PWD/crates/lab/src/trial" /work/crates/lab/src/trial)
+    runtime+=(--ro-bind "$PWD/artwork/dusk.svg" /work/artwork/dusk.svg)
+elif [[ $# != 0 ]]; then
+    exit 2
+fi
 for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
     runtime+=(--ro-bind "$build/$sub" "$build/$sub")
 done
@@ -40,4 +53,4 @@ timeout -k 3s 100s bwrap --die-with-parent --new-session --unshare-all --clearen
     --ro-bind "$desktop" /app/mellow-desktop --ro-bind "$bin/mellow-lab" /app/mellow-lab \
     --ro-bind "$PWD/scripts" /work/scripts --ro-bind "$PWD/crates/host/tests/web" /work/crates/host/tests/web \
     --ro-bind "$PWD/target/debug/examples/smoke-pointer" /work/target/debug/examples/smoke-pointer \
-    "${runtime[@]}" --chdir /work -- python3 scripts/browser-smoke.py --four-engines
+    "${runtime[@]}" --chdir /work -- python3 scripts/browser-smoke.py "$test_mode"
