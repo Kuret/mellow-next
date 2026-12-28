@@ -1,4 +1,6 @@
 mod admission;
+mod direct;
+pub use direct::serve_direct;
 mod log;
 use admission::Peer;
 mod presence;

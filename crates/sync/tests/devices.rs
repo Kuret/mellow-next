@@ -416,19 +416,40 @@ async fn removing_a_recovery_code_during_redemption_revokes_the_pending_claim() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 #[ignore = "Requires a fresh test relay. Run scripts/test-personal-sync.sh."]
 async fn personal_https_round_trip() {
+    let path = std::env::var_os("MELLOW_DISPOSABLE_SETUP").expect("Use the test launcher");
+    let code = zeroize::Zeroizing::new(std::fs::read_to_string(path).unwrap());
+    personal_round_trip(&code, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn direct_tls_round_trip() {
+    use mellow_wire::{direct::Identity, link::Transport};
+    let identity = Identity::from_seed(&[21; 32]).unwrap();
+    let dir = tempdir().unwrap();
+    let mut relay = Log::create(&dir.path().join("relay.sqlite")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Transport::direct_endpoint(
+        &listener.local_addr().unwrap().to_string(),
+        identity.fingerprint(),
+    )
+    .unwrap();
+    let code = relay.first_device(&endpoint, false).unwrap();
+    tokio::spawn(mellow_relay::serve_direct(listener, relay, identity));
+    personal_round_trip(&code.encode(), false).await;
+}
+
+async fn personal_round_trip(code: &str, external: bool) {
     use mellow_model::Parent;
     use mellow_sync::devices::{Backup, Recovering};
     use std::time::Instant;
 
-    let path = std::env::var_os("MELLOW_DISPOSABLE_SETUP").expect("Use the test launcher");
-    let code = zeroize::Zeroizing::new(std::fs::read_to_string(path).unwrap());
     assert!(
-        mellow_wire::link::LinkCode::parse(&code)
+        mellow_wire::link::LinkCode::parse(code)
             .unwrap()
             .endpoint
             .starts_with("wss://")
     );
-    let mut setup = Joining::new(&code).unwrap();
+    let mut setup = Joining::new(code).unwrap();
     setup.advance().await.unwrap();
     setup.advance().await.unwrap();
     let dir = tempdir().unwrap();
@@ -530,8 +551,10 @@ async fn personal_https_round_trip() {
     restored.edit(page()).unwrap();
     until(a, |s| s.applied == seq + 2).await;
     assert_eq!(a.snapshot().model, restored.snapshot().model);
+    #[cfg(not(target_os = "linux"))]
+    let _ = external;
     #[cfg(target_os = "linux")]
-    if let Some(path) = std::env::var_os("MELLOW_DRILL_SNAPSHOT") {
+    if external && let Some(path) = std::env::var_os("MELLOW_DRILL_SNAPSHOT") {
         drill::prepare(&peers[0], std::path::Path::new(&path)).await;
     }
 }
