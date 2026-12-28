@@ -65,7 +65,11 @@ struct Site {
 }
 impl Site {
     fn new(remote: String) -> Result<Self> {
-        let socket = TcpListener::bind("127.0.0.1:0")?;
+        Self::at_port(remote, 0)
+    }
+
+    fn at_port(remote: String, port: u16) -> Result<Self> {
+        let socket = TcpListener::bind(("127.0.0.1", port))?;
         socket.set_nonblocking(true)?;
         let origin = format!("http://{}", socket.local_addr()?);
         let done = Arc::new(AtomicBool::new(false));
