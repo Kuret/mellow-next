@@ -29,6 +29,13 @@ internal class ComparisonView(
     private val blocked
         get() = pair.closed || pair.confirming
 
+    override val hasKeyFocus
+        get() = hasFocus()
+
+    override fun takeKeyFocus() {
+        child.requestFocus()
+    }
+
     override val pressing
         get() = touching || start != null
 
@@ -117,6 +124,8 @@ internal class ComparisonView(
         if (event.keyCode in systemKeys) return false
         if (blocked) return true
         if (pair.separate) return super.dispatchKeyEvent(event)
+        // AndroidView can receive hardware keys before the Activity shortcut handler.
+        if (pair.leaderShortcut(event) || KeyEvent.isModifierKey(event.keyCode)) return true
         if (!leading || event.action != KeyEvent.ACTION_DOWN) return true
         val action =
             when {

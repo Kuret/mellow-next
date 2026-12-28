@@ -22,6 +22,11 @@ class MobileComparisonTest {
         val actions = mutableListOf<ComparisonAction>()
         val queries = mutableListOf<JSONObject>()
         var cancelCount = 0
+        override var hasKeyFocus = false
+
+        override fun takeKeyFocus() {
+            hasKeyFocus = true
+        }
 
         override fun deliver(step: ComparisonStep): Boolean {
             actions += step.action
@@ -81,6 +86,13 @@ class MobileComparisonTest {
                 it.generic == listOf(MotionEvent.ACTION_SCROLL, MotionEvent.ACTION_HOVER_MOVE)
             }
         )
+        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT))
+        views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_1))
+        assertEquals(0, pair.leader)
+        views[0].dispatchKeyEvent(key(KeyEvent.KEYCODE_2))
+        assertEquals(1, pair.leader)
+        assertNull(pair.reason)
+        assertTrue(native.all { it.keys.isEmpty() })
         views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
         answer()
         assertTrue(
@@ -108,6 +120,38 @@ class MobileComparisonTest {
         assertEquals(4, native[0].touches.size)
         views.forEach { it.release() }
         assertTrue(native.all { it.released })
+    }
+
+    private fun key(code: Int, modifiers: Int = KeyEvent.META_CTRL_ON, repeat: Int = 0) =
+        KeyEvent(1L, 3L, KeyEvent.ACTION_DOWN, code, repeat, modifiers)
+
+    @Test
+    fun leaderShortcutsOnlyWorkWhileLinked() = exercise { pair ->
+        assertFalse(pair.leaderShortcut(key(KeyEvent.KEYCODE_1, 0)))
+        assertFalse(
+            pair.leaderShortcut(
+                key(KeyEvent.KEYCODE_1, KeyEvent.META_ALT_ON or KeyEvent.META_CTRL_ON)
+            )
+        )
+        assertFalse(pair.leaderShortcut(key(KeyEvent.KEYCODE_3)))
+        assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_1, repeat = 1)))
+        assertEquals(1, pair.leader)
+        assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_1)))
+        assertEquals(0, pair.leader)
+        assertFalse(receivers[0].hasKeyFocus)
+        receivers[0].hasKeyFocus = true
+        assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_2)))
+        assertEquals(1, pair.leader)
+        assertTrue(receivers[1].hasKeyFocus)
+        pair.interrupt(1, ComparisonPause.FOCUS)
+        assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_1)))
+        assertEquals(ComparisonPause.FOCUS, pair.reason)
+        assertEquals(1, pair.leader)
+        pair.useSeparately()
+        assertFalse(pair.leaderShortcut(key(KeyEvent.KEYCODE_1)))
+        assertTrue(pair.separate)
+        assertEquals(1, pair.leader)
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
     }
 
     private var now = 100L

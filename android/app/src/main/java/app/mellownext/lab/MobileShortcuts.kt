@@ -2,9 +2,22 @@ package app.mellownext.lab
 
 import android.view.KeyEvent
 
+internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
+    if (separate || confirming || !event.hasModifiers(KeyEvent.META_CTRL_ON)) return false
+    val pane =
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_1 -> 0
+            KeyEvent.KEYCODE_2 -> 1
+            else -> return false
+        }
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) chooseLeader(pane)
+    return true
+}
+
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
-    if (comparing != null) {
+    comparing?.let { pair ->
+        if (pair.leaderShortcut(event)) return true
         if (
             event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&

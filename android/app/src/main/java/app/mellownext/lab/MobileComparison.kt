@@ -6,6 +6,11 @@ import app.mellownext.core.*
 import kotlinx.coroutines.delay
 
 internal interface ComparisonOutput {
+    val hasKeyFocus: Boolean
+        get() = false
+
+    fun takeKeyFocus() = Unit
+
     val pressing: Boolean
         get() = false
 
@@ -118,7 +123,10 @@ internal class MobileComparison(
         i in pages.indices && i != leader && ready && reason == null && !confirming
 
     fun chooseLeader(i: Int) {
-        if (canLead(i) && outputs.none { it?.pressing == true }) link(i)
+        if (!canLead(i) || outputs.any { it?.pressing == true }) return
+        val moveFocus = outputs[leader]?.hasKeyFocus == true
+        link(i)
+        if (moveFocus && leader == i && reason == null) outputs[i]?.takeKeyFocus()
     }
 
     fun link(i: Int) {

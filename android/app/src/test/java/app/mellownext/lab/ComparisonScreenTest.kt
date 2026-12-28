@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,7 +76,17 @@ class ComparisonScreenTest {
                 assertSame(original, state.current)
                 compose.onRoot().saveScreen(screen)
                 compose.onNodeWithText("Chromium").performClick()
-                compose.runOnIdle { assertEquals(0, pair.leader) }
+                compose.runOnIdle {
+                    assertEquals(0, pair.leader)
+                    fun change(code: Int) =
+                        state.shortcut(
+                            KeyEvent(3L, 4L, KeyEvent.ACTION_DOWN, code, 0, KeyEvent.META_CTRL_ON)
+                        )
+                    assertTrue(change(KeyEvent.KEYCODE_2))
+                    assertEquals(1, pair.leader)
+                    assertTrue(change(KeyEvent.KEYCODE_1))
+                    assertEquals(0, pair.leader)
+                }
                 compose.runOnIdle { pair.interrupt(1, ComparisonPause.CONTROL) }
                 compose.onNodeWithText("Input paused").assertIsDisplayed()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
