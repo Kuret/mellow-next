@@ -15,7 +15,7 @@ Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Lin
 
 The [Elaris bridge](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/bridge/README.md) keeps Ladybird as the top-level CMake project. It exposes a C interface, maps the browser’s tabs to engine views and decides which sessions can access extensions. It can also keep an optional spare renderer.
 
-Mellow adds its own [build target](../helpers/ladybird/project.cmake) to an unmodified source tree. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Only the helper needs to follow Ladybird's changing C++ API. The browser never hands it sync keys or a saved profile. No Elaris code is bundled.
+Mellow adds its own [build target](../helpers/ladybird/project.cmake) to an unmodified source tree. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Only the helper needs to follow Ladybird's changing C++ API. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
 
 ## Run the experiment
 
@@ -54,9 +54,20 @@ When two buttons said **Remove** and two said **Keep**, Mellow paused without cl
 
 The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercised zoom and rejected a password field, a form submission and navigation away from the test page. The lab uses the [same hit test](../crates/compare/src/target.js) as the other engines. The helper runs it through a fixed script in the test document. The helper has no remote debugging port. Use this setup only with controlled test content.
 
+## Site data and crash recovery
+
+The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separate mode of the snapshot helper. They run in a private network namespace with temporary empty directories. The tests do not use the browser’s own Spaces or profiles.
+
+- **Sharing.** Two tabs in one profile shared a sign-in cookie, local storage, IndexedDB, Cache Storage and a service worker registration. Session storage stayed with its tab. Two other profiles opened the same site with no stored data. After signing in and reopening both, we cleared one. The other two profiles stayed signed in. The [same test](../crates/host/tests/web/partitions.rs) passed on Linux with Chromium, Gecko and WebKit, and under Wine with Chromium and Gecko.
+- **Restarts.** Ladybird [keeps some data in memory](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Application.cpp#L3143-L3184) when another process might share the headless profile. The test gives a single process exclusive access to each saved profile. At shutdown the helper closes the [cookie jar](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/CookieJar.cpp#L196-L209) before releasing the profile. Across 30 consecutive runs a saved cookie survived an immediate restart, a session cookie expired on restart and clearing removed all the tested data.
+- **Drafts.** In the first [renderer crash test](../helpers/ladybird/profiles.h), crashing one tab destroyed a draft in a second tab on the same site. Ladybird [shares a renderer by origin](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/Settings.h#L97-L131) by default. The profile helper now uses a separate renderer per tab with site isolation on. In 11 consecutive runs the surviving tab kept its draft and accepted further input. Reopening the test page in a new tab kept the sign-in.
+- **Extension settings.** The test saved a network rule, a cosmetic rule and a scriptlet in uBlock Origin. After restarting the helper, all three applied to the first page without opening the dashboard. In a separate profile on the same site, the script loaded, the element stayed visible and the scriptlet marker was absent. Clearing the first profile removed the rules. Five consecutive runs passed.
+
+These checks cover the engine’s local stores. We still need to exercise real Space locks, browsing history, extension permissions and recovery after the helper process stops.
+
 ## Before offering it in the engine menu
 
 1. Test keyboard focus, text composition, video, display scaling and process cleanup alongside other engines. Measure first paint, frame cost and memory.
-2. Prove that ordinary Spaces share a session while each isolated Space has its own. Test cookies, storage, workers, caches, history, clearing, locking, process crashes and recovery. Confirm that extensions cannot see other partitions.
+2. Repeat the profile checks through the sidebar. Verify that locking a Space removes every live view and that extensions cannot see another Space’s tabs.
 3. Exercise certificate errors, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test the signed package and extension update paths. Only then add a persistent engine preference with a compatible sync format for older clients.
