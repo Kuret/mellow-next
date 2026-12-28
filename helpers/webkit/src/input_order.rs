@@ -15,6 +15,7 @@ use webkit6::{
 struct Delivery {
     presses: Cell<u32>,
     releases: Cell<u32>,
+    keys: Cell<u32>,
     document: Cell<u64>,
 }
 
@@ -37,14 +38,45 @@ impl Delivery {
         pending.set(pending.get().saturating_sub(1));
     }
 
+    // WebPageProxy forwards one queued key at a time. Each round trip
+    // behind it lets WebKit dispatch the next. Count native events as an
+    // upper bound, including those GTK consumes itself. No key data or
+    // per-page keyboard listener is needed. Idle pages do no work.
+    fn key(self: &Rc<Self>, web: &WebView, wake: &async_channel::Sender<()>) {
+        let count = self.keys.get();
+        self.keys.set(count.saturating_add(1));
+        if count != 0 {
+            return;
+        }
+        let pending = self.clone();
+        let wake = wake.clone();
+        let web = web.downgrade();
+        let document = self.document.get();
+        glib::spawn_future_local(async move {
+            while pending.document.get() == document && pending.keys.get() != 0 {
+                let Some(view) = web.upgrade() else { return };
+                let result = view.can_execute_editing_command_future("InsertText");
+                drop(view);
+                if result.await.is_err() || pending.document.get() != document {
+                    return;
+                }
+                pending.keys.set(pending.keys.get() - 1);
+            }
+            if pending.ready() {
+                let _ = wake.try_send(());
+            }
+        });
+    }
+
     fn reset(&self) {
         self.document.set(self.document.get().wrapping_add(1));
         self.presses.set(0);
         self.releases.set(0);
+        self.keys.set(0);
     }
 
     fn ready(&self) -> bool {
-        self.presses.get() == 0 && self.releases.get() == 0
+        self.presses.get() == 0 && self.releases.get() == 0 && self.keys.get() == 0
     }
 }
 
@@ -60,8 +92,16 @@ impl InputOrder {
         let controller = gtk::EventControllerLegacy::new();
         controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         let native = pending.clone();
+        let target = web.downgrade();
+        let keyboard = send.clone();
         controller.connect_event(move |_, event| {
-            if let Some(button) = event.downcast_ref::<gdk::ButtonEvent>()
+            if matches!(
+                event.event_type(),
+                gdk::EventType::KeyPress | gdk::EventType::KeyRelease
+            ) && let Some(view) = target.upgrade()
+            {
+                native.key(&view, &keyboard);
+            } else if let Some(button) = event.downcast_ref::<gdk::ButtonEvent>()
                 && button.button() == 1
             {
                 native.queued(event.event_type() == gdk::EventType::ButtonPress);

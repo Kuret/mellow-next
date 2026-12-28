@@ -320,7 +320,7 @@ impl Page {
             && !self.dropdown.visible()
     }
 
-    pub async fn settle_keyboard(&self) {
+    pub async fn settle_native(&self) {
         // The native option menu handles its own keyboard navigation.
         let ready = if self.frozen {
             false

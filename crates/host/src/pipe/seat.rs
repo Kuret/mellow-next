@@ -5,11 +5,17 @@ use super::{Control, Input, WebAction};
 use anyhow::{Result, ensure};
 use mellow_surface::{Button, ProfileCommand, ViewId};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
 type Batch = (Vec<(ViewId, Input)>, Option<SyncSender<()>>, Option<ViewId>);
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum NativeSource {
+    Pointer,
+    Keyboard,
+}
 
 #[derive(Default)]
 pub(super) struct Seat {
@@ -18,7 +24,7 @@ pub(super) struct Seat {
     unflushed: bool,
     flushed: Option<SyncSender<()>>,
     focus: Option<ViewId>,
-    clicked: BTreeSet<ViewId>,
+    pending: BTreeMap<ViewId, NativeSource>,
     edit: Option<(ViewId, bool, SyncSender<bool>)>,
 }
 
@@ -108,23 +114,26 @@ impl Seat {
     }
 
     // WebKit's UI process has independent keyboard and mouse queues.
-    // Ask before delivering a native key, while it is still possible
-    // to withhold both the keycode and its text.
+    // Drain the preceding queue before a change of source could move
+    // focus, while the key itself is still on this side of the pipe.
     pub(super) fn before_native(&self, message: &ProfileCommand) -> Option<ProfileCommand> {
         let ProfileCommand::Send { id, command } = message else {
             return None;
         };
-        let native_down = match command {
-            Control::Input(Input::Key(_, true)) => true,
+        let previous = *self.pending.get(id)?;
+        let next = match command {
+            Control::Input(Input::Key(_, true)) => NativeSource::Keyboard,
             Control::Web(WebAction::Key {
                 code,
                 modifiers,
                 text,
                 down: true,
-            }) => key(*code, *modifiers, text).is_some(),
-            _ => false,
+            }) if key(*code, *modifiers, text).is_some() => NativeSource::Keyboard,
+            Control::Input(Input::Button(_, true))
+            | Control::Web(WebAction::Click { down: true, .. }) => NativeSource::Pointer,
+            _ => return None,
         };
-        (native_down && self.clicked.contains(id)).then_some(ProfileCommand::SettleInput(*id))
+        (previous != next).then_some(ProfileCommand::SettleInput(*id))
     }
 
     // Keyboard and pointer activity goes through Wayland, while GTK
@@ -177,15 +186,21 @@ impl Seat {
             self.focus = None;
         }
         if ready && !blur {
-            self.clicked.remove(&id);
+            self.pending.remove(&id);
         }
         let _ = ack.try_send(ready);
         Ok(())
     }
 
     fn push(&mut self, id: ViewId, event: Input) -> Result<()> {
-        if matches!(event, Input::Button(0x110, _)) {
-            self.clicked.insert(id);
+        match event {
+            Input::Button(0x110, true) => {
+                self.pending.insert(id, NativeSource::Pointer);
+            }
+            Input::Key(_, true) => {
+                self.pending.insert(id, NativeSource::Keyboard);
+            }
+            _ => {}
         }
         self.unflushed = true;
         if let Some((view, prior @ Input::Motion(..))) = self.events.last_mut()
@@ -242,7 +257,7 @@ impl Seat {
                     self.focus = None;
                 }
                 self.sizes.remove(&id);
-                self.clicked.remove(&id);
+                self.pending.remove(&id);
                 self.events.retain(|(view, _)| *view != id);
                 return Ok(false);
             }

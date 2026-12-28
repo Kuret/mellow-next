@@ -358,7 +358,7 @@ pub enum Packet {
     /// queued on the private command socket. Never sent to a pipe-only host.
     #[cfg(target_os = "linux")]
     Texture,
-    /// A WebKit input request finished. False withholds the next native key.
+    /// A WebKit input request finished. False withholds the next native input.
     #[cfg(target_os = "linux")]
     EditHandled(bool),
     #[cfg(target_os = "windows")]

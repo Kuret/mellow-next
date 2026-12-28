@@ -20,7 +20,7 @@ pub enum ProfileCommand {
         id: ViewId,
         command: Control,
     },
-    /// GTK must confirm focus before a native key follows a click.
+    /// GTK must confirm focus before switching between keyboard and pointer input.
     #[cfg(target_os = "linux")]
     SettleInput(ViewId),
     #[cfg(target_os = "windows")]

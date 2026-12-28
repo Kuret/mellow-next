@@ -605,3 +605,37 @@ fn webkit_queued_clicks_precede_keyboard_input() -> Result<()> {
     tab.title("one/a")?;
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_queued_keys_precede_a_focus_change() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/key-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("one".into()));
+    tab.title("one/")?;
+    tab.key(65);
+    tab.key(66);
+    tab.click(75.);
+    tab.host.web(A::Paste("two".into()));
+    tab.title("oneab/two")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_queued_keys_precede_an_edit() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut tab = private(&format!("{}/key-fields", a.origin))?;
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.host.web(A::Text("one".into()));
+    tab.title("one/")?;
+    tab.key(65);
+    tab.key(9);
+    tab.host.web(A::Paste("two".into()));
+    tab.title("onea/two")?;
+    Ok(())
+}

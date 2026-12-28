@@ -190,7 +190,7 @@ fn main() -> Result<()> {
                 }
                 ProfileCommand::SettleInput(id) => {
                     let pane = pages.get(&id).context("Unknown WebKit window.")?;
-                    pane.settle_keyboard().await;
+                    pane.settle_native().await;
                 }
                 ProfileCommand::Shutdown => break,
             }
