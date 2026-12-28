@@ -1,5 +1,5 @@
-//! A reproducible first-sync comparison. Both profiles are genuinely new
-//! recipients of the same encrypted account. No real device data is used.
+//! First-sync and offline catch-up comparisons against a private TLS
+//! endpoint. Each test uses distinct devices on one disposable account.
 use super::{
     checkpoint::{journal, stored},
     *,
@@ -110,9 +110,7 @@ async fn measure(dir: &TempDir, owner: &Peer, admitted: &Joining, first: u64) ->
     elapsed
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-#[ignore = "Run the 10,000-edit first-sync comparison in release mode"]
-async fn direct_tls_first_sync() {
+async fn direct() -> (TempDir, Peer, Revision) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("relay.sqlite");
     let mut relay = Log::create(&path).unwrap();
@@ -135,6 +133,14 @@ async fn direct_tls_first_sync() {
         .remove_device(lost.id(), Revision::default())
         .await
         .unwrap();
+    (dir, owner, revision)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "Run the 10,000-edit first-sync comparison in release mode"]
+async fn direct_tls_first_sync() {
+    let (dir, owner, revision) = direct().await;
+    let path = dir.path().join("relay.sqlite");
     let stream = owner.profile.binding.stream;
     edits(&owner.client);
     until(&owner.client, |s| s.applied == AT && s.pending == 0).await;
@@ -162,5 +168,71 @@ async fn direct_tls_first_sync() {
         "Local direct TLS. New profiles reached the same model at {}. The first {AT} encrypted edits used {prefix} bytes in the log. The checkpoint used {} bytes. Joined in {fast:?} with the checkpoint and {baseline:?} with full replay.",
         AT + TAIL,
         body.len()
+    );
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "Run the 10,000-edit offline catch-up comparison in release mode"]
+async fn direct_tls_returning_authors() {
+    let (dir, owner, revision) = direct().await;
+    let stream = owner.profile.binding.stream;
+    let quick = owner.add(&dir).await;
+    let full = owner.add(&dir).await;
+    for device in [&quick, &full] {
+        device.client.edit(page()).unwrap();
+    }
+    for device in [&owner, &quick, &full] {
+        until(&device.client, |s| s.applied == 2 && s.pending == 0).await;
+    }
+    for device in [&quick, &full] {
+        device.client.set_online(false);
+        until(&device.client, |s| s.connection == Connection::Offline).await;
+    }
+    edits(&owner.client);
+    let at = AT + 2;
+    until(&owner.client, |s| s.applied == at && s.pending == 0).await;
+    let (_, body) = stored(&dir, stream, at, revision).await;
+    for _ in 0..TAIL {
+        owner.client.edit(page()).unwrap();
+    }
+    until(&owner.client, |s| s.applied == at + TAIL).await;
+    let db = rusqlite::Connection::open(dir.path().join("relay.sqlite")).unwrap();
+    let mut measurements = vec![];
+    for (device, rows) in [(&quick, 3 + TAIL), (&full, at + TAIL)] {
+        let start = Instant::now();
+        device.client.set_online(true);
+        until(&device.client, |s| {
+            s.connection == Connection::Connected && s.applied == at + TAIL
+        })
+        .await;
+        measurements.push(start.elapsed());
+        let view = device.client.snapshot();
+        assert_eq!(view.model, owner.client.snapshot().model);
+        assert_eq!((view.conflicts, view.pending), (0, 0));
+        assert_eq!(
+            journal(&dir.path().join(device.id().to_string())),
+            (1, rows)
+        );
+        let closed = device
+            .client
+            .read_local::<Vec<mellow_sync::recovery::ClosedTab>>(mellow_sync::recovery::CLOSED)
+            .unwrap();
+        assert!(closed.is_empty());
+        if rows == 3 + TAIL {
+            assert_eq!(db.execute("DELETE FROM join_checkpoint", []).unwrap(), 1);
+        }
+    }
+    let bytes: u64 = db
+        .query_row(
+            "SELECT SUM(length(envelope)) FROM log WHERE seq>2 AND seq<=?",
+            [at],
+            |r| r.get(0),
+        )
+        .unwrap();
+    println!(
+        "Local direct TLS. Returning authors missed {} edits. The {AT} covered edits used {bytes} bytes in the log. The checkpoint used {} bytes. Reconnected in {:?} with the checkpoint and {:?} with full replay.",
+        AT + TAIL,
+        body.len(),
+        measurements[0],
+        measurements[1]
     );
 }
