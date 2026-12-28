@@ -18,6 +18,24 @@ struct Record {
     gecko_only: Vec<Id>,
 }
 
+impl Record {
+    // All engines rotate the generation in the encrypted record before a
+    // helper can touch a fresh store or attempt to remove the previous one.
+    fn replace(&mut self, expected: Option<Id>, next: Option<Id>) -> Result<(), LabError> {
+        if self.active != expected {
+            return Err(LabError::Changed);
+        }
+        if let Some(id) = self.active {
+            if self.retired.len() >= MAX_PENDING {
+                return Err(LabError::Save);
+            }
+            self.retired.push(id);
+        }
+        self.active = next;
+        Ok(())
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct RetiredAndroidSite {
     pub key: String,
@@ -108,24 +126,16 @@ impl Session {
         let mut applied = Err(LabError::Changed);
         self.client
             .update_local(MOBILE, |record: &mut Record| {
-                if record.active != expected {
-                    return;
-                }
-                if let Some(id) = record.active {
-                    if record.retired.len() >= MAX_PENDING {
-                        applied = Err(LabError::Save);
-                        return;
-                    }
-                    record.retired.push(id);
-                }
-                if !named_profiles && let Some(id) = next {
+                applied = record.replace(expected, next);
+                if applied.is_ok()
+                    && !named_profiles
+                    && let Some(id) = next
+                {
                     record.gecko_only.push(id);
                 }
-                record.active = next;
-                applied = Ok(next.map(|id| id.to_string()));
             })
             .map_err(|_| LabError::Save)?;
-        applied
+        applied.map(|()| next.map(|id| id.to_string()))
     }
 
     pub fn retired_mobile_sites(&self) -> Result<Vec<String>, LabError> {
@@ -221,18 +231,7 @@ impl Session {
         };
         let mut applied = Err(LabError::Changed);
         let write = self.client.update_local(SITES, |record: &mut Record| {
-            if record.active != expected {
-                return;
-            }
-            if let Some(id) = record.active {
-                if record.retired.len() >= MAX_PENDING {
-                    applied = Err(LabError::Save);
-                    return;
-                }
-                record.retired.push(id);
-            }
-            record.active = next.as_ref().map(Store::id);
-            applied = Ok(());
+            applied = record.replace(expected, next.as_ref().map(Store::id));
         });
         if (applied.is_err() || write.is_err())
             && let Some(unused) = next
