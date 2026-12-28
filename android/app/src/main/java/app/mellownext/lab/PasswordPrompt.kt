@@ -149,7 +149,7 @@ internal fun PasswordPrompt(
                 )
                 (issue ?: failure)?.let { Text(it, color = p.error, fontSize = 14.sp) }
                 Text(
-                    "Switching away or staying idle for five minutes locks the Space and discards unsaved edits.",
+                    "Pages stay unlocked while you read. Switching away locks the Space and discards unsaved edits.",
                     color = p.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,

@@ -162,7 +162,16 @@ class ProtectedActivity : ComponentActivity() {
                     lifecycleScope.launch { state.imports.reviewDocument(uri, contentResolver) }
                 }
                 lifecycleScope.launch {
-                    while (!closed && state.core.protectedActive()) delay(250)
+                    while (!closed) {
+                        val displaying =
+                            state.foreground &&
+                                window.decorView.isShown &&
+                                state.panes.any { id ->
+                                    state.tabs[id]?.let { it.visible && it.failure == null } == true
+                                }
+                        if (!state.core.protectedDisplay(displaying)) break
+                        delay(250)
+                    }
                     lockAndFinish()
                 }
             } catch (e: CancellationException) {
