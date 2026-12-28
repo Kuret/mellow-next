@@ -18,10 +18,23 @@ pub fn reply(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
 }
 
 pub const EDITED: &str = "MellowInput";
+pub const IME_BLUR: &str = "MellowCompositionBlur";
 
 // Create the listener in a closure before any page script runs. No global
-// bridge object is installed. Frames only send one empty notification.
+// bridge object is installed. Neither message contains page text.
 const LISTENER: &str = r#"(notify => {
+    // A site may focus another field during composition. Chromium commits
+    // the old preedit itself on blur. Invalidate any late IME updates even
+    // if compositionend has already run by the time blur fires.
+    let composing;
+    addEventListener("compositionstart", event => {
+        if (event.isTrusted) composing = event.target;
+    }, true);
+    addEventListener("blur", event => {
+        if (!event.isTrusted || composing !== event.target) return;
+        composing = undefined;
+        notify(true);
+    }, true);
     let sent = false;
     const mark = event => {
         if (!event.isTrusted || sent) return;
@@ -42,12 +55,13 @@ wrap_v8_handler! {
             &self,
             _name: Option<&CefString>,
             _object: Option<&mut V8Value>,
-            _arguments: Option<&[Option<V8Value>]>,
+            arguments: Option<&[Option<V8Value>]>,
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> i32 {
+            let kind = if arguments.is_some_and(|args| !args.is_empty()) { IME_BLUR } else { EDITED };
             if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame())
-                && let Some(mut message) = process_message_create(Some(&CefString::from(EDITED))) {
+                && let Some(mut message) = process_message_create(Some(&CefString::from(kind))) {
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
             }
             1

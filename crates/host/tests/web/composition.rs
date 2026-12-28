@@ -9,7 +9,20 @@ pub const EDITOR: &[u8] = br#"<!doctype html><meta charset=utf-8><title>Preedit<
 let starts=0, ends=0;
 note.onclick = () => document.title = "First field";
 second.onclick = () => document.title = "Second field";
+let moved = false;
+note.addEventListener("compositionupdate", event => {
+    if (event.data === "jump") setTimeout(() => {
+        second.value = "";
+        second.focus();
+        moved = true;
+        document.title = "Focus moved";
+    }, 0);
+});
 function report() {
+    if (moved) {
+        if (second.value) document.title = "Next " + second.value;
+        return;
+    }
     document.title = starts + '/' + ends + ':' + note.value + '/' + second.value;
 }
 note.addEventListener("compositionstart", () => ++starts);
@@ -73,5 +86,13 @@ fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     tab.host.web(A::CommitComposition("late".into()));
     tab.host.web(A::Text("!".into()));
     tab.title("4/4:日本語/!")?;
+
+    tab.click(25.);
+    tab.title("First field")?;
+    tab.host.web(preedit("jump", 4, 4, true));
+    tab.title("Focus moved")?;
+    tab.host.web(A::CommitComposition("late".into()));
+    tab.host.web(A::Text("ok".into()));
+    tab.title("Next ok")?;
     Ok(())
 }

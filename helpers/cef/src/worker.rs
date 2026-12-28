@@ -687,8 +687,12 @@ wrap_client! {
                 self.state.emit(WebEvent::Pulse(id));
                 return 1;
             }
-            if source == ProcessId::RENDERER && message.is_some_and(|msg|CefString::from(&msg.name()).to_string()==edits::EDITED) {
-                self.state.emit(WebEvent::Edited);
+            if source == ProcessId::RENDERER && let Some(message) = message {
+                match CefString::from(&message.name()).to_string().as_str() {
+                    edits::EDITED => self.state.emit(WebEvent::Edited),
+                    edits::IME_BLUR => self.state.composing.store(false, Ordering::Release),
+                    _ => return 0,
+                }
                 return 1;
             }
             0
