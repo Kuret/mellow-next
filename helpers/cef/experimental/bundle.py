@@ -36,6 +36,15 @@ def bundle(work, archive, destination):
     verify_prepared(work)
     src = work / "src"
     runtime = src / "out/Mellow"
+    verify_runtime(src, runtime)
+    if archive is None:
+        archive = download(work / "cache", EXTENSION)
+    verify(archive, EXTENSION["sha256"])
+    helper = build_helper(HERE.parent, REPO / "target/cef-ubo-helper")
+    stage_bundle(src, runtime, archive, helper, destination)
+
+
+def verify_runtime(src, runtime):
     version = f'#define CEF_VERSION "{SOURCES["cef"]["version"]}"'
     if version not in (src / VERSION).read_text().splitlines():
         raise ValueError("Unexpected CEF version")
@@ -45,13 +54,11 @@ def bundle(work, archive, destination):
     required = {"cef_mellow_blocker_status_v2", "cef_mellow_background_v1"}
     if not required.issubset(symbols.split()):
         raise ValueError("Build the experimental CEF first.")
-    if archive is None:
-        archive = download(work / "cache", EXTENSION)
-    verify(archive, EXTENSION["sha256"])
 
+
+def build_helper(crate, cargo):
     # Use a separate Cargo output directory. Neither the stock helper nor
     # the official SDK's runtime files should be replaced.
-    cargo = REPO / "target/cef-ubo-helper"
     env = os.environ.copy()
     env["CARGO_TARGET_DIR"] = str(cargo)
     env.setdefault("CEF_PATH", str(REPO / "target/cef/sdk"))
@@ -62,7 +69,7 @@ def bundle(work, archive, destination):
             "--release",
             "--locked",
             "--manifest-path",
-            HERE.parent / "Cargo.toml",
+            crate / "Cargo.toml",
             "--features",
             "experimental-ubo",
             "--bin",
@@ -73,6 +80,10 @@ def bundle(work, archive, destination):
         check=True,
     )
 
+    return cargo / "release/mellowcef"
+
+
+def stage_bundle(src, runtime, archive, helper, destination):
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         stage = Path(tmp) / "bundle"
@@ -94,7 +105,7 @@ def bundle(work, archive, destination):
             shutil.copyfile(pak, locales / pak.name)
         if not (locales / "en-US.pak").is_file():
             raise ValueError("English language resources are missing.")
-        shutil.copy(cargo / "release/mellowcef", stage)
+        shutil.copy(helper, stage)
         stage.rename(destination)
     print(destination / "mellowcef")
 
