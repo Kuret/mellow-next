@@ -9,7 +9,7 @@ use crate::{
 };
 use mellow_wire::{
     Id, MAX_FRAME, devices,
-    link::{LinkCode, credential_digest},
+    link::{LinkCode, Transport},
     recovery::*,
 };
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,9 @@ impl Record {
             .open(context(code), body)
             .map_err(|_| Error::RecoveryClosed)?;
         data.history.check().map_err(|_| Error::Invalid)?;
-        Key::decode(&data.proof).map_err(|_| Error::Invalid)?;
+        code.transport()
+            .credential(&data.proof)
+            .ok_or(Error::Invalid)?;
         let management = Key::decode(&data.vault)
             .and_then(|k| k.management(code.stream))
             .map_err(|_| Error::Invalid)?;
@@ -105,7 +107,8 @@ impl Backup {
     }
 
     fn prepare(owner: Binding, endpoint: &str, management: &Key) -> Result<Self> {
-        let permit = Zeroizing::new(Key::generate().encode());
+        let mode = Transport::parse(endpoint).ok_or(Error::Invalid)?;
+        let permit = mode.issue();
         let transfer = Zeroizing::new(Key::generate().encode());
         let raw = LinkCode::new(endpoint, owner.stream, &permit, Some(&transfer))
             .and_then(|code| code.encode_recovery())
@@ -124,7 +127,7 @@ impl Backup {
             raw: raw.as_str().to_owned(),
             owner,
             slot,
-            proof: Key::generate().encode(),
+            proof: mode.issue().as_str().to_owned(),
             installation,
             ready: false,
         })
@@ -190,7 +193,10 @@ impl Backup {
             revision: keys.revision(),
             slot: self.slot,
             permit: code.ticket().permit,
-            proof: credential_digest(&self.proof),
+            proof: code
+                .transport()
+                .credential(&self.proof)
+                .ok_or(Error::Invalid)?,
             card: self.installation.card.clone(),
             body,
         })
@@ -226,10 +232,10 @@ pub struct Recovering {
 
 impl Recovering {
     pub fn review(raw: &str) -> Option<Self> {
-        LinkCode::parse_recovery(raw)?;
+        let code = LinkCode::parse_recovery(raw)?;
         Some(Self {
             raw: raw.trim().to_owned(),
-            token: Key::generate().encode(),
+            token: code.transport().issue().as_str().to_owned(),
             device: Id::new_v4(),
             data: None,
             active: false,
@@ -265,7 +271,10 @@ impl Recovering {
         let known = record.history.revision();
         let action = Action::Claim {
             device: self.device,
-            credential: credential_digest(&self.token),
+            credential: code
+                .transport()
+                .credential(&self.token)
+                .ok_or(Error::Invalid)?,
             known,
         };
         match send(&code, &record.proof, action).await {
@@ -306,7 +315,7 @@ impl Recovering {
 }
 #[cfg(all(feature = "restore", target_os = "linux"))]
 pub(crate) mod offline {
-    use super::{Backup, Binding, Create, Key, KeyHistory, LinkCode, Record, credential_digest};
+    use super::{Backup, Binding, Create, Key, KeyHistory, LinkCode, Record};
     use anyhow::{Context, Result, ensure};
     use mellow_relay::Archive;
     use zeroize::Zeroizing;
@@ -316,7 +325,12 @@ pub(crate) mod offline {
     pub(crate) fn read(archive: &Archive<'_>, code: &LinkCode) -> Result<(Key, KeyHistory)> {
         let mut data = Record::open(code, archive.sealed())
             .map_err(|_| anyhow::anyhow!("Could not open this backup with the recovery code."))?;
-        let package = archive.package(data.slot, credential_digest(&data.proof))?;
+        let package = archive.package(
+            data.slot,
+            code.transport()
+                .credential(&data.proof)
+                .context("Invalid recovery credential.")?,
+        )?;
         let current = package.as_ref().map(|p| p.revision).unwrap_or_default();
         if let Some(keys) = &package
             && keys.revision.number > data.history.revision().number
