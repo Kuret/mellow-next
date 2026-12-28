@@ -108,6 +108,12 @@ fn browser_history_while_loading() -> Result<()> {
     while_loading(Tab::open)
 }
 
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_history_while_loading() -> Result<()> {
+    while_loading(Tab::gecko)
+}
+
 pub(super) fn while_loading(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let first = format!("{}/corner", site.origin);

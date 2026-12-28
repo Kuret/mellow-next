@@ -182,6 +182,13 @@ fn webkit_history() -> Result<()> {
 fn webkit_address_bar_history() -> Result<()> {
     history::address_bar_history(private)
 }
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_history_while_loading() -> Result<()> {
+    history::while_loading(private)
+}
+
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_mute() -> Result<()> {
