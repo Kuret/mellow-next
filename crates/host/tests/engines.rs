@@ -314,3 +314,9 @@ async fn ladybird_native() -> Result<()> {
 async fn ladybird_unfiltered() -> Result<()> {
     ladybird_filter_trial(mellow_host::LadybirdFilter::Off).await
 }
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires the verified Firefox XPI in a private loopback namespace"]
+async fn ladybird_ublock() -> Result<()> {
+    ladybird_filter_trial(mellow_host::LadybirdFilter::Ublock).await
+}

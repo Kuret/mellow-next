@@ -7,11 +7,13 @@
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Notifier.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/SharedImageBuffer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibMain/Main.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/Extension.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/Utilities.h>
@@ -36,6 +38,70 @@ class ProbeApp final : public WebView::Application {
     Core::EventLoop& create_platform_event_loop() override { return Core::EventLoop::current(); }
     bool should_coordinate_browser_process() const override { return false; }
 };
+
+// Uses a fresh temporary profile. The launcher mounts only the
+// checksum-verified Mozilla package and the synthetic test site.
+ErrorOr<void> configure_ublock(ProbeApp& app, Core::EventLoop& loop, StringView theme)
+{
+    auto result = app.load_extension("/mellow-fixture/ublock.xpi"sv);
+    if (result.is_error()) {
+        warnln("uBlock Origin: {}", result.error());
+        return Error::from_string_literal("Ladybird could not load the expected uBlock Origin package.");
+    }
+    auto addon = result.release_value();
+    warnln("{} {} (MV{})", addon->id(), addon->version(), addon->manifest_version());
+    if (addon->id() != "uBlock0@raymondhill.net"sv || addon->version() != "1.78.2"sv || addon->manifest_version() != 2)
+        return Error::from_string_literal("Ladybird could not load the expected uBlock Origin package.");
+    bool expired = false;
+    auto limit = Core::Timer::create_single_shot(AK::Duration::from_seconds(12), [&] { expired = true; });
+    limit->start();
+    loop.spin_until([&] { return expired || addon->has_web_request_listeners("onBeforeRequest"sv); });
+    if (expired)
+        return Error::from_string_literal("uBlock Origin did not start listening for requests.");
+    warnln("uBlock Origin registered its request listener");
+    auto settings_page = addon->options_url();
+    if (!settings_page.has_value())
+        return Error::from_string_literal("uBlock Origin has no options page.");
+    size_t loaded = 0;
+    bool sent = false;
+    bool failed = false;
+    auto options = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme)), { 900, 600 }));
+    options->on_load_finish = [&](auto const&) { ++loaded; };
+    loop.spin_until([&] { return expired || loaded != 0; });
+    if (expired)
+        return Error::from_string_literal("The extension view did not start.");
+    options->load_from_browser_ui(*settings_page);
+    loop.spin_until([&] { return expired || loaded >= 2; });
+    if (expired || !options->url().equals(*settings_page, URL::ExcludeFragment::Yes))
+        return Error::from_string_literal("The extension view did not open the uBlock Origin dashboard.");
+    options->on_title_change = [&](Utf16String const& status) {
+        sent |= status == "filters-installed"sv;
+        failed |= status == "filters-failed"sv;
+    };
+    // Only the verified extension's own options page receives this
+    // fixed test program. It uses the same controls as the dashboard.
+    options->run_javascript(R"js((async () => {
+        try {
+            const send = (what, options) => vAPI.messaging.send('dashboard', {what, ...options});
+            const rules = '/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n';
+            const installed = await send('writeUserFilters', {content:rules, enabled:true, trusted:false});
+            if (!installed || installed.error) throw Error();
+            await send('reloadAllFilters');
+            const result = await send('readUserFilters');
+            if (!result.enabled || result.content.trim() !== rules.trim()) throw Error();
+            document.title = 'filters-installed';
+        } catch {
+            document.title = 'filters-failed';
+        }
+    })())js"_string);
+    loop.spin_until([&] { return expired || sent || failed; });
+    if (!sent)
+        return Error::from_string_literal("The uBlock Origin dashboard did not confirm the test filters.");
+    options->on_title_change = nullptr;
+    options->on_load_finish = nullptr;
+    warnln("uBlock Origin saved the fixture rules");
+    return {};
+}
 
 bool loopback_only()
 {
@@ -173,8 +239,9 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     settings.set_background_networking_enabled(false);
     settings.set_filter_list_updates_enabled(false);
     auto filter = Core::Environment::get("MELLOW_FILTER"sv);
+    bool extension = filter == "ublock"sv;
     bool filtering = filter == "native"sv;
-    if (!filtering && filter != "off"sv)
+    if (!extension && !filtering && filter != "off"sv)
         return 7;
     settings.set_content_blocker_enabled(filtering);
     if (filtering) {
@@ -183,7 +250,9 @@ ErrorOr<int> ladybird_main(Main::Arguments)
             return 7;
     }
     auto theme = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
-    auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, WebView::IsPrivate::Yes));
+    if (extension)
+        TRY(configure_ublock(*app, loop, theme.string()));
+    auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, extension ? WebView::IsPrivate::No : WebView::IsPrivate::Yes));
     page->set_presents_from_cpu_memory(true);
     page->on_new_web_view = nullptr;
     page->on_web_content_crashed = [&](auto) { loop.quit(3); };
