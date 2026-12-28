@@ -32,14 +32,19 @@ fn contains_device_code(raw: &str) -> bool {
         return false;
     }
     let input = raw.to_ascii_lowercase();
-    ["mellow-setup-v1", "mellow-link-v1", "mellow-recovery-v1"]
-        .iter()
-        .any(|tag| {
-            input.match_indices(tag).any(|(index, _)| {
-                let suffix = &input[index + tag.len()..];
-                suffix.starts_with(':') || suffix.starts_with("%3a")
-            })
+    [
+        "mellow-setup-v1",
+        "mellow-link-v1",
+        "mellow-recovery-v1",
+        "mellow-server-v1",
+    ]
+    .iter()
+    .any(|tag| {
+        input.match_indices(tag).any(|(index, _)| {
+            let suffix = &input[index + tag.len()..];
+            suffix.starts_with(':') || suffix.starts_with("%3a")
         })
+    })
 }
 
 pub fn parse_web(raw: &str) -> Option<Url> {
@@ -241,6 +246,8 @@ mod tests {
             "mellow-link-v1:abcd.efgh.ijkl",
             "? mellow-setup-v1:abcd.efgh.ijkl",
             "? mellow-recovery-v1:abcd.efgh.ijkl",
+            "? new mellow-server-v1:abcd.efgh.ijkl",
+            "https://example.test/?q=MELLOW-SERVER-v1%3aabcd",
             "how to restore Mellow-recovery-v1:secret",
             "https://example.test/?q=mellow-recovery-v1%3Asecret",
             "how to use mellow-link-v1:abcd.efgh.ijkl",
