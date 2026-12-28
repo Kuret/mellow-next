@@ -1,6 +1,7 @@
 mod group;
 use crate::{LabError, Session, navigation::space_id};
 pub use group::TabPick;
+pub(crate) use group::ordered_tabs;
 use mellow_address::unsafe_text;
 use mellow_model::{Command, HOME, Id, Item, Model, Parent, Placement};
 use std::collections::BTreeSet;

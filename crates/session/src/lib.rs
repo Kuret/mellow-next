@@ -30,7 +30,7 @@ mod local;
 mod peers;
 pub use local::{Preferences, Recent, SavedTab};
 mod layout;
-pub use layout::{Layout, Region};
+pub use layout::{Layout, Region, SplitEdge, split_edge};
 mod organize;
 pub use organize::{DropTarget, TabMatch, TabPick};
 mod navigation;
@@ -67,6 +67,10 @@ pub enum LabError {
     Tab,
     #[error("Add a second tab to create a split.")]
     Pair,
+    #[error("Move Essentials into this Space before splitting them.")]
+    TileSplit,
+    #[error("Remove the tabs from their current split first.")]
+    ExistingSplit,
     #[error("Add a folder above this item first.")]
     Folder,
     #[error("This item cannot move farther.")]

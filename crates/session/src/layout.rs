@@ -1,5 +1,7 @@
 //! Layout percentages are shared. Pixel sizes, fold state and pane selection are local.
+mod group;
 use crate::{LabError, Session, Visit};
+pub use group::{SplitEdge, split_edge};
 use mellow_model::{Axis, Command, Comparison, Engine, Id, Pane};
 
 #[derive(Clone, Debug, uniffi::Record)]
