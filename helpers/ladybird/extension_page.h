@@ -45,7 +45,9 @@ public:
         };
         view.on_new_web_view = nullptr;
         view.on_web_content_crashed = [&loop](auto) { loop.quit(9); };
+        view.on_input_method_state_change = [this] { flush_text(); };
         view.on_url_change = [this, &loop](auto const& url) {
+            cancel_text();
             if (url != URL::about_blank() && kind(url).is_empty())
                 loop.quit(8);
         };
@@ -143,20 +145,35 @@ public:
         if (auto web = command.get_object("Web"sv); web.has_value()) {
             if (web->has_object("Reload"sv))
                 return {};
-            if (auto key = web->get_object("Key"sv); key.has_value())
+            if (auto key = web->get_object("Key"sv); key.has_value()) {
+                auto code = key->get_u32("code"sv);
+                if (code == 9u || code == 13u || code == 27u)
+                    cancel_text();
                 return FormInput::keyboard(view, *key);
+            }
             if (auto text = web->get_string("Text"sv); text.has_value() && text->bytes().size() <= 256) {
-                if (view.input_method_state().is_enabled)
+                flush_text();
+                auto const& state = view.input_method_state();
+                if (state.is_sensitive || text->is_empty())
+                    return true;
+                if (state.is_enabled)
                     view.commit_text_from_input_method(Utf16String::from_utf8(*text));
+                else if (m_focus_deadline.has_value() && m_pending_text.size() < 8)
+                    m_pending_text.append(Utf16String::from_utf8(*text));
                 return true;
             }
             if (auto click = web->get_object("Click"sv); click.has_value()) {
                 auto down = click->get_bool("down"sv);
-                if (click->get_string("button"sv) == "Left"sv && down.has_value())
+                if (click->get_string("button"sv) == "Left"sv && down.has_value()) {
+                    if (*down)
+                        press();
                     return m_pointer.press(view, *down);
+                }
             }
         }
         if (auto input = command.get_object("Input"sv); input.has_value()) {
+            if (auto button = input->get_array("Button"sv); button.has_value() && button->size() == 2 && button->at(1).is_bool() && button->at(1).as_bool())
+                press();
             if (input->has_array("Motion"sv) || input->has_array("Scroll"sv) || input->has_array("Button"sv))
                 return m_pointer.input(view, *input, view.device_pixel_ratio());
         }
@@ -168,6 +185,37 @@ public:
     }
 
 private:
+    // The editor inside the dashboard is an iframe. Its focus change
+    // can arrive after the host has already delivered a text commit.
+    void press()
+    {
+        cancel_text();
+        if (!m_view->input_method_state().is_enabled)
+            m_focus_deadline = MonotonicTime::now() + AK::Duration::from_milliseconds(250);
+    }
+
+    void cancel_text()
+    {
+        m_pending_text.clear();
+        m_focus_deadline.clear();
+    }
+
+    void flush_text()
+    {
+        if (!m_focus_deadline.has_value())
+            return;
+        auto const& state = m_view->input_method_state();
+        if (!visible() || state.is_sensitive || MonotonicTime::now() > *m_focus_deadline) {
+            cancel_text();
+            return;
+        }
+        if (!state.is_enabled)
+            return;
+        for (auto const& text : m_pending_text)
+            m_view->commit_text_from_input_method(text);
+        cancel_text();
+    }
+
     StringView kind(URL::URL const& url) const
     {
         if (url.equals(m_dashboard, URL::ExcludeFragment::Yes))
@@ -186,6 +234,8 @@ private:
     URL::URL m_logger;
     StringView m_visible;
     Optional<WebView::WindowReport> m_popup;
+    Optional<MonotonicTime> m_focus_deadline;
+    Vector<Utf16String> m_pending_text;
     Pointer m_pointer;
     OwnPtr<View> m_view;
 };
