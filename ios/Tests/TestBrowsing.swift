@@ -1595,15 +1595,52 @@ func exercisePersonalLink(directory: String) async throws {
       && !qr.isEmpty)
   guard case .dismissed = await kit.submit() else { fatalError("Missing acknowledgement") }
   precondition(kit.invitation() == nil)
+  var replacement: String?
+  if kit.page?.canChangeServer == true {
+    try send("rotate")
+    let update = try receive()
+    replacement = update
+    precondition(!DeviceSetup.recognizes(update))
+    precondition(DeviceSetup.recognizes(update, serverChange: true))
+    precondition(!DeviceSetup.recognizes(secret, serverChange: true))
+    let changed = DeviceSetup(session: owner)
+    let original = changed.page!.endpoint
+    _ = await changed.submit(changeServer: true)
+    precondition(changed.canScan && changed.page?.step == .serverEntry)
+    _ = await changed.submit(secret)
+    precondition(changed.page?.step == .serverEntry && changed.failure != nil)
+    _ = await changed.submit(update)
+    precondition(changed.page?.step == .serverReview && !changed.acceptsCode && changed.canCancel)
+    guard case .dismissed = await changed.submit(cancel: true) else { fatalError("Missing cancel") }
+    precondition(changed.page?.endpoint == original)
+    _ = await changed.submit(changeServer: true)
+    _ = await changed.submit(update)
+    guard case .connected(nil) = await changed.submit() else {
+      fatalError("Missing server confirmation")
+    }
+    precondition(changed.page?.endpoint != original)
+  }
   let empty = try Session.openBrowser(
     directory: directory + "/replacement", storage: TestDeviceStorage())
   let restore = DeviceSetup(session: empty)
   _ = await restore.submit(secret)
   precondition(restore.canCancel && restore.page?.step == .restore)
+  if let replacement {
+    let source = restore.page!.endpoint
+    _ = await restore.submit(changeServer: true)
+    _ = await restore.submit(replacement)
+    precondition(restore.page?.step == .serverReview)
+    _ = await restore.submit()
+    precondition(restore.page?.step == .restore && restore.page?.endpoint != source)
+  }
   guard case .connected(let recovered?) = await restore.submit() else {
     fatalError("Could not recover sync")
   }
   try await seen("https://returned.test/", on: recovered)
+  if replacement != nil {
+    try await seen("https://pending.test/", on: recovered)
+    _ = try owner.openUrl(space: "", url: "https://reconnected.test/")
+  }
   await management.load()
   precondition(management.peers.count == 3 && !management.peers.contains(where: { $0.recovery }))
   try send("updated")
