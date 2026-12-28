@@ -20,6 +20,13 @@ impl Layer {
             .is_some_and(|api| api.own_origin(origin) && api.resource(raw).is_some())
     }
 
+    // CEF can route the extension's background XHRs to a request
+    // context in the same process, including this dashboard. Keep
+    // the panel itself limited to its bundled content.
+    pub fn background_list(&self, origin: &str, raw: &str) -> bool {
+        self.entry.is_some() && API.get().is_some_and(|api| api.own_origin(origin)) && web_url(raw)
+    }
+
     pub fn allows(&self, raw: &str, main: bool) -> Option<bool> {
         let api = API.get()?;
         if let Some(entry) = &self.entry {

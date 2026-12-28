@@ -143,7 +143,7 @@ impl State {
             });
         }
     }
-    fn permit(&self, request: &Request, url: &str, origin: &str) -> bool {
+    fn permit(&self, request: &Request, url: &str, origin: &str, _unattached: bool) -> bool {
         let kind = request.resource_type();
         let main = matches!(
             kind,
@@ -159,6 +159,16 @@ impl State {
             && self.layer.internal(url, origin)
         {
             return true;
+        }
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if _unattached
+            && self.tools.is_none()
+            && kind == ResourceType::XHR
+            && self.layer.background_list(origin, url)
+        {
+            return ubo::live()
+                && request.post_data().is_none()
+                && CefString::from(&request.method()).to_string() == "GET";
         }
         if !self.allowed(url, main) {
             return false;
@@ -413,7 +423,7 @@ wrap_resource_request_handler! {
                     && self.state.bootstrap.consume(&url, &self.origin, &CefString::from(&request.method()).to_string()) {
                     return true;
                 }
-                self.state.permit(request,&url,&self.origin)
+                self.state.permit(request,&url,&self.origin,_browser.is_none() && _frame.is_none())
             }) {
                 ReturnValue::CONTINUE
             } else {
@@ -440,7 +450,7 @@ wrap_resource_request_handler! {
             target: Option<&mut CefString>,
         ) {
             if let Some(target) = target
-                && !request.is_some_and(|r|self.state.permit(r,&target.to_string(),&self.origin))
+                && !request.is_some_and(|r|self.state.permit(r,&target.to_string(),&self.origin,_browser.is_none() && _frame.is_none()))
             {
                 *target = CefString::from("about:blank");
             }
