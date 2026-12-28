@@ -225,7 +225,11 @@ final class SpaceAccess {
   func poll() {
     isolated?.refresh()
     guard let child else { return }
-    guard child.session.protectedActive() else {
+    let displaying = child.panes.contains { id in
+      guard let page = child.pages[id] else { return false }
+      return page.driver != nil && page.failure == nil
+    }
+    guard child.session.protectedDisplay(showingPage: displaying) else {
       close()
       return
     }

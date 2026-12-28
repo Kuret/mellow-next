@@ -55,7 +55,7 @@ struct PasswordView: View {
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(look.accent, lineWidth: 1))
       if let error = request.error { Text(error).font(.subheadline).foregroundStyle(.red) }
       Text(
-        "Switching away or staying idle for five minutes locks the Space and discards unsaved edits."
+        "Pages stay unlocked while you read. Switching away locks the Space and discards unsaved edits."
       )
       .font(.footnote).foregroundStyle(look.sub)
       HStack(spacing: 16) {
