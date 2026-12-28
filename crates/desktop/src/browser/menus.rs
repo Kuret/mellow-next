@@ -294,12 +294,14 @@ impl Browser {
                 }
             }
             Spaces => {
-                for (i, sp) in s.spaces.iter().enumerate() {
-                    v.push(Item::new(
-                        marked(&sp.id == current, space_icon(&sp.name, i)),
-                        &sp.name,
-                        Op::Space(sp.id.clone()),
-                    ));
+                for (i, sp) in self.open_spaces().into_iter().enumerate() {
+                    if self.core.is_isolated() || sp.kind == SpaceKind::Ordinary {
+                        v.push(Item::new(
+                            marked(self.is_current_space(&sp), workspaces::symbol(&sp, i)),
+                            sp.label.clone(),
+                            Op::Space(sp),
+                        ));
+                    }
                 }
                 if self.core.is_protected() {
                     v.push(

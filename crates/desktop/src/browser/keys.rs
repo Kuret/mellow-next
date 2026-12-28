@@ -420,6 +420,11 @@ impl Browser {
                     cx.stop_propagation();
                     return;
                 }
+                "pageup" | "page-up" | "pagedown" | "page-down" if shift => {
+                    self.step_space(matches!(keyname, "pageup" | "page-up"), w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 "pageup" | "page-up" | "pagedown" | "page-down" if !shift => {
                     if self.preview.is_none() {
                         self.cycle(matches!(keyname, "pageup" | "page-up"), cx);

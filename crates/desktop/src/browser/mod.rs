@@ -27,6 +27,7 @@ mod upload;
 mod vault;
 #[cfg(windows)]
 mod windows_links;
+mod workspaces;
 
 use command::{Entry, Op, Panel, Sheet};
 use engine::{EngineChange, SwitchRequest};
@@ -40,7 +41,8 @@ use mellow_desktop::{
 };
 use mellow_host::{BlockerPanel, Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{
-    Action as Edit, DropTarget, Layout, Preferences, Row, Session, Sidebar, Visit,
+    Action as Edit, DropTarget, Layout, Preferences, Row, Session, Sidebar, SpaceChoice, SpaceKind,
+    Visit,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -59,6 +61,7 @@ pub struct Browser {
     releasing_media: bool,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
+    space_swipe: workspaces::Swipe,
     core: Arc<Session>,
     preview: Option<preview::Preview>,
     sidebar: Sidebar,
@@ -158,6 +161,7 @@ impl Browser {
             releasing_media: false,
             gate: None,
             parked: isolated::Parked::default(),
+            space_swipe: Default::default(),
             preview: None,
             focus,
             prefs,

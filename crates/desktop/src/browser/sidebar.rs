@@ -641,50 +641,47 @@ impl Browser {
             Op::Compact,
             cx,
         ));
-        let index = s
-            .spaces
+        let choices = self.open_spaces();
+        let index = choices
             .iter()
-            .position(|v| v.id == s.space_id)
+            .position(|v| self.is_current_space(v))
             .unwrap_or_default();
+        let capacity = ((self.prefs.sidebar_width as usize)
+            .saturating_sub(if self.core.is_isolated() { 137 } else { 107 })
+            / 28)
+            .clamp(2, 7);
+        let start = index
+            .saturating_sub(capacity / 2)
+            .min(choices.len().saturating_sub(capacity));
         let mut spaces = hbox().gap(px(2.));
-        for (i, sp) in s
-            .spaces
-            .iter()
-            .enumerate()
-            .skip(index.saturating_sub(2))
-            .take(3)
-        {
-            let space = sp.id.clone();
-            let color = tint(i, p.dark);
+        for (i, sp) in choices.into_iter().enumerate().skip(start).take(capacity) {
+            let space = sp.clone();
+            let color = if i == index { tint(i, p.dark) } else { p.quiet };
+            let button = center()
+                .id(("space", i))
+                .size(px(26.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .role(Role::Button)
+                .aria_label(sp.label.clone())
+                .when(self.menu.is_none() && self.editing.is_none(), |el| {
+                    el.tooltip(hint(sp.label.clone()))
+                })
+                .text_color(color)
+                .when(i == index, |el| el.bg(p.field))
+                .hover(|el| el.bg(p.hover))
+                .child(icon(workspaces::symbol(&sp, i), 15.).text_color(color))
+                .on_click(
+                    cx.listener(move |this, _, w, cx| this.run(Op::Space(space.clone()), w, cx)),
+                );
+            // Dragging directly across a privacy boundary would bypass the
+            // confirmed URL-only move. Only ordinary Spaces are drop targets.
             spaces = spaces.child(
-                self.destination(
-                    center()
-                        .id(("space", i))
-                        .size(px(26.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .role(Role::Button)
-                        .aria_label(sp.name.clone())
-                        .when(self.menu.is_none() && self.editing.is_none(), |el| {
-                            el.tooltip(hint(sp.name.clone()))
-                        })
-                        .text_color(if i == index { color } else { p.quiet })
-                        .when(i == index, |el| el.bg(p.field))
-                        .hover(|el| el.bg(p.hover))
-                        .child(
-                            icon(space_icon(&sp.name, i), 15.).text_color(if i == index {
-                                color
-                            } else {
-                                p.quiet
-                            }),
-                        )
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.run(Op::Space(space.clone()), w, cx)
-                        })),
-                    DropTarget::Space,
-                    sp.id.clone(),
-                    cx,
-                ),
+                if !self.core.is_isolated() && sp.kind == SpaceKind::Ordinary {
+                    self.destination(button, DropTarget::Space, sp.id, cx)
+                } else {
+                    button
+                },
             );
         }
         row = row.child(spaces);
@@ -747,7 +744,9 @@ impl Browser {
                 self.tool("return", "layers", "Back to Spaces", Op::ReturnToSpaces, cx)
             })
         });
-        row.child(controls.child(sync).child(menu))
+        row.child(controls.child(sync).child(menu)).on_scroll(
+            cx.listener(|this, e: &ScrollEvent, w, cx| this.scroll_spaces(e, true, w, cx)),
+        )
     }
     fn space_heading(&self, cx: &mut Cx) -> Div {
         let p = self.theme;
@@ -907,6 +906,9 @@ impl Browser {
             .pt(px(7.))
             .pb(px(8.))
             .id("browser-sidebar")
+            .on_scroll(
+                cx.listener(|this, e: &ScrollEvent, w, cx| this.scroll_spaces(e, false, w, cx)),
+            )
             .occlude()
             .role(Role::Navigation)
             .aria_label("Sidebar")

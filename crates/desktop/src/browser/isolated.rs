@@ -1,4 +1,4 @@
-//! Passwordless Spaces share the window. Each encrypted stream keeps its
+//! Open isolated Spaces share the window. Each encrypted stream keeps its
 //! own live pages and local UI state. Never resolve a tab ID across streams.
 use super::*;
 
@@ -59,6 +59,10 @@ impl Partition {
         }
     }
 
+    fn available(&self) -> bool {
+        !self.core.is_protected() || self.core.protected_active()
+    }
+
     pub(super) fn has_drafts(&self) -> bool {
         self.files.pending()
             || self
@@ -103,7 +107,7 @@ impl Browser {
     // An active child already owns the session lease. Reuse it even when its
     // UI is parked. Opening a second lease would fail or discard live drafts.
     pub(super) fn kept_session(&self, id: &Option<String>) -> Option<&Arc<Session>> {
-        if self.core.isolated_id() == *id {
+        if self.core.partition_id() == *id {
             Some(&self.core)
         } else {
             self.parked.get(id).map(|p| &p.core)
@@ -117,10 +121,23 @@ impl Browser {
         }
         let other = self
             .parked
-            .remove(&core.isolated_id())
+            .remove(&core.partition_id())
             .unwrap_or_else(|| Partition::new(core.clone()));
         debug_assert!(Arc::ptr_eq(core, &other.core));
         self.change_partition(other, cx);
+    }
+
+    pub(super) fn enter_open_partition(&mut self, id: &str, cx: &mut Cx) -> bool {
+        let Some(mut space) = self.parked.remove(&Some(id.to_owned())) else {
+            return false;
+        };
+        if !space.available() {
+            space.retire(cx);
+            cx.notify();
+            return false;
+        }
+        self.change_partition(space, cx);
+        true
     }
 
     pub(super) fn return_to_main(&mut self, cx: &mut Cx) {
@@ -164,7 +181,7 @@ impl Browser {
         swap(&mut self.recents, &mut other.recents);
         swap(&mut self.active, &mut other.active);
         other.poll(cx);
-        self.parked.insert(other.core.isolated_id(), other);
+        self.parked.insert(other.core.partition_id(), other);
         // Reconcile before showing a frame. A peer could have closed or
         // moved a tab while we were away. Never implicitly visit a new URL.
         self.sidebar.space_id = self.prefs.space_id.clone();

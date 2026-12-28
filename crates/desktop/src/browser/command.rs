@@ -98,7 +98,7 @@ pub(super) enum Op {
     Clear,
     ChangeSites(site_data::Change),
     Download(downloads::Action),
-    Space(String),
+    Space(SpaceChoice),
     DeleteSpace(String),
     ToggleFolder(String),
     Pair,
@@ -568,7 +568,7 @@ impl Browser {
                 }
                 Err(e) => self.tell(e.to_string()),
             },
-            Op::Space(id) => self.switch_space(id, cx),
+            Op::Space(choice) => self.choose_space(choice, cx),
             Op::DeleteSpace(id) => {
                 if let Err(e) = self.core.remove_space(id) {
                     self.tell(e.to_string());
