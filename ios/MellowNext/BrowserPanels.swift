@@ -495,6 +495,13 @@ struct BrowserPanels: View {
         LabeledContent("Status", value: browser.side.status)
         LabeledContent("Pending", value: String(browser.side.pending))
         LabeledContent("Conflicts", value: String(browser.side.conflicts))
+        if linked {
+          TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text(browser.session.syncDetails())
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+        }
         if browser.side.conflicts > 0
           && browser.session.savedTabs(space: browser.side.spaceId).contains(where: { $0.offline })
         {

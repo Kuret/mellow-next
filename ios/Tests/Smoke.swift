@@ -18,6 +18,8 @@ struct BindingSmoke {
       fatalError("Timed out waiting for shared edit \(sequence).")
     }
     let merged = state(through: 10)
+    precondition(peer.syncDetails().contains("Server responded"))
+    precondition(!peer.syncDetails().contains("upload"))
     precondition(merged.rows.count == 3 && merged.rows[0].folder)
     let first = merged.rows[1]
     let second = merged.rows[2]
@@ -28,6 +30,7 @@ struct BindingSmoke {
     precondition(ids == [first.id, second.id])
     _ = try peer.perform(action: .swap, selected: first.id, value: "")
     let finished = state(through: 12)
+    precondition(peer.syncDetails().contains("Last upload"))
     precondition(finished.rows.count == 2 && finished.rows[1].id == first.id)
     precondition(!finished.rows[1].split)
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
@@ -45,6 +48,7 @@ struct BindingSmoke {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let session = try Session.open(directory: directory.path, profile: nil)
+    precondition(session.syncDetails().isEmpty)
     let tab = try session.perform(action: .newTab, selected: "", value: "")
     _ = try session.perform(action: .rename, selected: tab, value: "Sample")
     _ = try session.perform(action: .tabEngine, selected: tab, value: "")
