@@ -1,6 +1,7 @@
 use crate::{LabError, Session, navigation::space_id};
 use mellow_address::unsafe_text;
-use mellow_model::{Command, HOME, Id, Item, Parent, Placement};
+use mellow_model::{Command, HOME, Id, Item, Model, Parent, Placement};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Copy, Clone, uniffi::Enum)]
 pub enum DropTarget {
@@ -139,60 +140,18 @@ impl Session {
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let id: Id = item.parse().map_err(|_| LabError::Select)?;
         let node = model.nodes.get(&id).ok_or(LabError::Select)?;
-        let in_source = |id, parent| {
-            origin.is_none_or(|(_, space)| {
-                model.spaces.contains_key(&space)
-                    && (parent == Parent::Essentials || model.space_of(id) == Some(space))
-            })
-        };
         if origin.is_some_and(|(revision, _)| revision != node.parent.revision)
-            || !in_source(id, node.parent.value)
+            || origin.is_some_and(|(_, space)| !in_source(model, space, id))
         {
             return Err(LabError::Changed);
         }
-        let at = match placement {
-            DropTarget::Essentials => Placement {
-                parent: Parent::Essentials,
-                ..Placement::end(HOME)
-            },
-            DropTarget::Space => Placement::end(space_id(&anchor)?),
-            DropTarget::Inside | DropTarget::Before | DropTarget::After => {
-                let other: Id = anchor.parse().map_err(|_| LabError::Destination)?;
-                if id == other {
-                    return Err(LabError::Destination);
-                }
-                let target = model.nodes.get(&other).ok_or(LabError::Destination)?;
-                if !in_source(other, target.parent.value) {
-                    return Err(LabError::Changed);
-                }
-                let space = model.space_of(other).ok_or(LabError::Destination)?;
-                if matches!(placement, DropTarget::Inside) {
-                    if !matches!(target.item, Item::Folder(_)) {
-                        return Err(LabError::Destination);
-                    }
-                    Placement {
-                        parent: Parent::Folder(other),
-                        ..Placement::end(space)
-                    }
-                } else {
-                    let parent = target.parent.value;
-                    let neighbors = model.children(parent);
-                    let index = neighbors
-                        .iter()
-                        .position(|v| *v == other)
-                        .ok_or(LabError::Destination)?
-                        + usize::from(matches!(placement, DropTarget::After));
-                    let after = neighbors[..index].iter().rev().find(|v| **v != id).copied();
-                    let before = neighbors[index..].iter().find(|v| **v != id).copied();
-                    Placement {
-                        space,
-                        parent,
-                        after,
-                        before,
-                    }
-                }
-            }
-        };
+        let at = destination(
+            model,
+            origin.map(|(_, space)| space),
+            &BTreeSet::from([id]),
+            placement,
+            &anchor,
+        )?;
         if origin.is_some() && node.parent.value == at.parent {
             // Merely lifting and dropping a row next to the same neighbor
             // should not invalidate another device's in-progress gesture.
@@ -212,6 +171,74 @@ impl Session {
             .map_err(|_| LabError::Destination)?;
         Ok(())
     }
+}
+
+fn destination(
+    model: &Model,
+    origin: Option<Id>,
+    moving: &BTreeSet<Id>,
+    placement: DropTarget,
+    anchor: &str,
+) -> Result<Placement, LabError> {
+    let at = match placement {
+        DropTarget::Essentials => Placement {
+            parent: Parent::Essentials,
+            ..Placement::end(HOME)
+        },
+        DropTarget::Space => Placement::end(space_id(anchor)?),
+        DropTarget::Inside | DropTarget::Before | DropTarget::After => {
+            let other: Id = anchor.parse().map_err(|_| LabError::Destination)?;
+            if moving.contains(&other) {
+                return Err(LabError::Destination);
+            }
+            let target = model.nodes.get(&other).ok_or(LabError::Destination)?;
+            if origin.is_some_and(|space| !in_source(model, space, other)) {
+                return Err(LabError::Changed);
+            }
+            let space = model.space_of(other).ok_or(LabError::Destination)?;
+            if matches!(placement, DropTarget::Inside) {
+                if !matches!(target.item, Item::Folder(_)) {
+                    return Err(LabError::Destination);
+                }
+                Placement {
+                    parent: Parent::Folder(other),
+                    ..Placement::end(space)
+                }
+            } else {
+                let parent = target.parent.value;
+                let neighbors = model.children(parent);
+                let index = neighbors
+                    .iter()
+                    .position(|v| *v == other)
+                    .ok_or(LabError::Destination)?
+                    + usize::from(matches!(placement, DropTarget::After));
+                let after = neighbors[..index]
+                    .iter()
+                    .rev()
+                    .find(|v| !moving.contains(*v))
+                    .copied();
+                let before = neighbors[index..]
+                    .iter()
+                    .find(|v| !moving.contains(*v))
+                    .copied();
+                Placement {
+                    space,
+                    parent,
+                    after,
+                    before,
+                }
+            }
+        }
+    };
+
+    Ok(at)
+}
+
+fn in_source(model: &Model, space: Id, id: Id) -> bool {
+    model.spaces.contains_key(&space)
+        && model.nodes.get(&id).is_some_and(|node| {
+            node.parent.value == Parent::Essentials || model.space_of(id) == Some(space)
+        })
 }
 
 #[uniffi::export]
