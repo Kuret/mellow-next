@@ -83,10 +83,13 @@ internal class ComparisonChannel(
 
     private fun id(json: String): Long? = runCatching {
         JSONObject(json).getLong("id")
-    }.getOrNull()?.takeIf { it in 1..4294967295L }
+    }
+        .getOrNull()
+        ?.takeIf { it in 1..4294967295L }
 
     fun install(view: WebView) {
-        check(WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD))
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD))
+            throw UnsupportedOperationException()
         val world = WebViewCompat.getExecutionWorld(view, "MellowComparison")
         val origins = setOf("*")
         WebViewCompat.addWebMessageListener(view, "mellowChecks", origins, world) {

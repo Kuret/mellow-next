@@ -10,6 +10,9 @@ import app.mellownext.core.ComparisonStep
 import kotlin.math.*
 
 /** Only checked actions reach the child. Never re-inject them into the Activity. */
+@android.annotation.SuppressLint(
+    "ViewConstructor"
+) // Requires a live pair. Compose creates this view directly.
 internal class ComparisonView(
     context: Context,
     private val pair: MobileComparison,
