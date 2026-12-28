@@ -72,6 +72,69 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun aChangedServerNeedsASeparateConfirmationOnTheSameDevice() {
+        org.junit.Assume.assumeTrue(System.getProperty("os.name") == "Linux")
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val owner = screen.get().owner
+            fun wait(step: LinkStep?) {
+                waitForCore { owner.link?.step == step && !owner.busy }
+                compose.waitForIdle()
+            }
+            fun button(label: String) {
+                compose.onNodeWithText(label).performScrollTo().performClick()
+            }
+            waitForCore { owner.partitions != null && !owner.busy }
+            withDirectRelay(screen.get().cacheDir) { secret, renew ->
+                compose.runOnIdle {
+                    owner.welcome = false
+                    owner.openLink()
+                    owner.changeLink(checkNotNull(owner.link), LinkCommand.REVIEW, secret)
+                }
+                wait(LinkStep.FIRST)
+                val previous = checkNotNull(owner.link).endpoint
+                button("Start sync")
+                wait(null)
+                val core = checkNotNull(owner.partitions).root.core
+                waitForCore { core.sidebar().connected }
+                val update = renew()
+                waitForCore { !core.sidebar().connected }
+                fun review() {
+                    compose.runOnIdle { checkNotNull(owner.partitions).root.show(Card.Sync) }
+                    button("Update server key")
+                    wait(LinkStep.SERVER_ENTRY)
+                    compose.onNodeWithText("Scan code").assertExists()
+                    compose
+                        .onNodeWithContentDescription("Server key change code")
+                        .performTextInput(update)
+                    button("Review server key")
+                    wait(LinkStep.SERVER_REVIEW)
+                    assertTrue(checkNotNull(owner.link).endpoint.contains(previous))
+                    assertFalse(core.sidebar().connected)
+                }
+                review()
+                button("Cancel")
+                wait(null)
+                assertEquals(previous, core.deviceLink().endpoint)
+                review()
+                val preview = checkNotNull(owner.link)
+                screen.recreate()
+                compose.waitForIdle()
+                assertSame(preview, screen.get().owner.link)
+                button("Confirm server key change")
+                wait(null)
+                assertSame(core, checkNotNull(owner.partitions).root.core)
+                waitForCore { core.sidebar().connected }
+                val current = core.deviceLink().endpoint
+                assertNotEquals(previous, current)
+                assertTrue(preview.endpoint.endsWith(current))
+            }
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun syncPanelLinksTwoProfilesWithoutMergingLocalTabs() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         val temp = java.nio.file.Files.createTempDirectory("peer").toFile()

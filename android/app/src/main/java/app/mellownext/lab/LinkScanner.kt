@@ -42,6 +42,7 @@ internal fun readLinkQr(
     width: Int,
     height: Int,
     stride: Int,
+    serverChange: Boolean = false,
 ): String? {
     if (
         width !in 64..4096 ||
@@ -62,9 +63,11 @@ internal fun readLinkQr(
         val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
         text.takeIf {
             it.length <= 768 &&
-                (it.startsWith("mellow-link-v1:") ||
-                    it.startsWith("mellow-setup-v1:") ||
-                    it.startsWith("mellow-recovery-v1:")) &&
+                (if (serverChange) it.startsWith("mellow-server-v1:")
+                else
+                    it.startsWith("mellow-link-v1:") ||
+                        it.startsWith("mellow-setup-v1:") ||
+                        it.startsWith("mellow-recovery-v1:")) &&
                 it.all { c -> c in '!'..'~' }
         }
     } catch (_: Exception) {
@@ -74,11 +77,11 @@ internal fun readLinkQr(
     }
 }
 
-internal fun scanFrame(image: ImageProxy): String? =
+internal fun scanFrame(image: ImageProxy, serverChange: Boolean = false): String? =
     try {
         val y = image.planes.firstOrNull()
         if (y != null && y.pixelStride == 1)
-            readLinkQr(y.buffer, image.width, image.height, y.rowStride)
+            readLinkQr(y.buffer, image.width, image.height, y.rowStride, serverChange)
         else null
     } finally {
         image.close()
@@ -106,7 +109,12 @@ internal fun ScanLinkButton(enabled: Boolean, start: () -> Unit, denied: () -> U
 }
 
 @Composable
-internal fun LinkScanner(onCode: (String) -> Unit, onStop: () -> Unit, unavailable: () -> Unit) {
+internal fun LinkScanner(
+    serverChange: Boolean,
+    onCode: (String) -> Unit,
+    onStop: () -> Unit,
+    unavailable: () -> Unit,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val onRead by rememberUpdatedState(onCode)
@@ -128,7 +136,7 @@ internal fun LinkScanner(onCode: (String) -> Unit, onStop: () -> Unit, unavailab
         )
         TextButton(onClick = onStop) { Text("Stop scanning") }
     }
-    DisposableEffect(owner, view) {
+    DisposableEffect(owner, view, serverChange) {
         val main = ContextCompat.getMainExecutor(context)
         val worker = Executors.newSingleThreadExecutor()
         val live = AtomicBoolean(true)
@@ -153,7 +161,7 @@ internal fun LinkScanner(onCode: (String) -> Unit, onStop: () -> Unit, unavailab
             control.setImageAnalysisAnalyzer(worker) { frame ->
                 if (!live.get()) frame.close()
                 else
-                    scanFrame(frame)?.let { code ->
+                    scanFrame(frame, serverChange)?.let { code ->
                         main.execute {
                             if (
                                 owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&

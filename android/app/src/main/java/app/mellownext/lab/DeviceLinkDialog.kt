@@ -46,12 +46,15 @@ internal fun DeviceLinkDialog(
     var scanning by remember(page.id, step) { mutableStateOf(false) }
     val command =
         when (step) {
-            LinkStep.ENTER -> LinkCommand.REVIEW
+            LinkStep.ENTER,
+            LinkStep.SERVER_ENTRY -> LinkCommand.REVIEW
+            LinkStep.SERVER_REVIEW -> LinkCommand.CONFIRM_SERVER
             LinkStep.LINKED -> LinkCommand.INVITE
             LinkStep.APPROVE -> LinkCommand.APPROVE
             else -> LinkCommand.NEXT
         }
-    val editable = step == LinkStep.ENTER || step == LinkStep.APPROVE
+    val scanningAllowed = step == LinkStep.ENTER || step == LinkStep.SERVER_ENTRY
+    val editable = scanningAllowed || step == LinkStep.APPROVE
     fun submit() {
         if (busy) return
         notice = null
@@ -118,6 +121,7 @@ internal fun DeviceLinkDialog(
                 Text(page.detail, color = p.sub, fontSize = 15.sp, lineHeight = 21.sp)
                 if (scanning) {
                     LinkScanner(
+                        serverChange = step == LinkStep.SERVER_ENTRY,
                         onCode = { raw ->
                             scanning = false
                             input.clearText()
@@ -130,9 +134,9 @@ internal fun DeviceLinkDialog(
                         },
                     )
                 } else if (editable) {
-                    LinkInput(input, step == LinkStep.APPROVE, busy, ::submit)
+                    LinkInput(input, step, busy, ::submit)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (step == LinkStep.ENTER)
+                        if (scanningAllowed)
                             ScanLinkButton(
                                 enabled = !busy,
                                 start = {
@@ -227,6 +231,15 @@ internal fun DeviceLinkDialog(
                             )
                         else Text(page.primary, fontSize = 15.sp)
                     }
+                if (!scanning && page.canChangeServer) {
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        onClick = { send(LinkCommand.CHANGE_SERVER, "") },
+                    ) {
+                        Text("Update server key")
+                    }
+                }
                 if (
                     page.id.isNotEmpty() && step != LinkStep.INSTALL && step != LinkStep.BACKUP_CODE
                 ) {
@@ -242,7 +255,13 @@ internal fun DeviceLinkDialog(
                                     step == LinkStep.RESTORE
                             )
                                 "Use a different code"
-                            else if (step == LinkStep.BEFORE_BACKUP) "Cancel" else "Cancel link",
+                            else if (
+                                step == LinkStep.BEFORE_BACKUP ||
+                                    step == LinkStep.SERVER_ENTRY ||
+                                    step == LinkStep.SERVER_REVIEW
+                            )
+                                "Cancel"
+                            else "Cancel link",
                             color = p.sub,
                         )
                     }
@@ -278,9 +297,15 @@ private fun ColumnScope.InviteImage(core: Session, id: String, recovery: Boolean
 }
 
 @Composable
-private fun LinkInput(input: TextFieldState, digits: Boolean, busy: Boolean, submit: () -> Unit) {
+private fun LinkInput(input: TextFieldState, step: LinkStep, busy: Boolean, submit: () -> Unit) {
     val p = LocalShades.current
-    val label = if (digits) "Verification digits" else "Setup, link or recovery code"
+    val digits = step == LinkStep.APPROVE
+    val label =
+        when (step) {
+            LinkStep.APPROVE -> "Verification digits"
+            LinkStep.SERVER_ENTRY -> "Server key change code"
+            else -> "Setup, link or recovery code"
+        }
     BasicSecureTextField(
         state = input,
         enabled = !busy,

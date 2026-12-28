@@ -186,7 +186,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         }
     }
 
-    fun openLink(backup: Boolean = false) {
+    fun openLink(backup: Boolean = false, changeServer: Boolean = false) {
         val window = partitions ?: return
         if (!canLink(window)) return
         linkError = null
@@ -195,7 +195,11 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
             runCatching { window.root.core.deviceLink() }
                 .getOrNull()
                 ?.takeUnless { it.step == LinkStep.UNAVAILABLE }
-        if (backup)
+        if (changeServer) {
+            link
+                ?.takeIf { it.canChangeServer }
+                ?.let { changeLink(it, LinkCommand.CHANGE_SERVER, "") }
+        } else if (backup)
             link
                 ?.takeIf { it.step == LinkStep.LINKED }
                 ?.let { changeLink(it, LinkCommand.BACKUP, "") }
@@ -235,7 +239,9 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
                             link = null
                         updated.step == LinkStep.LINKED -> {
                             link = null
-                            if (page.step != LinkStep.BACKUP_CODE)
+                            if (action == LinkCommand.CONFIRM_SERVER)
+                                window.root.message = "Server key updated."
+                            else if (page.step != LinkStep.BACKUP_CODE)
                                 window.root.message = "Device connected."
                         }
                         else -> link = updated

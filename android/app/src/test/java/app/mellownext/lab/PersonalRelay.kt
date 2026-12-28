@@ -31,3 +31,41 @@ internal fun <T> withPersonalRelay(dir: File, block: (String) -> T): T {
         if (!relay.waitFor(3, TimeUnit.SECONDS)) relay.destroyForcibly().waitFor()
     }
 }
+
+/** A real short-lived direct relay for the desktop JVM tests. */
+internal fun withDirectRelay(dir: File, block: (String, () -> String) -> Unit) {
+    val executable = checkNotNull(System.getProperty("mellow.relay"))
+    val data = File(dir, "direct-relay")
+    val endpoint =
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use {
+            "127.0.0.1:${it.localPort}"
+        }
+    fun command(name: String, vararg args: String) =
+        ProcessBuilder(executable, name, data.path, *args).redirectError(File("/dev/null")).start()
+    fun run(name: String, vararg args: String): String {
+        val process = command(name, *args)
+        return try {
+            check(process.waitFor(18, TimeUnit.SECONDS) && process.exitValue() == 0)
+            process.inputStream.bufferedReader().use { it.readText().trim() }
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+    run("init-direct", endpoint)
+    val relay = command("serve-direct", endpoint)
+    try {
+        val reader = relay.inputStream.bufferedReader()
+        repeat(2) { check(reader.readLine() != null) }
+        check(reader.readLine().endsWith(endpoint))
+        val setup = File(data, "setup-code.txt")
+        val code = setup.readText().trim()
+        setup.delete()
+        block(code) {
+            run("renew-direct")
+            run("server-code")
+        }
+    } finally {
+        relay.destroy()
+        if (!relay.waitFor(3, TimeUnit.SECONDS)) relay.destroyForcibly().waitFor()
+    }
+}

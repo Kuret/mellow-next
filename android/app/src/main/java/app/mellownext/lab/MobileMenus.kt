@@ -34,6 +34,7 @@ internal class MobileActions(
     val join: () -> Unit = {},
     val link: () -> Unit = {},
     val recoveryCode: () -> Unit = {},
+    val changeServer: () -> Unit = {},
     val devices: () -> Unit = {},
     val switchProfile: () -> Unit = {},
     val profile: () -> Unit = {},
@@ -309,19 +310,27 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             }
                         if (details.isNotEmpty()) Note(details)
                     }
-                    val link =
+                    val page =
                         remember(state.core, side.paired) {
-                            runCatching { state.core.deviceLink().step }.getOrNull()
+                            runCatching { state.core.deviceLink() }.getOrNull()
                         }
-                    if (!state.separate && link != null && link != LinkStep.UNAVAILABLE) {
+                    if (!state.separate && page != null && page.step != LinkStep.UNAVAILABLE) {
+                        val link = page.step
+                        val changing =
+                            link == LinkStep.SERVER_ENTRY || link == LinkStep.SERVER_REVIEW
                         val backup = link == LinkStep.BEFORE_BACKUP || link == LinkStep.BACKUP_CODE
-                        if (!backup)
+                        if (!backup && !changing)
                             Option(
                                 R.drawable.ic_link,
                                 if (side.paired) "Add a device" else "Link this device",
                             ) {
                                 state.dismiss()
                                 actions.link()
+                            }
+                        if (page.canChangeServer || changing)
+                            Option(R.drawable.ic_cloud_sync, "Update server key") {
+                                state.dismiss()
+                                actions.changeServer()
                             }
                         if (backup || link == LinkStep.LINKED)
                             Option(R.drawable.ic_lock, "Recovery code") {

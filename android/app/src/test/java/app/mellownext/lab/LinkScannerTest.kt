@@ -47,6 +47,21 @@ class LinkScannerTest {
     }
 
     @Test
+    fun theServerScannerAcceptsOnlyServerChanges() {
+        val n = 480
+        fun scan(text: String, server: Boolean): String? {
+            val image = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, n, n)
+            val luminance = ByteArray(n * n) { if (image[it % n, it / n]) 0 else -1 }
+            return readLinkQr(ByteBuffer.wrap(luminance), n, n, n, server)
+        }
+        val text = "mellow-server-v1:" + "B".repeat(265)
+        assertEquals(text, scan(text, true))
+        assertNull(scan(text, false))
+        assertNull(scan("mellow-setup-v1:invitation", true))
+        assertNull(scan("mellow-server-v1:line break", true))
+    }
+
+    @Test
     fun unreadableFramesAreClosed() {
         var closed = 0
         val frame =

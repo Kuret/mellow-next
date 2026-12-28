@@ -193,6 +193,10 @@ class BrowserActivity : ComponentActivity() {
                                             addon?.dismiss()
                                             owner.openLink()
                                         },
+                                        changeServer = {
+                                            addon?.dismiss()
+                                            owner.openLink(changeServer = true)
+                                        },
                                         recoveryCode = {
                                             addon?.dismiss()
                                             owner.openLink(backup = true)
