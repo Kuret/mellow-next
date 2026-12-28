@@ -43,7 +43,13 @@ The desktop preview transfers rendered pixels through local helpers. Chromium us
 
 A WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% scale, then at 100% again, the test sampled 16 distinct frames from the compositor and checked the orientation, device scale and both corners. Finder opened over the animation and closed at each scale. Vulkan validation passed. The same check passed when the desktop window used Lavapipe and read the images back from the GPU.
 
-With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers, laptops on battery and Windows graphics still need testing.
+With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers and laptops on battery still need testing.
+
+### Windows graphics on Linux
+
+The [Windows interface test](../scripts/windows-ui.py) ran the desktop ZIP under Proton with DXVK on a Radeon 610M. It checked the orientation, colors and motion of a WebGL 2 page at 100%, 125%, 150% and 200% scale. At each scale Finder opened over the animation and closed. Sampling 120 intervals per run gave 40.5 to 60.0 imports per second in GPUI. These figures measure imports into the shell on this Linux host. Native Windows presentation, DirectComposition and mixed-DPI displays still need hardware tests.
+
+A separate helper test verified 535 distinct frames at 1280 × 720, 1920 × 1080 and 2560 × 1440. A second page opened and dismissed a dropdown during animation. DXVK logged warnings about opening shared handles even when the pixel checks passed. In a separate Wine run, the startup probe detected missing texture sharing and a software-rendered page appeared. In both the Proton and Wine runs, the window stayed open after the test stopped the helper, and Ctrl+R brought the page back.
 
 ## Browser sidebar timing
 
@@ -113,7 +119,7 @@ One earlier Windows run under Wine timed out waiting for Gecko to report the pag
 
 ## Windows interface under Wine
 
-A separate test build of the GPUI window ran under Wine 11 on a private X11 display. It used the older DirectWrite font lookup API, skipped unsupported Direct Manipulation touch input and ran with DirectComposition disabled. The downloadable ZIP uses unmodified GPUI.
+An earlier test build ran under Wine 11 on a private X11 display. The Windows ZIP now falls back to DirectWrite’s older font lookup when the font set cannot find a match. It also lets the window open without Direct Manipulation when that API is unavailable. The Wine checks disabled DirectComposition for the test process.
 
 The test window displayed Chromium beside Gecko, opened Chromium DevTools on the selected heading and handled dragging, minimize, maximize, restore, full screen and Alt+F4. Typing in both engines confirmed a fix for doubled spaces in Gecko. Ctrl+T and Ctrl+L worked immediately after restoring the window. Idle Chromium helpers stopped twice in longer runs. The Wine error `0xc06d007f` points to a delayed import of [DeriveAppContainerSidFromAppContainerName](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deriveappcontainersidfromappcontainername), which was missing from Wine’s `userenv.dll`. The sidebar stayed usable and **Try again** loaded the page. The Preview listener could not start under Wine. Native Windows testing is still needed for those cases, international input, touch, graphics, the sandbox and protected Spaces.
 

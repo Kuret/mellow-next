@@ -105,6 +105,18 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
+**Windows graphics** · Set `$env:MELLOW_ACCELERATED = "1"` in PowerShell before starting Mellow Next to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. Set it to `"shared"` to try Direct3D 11 texture sharing as well. Leave it unset for the default software renderer. Preview and protected Spaces keep software rendering. The shell still uses Direct3D for its own window.
+
+With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). If the startup probe fails, Chromium sends pixels through the usual pipe. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
+
+On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the fallback with Wine’s software driver. The second uses Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
+
+```sh
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
+```
+
 **macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip. Build the private app with both engines by running
 
 ```sh
