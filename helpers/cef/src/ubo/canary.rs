@@ -174,20 +174,24 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
         .context("Chromium couldn’t open the test view.")?;
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut passed = false;
+    let mut last_attempt = Instant::now();
     while Instant::now() < deadline {
         do_message_loop_work();
         let status = *state.lock().unwrap();
         match status {
             Status::Closed => break,
-            Status::Retry => {
-                *state.lock().unwrap() = Status::Loading;
-                browser.reload_ignore_cache();
-            }
-            Status::Ready => {
-                passed = super::status(&browser).is_some();
+            Status::Ready if super::status(&browser).is_some() => {
+                passed = true;
                 break;
             }
-            Status::Loading => {}
+            // On first install the extension reload can also interrupt a
+            // pending request. Never treat a missing title as success.
+            Status::Loading if last_attempt.elapsed() < Duration::from_secs(2) => {}
+            _ => {
+                *state.lock().unwrap() = Status::Loading;
+                browser.reload_ignore_cache();
+                last_attempt = Instant::now();
+            }
         }
         thread::sleep(Duration::from_millis(3));
     }
