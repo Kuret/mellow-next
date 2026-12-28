@@ -207,6 +207,34 @@ fn ladybird_ime() -> Result<()> {
     })
 }
 
+fn history_page(profile: &mut SiteData, url: &str) -> Result<Tab> {
+    Ok(Tab {
+        host: launch(profile, url.to_owned(), Size::new(720, 460))?,
+        seen: vec![],
+    })
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_history_document() -> Result<()> {
+    let mut profile = SiteData::default();
+    history::check(|url| history_page(&mut profile, url))
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_history_address_bar() -> Result<()> {
+    let mut profile = SiteData::default();
+    history::address_bar_history(|url| history_page(&mut profile, url))
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_history_streaming() -> Result<()> {
+    let mut profile = SiteData::default();
+    history::while_loading(|url| history_page(&mut profile, url))
+}
+
 #[path = "ladybird_process.rs"]
 mod process;
 #[test]

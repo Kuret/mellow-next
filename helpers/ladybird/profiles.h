@@ -9,6 +9,7 @@
 
 #include "composition.h"
 #include "keyboard.h"
+#include "history.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -26,7 +27,8 @@ bool profile_fixture(URL::URL const& url)
         return url.scheme() == "https"sv && (!url.query().has_value() || *url.query() == "save"sv);
     if (url.scheme() != "http"sv || url.query().has_value())
         return false;
-    return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
+    return path == "/editor"sv || path == "/corner"sv
+        || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv
         || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv;
@@ -47,6 +49,7 @@ public:
     NonnullOwnPtr<WebView::HeadlessWebView> view;
     Controls controls;
     MarkedText composition;
+    Optional<HistoryProbe> history;
     Queue<JsonObject> waiting;
     bool settling { false };
 };
@@ -149,6 +152,8 @@ struct ProfileTest {
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
         if (pane->form)
             pane->composition.watch(stream, id);
+        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv)
+            pane->history.emplace(page, loop, stream, id, *url);
         panes.set(id, move(pane));
         last_id = id;
         page.load_from_browser_ui(*url);
@@ -215,6 +220,11 @@ struct ProfileTest {
         if (command->has_object("Input"sv))
             return pane.controls.input(*command);
         if (auto simple = command->get_string("Web"sv); simple.has_value()) {
+            if (pane.history.has_value() && pane.history->allows_browser_traversal()
+                && (*simple == "Back"sv || *simple == "Forward"sv)) {
+                page.traverse_the_history_by_delta(*simple == "Back"sv ? -1 : 1);
+                return true;
+            }
             if (*simple == "CancelComposition"sv)
                 pane.composition.cancel();
             else if (*simple == "FinishComposition"sv)
@@ -228,6 +238,8 @@ struct ProfileTest {
             return true;
         }
         if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto load = event->get_string("Load"sv); pane.history.has_value() && load.has_value())
+                return pane.history->load(*load);
             if (auto key = event->get_object("Key"sv); key.has_value()) {
                 // A release can arrive after focus switches to this view.
                 auto accepted = pane.form ? FormInput::keyboard(page, *key) : Comparison::navigate(page, *key);
@@ -263,6 +275,9 @@ struct ProfileTest {
                 return true;
             }
             if (auto text = event->get_string("Text"sv); text.has_value() && text->bytes().size() <= 256) {
+                if (pane.history.has_value() && page.input_method_state().is_enabled
+                    && !Comparison::emit(stream, "Edited"sv, JsonValue {}, id))
+                    return false;
                 page.commit_text_from_input_method(Utf16String::from_utf8(*text));
                 return true;
             }
