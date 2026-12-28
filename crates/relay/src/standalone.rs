@@ -14,7 +14,10 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
 };
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+};
 use zeroize::Zeroizing;
 
 const SETUP: &str = "setup-code.txt";
@@ -102,13 +105,21 @@ pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
     let guard = directory(dir)?;
     guard.try_lock().context("This relay is already running.")?;
     let relay = DirectRelay::open(dir)?;
+    // A scratch container runs the relay as PID 1. Linux ignores its
+    // default termination signal, so explicitly handle docker stop here.
+    let mut stop = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(address).await?;
     identify(&relay.endpoint);
     println!(
         "Mellow relay listening with mutual TLS on {}",
         listener.local_addr()?
     );
-    serve_direct(listener, relay.log, relay.identity).await
+    tokio::select! {
+        result = serve_direct(listener, relay.log, relay.identity) => result,
+        _ = stop.recv() => Ok(()),
+        _ = interrupt.recv() => Ok(()),
+    }
 }
 
 #[cfg(test)]
