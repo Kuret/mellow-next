@@ -199,6 +199,8 @@ Under Wine, Chromium timed out once waiting for the first address in the [histor
 
 One earlier Windows run under Wine timed out waiting for Gecko to report the page title after a temporary profile reset. Five separate runs of the partition tests passed afterward. The cause of the timeout is still unknown.
 
+The latest Windows package passed all 74 engine tests under Wine on its third full run. Two earlier runs passed 73 tests each. Chromium timed out waiting for a page title after closing Developer Tools. Gecko timed out before the input method test could start. The Chromium case passed 12 individual retries and the Gecko case passed 9. Both timeouts remain unexplained. All five [interface checks](../scripts/windows-ui.py) passed under Wine. These results still need confirmation on native Windows.
+
 ## Windows interface under Wine
 
 An earlier test build ran under Wine 11 on a private X11 display. The Windows ZIP now falls back to DirectWrite’s older font lookup when the font set cannot find a match. It also lets the window open without Direct Manipulation when that API is unavailable. The Wine checks disabled DirectComposition for the test process.
