@@ -42,6 +42,20 @@ GREEN = "25ac82"
 GECKO = "dc6d26"
 PLUM = "8251ab"
 DRAFT = "four swifts"
+PREEDIT = """<!doctype html><meta charset=utf-8><title>Preedit</title>
+<style>body{background:#4979bc}</style><input id=field autofocus>
+<script>
+let spans = 0, ends = 0;
+const colors = {"に":"#617db6","にほん🗾":"#743da0","日本":"#297655",
+                "日本に":"#b6494f","日本a":"#48a8be","日本aに":"#994494","日本aにb":"#617448"};
+function show(){
+  document.body.style.background = colors[field.value] || "#f8052c";
+  document.title = "Edits " + spans + "/" + ends;
+}
+field.addEventListener("compositionstart", () => ++spans);
+field.addEventListener("compositionend", () => {++ends; setTimeout(show, 0)});
+field.oninput=show;
+</script>"""
 TRAIL = b"North ridge. 887 metres. Clear sky.\n"
 CALL = """<!doctype html><meta charset="utf-8"><title>River call</title>
 <style>body{margin:0;background:#4979bc;color:white;font:18px system-ui}
@@ -364,6 +378,7 @@ def site(*, leave_page=None, finish_download=None):
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
                 }});
                 </script>""",
+                "/preedit": PREEDIT,
                 "/practice": PRACTICE,
                 "/another": CHANGED,
                 "/call": CALL,
@@ -2371,6 +2386,69 @@ def exercise_uploads(root, mixed):
         left.title("Marble Ridge · Mellow Next")
         assert requests["/shared"] == 2 and visits["/submit"] == 3, (requests, visits)
         print("After a remote close, a late picker result cannot reach a new tab.")
+
+
+def exercise_preedit(root, mixed):
+    binary = ROOT / "target/debug/examples/smoke-ime"
+    assert binary.is_file(), "Build the smoke-ime example first."
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        ime = start("ime", binary, root, stdin=sp.PIPE)
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/preedit")
+        left.pixel(GECKO if mixed else BLUE)
+        left.title("Preedit · Mellow Next")
+        time.sleep(0.35)
+
+        def step(action, shade):
+            ime.stdin.write((action + "\n").encode())
+            ime.stdin.flush()
+            left.pixel(shade)
+            assert ime.poll() is None
+
+        step("initial", "617db6")
+        left.title("Edits 1/0 · Mellow Next")
+        step("convert", "743da0")
+        step("commit", "297655")
+        left.title("Edits 1/1 · Mellow Next")
+        step("initial", "b6494f")
+        step("cancel", "297655")
+        left.title("Edits 2/2 · Mellow Next")
+        step("initial", "b6494f")
+        step("latin", "48a8be")
+        left.title("Edits 3/3 · Mellow Next")
+        step("initial", "994494")
+        # Opening Finder keeps the text already visible on the page. A late
+        # result for that old composition cannot become a fresh insertion.
+        key("l")
+        time.sleep(0.25)
+        checked("wtype", "-k", "Escape", "-s", "200")
+        left.title("Edits 4/4 · Mellow Next")
+        left.pixel("994494")
+        step("latin", "994494")
+        checked("wtype", "-s", "160", "b")
+        left.pixel("617448")
+        left.title("Edits 4/4 · Mellow Next")
+        right.title(EMPTY)
+        assert visits == {"/preedit": 1}, visits
+        print("Preedit, conversion, cancellation, focus change and single commits passed.")
 
 
 def exercise_login(root, mixed):
@@ -4550,6 +4628,9 @@ if __name__ == "__main__":
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
+        "--preedit", action="store_true", help="check text composition on a private Wayland display"
+    )
+    mode.add_argument(
         "--login",
         action="store_true",
         help="check sign-in focus during a remote navigation",
@@ -4651,6 +4732,8 @@ if __name__ == "__main__":
             if args.stall
             else exercise_uploads
             if args.uploads
+            else exercise_preedit
+            if args.preedit
             else exercise_login
             if args.login
             else exercise_capture
