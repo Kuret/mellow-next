@@ -145,6 +145,10 @@ impl Session {
             })?;
         child.client.inherit_delivery(&self.client)?;
         child.vault = Some(Arc::downgrade(&self.client));
+        // A child has no credentials file. Its first-use policy comes from
+        // the owner while its site store stays completely independent.
+        child.fresh_on_device =
+            fresh && matches!(self.files.storage, crate::storage::Storage::Device(_));
         child.access = match entry.format {
             ProtectedSpace::PASSWORD => Access::Protected(Mutex::new(None)),
             ProtectedSpace::VAULT => Access::Isolated,

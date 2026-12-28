@@ -208,6 +208,9 @@ impl Session {
         writer
             .try_lock()
             .context("This profile is already open or unavailable.")?;
+        // A missing preference on a pre-existing journal means that the
+        // earlier browser kept temporary sessions. Preserve that choice.
+        let fresh_on_device = matches!(files.storage, Storage::Device(_)) && !db.try_exists()?;
         let client = {
             let _guard = runtime.enter();
             start(&db)?
@@ -218,6 +221,7 @@ impl Session {
             moving: Default::default(),
             enrolling: Default::default(),
             files,
+            fresh_on_device,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
             local_copy: Default::default(),

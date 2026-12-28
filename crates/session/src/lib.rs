@@ -188,6 +188,7 @@ pub struct Session {
     moving: std::sync::Mutex<()>,
     enrolling: std::sync::Mutex<()>,
     files: Files,
+    fresh_on_device: bool,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
     local_copy: std::sync::Mutex<Option<local_copy::Draft>>,

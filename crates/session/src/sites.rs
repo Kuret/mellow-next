@@ -1,5 +1,5 @@
 //! Local-only site storage policy. Neither the location nor a reset command
-//! belongs to the shared tab log. Each partition starts temporary on desktop.
+//! belongs to the shared tab log. All ordinary Spaces use one local store.
 use crate::{Id, LabError, Session};
 use mellow_sites::Store;
 use serde::{Deserialize, Serialize};
@@ -198,9 +198,13 @@ impl Session {
         Ok(())
     }
 
-    fn site_record(&self) -> Result<Record, LabError> {
+    fn recorded_sites(&self) -> Result<Option<Record>, LabError> {
         self.require_site_access()?;
         self.client.read_local(SITES).map_err(|_| LabError::Save)
+    }
+
+    fn site_record(&self) -> Result<Record, LabError> {
+        Ok(self.recorded_sites()?.unwrap_or_default())
     }
 
     fn sites(&self, id: Id) -> Result<Store, LabError> {
@@ -213,7 +217,17 @@ impl Session {
     }
 
     fn open_sites_at(&self, at: u64) -> Result<SiteStorage, LabError> {
-        let mut state = self.site_record()?;
+        // Only a new desktop installation can opt in by default. An empty
+        // existing record means the user switched off saving, even after
+        // the last retired directory was successfully removed.
+        let mut state = match self.recorded_sites()? {
+            Some(record) => record,
+            None if self.fresh_on_device && !self.is_protected() => {
+                self.replace_site_storage(None, true, at, false)?;
+                self.site_record()?
+            }
+            None => Record::default(),
+        };
         let cleared = state.due(at);
         if cleared {
             self.replace_site_storage(state.active, true, at, true)?;
@@ -299,6 +313,81 @@ mod tests {
     use crate::Session;
     use mellow_sites::Engine;
     use std::fs;
+
+    fn active(core: &Session) -> Option<super::Id> {
+        core.site_storage().unwrap().saved.map(|s| s.id())
+    }
+
+    #[test]
+    fn new_device_profiles_remember_one_store_per_privacy_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = std::sync::Arc::new(crate::storage::tests::MemoryStore::default());
+        let root = Session::managed(dir.path(), vault.clone()).unwrap();
+        let ordinary = active(&root).unwrap();
+        root.create_space("Another".into()).unwrap();
+        assert_eq!(active(&root), Some(ordinary));
+        let work = root.create_isolated("Studio".into()).unwrap();
+        let work_id = work.isolated_id().unwrap();
+        let private = active(&work).unwrap();
+        let third = root.create_isolated("Hiking".into()).unwrap();
+        assert_ne!(ordinary, private);
+        assert_ne!(active(&third), Some(private));
+        let locked = root
+            .create_protected(
+                root.begin_protected().unwrap(),
+                "make-believe practice password".into(),
+            )
+            .unwrap();
+        assert!(active(&locked).is_none());
+        assert!(!locked.files.directory.join("sites").exists());
+        locked.lock().unwrap();
+        work.lock().unwrap();
+        drop(work);
+        assert_eq!(
+            active(&root.open_isolated(work_id.clone()).unwrap()),
+            Some(private)
+        );
+        drop((locked, third, root));
+        let reopened = Session::managed(dir.path(), vault).unwrap();
+        assert_eq!(active(&reopened), Some(ordinary));
+        assert_eq!(
+            active(&reopened.open_isolated(work_id).unwrap()),
+            Some(private)
+        );
+    }
+
+    #[test]
+    fn temporary_storage_stays_temporary_after_cleanup_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = std::sync::Arc::new(crate::storage::tests::MemoryStore::default());
+        let root = Session::managed(dir.path(), vault.clone()).unwrap();
+        let original = active(&root).unwrap();
+        root.change_site_storage(Some(original), false).unwrap();
+        assert!(active(&root).is_none());
+        root.clear_retired_sites().unwrap();
+        assert!(active(&root).is_none());
+        drop(root);
+        let reopened = Session::managed(dir.path(), vault).unwrap();
+        assert!(active(&reopened).is_none());
+    }
+
+    #[test]
+    fn older_device_profiles_do_not_acquire_a_store_on_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = std::sync::Arc::new(crate::storage::tests::MemoryStore::default());
+        let older = Session::managed(dir.path(), vault.clone()).unwrap();
+        let work = older.create_isolated("Studio".into()).unwrap();
+        let work_id = work.isolated_id().unwrap();
+        // Simulate a build in which both profiles used the temporary
+        // default and never wrote a site-data setting.
+        assert!(older.recorded_sites().unwrap().is_none());
+        assert!(work.recorded_sites().unwrap().is_none());
+        drop((work, older));
+        let root = Session::managed(dir.path(), vault).unwrap();
+        assert!(active(&root).is_none());
+        assert!(active(&root.open_isolated(work_id).unwrap()).is_none());
+        assert!(active(&root.create_isolated("New".into()).unwrap()).is_some());
+    }
 
     #[test]
     fn opting_in_is_local_to_this_device_and_partition() {
