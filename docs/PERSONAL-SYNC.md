@@ -35,7 +35,7 @@ Your local tabs stay in their own profile. Use **Switch to local tabs** or **Swi
 
 Linking a device leaves its existing tabs in the local profile. To copy an ordinary Space or Essentials, switch to synced tabs and open **Sync → Copy local tabs**. Choose one ordinary Space or **Essentials**. Check the names and full addresses, including any private information in the links. Choose **Copy to sync** to confirm.
 
-The first copy creates a new Space. If the name is taken, look for `(local)` or `(local 2)` after it. New tiles go straight into your synced Essentials. Your devices load a tab only when you select it.
+The first copy creates a new Space. If the name is taken, look for `(local)` or `(local 2)` after it. New tiles go straight into your synced Essentials. Select a copied tab to load it. Once it’s on screen, it follows [address changes from other devices](BROWSER.md#when-two-devices-change-the-same-tab).
 
 You can repeat the copy to add new tabs and folders. It leaves previously copied items alone, even if you renamed or closed them in sync. If you moved a copied folder to another Space or closed it, new items in that folder are skipped. A split comes across when all its tabs are new. A tab’s engine choice and a new Space’s engine setting are copied too.
 

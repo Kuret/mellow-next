@@ -50,10 +50,10 @@ Essentials follow you across ordinary Spaces. A split belongs to one Space, so m
 
 ## When two devices change the same tab
 
-Tabs sync when your devices reconnect. A remote change updates the address in the sidebar without asking the site for a page. Select the tab to load it.
+A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. Redirects during the automatic load stay on this device.
 
 - **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
-- **The address changed** · Choose **Return to previous page** to go back to the page you were reading. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
+- **Sync found two different addresses** · Choose **Open page** to load the shared address or **Return to previous page** to keep reading your local copy. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
 - **Both devices browsed offline** · The first address the relay accepts for that version of the tab wins. On the other device, select the last address you visited under **History → Offline addresses** or **History → Offline** on Android. This opens a separate tab and leaves the shared tab unchanged.
 - **You were typing** · Look under **Recovered on this device** for a live copy in the original Space. Changing the address within a document, for example between steps of a form, keeps the draft marked as edited. Recovery depends on the engine reporting the edit. Copy your work out before quitting, locking a Space or hiding the session. A crash can lose unsaved text.
 
