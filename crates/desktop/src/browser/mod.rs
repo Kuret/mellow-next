@@ -19,6 +19,7 @@ mod menus;
 mod panes;
 mod presentation;
 mod preview;
+mod selection;
 mod sidebar;
 mod site_data;
 mod switcher;
@@ -74,6 +75,7 @@ pub struct Browser {
     prefs: Preferences,
     revision: u64,
     active: String,
+    selection: selection::Selection,
     history: HashMap<String, String>,
     closed: HashSet<String>,
     muted: HashSet<String>,
@@ -179,6 +181,7 @@ impl Browser {
             theme,
             wallpaper,
             active,
+            selection: Default::default(),
             layout: None,
             icons: HashMap::new(),
             icon_generation: 0,
@@ -264,6 +267,7 @@ impl Browser {
     fn update_side(&mut self, cx: &mut Cx) {
         self.revision = self.core.revision();
         self.sidebar = self.core.workspace(self.sidebar.space_id.clone());
+        self.check_selection();
         if self.sidebar.locked {
             if self.core.is_isolated() && self.parked.contains_key(&None) {
                 self.close_partition(cx);
@@ -469,6 +473,7 @@ impl Browser {
         self.forget_icons(cx);
         self.interrupted.clear();
         self.files = Default::default();
+        self.selection.clear();
         self.history.clear();
         self.closed.clear();
         self.muted.clear();
@@ -694,6 +699,7 @@ impl Browser {
         }
     }
     fn select(&mut self, id: String, cx: &mut Cx) {
+        self.selection.clear();
         if !self.recovered_here(&id) && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty()) {
             return;
         }
@@ -775,6 +781,7 @@ impl Browser {
         }
     }
     fn switch_space(&mut self, id: String, cx: &mut Cx) {
+        self.selection.clear();
         self.history
             .insert(self.sidebar.space_id.clone(), self.active.clone());
         self.sidebar = self.core.workspace(id.clone());

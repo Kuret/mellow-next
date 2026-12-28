@@ -207,6 +207,7 @@ impl Browser {
             page.cancel_switch(cx);
             page.display(false, false, page.bounds, self.scale);
         }
+        self.selection.clear();
         swap(&mut self.core, &mut other.core);
         swap(&mut self.prefs, &mut other.prefs);
         swap(&mut self.pages, &mut other.pages);

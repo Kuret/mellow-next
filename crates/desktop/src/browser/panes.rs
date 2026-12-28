@@ -350,6 +350,7 @@ impl Browser {
                 mouse,
                 cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                     this.focus.focus(w, cx);
+                    this.selection.clear();
                     if this.active != tab {
                         this.active = tab.clone();
                         this.saved();

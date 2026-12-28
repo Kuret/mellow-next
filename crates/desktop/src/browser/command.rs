@@ -6,6 +6,7 @@ pub(super) enum Sheet {
     Rename(String),
     NewFolder,
     Subfolder(String),
+    Group(Arc<selection::Batch>),
     NewSpace,
     NewIsolated,
     RenameSpace(String),
@@ -32,6 +33,8 @@ pub(super) enum Panel {
     Downloads,
     File(u64),
     Tab(String),
+    Selected(Arc<selection::Batch>),
+    Folders(Arc<selection::Batch>),
     Move(String),
     ConfirmMove(Box<mellow_session::AddressMove>),
     Interrupted,
@@ -79,6 +82,9 @@ pub(super) enum Op {
     KeepIsolated(String, String),
     KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
+    ClearSelection,
+    PlaceSelected(Arc<selection::Batch>, DropTarget, String),
+    SplitSelected(Arc<selection::Batch>, bool),
     Move(String, DropTarget, String),
     Place {
         id: String,
@@ -494,6 +500,11 @@ impl Browser {
                 }
                 self.update_side(cx);
             }
+            Op::ClearSelection => {
+                self.selection.clear();
+            }
+            Op::PlaceSelected(set, target, anchor) => self.move_selected(&set, target, anchor, cx),
+            Op::SplitSelected(set, stacked) => self.split_selected(&set, stacked, cx),
             Op::Place {
                 id,
                 position,
@@ -580,6 +591,7 @@ impl Browser {
                 if !self.closed.remove(&id) {
                     self.closed.insert(id);
                 }
+                self.check_selection();
             }
             Op::Pair => self.pair(cx),
             Op::LinkDevice => self.prompt_link(false, cx),

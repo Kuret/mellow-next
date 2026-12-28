@@ -356,6 +356,8 @@ impl Browser {
                     );
                 }
             }
+            Selected(set) => return self.selected_items(set, false),
+            Folders(set) => return self.selected_items(set, true),
             Tab(id) => {
                 let Some(row) = self.row(id) else {
                     return vec![Item::new("x", "Close local copy", Op::Close(id.clone()))];
@@ -1060,6 +1062,8 @@ impl Browser {
                 "Clear history?",
                 "This clears recent pages, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
             ),
+            Selected(set) => return (format!("{} tabs selected", set.picks.len()), String::new()),
+            Folders(_) => ("Add to folder", ""),
             Move(_) => ("Move to", ""),
             Interrupted => (
                 "Unfinished moves",

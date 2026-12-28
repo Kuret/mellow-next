@@ -226,6 +226,7 @@ impl Browser {
                 cx.notify();
                 return;
             }
+            Sheet::Group(set) => self.group_folder(&set, text),
             Sheet::Subfolder(parent) => self
                 .core
                 .folder_with_tabs(self.sidebar.space_id.clone(), parent.clone(), text, vec![])
@@ -312,7 +313,9 @@ impl Browser {
         let (glyph, placeholder) = match kind {
             Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
-            Sheet::NewFolder | Sheet::Subfolder(_) => ("folder-plus", "Name this folder"),
+            Sheet::NewFolder | Sheet::Subfolder(_) | Sheet::Group(_) => {
+                ("folder-plus", "Name this folder")
+            }
             Sheet::NewSpace => ("layers", "Name this Space"),
             Sheet::NewIsolated => ("box", "Name this isolated Space"),
             Sheet::RenameSpace(_) => ("pencil", "Rename Space"),

@@ -441,7 +441,8 @@ impl Browser {
         let id = row.id.clone();
         let menu = id.clone();
         let close = id.clone();
-        let selected = self.active == id;
+        let marked = self.selection.contains(&id);
+        let selected = self.active == id || marked;
         let tile = center()
             .id(format!("tile-{id}"))
             .role(Role::Button)
@@ -456,17 +457,16 @@ impl Browser {
             .bg(if selected { p.active } else { p.field })
             .border_color(p.border)
             .when(selected, |t| t.shadow(vec![p.subtle()]))
+            .when(marked, |t| t.border_color(p.accent))
             .hover(|s| s.bg(p.active))
             .when(self.menu.is_none() && self.editing.is_none(), |el| {
                 el.tooltip(hint(self.tab_label(&row.id, &row.title)))
             })
             .child(self.icon_for(&id, Some(row), 19.))
-            .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Select(id.clone()), w, cx)))
+            .on_click(cx.listener(move |this, e, w, cx| this.click_tab(&id, e, w, cx)))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, w, cx| {
-                    this.run(Op::Menu(Panel::Tab(menu.clone())), w, cx)
-                }),
+                cx.listener(move |this, _, w, cx| this.tab_context(&menu, w, cx)),
             )
             .on_mouse_down(
                 MouseButton::Middle,
@@ -476,7 +476,8 @@ impl Browser {
     }
     fn list_row(&self, row: &Row, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
-        let selected = self.active == row.id;
+        let marked = self.selection.contains(&row.id);
+        let selected = self.active == row.id || marked;
         let id = row.id.clone();
         let group: SharedString = format!("item-{id}").into();
         let context = id.clone();
@@ -514,11 +515,10 @@ impl Browser {
                     .border_color(p.border)
                     .font_weight(FontWeight::MEDIUM)
             })
+            .when(marked, |el| el.border_color(p.accent))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, w, cx| {
-                    this.run(Op::Menu(Panel::Tab(context.clone())), w, cx)
-                }),
+                cx.listener(move |this, _, w, cx| this.tab_context(&context, w, cx)),
             )
             .on_mouse_down(
                 MouseButton::Middle,
@@ -528,13 +528,12 @@ impl Browser {
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, _, w, cx| {
-                let op = if folder {
-                    Op::ToggleFolder(id.clone())
+            .on_click(cx.listener(move |this, e, w, cx| {
+                if folder {
+                    this.run(Op::ToggleFolder(id.clone()), w, cx);
                 } else {
-                    Op::Select(id.clone())
-                };
-                this.run(op, w, cx)
+                    this.click_tab(&id, e, w, cx);
+                }
             }));
         if folder {
             elem = elem
