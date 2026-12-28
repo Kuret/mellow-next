@@ -130,6 +130,7 @@ impl View {
         self.state.expire_download();
         self.state.expire_files();
         self.state.expire_capture();
+        self.state.send_accessibility();
         self.tools.tick(&self.host, &self.state);
     }
 
@@ -173,6 +174,12 @@ impl View {
             inspectable,
             ..
         } = *self;
+        if let Control::Web(WebAction::Accessibility(generation)) = &command {
+            if state.web && !self.hidden {
+                state.accessibility(host, *generation);
+            }
+            return;
+        }
         if state.web && state.composition(host, &command, self.hidden) {
             return;
         }
@@ -249,6 +256,9 @@ impl View {
             Control::Download(command) => state.answer_download(command),
             Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
+                if frozen {
+                    state.accessibility(host, 0);
+                }
                 state.hide_dialogs(frozen);
                 state.hide_files(frozen);
                 state.hide_capture(frozen);

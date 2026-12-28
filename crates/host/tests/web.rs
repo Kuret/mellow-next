@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "web/accessibility.rs"]
+mod accessibility;
 #[cfg(all(target_os = "linux", feature = "extension-tests"))]
 #[path = "web/chromium_ubo.rs"]
 mod chromium_ubo;
@@ -142,6 +144,7 @@ impl Site {
                             if save {status.push_str("; Max-Age=86400");}
                             partitions::page(create)
                         }
+                        "/reader" => accessibility::PAGE.to_vec(),
                         "/ime" => composition::EDITOR.to_vec(),
                         "/editor" => history::ENTRY.to_vec(),
                         "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),

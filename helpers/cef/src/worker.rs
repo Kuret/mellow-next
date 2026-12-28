@@ -18,6 +18,8 @@ use std::{
 };
 use url::Url;
 
+#[path = "accessibility.rs"]
+mod accessibility;
 #[path = "capture.rs"]
 mod capture;
 #[path = "compare.rs"]
@@ -74,6 +76,7 @@ struct State {
     layer: ubo::Layer,
     web: bool,
     composing: AtomicBool,
+    reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
     bootstrap: inspector::Bootstrap,
@@ -98,6 +101,7 @@ impl State {
             output,
             web,
             composing: AtomicBool::new(false),
+            reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
             bootstrap: Default::default(),
@@ -294,6 +298,9 @@ wrap_render_handler! {
         state: Arc<State>,
     }
     impl RenderHandler {
+        fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
+            (self.state.web && self.state.tools.is_none()).then(|| accessibility::handler(self.state.clone()))
+        }
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
                 let (width, height) = self.state.size.lock().unwrap().pair();
