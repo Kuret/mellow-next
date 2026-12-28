@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(all(target_os = "linux", feature = "extension-tests"))]
+#[path = "web/chromium_ubo.rs"]
+mod chromium_ubo;
 #[path = "web/dialogs.rs"]
 mod dialogs;
 #[path = "web/downloads.rs"]
@@ -166,6 +169,7 @@ impl Site {
                             }, 50);
                           </script>"#.to_vec(),
                         "/protection" => br#"<!doctype html><meta charset=utf-8>
+                          <style>body{background:white}</style>
                           <title>Checking</title>
                           <div id=slot class=ad-slot>Test slot</div>
                           <script src="/ads/cbr.js"></script>
