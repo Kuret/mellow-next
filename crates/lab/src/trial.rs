@@ -164,7 +164,7 @@ async fn access(
         || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
     let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
         || path.starts_with("/personal/");
-    let field_check = path == "/field-check";
+    let field_check = matches!(path, "/field-check" | "/compare");
     let mut response = next.run(req).await;
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -383,6 +383,18 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         .route(
             "/field.js",
             get(|| async { asset("text/javascript", include_str!("trial/field.js")) }),
+        )
+        .route(
+            "/compare",
+            get(|| async { Html(include_str!("trial/compare.html")) }),
+        )
+        .route(
+            "/compare.js",
+            get(|| async { asset("text/javascript", include_str!("trial/compare.js")) }),
+        )
+        .route(
+            "/compare.css",
+            get(|| async { asset("text/css", include_str!("trial/compare.css")) }),
         )
         .route("/lake", get(|| async { journal(false) }))
         .route("/ridge", get(|| async { journal(true) }))

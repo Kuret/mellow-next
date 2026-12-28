@@ -186,6 +186,9 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/autofill",
         "/field-check",
         "/field.js",
+        "/compare",
+        "/compare.js",
+        "/compare.css",
         "/mark.svg",
         "/mark.png",
         "/zen-sessions.jsonlz4",
@@ -263,6 +266,42 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
             let js = std::str::from_utf8(&bytes).unwrap();
             assert!(js.contains("Secure; SameSite=Strict; Path=/field-check"));
             assert!(js.contains("localStorage.removeItem(") && js.contains("captureStream("));
+        } else if path == "/compare" {
+            let policy = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            assert!(
+                policy.contains("script-src 'self'")
+                    && policy.contains("connect-src 'none'")
+                    && policy.contains("form-action 'none'")
+                    && policy.contains("frame-ancestors 'none'")
+            );
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            for tag in [
+                r#"src="/compare.js""#,
+                r#"href="/compare.css""#,
+                r#"id="trail""#,
+                r#"id="detour""#,
+                r#"type="range""#,
+            ] {
+                assert!(html.contains(tag));
+            }
+            assert!(!html.contains("<form"));
+        } else if path == "/compare.js" {
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let script = std::str::from_utf8(&bytes).unwrap();
+            assert!(script.contains("Take the ferry") && script.contains("Cross the bridge"));
+            for external in [
+                "fetch(",
+                "sendBeacon",
+                "XMLHttpRequest",
+                "localStorage",
+                "cookie",
+                "WebSocket",
+            ] {
+                assert!(!script.contains(external));
+            }
         } else if path == "/autofill" {
             let policy = response.headers()["content-security-policy"]
                 .to_str()

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Lake trail · Engine comparison</title>
+  <link rel="icon" href="/mark.png" type="image/png" sizes="64x64">
+  <link rel="stylesheet" href="/compare.css">
+  <script src="/compare.js" defer></script>
+</head>
+<body>
+  <header>
+    <a href="/" aria-label="Mellow Next"><img src="/mark.svg" alt="" width="31" height="31"></a>
+    <h1>Lake trail</h1>
+    <output id="count" aria-live="polite">0 picks</output>
+  </header>
+  <main>
+    <section class="view" aria-label="Route map">
+      <div class="art" aria-hidden="true"></div>
+      <div class="line"><strong id="focus">Pick a stop</strong><span id="height"></span></div>
+      <button id="lake">Lake</button>
+      <button id="pass">Pass</button>
+      <button id="ridge">Ridge</button>
+    </section>
+    <label class="light">Daylight <input type="range" id="daylight" value="86" min="10" max="100" step="1"><output id="percent" for="daylight">86%</output></label>
+    <section>
+      <h2>Try linked input</h2>
+      <p>In the tab’s engine menu, choose <strong>Compare with linked input</strong> and pick the leading engine. In that pane, select a stop and drag the daylight slider. Both panes should respond, even if the buttons sit in different places.</p>
+    </section>
+    <section>
+      <div class="line"><h2>Scroll the trail</h2><output id="distance">0%</output></div>
+      <p>List spacing differs between engines. Stop scrolling, then compare the percentages.</p>
+      <ol tabindex="0" aria-label="Stops along the trail" id="trail">
+        <li>Stillwater Lake</li><li>Birch Pass</li><li>North Fork</li><li>Lookout Point</li>
+        <li>Cloud Bridge</li><li>West Meadow</li><li>Granite Falls</li><li>Mirror Pool</li>
+        <li>Spruce Bend</li><li>East Quarry</li><li>High Saddle</li><li>Marble Ridge</li>
+      </ol>
+    </section>
+    <section>
+      <h2>Check where input stops</h2>
+      <p>This button has a different label in each engine. Linked input should pause before a click reaches either pane.</p>
+      <button id="detour">Choose a detour</button>
+      <output id="choice"></output>
+      <p>To type in just one pane, choose <strong>Use separately</strong>. Use made-up text.</p>
+      <label class="note">Trail note <input autocomplete="off" type="text" spellcheck="false" maxlength="160" placeholder="Spotted two swifts"></label>
+    </section>
+    <footer>Nothing you do here is submitted or saved by this page. <a href="/field-check">More field checks →</a></footer>
+  </main>
+</body>
+</html>
