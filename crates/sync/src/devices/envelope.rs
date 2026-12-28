@@ -33,6 +33,20 @@ impl KeyHistory {
         Ok(sealed)
     }
 
+    pub(crate) fn open_checkpoint(
+        &self,
+        account: Stream,
+        point: Point,
+        body: String,
+    ) -> Result<String> {
+        ensure!(point.revision == self.revision() && body.len() <= MAX_BYTES);
+        let Some(latest) = self.0.last() else {
+            return Ok(body);
+        };
+        let key = Key::decode(&latest.1)?;
+        key.open(("personal-checkpoint", 1, account, point), &body)
+    }
+
     pub(crate) fn wrap(&self, account: Stream, inner: &Envelope) -> Result<String> {
         let Some(latest) = self.0.last() else {
             return Ok(inner.sealed.clone());

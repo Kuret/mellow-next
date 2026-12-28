@@ -231,12 +231,13 @@ async fn session(
             create,
             card,
             revision,
+            checkpoint,
         } if parent.is_some() || !create => (
             version,
             stream,
             cursor,
             parent.map(|id| (id, create)),
-            Some((revision, card)),
+            Some((revision, card, checkpoint)),
         ),
         _ => return Ok(()),
     };
@@ -246,8 +247,9 @@ async fn session(
     // Subscribe before registration so a change cannot fall between
     // accepting the client's revision and waiting for the next update.
     let mut changes = relay.changes.subscribe();
-    let known = linked.as_ref().map(|(r, _)| *r).unwrap_or_default();
-    if let Some((revision, card)) = linked {
+    let known = linked.as_ref().map(|(r, _, _)| *r).unwrap_or_default();
+    let checkpoint = linked.as_ref().and_then(|(_, _, v)| *v);
+    if let Some((revision, card, _)) = linked {
         let account = child.map(|(parent, _)| parent).unwrap_or(stream);
         let registration = relay
             .with_log(move |log| log.register_card(device, account, revision, &card))
@@ -270,6 +272,35 @@ async fn session(
             .with_log(move |log| log.follow_space(device, parent, stream, cursor, create))
             .await?;
         checked(ws, registration).await?;
+    }
+    // A new client pays for a second connection only if there is actually
+    // a cached snapshot. Old clients proceed directly to normal replay.
+    if cursor == 0
+        && checkpoint == Some(mellow_wire::checkpoint::VERSION)
+        && relay
+            .with_log(move |db| db.has_checkpoint(device, stream, known))
+            .await
+            .unwrap_or(false)
+    {
+        send(
+            ws,
+            &Reply::Checkpoint {
+                stream,
+                version: mellow_wire::checkpoint::VERSION,
+            },
+        )
+        .await?;
+        let Some(Ok(Message::Text(resume))) = timeout(Duration::from_secs(40), ws.recv()).await?
+        else {
+            return Ok(());
+        };
+        let Request::Resume { cursor: from } = serde_json::from_slice(resume.as_bytes())? else {
+            return send(ws, &Reply::Stop(Stop::Invalid)).await;
+        };
+        cursor = from;
+        if relay.with_log(|db| db.delivery_revision()).await? != known {
+            return send(ws, &Reply::Stop(Stop::Rekey)).await;
+        }
     }
     // Subscribe before reading the durable head. Duplicates during replay are harmless.
     let mut live = relay.events.subscribe();

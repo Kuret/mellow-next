@@ -97,7 +97,7 @@ impl Shared {
         });
     }
 
-    fn publish(&self, db: &Replica) -> Result<()> {
+    pub(crate) fn publish(&self, db: &Replica) -> Result<()> {
         let mut next = Snapshot::new(db, Connection::Offline)?;
         self.view.send_modify(move |snap| {
             next.connection = snap.connection;

@@ -66,6 +66,13 @@ pub enum Request {
         create: bool,
         card: String,
         revision: devices::Revision,
+        /// Old clients omit this field and must only get regular replay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<u16>,
+    },
+    /// Only in response to a checkpoint offer, before the first watermark.
+    Resume {
+        cursor: Seq,
     },
     Push(Envelope),
     Ping,
@@ -73,6 +80,7 @@ pub enum Request {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Reply {
+    Checkpoint { stream: Stream, version: u16 },
     Watermark { stream: Stream, head: Seq },
     Entry(Entry),
     Receipt { op: Id, seq: Seq },

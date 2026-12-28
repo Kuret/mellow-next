@@ -3,14 +3,17 @@
 use super::{
     Connection, Duration, Message, Profile, Shared, Socket, authenticated, sleep, timeout,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use mellow_wire::{
-    Seq,
-    checkpoint::{CHUNK, INTERVAL, PATH, Reply, Request},
+    Envelope, Seq,
+    checkpoint::{CHUNK, INTERVAL, PATH, Point, Reply, Request, VERSION, valid_length},
     devices::Revision,
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const IDLE: Duration = Duration::from_millis(450);
 const TRANSFER: Duration = Duration::from_secs(30);
@@ -101,4 +104,78 @@ pub(super) async fn publish(
             }
         }
     }
+}
+// Dropping this attempt on airplane mode, shutdown or a reconnect has to
+// cancel a worker even if it is already verifying a large snapshot.
+struct Attempt(Arc<AtomicBool>);
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+async fn fetch(profile: &Profile, revision: Revision) -> Result<(Point, Envelope, String)> {
+    let stream = profile.binding.stream;
+    let (mut socket, reply) = timeout(Duration::from_secs(3), async {
+        let mut socket = request(
+            profile,
+            Request::Load {
+                stream,
+                revision,
+                version: VERSION,
+            },
+        )
+        .await?;
+        let header = reply(&mut socket).await?;
+        Ok::<_, anyhow::Error>((socket, header))
+    })
+    .await??;
+    let Reply::Found { point, bytes, tip } = reply else {
+        bail!("No checkpoint.")
+    };
+    ensure!(
+        valid_length(bytes)
+            && point.matches(&tip)
+            && point.stream == stream
+            && point.revision == revision
+            && point.author != profile.binding.device
+            && tip.header.author != profile.binding.device
+    );
+    let mut payload = Vec::with_capacity(bytes as usize);
+    while payload.len() < bytes as usize {
+        let Some(Ok(Message::Binary(data))) = socket.next().await else {
+            bail!("Connection closed.")
+        };
+        ensure!(data.len() == CHUNK.min(bytes as usize - payload.len()));
+        payload.extend_from_slice(&data);
+    }
+    Ok((point, *tip, String::from_utf8(payload)?))
+}
+
+pub(super) async fn join(shared: &Arc<Shared>, profile: &Profile) -> Result<()> {
+    let Some(account) = shared.account.get() else {
+        return Ok(());
+    };
+    let mut outgoing = shared.outgoing.subscribe();
+    {
+        let view = shared.view.borrow();
+        if view.received != 0 || view.pending != 0 || view.model.is_none() {
+            return Ok(());
+        }
+    }
+    let revision = account.history().revision();
+    let (point, tip, body) = tokio::select! {
+        _=outgoing.changed()=> return Ok(()),
+        result=timeout(TRANSFER,fetch(profile,revision))=>result??,
+    };
+    let weak = Arc::downgrade(shared);
+    let attempt = Attempt(Arc::new(AtomicBool::new(true)));
+    let active = attempt.0.clone();
+    tokio::task::spawn_blocking(move || {
+        weak.upgrade()
+            .context("Storage unavailable.")?
+            .install_join(point, tip, body, || active.load(Ordering::Acquire))
+    })
+    .await??;
+    Ok(())
 }

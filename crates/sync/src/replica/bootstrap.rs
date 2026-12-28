@@ -22,7 +22,7 @@ pub(super) fn origin(db: &Connection) -> Result<Seq> {
     Ok(seq)
 }
 
-fn context(binding: Binding, seq: Seq, tip: &Envelope) -> impl serde::Serialize {
+pub(super) fn context(binding: Binding, seq: Seq, tip: &Envelope) -> impl serde::Serialize {
     ("join-origin", VERSION, binding, seq, tip)
 }
 

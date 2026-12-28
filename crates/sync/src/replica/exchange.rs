@@ -1,10 +1,14 @@
 //! Client-authored snapshots only contain committed browser structure.
 //! The journal retains the real edit at the anchor so regular reconnections
 //! can check the overlapping edit, including a cold start while locked.
-use super::{Command, Envelope, Key, Model, Replica, Revision, Stream, check_header};
+use super::{
+    Base, Binding, Command, Envelope, Key, Model, Replica, Revision, Stream, bootstrap,
+    check_header, transit,
+};
 use crate::{client::Shared, devices::KeyHistory};
 use anyhow::{Context, Result, ensure};
 use mellow_wire::checkpoint::{INTERVAL, MAX_BYTES, Point, VERSION, valid_length};
+use rusqlite::params;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -122,3 +126,176 @@ impl Shared {
         source.seal(stream, &keys)
     }
 }
+struct Recipient {
+    binding: Binding,
+    key: Arc<Key>,
+}
+
+struct Verified {
+    recipient: Recipient,
+    point: Point,
+    delivery: Revision,
+    tip: Envelope,
+    base: Base,
+    sealed: String,
+    proof: String,
+}
+
+impl Recipient {
+    fn verify(
+        self,
+        account: Stream,
+        keys: &KeyHistory,
+        point: Point,
+        mut tip: Envelope,
+        body: String,
+    ) -> Result<Verified> {
+        ensure!(
+            point.matches(&tip)
+                && point.stream == self.binding.stream
+                && point.author != self.binding.device
+                && tip.header.author != self.binding.device
+                && valid_length(u32::try_from(body.len())?)
+        );
+        check_header(&tip.header, self.binding)?;
+        let delivery = keys
+            .unwrap_delivery(account, &mut tip, Revision::default())
+            .map_err(|_| anyhow::anyhow!("Invalid delivery record."))?;
+        let _ = self
+            .key
+            .open::<Command>(("command", tip.header), &tip.sealed)?;
+        let inner = keys.open_checkpoint(account, point, body)?;
+        let model = self
+            .key
+            .open::<Model>(context(account, point, delivery, &tip), &inner)?;
+        model.validate()?;
+        let base = Base {
+            model: Arc::new(model),
+            lost: vec![],
+            last_edit: Some(point.op),
+        };
+        let sealed = base.seal(&self.key, self.binding, point.seq)?;
+        let proof = self
+            .key
+            .seal(bootstrap::context(self.binding, point.seq, &tip), &delivery)?;
+        Ok(Verified {
+            recipient: self,
+            point,
+            delivery,
+            tip,
+            base,
+            sealed,
+            proof,
+        })
+    }
+}
+
+impl Replica {
+    fn new_recipient(&self) -> Result<Recipient> {
+        let state = self.state.as_ref().context("Locked.")?;
+        ensure!(
+            self.received == 0
+                && self.applied == 0
+                && self.counter == 0
+                && self.origin == 0
+                && self.delivery == Revision::default()
+                && state.pending.is_empty()
+                && state.overlay.is_none()
+                && state.base.last_edit.is_none()
+                && state.base.lost.is_empty()
+                && *state.base.model == Model::default()
+        );
+        Ok(Recipient {
+            binding: self.binding,
+            key: state.key.clone(),
+        })
+    }
+
+    fn install(&mut self, verified: Verified) -> Result<()> {
+        let Verified {
+            recipient,
+            point,
+            delivery,
+            tip,
+            base,
+            sealed,
+            proof,
+        } = verified;
+        let current = self.new_recipient()?;
+        ensure!(current.binding == recipient.binding && Arc::ptr_eq(&current.key, &recipient.key));
+        let state = self.state.as_mut().context("Locked.")?;
+        let tx = self.db.transaction()?;
+        let seq = point.seq;
+        // Never replay over a local edit, including one persisted by another
+        // writer between fetching the first frame and opening this transaction.
+        ensure!(
+            tx.execute(
+                "UPDATE identity SET received=?1,applied=?1 WHERE singleton=1 AND binding=?2
+             AND counter=0 AND received=0 AND applied=0 AND NOT EXISTS(SELECT 1 FROM journal)
+             AND NOT EXISTS(SELECT 1 FROM checkpoint WHERE seq!=0)",
+                params![seq, serde_json::to_vec(&self.binding)?]
+            )? == 1,
+            "Concurrent local writer."
+        );
+        tx.execute(
+            "INSERT INTO journal(op,seq,envelope) VALUES(?,?,?)",
+            params![point.op.to_string(), seq, serde_json::to_vec(&tip)?],
+        )?;
+        tx.execute_batch(
+            "CREATE TABLE join_origin (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                seq INTEGER NOT NULL REFERENCES journal(seq),
+                proof TEXT NOT NULL
+            ) STRICT;",
+        )?;
+        tx.execute("INSERT INTO join_origin VALUES(1,?,?)", params![seq, proof])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO checkpoint VALUES(1,?,?)",
+            params![seq, sealed],
+        )?;
+        if delivery.number > 0 {
+            transit::record(&tx, delivery)?;
+        }
+        tx.commit()?;
+        self.applied = seq;
+        self.received = seq;
+        self.origin = seq;
+        self.delivery = delivery;
+        state.base = base;
+        Ok(())
+    }
+}
+
+impl Shared {
+    pub(crate) fn install_join(
+        &self,
+        point: Point,
+        tip: Envelope,
+        body: String,
+        active: impl FnOnce() -> bool,
+    ) -> Result<()> {
+        let _guard = self
+            .snapshot_work
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let account = self.account.get().context("Missing delivery keys.")?;
+        let keys = account.history();
+        let recipient = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .new_recipient()?;
+        let stream = self.parent.unwrap_or(recipient.binding.stream);
+        let verified = recipient.verify(stream, &keys, point, tip, body)?;
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        // If a reconnect already began from zero it owns the journal.
+        ensure!(active() && account.history().revision() == point.revision);
+        db.install(verified)?;
+        self.publish(&db)
+    }
+}
+#[cfg(test)]
+mod tests;

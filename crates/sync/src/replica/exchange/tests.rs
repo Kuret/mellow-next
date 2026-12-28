@@ -1,0 +1,200 @@
+use super::*;
+use crate::{LostEdit, Replica};
+use mellow_model::{Conflict, HOME, Placement};
+use mellow_wire::{Entry, Id};
+use std::path::Path;
+
+fn client(stream: Stream, secret: &str) -> Result<Replica> {
+    Replica::open(
+        Path::new(":memory:"),
+        Binding {
+            device: Id::new_v4(),
+            stream,
+        },
+        Key::decode(secret)?,
+    )
+}
+
+fn pair() -> Result<(Replica, Replica)> {
+    let stream = Stream {
+        server: Id::new_v4(),
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    let secret = Key::generate().encode();
+    let mut device = client(stream, &secret)?;
+    let id = Id::new_v4();
+    device.local_batch(|_, add| {
+        for i in 0..INTERVAL / 2 {
+            let item = if i == 0 { id } else { Id::new_v4() };
+            add(Command::Open {
+                id: item,
+                title: "Example".into(),
+                url: "https://control.test/".into(),
+                at: Placement::end(HOME),
+            });
+            add(Command::Close { id: item });
+        }
+        Ok(())
+    })?;
+    let entries: Vec<_> = device
+        .pending()?
+        .into_iter()
+        .enumerate()
+        .map(|(i, envelope)| Entry {
+            seq: 1 + i as u64,
+            envelope,
+        })
+        .collect();
+    device.receive_batch(&entries)?;
+    assert!(device.view().unwrap().closed.contains(&id));
+    device.write_local(6, &"Only on this device")?;
+    device.state.as_mut().unwrap().base.lost.push(LostEdit {
+        op: Id::new_v4(),
+        reason: Conflict::Stale,
+        command: Command::CreateSpace {
+            id: Id::new_v4(),
+            name: "Private recovery".into(),
+        },
+    });
+    Ok((device, client(stream, &secret)?))
+}
+
+#[test]
+fn sealed_data_matches_only_the_committed_model_and_the_exact_cut() -> Result<()> {
+    let (mut owner, mut fresh) = pair()?;
+    let stream = owner.binding.stream;
+    let zero = KeyHistory::default();
+    let source = owner.source(&zero)?;
+    let tip = source.tip.clone();
+    let (point, body) = source.seal(stream, &zero)?;
+    let payload: serde_json::Value = owner
+        .state
+        .as_ref()
+        .unwrap()
+        .key
+        .open(context(stream, point, Revision::default(), &tip), &body)?;
+    assert_eq!(payload, serde_json::to_value(owner.view().unwrap())?);
+    let verify = |account, keys: &KeyHistory, p, t| {
+        fresh
+            .new_recipient()?
+            .verify(account, keys, p, t, body.clone())
+    };
+    assert!(
+        verify(
+            stream,
+            &zero,
+            Point {
+                seq: point.seq + 1,
+                ..point
+            },
+            tip.clone()
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            stream,
+            &zero,
+            Point {
+                author: Id::new_v4(),
+                ..point
+            },
+            tip.clone()
+        )
+        .is_err()
+    );
+    let other = Stream {
+        epoch: Id::new_v4(),
+        ..stream
+    };
+    assert!(verify(other, &zero, point, tip.clone()).is_err());
+    let mut changed = tip.clone();
+    // A perfectly authentic, different encryption of the same command is
+    // still a divergent tip. It must not be used as evidence for this cut.
+    let key = &owner.state.as_ref().unwrap().key;
+    let command = key.open::<Command>(("command", tip.header), &tip.sealed)?;
+    changed.sealed = key.seal(("command", tip.header), &command)?;
+    assert!(verify(stream, &zero, point, changed).is_err());
+    let next = zero.next().unwrap();
+    assert!(verify(stream, &next, point, tip.clone()).is_err());
+    let verified = verify(stream, &zero, point, tip.clone())?;
+    fresh.install(verified)?;
+    assert_eq!(fresh.view(), owner.view());
+    assert!(fresh.lost().unwrap().is_empty());
+    assert!(fresh.read_local::<Option<String>>(6)?.is_none());
+    assert!(fresh.new_recipient().is_err());
+    fresh.receive(Entry {
+        seq: point.seq,
+        envelope: tip,
+    })?;
+    owner.local(Command::NewSpace { id: Id::new_v4() })?;
+    assert!(owner.source(&zero).is_err());
+    owner.lock();
+    assert!(owner.source(&zero).is_err());
+    Ok(())
+}
+
+#[test]
+fn late_join_cannot_discard_work_or_overwrite_a_new_unlock() -> Result<()> {
+    let (owner, mut fresh) = pair()?;
+    let keys = KeyHistory::default();
+    let stream = owner.binding.stream;
+    let source = owner.source(&keys)?;
+    let tip = source.tip.clone();
+    let (point, body) = source.seal(stream, &keys)?;
+    let make = |fresh: &Replica| {
+        fresh
+            .new_recipient()?
+            .verify(stream, &keys, point, tip.clone(), body.clone())
+    };
+    let verified = make(&fresh)?;
+    let secret = fresh.state.as_ref().unwrap().key.encode();
+    fresh.lock();
+    assert!(fresh.new_recipient().is_err());
+    fresh.unlock(Key::decode(&secret)?)?;
+    assert!(fresh.install(verified).is_err());
+    let verified = make(&fresh)?;
+    let pending = fresh.local(Command::NewSpace { id: Id::new_v4() })?;
+    assert!(fresh.install(verified).is_err());
+    assert_eq!(fresh.received(), 0);
+    assert_eq!(fresh.pending()?, vec![pending]);
+    assert_eq!(fresh.view().unwrap().spaces.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn disk_full_rolls_back_the_origin_cursor_and_cached_state() -> Result<()> {
+    let (owner, mut fresh) = pair()?;
+    let keys = KeyHistory::default();
+    let stream = owner.binding.stream;
+    let source = owner.source(&keys)?;
+    let tip = source.tip.clone();
+    let (point, body) = source.seal(stream, &keys)?;
+    let verified = fresh
+        .new_recipient()?
+        .verify(stream, &keys, point, tip, body)?;
+    let pages: i32 = fresh
+        .db
+        .query_row("PRAGMA page_count", [], |row| row.get(0))?;
+    fresh
+        .db
+        .execute_batch(&format!("PRAGMA max_page_count={pages}"))?;
+    let err = fresh.install(verified).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<rusqlite::Error>()
+            .unwrap()
+            .sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DiskFull)
+    );
+    assert_eq!(fresh.view(), Some(&Model::default()));
+    assert_eq!(fresh.received(), 0);
+    assert_eq!(bootstrap::origin(&fresh.db)?, 0);
+    assert!(fresh.db.query_row(
+        "SELECT received=0 AND applied=0 AND NOT EXISTS(SELECT 1 FROM journal)
+        AND NOT EXISTS(SELECT 1 FROM checkpoint) FROM identity",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    Ok(())
+}

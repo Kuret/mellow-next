@@ -134,6 +134,24 @@ impl Log {
         Ok(true)
     }
 
+    pub(crate) fn has_checkpoint(
+        &self,
+        device: Id,
+        stream: Stream,
+        revision: Revision,
+    ) -> Result<bool> {
+        // Existence only. The separate transfer rechecks the anchor, prefix,
+        // sender, recipient and key revision in one SQLite snapshot.
+        let scope = stream.scope.to_string();
+        let found: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM join_checkpoint WHERE scope=?1)
+            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?2)",
+            params![scope, device.to_string()],
+            |r| r.get(0),
+        )?;
+        Ok(found && self.checkpoint_access(device, stream, revision)?)
+    }
+
     pub(crate) fn load_checkpoint(
         &self,
         device: Id,

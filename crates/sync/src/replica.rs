@@ -43,6 +43,20 @@ struct Unlocked {
 }
 
 impl Base {
+    fn seal(&self, key: &Key, binding: Binding, seq: Seq) -> Result<String> {
+        let context = ("base", VERSION, binding, seq);
+        let sealed = key.seal(context, self)?;
+        let verified: Base = key.open(context, &sealed)?;
+        verified.model.validate()?;
+        ensure!(
+            verified.model == self.model
+                && verified.lost == self.lost
+                && verified.last_edit == self.last_edit,
+            "Checkpoint verification failed."
+        );
+        Ok(sealed)
+    }
+
     fn apply(&mut self, h: Header, command: Command, me: Id) {
         self.last_edit = Some(h.op);
         if let Err(reason) = Arc::make_mut(&mut self.model).apply(h.op, &command)
@@ -355,16 +369,7 @@ impl Replica {
 
     pub fn checkpoint(&self) -> Result<()> {
         let state = self.state.as_ref().context("Locked.")?;
-        let context = ("base", VERSION, self.binding, self.applied);
-        let sealed = state.key.seal(context, &state.base)?;
-        let verified: Base = state.key.open(context, &sealed)?;
-        verified.model.validate()?;
-        ensure!(
-            verified.model == state.base.model
-                && verified.lost == state.base.lost
-                && verified.last_edit == state.base.last_edit,
-            "Checkpoint verification failed."
-        );
+        let sealed = state.base.seal(&state.key, self.binding, self.applied)?;
         self.db.execute(
             "INSERT OR REPLACE INTO checkpoint VALUES(1,?,?)",
             params![self.applied, sealed],
