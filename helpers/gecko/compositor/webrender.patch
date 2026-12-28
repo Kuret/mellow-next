@@ -5,20 +5,23 @@
  };
 
 -[builtinclass, scriptable, uuid(4d6732ca-9da7-4176-b8a1-8dde15cd0bf9)]
-+[builtinclass, scriptable, uuid(f7f5a1b0-c49e-4252-8109-643c720a2db6)]
++[builtinclass, scriptable, uuid(b4621905-bddd-4dfe-91d4-06ead45db619)]
  interface nsIDOMWindowUtils : nsISupports {
 
    /**
-@@ -2238,6 +2238,12 @@
+@@ -2238,6 +2238,15 @@
    // Get/Set microtask level. If you don't know how microtasks work both in the
    // specification and Gecko, please don't use this.
    attribute unsigned long microTaskLevel;
 +
 +  // Consume the newest completed BGRA frame of this chrome window. The
 +  // parent process can request the last frame again for a native popup.
++  // With a nonzero offer, an NT texture handle may replace the buffer.
 +  [implicit_jscontext] jsval takeMellowFrame(in unsigned long width,
-+                                              in unsigned long height,
-+                                              in boolean repeat);
++                                            in unsigned long height,
++                                            in boolean repeat,
++                                            [optional] in unsigned long offer);
++  [implicit_jscontext] boolean acknowledgeMellowFrames(in unsigned long through);
  };
 
  /**
@@ -34,13 +37,14 @@
  #include <algorithm>
 
  #include "CubebDeviceEnumerator.h"
-@@ -4116,6 +4119,47 @@
+@@ -4116,6 +4119,78 @@
    return NS_OK;
  }
 
 +NS_IMETHODIMP
 +nsDOMWindowUtils::TakeMellowFrame(uint32_t aWidth, uint32_t aHeight, bool aRepeat,
-+                                  JSContext* aCx, JS::MutableHandle<JS::Value> aOut) {
++                                 uint32_t aOffer, JSContext* aCx,
++                                 JS::MutableHandle<JS::Value> aOut) {
 +  aOut.setNull();
 +  if (!XRE_IsParentProcess() ||
 +      !mozilla::widget::HeadlessCompositorWidget::MellowEnabled() ||
@@ -71,11 +75,41 @@
 +  if (!compositor->CopyMellowFrame(size, aRepeat, data.get())) {
 +    return NS_OK;
 +  }
++#ifdef XP_WIN
++  if (aOffer) {
++    auto handle = mozilla::widget::HeadlessCompositorWidget::OfferMellowFrame(
++        size, data.get(), aOffer);
++    if (handle) {
++      aOut.setInt32(handle);
++      return NS_OK;
++    }
++  }
++#endif
 +  JSObject* frame = JS::NewArrayBufferWithContents(aCx, bytes, std::move(data));
 +  if (!frame) {
 +    return NS_ERROR_OUT_OF_MEMORY;
 +  }
 +  aOut.setObject(*frame);
++  return NS_OK;
++}
++
++NS_IMETHODIMP
++nsDOMWindowUtils::AcknowledgeMellowFrames(uint32_t aThrough, JSContext* aCx,
++                                         bool* aOut) {
++  *aOut = false;
++#ifdef XP_WIN
++  PresShell* shell = GetPresShell();
++  nsIWidget* widget = GetWidget();
++  if (!XRE_IsParentProcess() ||
++      !mozilla::widget::HeadlessCompositorWidget::MellowEnabled() ||
++      !nsContentUtils::SubjectPrincipal(aCx)->IsSystemPrincipal() || !shell ||
++      !shell->GetDocument()->NodePrincipal()->IsSystemPrincipal() || !widget ||
++      !widget->IsHeadlessWidget()) {
++    return NS_ERROR_DOM_SECURITY_ERR;
++  }
++  *aOut = mozilla::widget::HeadlessCompositorWidget::AcknowledgeMellowFrames(
++      aThrough);
++#endif
 +  return NS_OK;
 +}
 +
@@ -107,19 +141,24 @@
  #include "mozilla/widget/CompositorWidget.h"
  #include "mozilla/widget/HeadlessWidget.h"
 
-@@ -33,6 +34,11 @@
+@@ -33,6 +34,16 @@
 
    void ObserveVsync(VsyncObserver* aObserver) override;
 
 +  already_AddRefed<gfx::DrawTarget> StartRemoteDrawing() override;
 +  void EndRemoteDrawing() override;
 +  static bool MellowEnabled();
++#ifdef XP_WIN
++  static int32_t OfferMellowFrame(const gfx::IntSize& aSize,
++                                  const uint8_t* aPixels, uint32_t aOffer);
++  static bool AcknowledgeMellowFrames(uint32_t aThrough);
++#endif
 +  bool CopyMellowFrame(const gfx::IntSize& aSize, bool aRepeat, uint8_t* aOut);
 +
    // CompositorWidgetDelegate Overrides
 
    HeadlessCompositorWidget* AsHeadlessCompositorWidget() override {
-@@ -40,6 +46,18 @@
+@@ -40,6 +51,18 @@
    }
 
   private:
@@ -220,3 +259,195 @@
  void HeadlessCompositorWidget::ObserveVsync(VsyncObserver* aObserver) {
    if (RefPtr<CompositorVsyncDispatcher> cvd =
            mWidget->GetCompositorVsyncDispatcher()) {
+--- a/widget/headless/moz.build
++++ b/widget/headless/moz.build
+@@ -32,6 +32,9 @@
+     "HeadlessWidget.cpp",
+ ]
+
++if CONFIG["MOZ_WIDGET_TOOLKIT"] == "windows":
++    SOURCES += ["MellowTexture.cpp"]
++
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] != "uikit":
+     EXPORTS.mozilla.widget += [
+         "HeadlessCompositorWidgetParent.h",
+--- /dev/null
++++ b/widget/headless/MellowTexture.cpp
+@@ -0,0 +1,177 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include <d3d11_1.h>
++#include <dxgi1_2.h>
++
++#include "HeadlessCompositorWidget.h"
++#include "mozilla/ClearOnShutdown.h"
++#include "mozilla/StaticPtr.h"
++#include "mozilla/UniquePtrExtensions.h"
++#include "nsWindowsHelpers.h"
++#include "prenv.h"
++
++namespace mozilla::widget {
++
++namespace {
++
++// One queue per authenticated profile connection, including all its tabs.
++// Only the chrome main thread calls these methods. Neither socket writes
++// nor D3D calls run under the render thread's frame mutex.
++class MellowTextures final {
++ public:
++  int32_t Offer(const gfx::IntSize& aSize, const uint8_t* aPixels,
++                uint32_t aOffer) {
++    if (mFailed || !aOffer || aOffer != mSent + 1 ||
++        mSent - mReceived >= kLimit) {
++      return 0;
++    }
++    auto& slot = mPending[mSent % kLimit];
++    auto handle = Upload(aSize, aPixels);
++    if (!handle) {
++      // Stay on the ordinary pixel path for this connection. The caller
++      // still has the full current frame, even if the device was removed.
++      mFailed = true;
++      return 0;
++    }
++    const intptr_t value = handle.get();
++    if (value <= 0 || value > INT32_MAX) {
++      return 0;
++    }
++    slot = std::move(handle);
++    mSent = aOffer;
++    return static_cast<int32_t>(value);
++  }
++
++  bool Received(uint32_t aThrough) {
++    if (aThrough <= mReceived || aThrough > mSent) {
++      return false;
++    }
++    while (mReceived < aThrough) {
++      mPending[mReceived % kLimit].reset();
++      ++mReceived;
++    }
++    return true;
++  }
++
++ private:
++  bool Start() {
++    nsModuleHandle module(LoadLibrarySystem32(L"d3d11.dll"));
++    if (!module) {
++      return false;
++    }
++    auto create = (decltype(D3D11CreateDevice)*)GetProcAddress(
++        module, "D3D11CreateDevice");
++    if (!create) {
++      return false;
++    }
++    mModule.steal(module);
++    return SUCCEEDED(create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
++                            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
++                            D3D11_SDK_VERSION, getter_AddRefs(mDevice), nullptr,
++                            getter_AddRefs(mContext)));
++  }
++
++  UniqueFileHandle Upload(const gfx::IntSize& aSize, const uint8_t* aPixels) {
++    if (!mDevice && !Start()) {
++      return nullptr;
++    }
++    D3D11_TEXTURE2D_DESC desc{};
++    desc.Width = aSize.width;
++    desc.Height = aSize.height;
++    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
++    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    desc.Usage = D3D11_USAGE_DEFAULT;
++    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
++    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
++                     D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
++    RefPtr<ID3D11Texture2D> texture;
++    if (FAILED(mDevice->CreateTexture2D(&desc, nullptr,
++                                        getter_AddRefs(texture)))) {
++      return nullptr;
++    }
++    RefPtr<IDXGIKeyedMutex> key;
++    RefPtr<IDXGIResource1> resource;
++    if (FAILED(
++            texture->QueryInterface((IDXGIKeyedMutex**)getter_AddRefs(key))) ||
++        FAILED(texture->QueryInterface(
++            (IDXGIResource1**)getter_AddRefs(resource)))) {
++      return nullptr;
++    }
++    HANDLE raw = nullptr;
++    if (FAILED(resource->CreateSharedHandle(
++            nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
++            nullptr, &raw))) {
++      return nullptr;
++    }
++    UniqueFileHandle handle(raw);
++    // WAIT_ABANDONED and WAIT_TIMEOUT are both nonnegative. Never write
++    // without holding the key. A distinct allocation backs every frame.
++    if (!handle || key->AcquireSync(0, 0) != S_OK) {
++      return nullptr;
++    }
++    mContext->UpdateSubresource(texture, 0, nullptr, aPixels, desc.Width * 4,
++                                0);
++    mContext->Flush();
++    if (key->ReleaseSync(1) != S_OK ||
++        FAILED(mDevice->GetDeviceRemovedReason())) {
++      return nullptr;
++    }
++    if (!mSent) {
++      // Verify that the driver can reopen this kind of NT handle and
++      // observe the key before ever sending an offer to the shell.
++      RefPtr<ID3D11Device1> opener;
++      RefPtr<ID3D11Texture2D> copy;
++      RefPtr<IDXGIKeyedMutex> imported;
++      if (FAILED(mDevice->QueryInterface(
++              (ID3D11Device1**)getter_AddRefs(opener))) ||
++          FAILED(opener->OpenSharedResource1(raw, __uuidof(ID3D11Texture2D),
++                                             getter_AddRefs(copy))) ||
++          FAILED(copy->QueryInterface(
++              (IDXGIKeyedMutex**)getter_AddRefs(imported))) ||
++          imported->AcquireSync(1, 0) != S_OK ||
++          imported->ReleaseSync(1) != S_OK) {
++        return nullptr;
++      }
++    }
++    return handle;
++  }
++
++  static constexpr uint32_t kLimit = 3;
++  nsModuleHandle mModule;
++  RefPtr<ID3D11Device> mDevice;
++  RefPtr<ID3D11DeviceContext> mContext;
++  UniqueFileHandle mPending[kLimit];
++  uint32_t mSent = 0;
++  uint32_t mReceived = 0;
++  bool mFailed = false;
++};
++
++StaticAutoPtr<MellowTextures> sTextures;
++}  // namespace
++
++/* static */
++int32_t HeadlessCompositorWidget::OfferMellowFrame(const gfx::IntSize& aSize,
++                                                   const uint8_t* aPixels,
++                                                   uint32_t aOffer) {
++  MOZ_ASSERT(NS_IsMainThread());
++  if (!sTextures) {
++    const char* opt = PR_GetEnv("MELLOW_HEADLESS_D3D11");
++    if (!opt || strcmp(opt, "1") ||
++        PastShutdownPhase(ShutdownPhase::XPCOMShutdown)) {
++      return 0;
++    }
++    sTextures = new MellowTextures();
++    ClearOnShutdown(&sTextures, ShutdownPhase::XPCOMShutdown);
++  }
++  return sTextures->Offer(aSize, aPixels, aOffer);
++}
++
++/* static */
++bool HeadlessCompositorWidget::AcknowledgeMellowFrames(uint32_t aThrough) {
++  MOZ_ASSERT(NS_IsMainThread());
++  return sTextures && sTextures->Received(aThrough);
++}
++
++}  // namespace mozilla::widget
