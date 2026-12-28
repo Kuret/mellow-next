@@ -294,21 +294,23 @@ impl Session {
     /// Each reopened tab gets a fresh ID. Only the last one is selected.
     fn restore_saved(&self, space: Id, token: Option<Id>) -> Result<Visit, LabError> {
         let mut focus = None;
-        let op = self
+        let committed = self
             .client
             .edit_list_with(CLOSED, |model, list| {
                 let commands = restore_group(model, list, space, token)?;
-                if let Some(Command::Reopen { id, url, .. }) = commands.last() {
-                    focus = Some((*id, url.clone()));
-                }
+                focus = commands.iter().rev().find_map(|command| match command {
+                    Command::Reopen { id, .. } => Some(*id),
+                    _ => None,
+                });
                 Ok(commands)
             })
             .map_err(|e| e.downcast().unwrap_or(LabError::Save))?;
-        let (id, url) = focus.ok_or(LabError::NoClosed)?;
+        let id = focus.ok_or(LabError::NoClosed)?;
+        let tab = committed.tab(id).ok_or(LabError::Tab)?;
         Ok(Visit {
             id: id.to_string(),
-            navigation_id: op.to_string(),
-            url,
+            navigation_id: tab.url.revision.to_string(),
+            url: tab.url.value.clone(),
         })
     }
 }

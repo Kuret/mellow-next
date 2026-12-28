@@ -307,16 +307,23 @@ impl Client {
         self.commit(|db| db.close_reviewed(tabs, review))
     }
 
-    /// Update a local record together with a group of shared commands.
+    /// Capture all resulting revisions before releasing the writer lock.
+    /// The last edit may be a layout change rather than the navigation the
+    /// caller needs. A later snapshot could already include a peer edit.
     pub fn edit_list_with<T: Serialize + serde::de::DeserializeOwned + Default>(
         &self,
         slot: u32,
         prepare: impl FnOnce(&Model, &mut T) -> Result<Vec<Command>>,
-    ) -> Result<Id> {
+    ) -> Result<Arc<Model>> {
+        let mut committed = None;
         self.commit(|db| {
             let mut record = db.read_local(slot)?;
-            db.local_group_with(slot, |model| Ok((prepare(model, &mut record)?, record)))
-        })
+            let last =
+                db.local_group_with(slot, |model| Ok((prepare(model, &mut record)?, record)))?;
+            committed = db.snapshot();
+            Ok(last)
+        })?;
+        committed.context("Locked.")
     }
 
     /// Publish once, after all commands and the local record are durable.
