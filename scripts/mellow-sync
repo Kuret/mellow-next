@@ -16,6 +16,12 @@ Usage
                                   Print a systemd user unit. Include the IP and port for direct TLS.
   mellow-sync qr                  Show a QR code for the first device in a private terminal.
   mellow-sync reissue             Replace the setup code before the first device joins.
+  mellow-sync renew-direct [HOST[:PORT]]
+                                  Replace the server key and optionally the advertised hostname.
+                                  Then update each linked device with server-qr or server-code.
+  mellow-sync server-qr [OLD_ID]  Show a QR code to update a linked device to the new server key.
+  mellow-sync server-code [OLD_ID]
+                                  Print the server key change code to paste on a linked device.
   mellow-sync devices             List devices and recovery codes by ID.
   mellow-sync revoke DEVICE_ID    Block a credential on the relay.
   mellow-sync backup NEW_FILE     Save a verified backup.
@@ -29,6 +35,8 @@ case "${1:-}" in
     init) (( $# <= 2 )) || fail "Pass just the port after init." ;;
     serve) [[ $# == 1 || ( $# == 2 && $2 == --tailscale ) ]] || fail "Run mellow-sync serve without a listener address." ;;
     service-unit) (( $# <= 2 )) || fail "Pass just the IP address and port for a direct TLS service." ;;
+    renew-direct) (( $# <= 2 )) || fail "Pass just the new hostname or IP address and optional port, or omit both." ;;
+    server-qr|server-code) (( $# <= 2 )) || fail "Pass just the previous server ID, or omit it." ;;
     reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
     revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
     *) usage >&2; exit 2 ;;
@@ -100,6 +108,7 @@ case $1 in
         if [[ $stable -ef $relay ]]; then relay=$stable; fi
         exec "$relay" service-unit "$state" "${@:2}"
         ;;
+    renew-direct|server-code|server-qr) exec "$relay" "$1" "$state" "${@:2}" ;;
     qr) exec "$relay" qr "$state" ;;
     devices) exec "$relay" devices "$db" ;;
     revoke) exec "$relay" revoke "$db" "$2" ;;

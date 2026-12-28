@@ -105,6 +105,8 @@ class PersonalRelay(unittest.TestCase):
         self.invoke("init", "17455")
         self.invoke("service-unit", "127.0.0.1:17455", fail=True)
         self.assertFalse(self.invoke("service-unit", "x", "y", fail=True))
+        for command in ("server-code", "server-qr", "renew-direct"):
+            self.assertFalse(self.invoke(command, fail=True))
         alias = self.root / 'install %h $HOME "bin"'
         alias.mkdir()
         (alias / "mellow-sync").symlink_to(self.program)
@@ -239,6 +241,9 @@ class PersonalRelay(unittest.TestCase):
         self.assertIn(b"sync.example:8443\nServer ID ", first)
         self.assertFalse(self.invoke("qr", fail=True))
         self.invoke("init-direct", "sync.example", fail=True)
+        for command in ("server-code", "server-qr", "renew-direct"):
+            self.assertFalse(self.invoke(command, fail=True))
+            self.assertFalse(self.invoke(command, "x", "y", fail=True))
         self.assertEqual(self.invoke("reissue"), first)
         self.assertFalse(self.invoke("qr", fail=True))
         self.invoke("serve", MELLOW_LISTEN="invalid", fail=True)
@@ -249,12 +254,85 @@ class PersonalRelay(unittest.TestCase):
         "Requires a terminal driver and QR decoder",
     )
     def test_scan_the_terminal_after_reissuing(self):
-        import pexpect
-
         self.invoke("init-direct", "sync.example")
         self.invoke("reissue")
+        screen, code = self.scan("qr")
+        self.assertIn(b"sync.example:8443", screen)
+        self.assertTrue(
+            code.strip() == (self.state / "setup-code.txt").read_bytes().strip()
+        )
+
+    @unittest.skipUnless(
+        shutil.which("zbarimg") and importlib.util.find_spec("pexpect"),
+        "Requires a terminal driver and QR decoder",
+    )
+    def test_change_the_server_key_with_an_earlier_device_still_offline(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            host = f"127.0.0.1:{sock.getsockname()[1]}"
+        label = self.invoke("init-direct", host)
+        old_id = label.split(b"Server ID ")[1].splitlines()[0].decode()
+        server = sp.Popen(
+            [self.program, "serve"],
+            env=self.env | {"MELLOW_LISTEN": host},
+            stdout=sp.DEVNULL,
+        )
+        try:
+            for _ in range(100):
+                self.assertIsNone(server.poll())
+                with socket.socket() as sock:
+                    if not sock.connect_ex(("127.0.0.1", int(host.split(":")[1]))):
+                        break
+                time.sleep(0.05)
+            else:
+                self.fail("The test relay did not start.")
+            env = dict(os.environ)
+            env.pop("MELLOW_DRILL_SNAPSHOT", None)
+            env["MELLOW_DISPOSABLE_SETUP"] = str(self.state / "setup-code.txt")
+            sp.run(
+                [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "-p",
+                    "mellow-sync",
+                    "--test",
+                    "devices",
+                    "--",
+                    "personal_https_round_trip",
+                    "--exact",
+                    "--ignored",
+                ],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=180,
+            )
+            before = self.invoke("devices")
+            self.assertIn(b"Active", before)
+            self.invoke("renew-direct")
+            self.invoke("renew-direct", "moved.example:443")
+            self.assertIsNone(server.poll())
+            self.assertEqual(self.invoke("devices"), before)
+            self.assertFalse(self.invoke("server-qr", old_id, fail=True))
+            current = self.invoke("server-code")
+            earlier = self.invoke("server-code", old_id)
+            self.assertTrue(earlier.startswith(b"mellow-server-v1:"))
+            self.assertNotEqual(current, earlier)
+            screen, read = self.scan("server-qr", old_id)
+            self.assertIn(old_id.encode(), screen)
+            self.assertIn(b"moved.example", screen)
+            self.assertEqual(read.strip(), earlier.strip())
+        finally:
+            server.terminate()
+            self.assertEqual(server.wait(timeout=5), 0)
+
+    def scan(self, *args):
+        import pexpect
+
         child = pexpect.spawn(
-            str(self.program), ["qr"], env=self.env, dimensions=(60, 110), timeout=5
+            str(self.program), list(args), env=self.env, dimensions=(60, 110), timeout=5
         )
         try:
             child.expect_exact(b"Press Enter")
@@ -267,7 +345,6 @@ class PersonalRelay(unittest.TestCase):
         finally:
             child.close(force=True)
         self.assertEqual(child.exitstatus, 0)
-        self.assertIn(b"sync.example:8443", screen)
         self.assertNotIn(b"mellow-setup-v1:", screen)
         # Reconstruct the two vertical modules in each terminal cell and
         # scan with a separate decoder. No test QR is printed or saved.
@@ -286,6 +363,4 @@ class PersonalRelay(unittest.TestCase):
             capture_output=True,
             check=True,
         ).stdout
-        self.assertTrue(
-            code.strip() == (self.state / "setup-code.txt").read_bytes().strip()
-        )
+        return screen, code
