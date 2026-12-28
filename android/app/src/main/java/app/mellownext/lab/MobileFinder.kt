@@ -64,16 +64,42 @@ internal fun BrowserState.suggestions(
     val query = raw.trim()
     if (sheet.card == Card.Find) return@buildList
     val current = side.item(sheet.id)
+    if (sheet.card == Card.NewIsolated) {
+        if (separate) return@buildList
+        add(
+            Suggestion(
+                "Create without password",
+                "Anyone using this profile can open it.",
+                R.drawable.ic_box,
+            ) {
+                if (query.isBlank()) message = "Enter a name for this Space."
+                else actions.isolate(null, query)
+            }
+        )
+        add(
+            Suggestion(
+                "Set password…",
+                "Hide the name and require a password to unlock.",
+                R.drawable.ic_key_round,
+            ) {
+                val title = runCatching { core.protectedTitle(query) }
+                title
+                    .onSuccess {
+                        dismiss()
+                        actions.createProtected(it)
+                    }
+                    .onFailure { message = it.message ?: "Enter a name for this Space." }
+            }
+        )
+        return@buildList
+    }
     if (sheet.card !in listOf(Card.Address, Card.New, Card.History)) {
         if (query.isEmpty()) return@buildList
-        val label =
-            if (sheet.card in listOf(Card.NewSpace, Card.NewIsolated, Card.NewFolder)) "Create"
-            else "Rename"
+        val label = if (sheet.card in listOf(Card.NewSpace, Card.NewFolder)) "Create" else "Rename"
         add(
             Suggestion(label, query, R.drawable.ic_check) {
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
-                    Card.NewIsolated -> actions.isolate(null, query)
                     Card.NewFolder -> action(Action.NEW_FOLDER, sheet.id, query)
                     Card.RenameSpace -> mutate { renameSpace(sheet.id, query) }
                     Card.Rename -> action(Action.RENAME, sheet.id, query)
@@ -91,7 +117,7 @@ internal fun BrowserState.suggestions(
                 Triple("New Space", R.drawable.ic_layers, Card.NewSpace),
                 Triple("New isolated Space", R.drawable.ic_box, Card.NewIsolated),
                 Triple(
-                    if (protectedSpace) "Lock Space" else "Protected Spaces",
+                    if (protectedSpace) "Lock Space" else "Isolated Spaces",
                     R.drawable.ic_lock,
                     if (protectedSpace) Card.Hide else Card.Space,
                 ),
@@ -412,7 +438,7 @@ internal fun MobileFinder(
         if (find) return@Column
         if (kind == Card.NewIsolated)
             Text(
-                "Tabs, history and site data stay separate. Anyone with this device profile can open this Space without a password.",
+                "This Space has its own tabs, history, cookies and site data.",
                 fontSize = 13.sp,
                 color = p.sub,
                 modifier = Modifier.padding(12.dp),

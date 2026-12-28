@@ -69,6 +69,14 @@ internal class BrowserProfiles(private val context: Context, private val storage
 
     private val pendingZen = Pending<Uri>()
     private val pendingLink = Pending<Address>()
+    private val pendingTitle = Pending<String>()
+
+    @Synchronized
+    fun offerTitle(root: Session, title: String): String? =
+        if (root === current) pendingTitle.put(null, title) else null
+
+    @Synchronized
+    fun takeTitle(root: Session, key: String): String? = pendingTitle.take(root, null, key)
 
     @Synchronized
     fun offerZen(root: Session, space: String?, document: Uri): String? {
@@ -119,6 +127,7 @@ internal class BrowserProfiles(private val context: Context, private val storage
         check(current === core)
         pendingZen.clear()
         pendingLink.clear()
+        pendingTitle.clear()
         current = next
         localOnly = !next.sidebar().paired
     }

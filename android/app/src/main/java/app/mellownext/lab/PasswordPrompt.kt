@@ -97,7 +97,7 @@ internal fun PasswordPrompt(
                         when {
                             entry != null -> "Unlock " + entry.label
                             confirm -> "Confirm password"
-                            else -> "New protected Space"
+                            else -> "Set password"
                         },
                         color = p.ink,
                         fontSize = 20.sp,

@@ -154,6 +154,12 @@ class BrowserActivity : ComponentActivity() {
                                                 }
                                         },
                                         protect = { id -> openProtected(id) },
+                                        createProtected = { title ->
+                                            app.profiles.offerTitle(state.core, title)?.let { token
+                                                ->
+                                                openProtected(null, name = token)
+                                            }
+                                        },
                                         protectImport = { id ->
                                             state.imports.takeForProtected()?.let { document ->
                                                 app.profiles
@@ -301,12 +307,18 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun openProtected(id: String?, review: String? = null, keep: String? = null) {
+    private fun openProtected(
+        id: String?,
+        review: String? = null,
+        keep: String? = null,
+        name: String? = null,
+    ) {
         addon?.dismiss()
         val intent = Intent(this, ProtectedActivity::class.java)
         if (id != null) intent.putExtra(ProtectedActivity.SPACE, id)
         if (review != null) intent.putExtra(ProtectedActivity.REVIEW, review)
         if (keep != null) intent.putExtra(ProtectedActivity.KEEP, keep)
+        if (name != null) intent.putExtra(ProtectedActivity.NAME, name)
         startActivity(intent)
     }
 

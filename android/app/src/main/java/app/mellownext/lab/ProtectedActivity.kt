@@ -27,6 +27,7 @@ class ProtectedActivity : ComponentActivity() {
 
     private var parentSession: Session? = null
     private var entry: ProtectedEntry? = null
+    private var spaceName = ""
     private var snapshot: android.net.Uri? = null
     private var incoming by mutableStateOf<Address?>(null)
     private var browser: BrowserState? by mutableStateOf(null)
@@ -49,6 +50,18 @@ class ProtectedActivity : ComponentActivity() {
         intent.getStringExtra(SPACE)?.let { id ->
             entry =
                 root.protectedSpaces().firstOrNull { it.id == id }
+                    ?: run {
+                        finish()
+                        return
+                    }
+        }
+        intent.getStringExtra(NAME)?.let { key ->
+            if (entry != null || intent.hasExtra(REVIEW) || intent.hasExtra(KEEP)) {
+                finish()
+                return
+            }
+            spaceName =
+                app.profiles.takeTitle(root, key)
                     ?: run {
                         finish()
                         return
@@ -140,7 +153,7 @@ class ProtectedActivity : ComponentActivity() {
                 val state =
                     withContext(Dispatchers.IO) {
                         val child =
-                            if (id == null) root.createProtected(ticket, password)
+                            if (id == null) root.createNamedProtected(ticket, spaceName, password)
                             else root.openProtected(ticket, id, password)
                         opened = child
                         BrowserState(child)
@@ -251,6 +264,7 @@ class ProtectedActivity : ComponentActivity() {
 
     internal companion object {
         const val SPACE = "space"
+        const val NAME = "name"
         const val REVIEW = "review"
         const val KEEP = "keep"
     }

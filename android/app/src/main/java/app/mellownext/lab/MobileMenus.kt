@@ -39,7 +39,8 @@ internal class MobileActions(
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
     val lock: () -> Unit = {},
-    val protect: (String?) -> Unit = {},
+    val protect: (String) -> Unit = {},
+    val createProtected: (String) -> Unit = {},
     val protectImport: (String?) -> Unit = {},
     val isolate: (String?, String) -> Unit = { _, _ -> },
     val leave: () -> Unit = {},
@@ -379,10 +380,6 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         Option(R.drawable.ic_box, "New isolated Space") {
                             state.show(Card.NewIsolated)
                         }
-                        Option(R.drawable.ic_key_round, "New protected Space") {
-                            state.dismiss()
-                            actions.protect(null)
-                        }
                     }
                     Divider()
                     Option(R.drawable.ic_pencil, "Rename Space") {
@@ -633,7 +630,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     } else if (state.partition != null) {
         Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
     } else {
-        Option(R.drawable.ic_box, "Isolated and protected Spaces") {
+        Option(R.drawable.ic_box, "Isolated Spaces") {
             state.show(Card.Space, state.side.spaceId)
         }
     }

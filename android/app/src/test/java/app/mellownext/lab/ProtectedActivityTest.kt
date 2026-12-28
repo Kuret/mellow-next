@@ -217,11 +217,16 @@ class ProtectedActivityTest {
     @Test
     fun creationAndResumeRequireSeparatePasswordChecks() {
         val root = app.profiles.open()
-        val screen = Robolectric.buildActivity(ProtectedActivity::class.java).setup()
+        val secretName = "Research trips"
+        val token = requireNotNull(app.profiles.offerTitle(root, secretName))
+        val intent =
+            Intent(app, ProtectedActivity::class.java).putExtra(ProtectedActivity.NAME, token)
+        val screen = Robolectric.buildActivity(ProtectedActivity::class.java, intent).setup()
         try {
+            assertNull(app.profiles.takeTitle(root, token))
             val window = screen.get().window
             assertNotEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
-            compose.onNodeWithText("New protected Space").assertIsDisplayed()
+            compose.onNodeWithText("Set password").assertIsDisplayed()
             compose.onRoot().saveScreen("protected")
             checkPrivateForm(
                 screen
@@ -241,6 +246,8 @@ class ProtectedActivityTest {
             submit(phrase)
             waitFor("Search or enter an address")
             compose.onNodeWithContentDescription("Show sidebar").performClick()
+            compose.onNodeWithText(secretName).assertIsDisplayed()
+            assertEquals("Protected Space 1", root.protectedSpaces().single().label)
             compose.onNodeWithContentDescription("New folder").performClick()
             submit("Private ideas")
             waitFor("Private ideas")

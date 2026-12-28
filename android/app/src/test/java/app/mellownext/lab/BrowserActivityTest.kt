@@ -391,6 +391,7 @@ class BrowserActivityTest {
             val name = core.sidebar().spaceName
             compose.onNodeWithText(name).performClick()
             compose.onNodeWithText("New isolated Space").performScrollTo().performClick()
+            compose.onNodeWithText("Set password…").assertIsDisplayed()
             create("Private office")
             waitForCore {
                 core.isolatedSpaces().singleOrNull()?.label == "Private office"
