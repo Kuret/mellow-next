@@ -6,19 +6,7 @@ umask 077
 cd "$(dirname "$0")/.."
 certs=$(mktemp -d)
 trap 'rm -rf -- "$certs"' EXIT
-(
-    cd "$certs"
-    key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc)
-    openssl req -x509 "${key[@]}" -subj '/CN=Mellow temporary test root' -days 1 \
-        -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
-        -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout ca.key -out root.crt
-    openssl req -new "${key[@]}" -subj '/CN=127.0.0.1' -keyout site.key -out site.csr
-    printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'basicConstraints=critical,CA:FALSE' \
-        'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' > ext
-    openssl x509 -req -in site.csr -extfile ext -days 1 -CA root.crt -CAkey ca.key -out site.crt
-    rm ca.key
-    openssl verify -verify_ip 127.0.0.1 -CAfile root.crt site.crt
-)
+scripts/tests/site-certificate.sh "$certs"
 
 trust=()
 for path in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
