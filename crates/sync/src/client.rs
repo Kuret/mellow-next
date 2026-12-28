@@ -81,6 +81,7 @@ impl Snapshot {
 
 pub(crate) struct Shared {
     pub monitor: crate::health::Monitor,
+    pub continuity: OnceLock<crate::continuity::Continuity>,
     pub parent: Option<Stream>,
     pub account: OnceLock<Arc<crate::devices::Account>>,
     pub db: Mutex<Replica>,
@@ -227,6 +228,7 @@ impl Client {
         )?);
         let shared = Arc::new(Shared {
             monitor: crate::health::Monitor::new(initial.pending),
+            continuity: OnceLock::new(),
             parent,
             account: OnceLock::new(),
             db: Mutex::new(db),

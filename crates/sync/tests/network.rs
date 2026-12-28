@@ -420,7 +420,9 @@ async fn bad_locked_tail_pauses_only_that_space_even_on_reconnect_or_restart() {
         key: Key::generate().encode(),
     };
     let root = Client::start_borrowed(&dir.path().join("root.sqlite"), &parent, true).unwrap();
-    let private = Client::resume_locked_space(&path, parent.credential(), child, true).unwrap();
+    let private = Client::resume_locked_space(&path, parent.credential(), child, false).unwrap();
+    private.inherit_delivery(&root).unwrap();
+    private.set_online(true);
     until(&private, |s| {
         s.received == 2 && s.connection == Connection::Connected
     })
@@ -456,4 +458,107 @@ async fn bad_locked_tail_pauses_only_that_space_even_on_reconnect_or_restart() {
         Ok(2)
     );
     task.abort();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn detecting_a_rewound_log_stops_the_whole_profile() {
+    use mellow_sync::Replica;
+    for root_lost_edits in [true, false] {
+        let dir = tempdir().unwrap();
+        let relay = dir.path().join("relay.sqlite");
+        let mut log = Log::create(&relay).unwrap();
+        let root = log.add_stream().unwrap();
+        let (device, token) = log.enroll(root).unwrap();
+        let space = || mellow_wire::Stream {
+            scope: Id::new_v4(),
+            epoch: Id::new_v4(),
+            ..root
+        };
+        let child = space();
+        let other = space();
+        for stream in [child, other] {
+            assert_eq!(
+                log.follow_space(device, root, stream, 0, true).unwrap(),
+                Ok(0)
+            );
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, router(log)).await.unwrap() });
+        let profile = Profile {
+            endpoint,
+            token,
+            binding: Binding {
+                device,
+                stream: root,
+            },
+            key: Key::generate().encode(),
+        };
+        let ordinary = dir.path().join("ordinary.sqlite");
+        let private = dir.path().join("private.sqlite");
+        let child_key = Key::generate().encode();
+        let (path, stream, key) = if root_lost_edits {
+            (&ordinary, root, &profile.key)
+        } else {
+            (&private, child, &child_key)
+        };
+        // One local, fully acknowledged edit is absent on the restored server.
+        let mut prior =
+            Replica::open(path, Binding { stream, device }, Key::decode(key).unwrap()).unwrap();
+        let envelope = prior.local(page()).unwrap();
+        prior
+            .receive(mellow_wire::Entry { seq: 1, envelope })
+            .unwrap();
+        drop(prior);
+        let parent = Client::start_borrowed(&ordinary, &profile, false).unwrap();
+        let a = Client::start_space(
+            &private,
+            profile.credential(),
+            child,
+            Key::decode(&child_key).unwrap(),
+            false,
+        )
+        .unwrap();
+        let b = Client::start_space(
+            &dir.path().join("other.sqlite"),
+            profile.credential(),
+            other,
+            Key::generate(),
+            false,
+        )
+        .unwrap();
+        for client in [&a, &b] {
+            client.inherit_delivery(&parent).unwrap();
+        }
+        if root_lost_edits {
+            // Startup can schedule waiting children before the root. Neither
+            // may create a new branch on an older copy of this account.
+            a.edit(page()).unwrap();
+            b.edit(page()).unwrap();
+            a.set_online(true);
+            b.set_online(true);
+            until(&b, |v| v.connection != Connection::Offline).await;
+            parent.set_online(true);
+        } else {
+            parent.set_online(true);
+            b.set_online(true);
+            until(&b, |v| v.connection == Connection::Connected).await;
+            a.set_online(true);
+        }
+        let paused = |s: &Snapshot| s.connection == Connection::Paused(Stop::Rollback);
+        for client in [&parent, &a, &b] {
+            until(client, paused).await;
+            client.edit(page()).unwrap();
+            client.set_online(false);
+            until(client, |v| v.connection == Connection::Offline).await;
+            client.set_online(true);
+            until(client, paused).await;
+            assert!(client.snapshot().pending >= 1);
+            assert!(client.snapshot().model.is_some());
+        }
+        let db = Log::open(&relay).unwrap();
+        for stream in [root, child, other] {
+            assert_eq!(db.follow(device, stream, 0).unwrap(), Ok(0));
+        }
+        task.abort();
+    }
 }

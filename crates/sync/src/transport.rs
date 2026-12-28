@@ -1,4 +1,5 @@
 use crate::client::{Connection, Profile, Shared};
+use crate::continuity::Check;
 use anyhow::{Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use mellow_wire::{Id, MAX_FRAME, Reply, Request, Stop, VERSION};
@@ -54,9 +55,31 @@ async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
             wait = 100;
             continue;
         }
+        let mut changes = shared.continuity().subscribe();
+        let check = *changes.borrow_and_update();
+        match check {
+            Check::Paused(reason) => {
+                shared.status(Connection::Paused(reason));
+                if online.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            Check::Waiting if shared.parent.is_some() => {
+                shared.status(Connection::Connecting);
+                tokio::select! {
+                    _ = changes.changed() => (),
+                    _ = online.changed() => (),
+                }
+                continue;
+            }
+            _ => (),
+        }
         shared.status(Connection::Connecting);
         let cached = std::sync::OnceLock::new();
         let outcome = tokio::select! {
+            biased;
+            _ = changes.wait_for(|state| matches!(state, Check::Paused(_))) => continue,
             _ = online.changed() => {
                 wait = 100;
                 continue;
@@ -71,6 +94,7 @@ async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                 continue;
             }
             Ok(Some(reason)) => {
+                shared.stopped(reason);
                 shared.status(Connection::Paused(reason));
                 if online.changed().await.is_err() {
                     return;
@@ -84,6 +108,7 @@ async fn network(shared: Arc<Shared>, profile: Profile, mut online: watch::Recei
                 shared.status(Connection::Retrying);
                 let jitter = rand::thread_rng().gen_range(0..=wait / 3);
                 tokio::select! {
+                    _ = changes.wait_for(|state| matches!(state, Check::Paused(_))) => continue,
                     _ = sleep(Duration::from_millis(wait + jitter)) => wait = (wait * 2).min(10_000),
                     _ = online.changed() => wait = 100,
                 }
@@ -120,6 +145,9 @@ async fn pump(
         )?
     };
     for envelope in pending {
+        if shared.continuity().paused() {
+            break;
+        }
         *sent = envelope.header.counter;
         in_flight.insert(envelope.header.op, Instant::now());
         send(socket, Request::Push(envelope)).await?;
@@ -348,8 +376,11 @@ async fn connected(
                     if !ready && let Some(seq) = checkpoint.filter(|seq| *seq <= head) {
                         let _ = cached.set(seq);
                     }
-                    refill |= !ready;
-                    ready = true;
+                    if !ready {
+                        shared.verified_account();
+                        refill = true;
+                        ready = true;
+                    }
                     shared.monitor.response(None);
                     shared.status(Connection::Connected);
                 }

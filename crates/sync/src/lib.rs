@@ -1,3 +1,4 @@
+mod continuity;
 mod crypto;
 pub mod devices;
 pub mod link;

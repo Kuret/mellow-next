@@ -118,13 +118,16 @@ impl Client {
     /// The child keeps its own data key and cursor. Only the account's
     /// delivery layer and network membership are shared.
     pub fn inherit_delivery(&self, root: &Client) -> Result<()> {
-        let Some(account) = root.shared.account.get() else {
-            return Ok(());
-        };
-        let root = account.auth.binding;
+        let binding = root
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow!("Storage unavailable."))?
+            .binding();
         ensure!(
             !self.network_enabled()
-                && self.shared.parent == Some(root.stream)
+                && root.shared.parent.is_none()
+                && self.shared.parent == Some(binding.stream)
                 && self
                     .shared
                     .db
@@ -132,12 +135,19 @@ impl Client {
                     .map_err(|_| anyhow!("Storage unavailable."))?
                     .binding()
                     .device
-                    == root.device,
+                    == binding.device,
             "Wrong parent for this Space."
         );
         self.shared
-            .account
-            .set(account.clone())
-            .map_err(|_| anyhow!("Space already configured."))
+            .continuity
+            .set(root.shared.continuity().clone())
+            .map_err(|_| anyhow!("Space already configured."))?;
+        if let Some(account) = root.shared.account.get() {
+            self.shared
+                .account
+                .set(account.clone())
+                .map_err(|_| anyhow!("Space already configured."))?;
+        }
+        Ok(())
     }
 }
