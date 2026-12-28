@@ -15,7 +15,7 @@ val releaseConfig = releaseKeys.mapNotNull { name ->
     providers.environmentVariable(name).orNull?.let { name to it }
 }.toMap()
 val configured = releaseConfig.isNotEmpty()
-require(!configured || trial == null) { "Trial builds cannot use a personal update channel." }
+require(!configured || trial == null) { "Trial builds cannot use the personal release channel." }
 require(!configured || releaseConfig.size == releaseKeys.size) { "Set all four MELLOW_RELEASE variables." }
 val releaseCode = if (configured) {
     val code = releaseConfig.getValue("MELLOW_RELEASE_BUILD").toInt()

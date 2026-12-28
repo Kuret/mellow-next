@@ -42,15 +42,15 @@ internal fun UpdatePanel(updates: MobileUpdates, settings: () -> Unit) {
                 )
             UpdateStep.CheckFailed ->
                 Note(
-                    "Couldn’t verify the update information. Check your connection and your device’s date and time."
+                    "Couldn’t verify the latest release. Check your connection and your device’s date and time, then try again."
                 )
             UpdateStep.DownloadFailed ->
                 Note("The download failed or the release changed. Check for updates again.")
             UpdateStep.InvalidPackage ->
-                Note("The APK didn’t match this installation or device. Mellow Next discarded it.")
+                Note("The APK didn’t match this app or this device. Mellow Next discarded it.")
             UpdateStep.SaveFailed ->
                 Note(
-                    "Couldn’t save a verified copy. Download the update again and choose a new file."
+                    "Couldn’t save the verified APK. Check for updates again, then download and choose a new file."
                 )
             UpdateStep.Cancelling -> Note("Cancelling…")
         }
