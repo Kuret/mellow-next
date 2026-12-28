@@ -182,55 +182,36 @@ export function keyboard(window, actor) {
 // immediately after switching panes can arrive before keyboard.enter.
 // Wait briefly for this exact document and focused element. Never retarget
 // pending input after a navigation, focus change, timeout or actor shutdown.
-function deliverKey(actor, data) {
+async function deliverKey(actor, data) {
   const doc = actor.document;
-  if (!doc || !actor.manager.isCurrentGlobal) return;
-  if (data === "CancelComposition" && !doc.hasFocus()) {
+  if (!doc || !actor.manager.isCurrentGlobal) return false;
+  if (data === "CancelComposition") {
     actor.pending = null;
     actor.keys?.(data);
-    return;
+    return true;
   }
-  if (!actor.pending && doc.hasFocus()) {
-    actor.keys ??= keyboard(actor.contentWindow, actor);
-    actor.keys(data);
-    return;
-  }
-  if (actor.pending) {
-    if (actor.pending.length < 64) actor.pending.push(data);
-    return;
-  }
-  const element = doc.activeElement;
-  const deadline = Date.now() + 200;
-  actor.pending = [data];
-  const retry = () => {
-    if (!actor.pending) return;
-    if (
-      Date.now() > deadline ||
-      !actor.manager.isCurrentGlobal ||
-      actor.document !== doc ||
-      doc.activeElement !== element
-    ) {
-      actor.pending = null;
-      return;
-    }
-    if (!doc.hasFocus()) {
-      actor.contentWindow.setTimeout(retry, 8);
-      return;
-    }
-    const queue = actor.pending;
-    actor.pending = null;
-    actor.keys ??= keyboard(actor.contentWindow, actor);
-    for (const action of queue) {
+  if (!doc.hasFocus()) {
+    const element = doc.activeElement;
+    const deadline = Date.now() + 200;
+    const token = (actor.pending = {});
+    do {
+      await new Promise((resolve) =>
+        actor.contentWindow.setTimeout(resolve, 8),
+      );
       if (
-        !doc.hasFocus() ||
+        actor.pending !== token ||
+        Date.now() > deadline ||
         !actor.manager.isCurrentGlobal ||
+        actor.document !== doc ||
         doc.activeElement !== element
       )
-        break;
-      actor.keys(action);
-    }
-  };
-  actor.contentWindow.setTimeout(retry, 8);
+        return false;
+    } while (!doc.hasFocus());
+    actor.pending = null;
+  }
+  actor.keys ??= keyboard(actor.contentWindow, actor);
+  actor.keys(data);
+  return true;
 }
 
 // Only answer for this exact document. A parent-process progress request
@@ -324,6 +305,7 @@ export class MellowChild extends JSWindowActorChild {
   }
 
   receiveMessage({ name, data }) {
+    if (name === "CancelKeyboard") this.pending = null;
     if (name === "Keyboard") return deliverKey(this, data);
     if (name === "AccessibleFocus") {
       // If accessibility started after autofocus, the parent can miss the
@@ -400,6 +382,7 @@ export class MellowAddonChild extends JSWindowActorChild {
   }
 
   receiveMessage({ name, data }) {
-    if (name === "Keyboard") deliverKey(this, data);
+    if (name === "CancelKeyboard") this.pending = null;
+    if (name === "Keyboard") return deliverKey(this, data);
   }
 }

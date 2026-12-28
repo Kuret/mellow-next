@@ -1,0 +1,182 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+
+function source(file) {
+  return fs.readFileSync(
+    path.resolve(__dirname, "../../helpers/gecko", file),
+    "utf8",
+  );
+}
+
+function harness() {
+  let page = {};
+  let clock = 0;
+  let interrupts = 0;
+  const timers = new Map();
+  const window = {
+    setTimeout(fn, delay) {
+      timers.set(fn, clock + delay);
+      return fn;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+  const make = vm.runInNewContext(source("order.js") + "\norderedInput", {
+    performance: { now: () => clock },
+    window,
+  });
+  const sent = [];
+  const replies = [];
+  const order = make(
+    () => page,
+    (action) => {
+      sent.push(action);
+      if (action.Motion) return;
+      return new Promise((resolve) => replies.push(resolve));
+    },
+    () => interrupts++,
+  );
+  return {
+    ...order,
+    sent,
+    interrupts: () => interrupts,
+    timers: () => timers.size,
+    replace: () => (page = {}),
+    tick(ms) {
+      clock += ms;
+      for (const [fn, time] of timers) if (time <= clock) fn();
+    },
+    async ack(ok = true) {
+      replies.shift()(ok);
+      await Promise.resolve();
+    },
+  };
+}
+
+const down = { Click: { down: true } };
+const up = { Click: { down: false } };
+const key = { Text: "s" };
+const move = { Motion: [12, 21] };
+
+test("a mouse release reaches a busy page before the queued key", async () => {
+  const h = harness();
+  for (const item of [down, move, up, key, down]) h.push(item);
+  assert.deepEqual(h.sent, [down, move, up]);
+  await h.ack();
+  assert.equal(h.sent.length, 3);
+  await h.ack();
+  assert.equal(h.sent.at(-1), key);
+  await h.ack();
+  assert.equal(h.sent.at(-1), down);
+  await h.ack();
+  assert.equal(h.timers(), 0);
+});
+
+test("only adjacent motion events are coalesced behind an edit", async () => {
+  const h = harness();
+  h.push(key);
+  for (let x = 0; x < 500; x++) h.push({ Motion: [x, 20] });
+  h.push(down);
+  h.push(move);
+  h.push(up);
+  await h.ack();
+  assert.deepEqual(h.sent, [key, { Motion: [499, 20] }, down, move, up]);
+});
+
+test("a timed out press cannot release text into a different field", async () => {
+  const h = harness();
+  h.push(down);
+  h.push(key);
+  h.tick(1000);
+  assert.equal(h.interrupts(), 1);
+  h.push(key);
+  await h.ack();
+  assert.deepEqual(h.sent, [down]);
+  h.push(down);
+  h.push(key);
+  await h.ack();
+  assert.deepEqual(h.sent, [down, down, key]);
+});
+
+test("late replies cannot clear a new page's queue", async () => {
+  for (const discard of ["clear", "replace"]) {
+    const h = harness();
+    h.push(key);
+    h.push(down);
+    h[discard]();
+    h.push(down);
+    h.push(key);
+    await h.ack(false);
+    assert.deepEqual(h.sent, [key, down]);
+    await h.ack();
+    assert.deepEqual(h.sent, [key, down, key]);
+    assert.equal(h.interrupts(), 0);
+  }
+});
+
+test("a page replacement discards edits even without another action", async () => {
+  const h = harness();
+  h.push(down);
+  h.push(key);
+  h.replace();
+  await h.ack();
+  assert.deepEqual(h.sent, [down]);
+  assert.equal(h.timers(), 0);
+});
+
+test("a stalled queue has bounds on age and length", async () => {
+  const h = harness();
+  for (let i = 0; i < 10; i++) h.push(key);
+  for (let i = 0; i < 4; i++) {
+    h.tick(550);
+    await h.ack();
+  }
+  assert.equal(h.interrupts(), 1);
+  assert.equal(h.sent.length, 4);
+  const backlog = harness();
+  for (let i = 0; i < 300; i++) backlog.push(key);
+  assert.equal(backlog.interrupts(), 1);
+  await backlog.ack();
+  assert.deepEqual(backlog.sent, [key]);
+});
+
+test("a hidden pane cannot deliver a pending edit on a later focus event", async () => {
+  const classes = vm.runInNewContext(
+    source("MellowChild.sys.mjs").replaceAll("export ", "") +
+      "\n[MellowChild, MellowAddonChild]",
+    { JSWindowActorChild: class {} },
+  );
+  for (const Actor of classes) {
+    for (const reason of [
+      "cancel",
+      "field",
+      "navigation",
+      "destroy",
+      "ready",
+    ]) {
+      let focus = false;
+      let wake;
+      const sent = [];
+      const actor = new Actor();
+      actor.manager = { isCurrentGlobal: true };
+      actor.document = { activeElement: {}, hasFocus: () => focus };
+      actor.keys = (data) => sent.push(data);
+      actor.contentWindow = { setTimeout: (callback) => (wake = callback) };
+      const done = actor.receiveMessage({ name: "Keyboard", data: key });
+      if (reason === "destroy") actor.didDestroy();
+      if (reason === "cancel") actor.receiveMessage({ name: "CancelKeyboard" });
+      if (reason === "field") actor.document.activeElement = {};
+      if (reason === "navigation") actor.manager.isCurrentGlobal = false;
+      focus = true;
+      wake();
+      assert.equal(await done, reason === "ready");
+      assert.deepEqual(sent, reason === "ready" ? [key] : []);
+    }
+  }
+});

@@ -210,7 +210,22 @@ function startView({ extension, action }, owners) {
   browser.focus();
   view.wake();
   const tools = developerTools(view);
-  const input = makeInput(view, protection, tools);
+  const input = makeInput(view, protection, tools, (action) => {
+    if (
+      !tools.focused &&
+      ((action.Click?.down && action.Click.button === "Left") ||
+        (action.Key?.down && [13, 32].includes(action.Key.code)))
+    ) {
+      media?.input();
+      uploads?.input();
+    }
+    if (
+      action.Click?.down ||
+      action.Key?.down ||
+      typeof action.Text === "string"
+    )
+      dialogs?.input();
+  });
   let navigation = 0;
   let previousTitle = "";
   let muted = false;
@@ -342,7 +357,7 @@ function startView({ extension, action }, owners) {
         return;
       if (flags & wp.STATE_START) {
         media?.cancel();
-        input.cancelComposition();
+        input.cancel();
         dialogs?.navigate();
         uploads?.cancel();
         loading = true;
@@ -438,7 +453,7 @@ function startView({ extension, action }, owners) {
     } else if (data.Download) {
       files?.answer(data.Download);
     } else if (data.Inspector) {
-      input.cancelComposition();
+      input.cancel();
       media?.cancel();
       tools.command(data.Inspector);
     } else if (data.Input) {
@@ -446,7 +461,7 @@ function startView({ extension, action }, owners) {
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
       if (data.Freeze) {
-        input.cancelComposition();
+        input.cancel();
         reader.subscribe(0);
       }
       dialogs?.freeze(data.Freeze);
@@ -492,7 +507,7 @@ function startView({ extension, action }, owners) {
         action = { Text: action.Paste };
       }
       if (action.Blocker) {
-        input.cancelComposition();
+        input.cancel();
         media?.cancel();
         uploads?.cancel();
         tools.close();
@@ -531,24 +546,10 @@ function startView({ extension, action }, owners) {
         action === "Forward"
       ) {
         media?.cancel();
-        input.cancelComposition();
+        input.cancel();
         dialogs?.navigate();
         uploads?.cancel();
       }
-      if (
-        !tools.focused &&
-        ((action.Click?.down && action.Click.button === "Left") ||
-          (action.Key?.down && [13, 32].includes(action.Key.code)))
-      ) {
-        media?.input();
-        uploads?.input();
-      }
-      if (
-        action.Click?.down ||
-        action.Key?.down ||
-        typeof action.Text === "string"
-      )
-        dialogs?.input();
       if (action.Load && web(action.Load)) {
         // Like Firefox's tab drop handler, count a navigation requested by
         // browser chrome for Back. This only marks the existing history

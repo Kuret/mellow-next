@@ -1,4 +1,4 @@
-function makeInput(view, protection, tools) {
+function makeInput(view, protection, tools, beforeDispatch) {
   let x = 0;
   let y = 0;
   let local = [0, 0];
@@ -9,6 +9,15 @@ function makeInput(view, protection, tools) {
   let selection = "";
   let cursor = "Default";
   let composing = null;
+  let delivery = null;
+  async function deliver(actor, action) {
+    const request = (delivery = { actor });
+    try {
+      return await actor.sendQuery("Keyboard", action);
+    } finally {
+      if (delivery === request) delivery = null;
+    }
+  }
   function cancelComposition() {
     const target = composing;
     composing = null;
@@ -39,7 +48,7 @@ function makeInput(view, protection, tools) {
       view.active !== browser
     )
       return cancelComposition();
-    target.getActor("Mellow").sendAsyncMessage("Keyboard", action);
+    return deliver(target.getActor("Mellow"), action);
     if (!action.Compose) composing = null;
   }
   const { listenToPage } = ChromeUtils.importESModule(
@@ -103,7 +112,7 @@ function makeInput(view, protection, tools) {
       }
     }
   });
-  function mouse(type, button = 0, clickCount = 0, modifiers = 0) {
+  function mouse(type, button = 0, clickCount = 0, modifiers = 0, done) {
     const rect = view.active.getBoundingClientRect();
     const flags =
       (modifiers & 8 ? 1 : 0) |
@@ -122,18 +131,10 @@ function makeInput(view, protection, tools) {
         inputSource: MouseEvent.MOZ_SOURCE_MOUSE,
       },
       { isDOMEventSynthesized: true, isWidgetEventSynthesized: false },
+      done,
     );
   }
-  return {
-    cancelComposition,
-    reset() {
-      cancelComposition();
-      view.menu.hide();
-      selection = hover = "";
-      cursor = "Default";
-      permittedUntil = contextUntil = 0;
-      emit({ Cursor: "Default" });
-    },
+  const dispatch = {
     pointer(input) {
       if (input.Motion) {
         local = input.Motion;
@@ -206,9 +207,12 @@ function makeInput(view, protection, tools) {
             !(key.modifiers & (4 | 8 | 128))
           )
             permittedUntil = performance.now() + 900;
-          target.currentWindowGlobal
-            .getActor(addon ? "MellowAddon" : "Mellow")
-            .sendAsyncMessage("Keyboard", action);
+          return deliver(
+            target.currentWindowGlobal.getActor(
+              addon ? "MellowAddon" : "Mellow",
+            ),
+            action,
+          );
         }
       } else if (action.Click) {
         if (tools.click(y, action.Click)) return;
@@ -225,9 +229,11 @@ function makeInput(view, protection, tools) {
         } else {
           contextUntil = permittedUntil = 0;
         }
-        mouse(down ? "mousedown" : "mouseup", number, count, modifiers);
-        if (!down && number === 2)
-          mouse("contextmenu", number, count, modifiers);
+        return new Promise((done) => {
+          mouse(down ? "mousedown" : "mouseup", number, count, modifiers, done);
+          if (!down && number === 2)
+            mouse("contextmenu", number, count, modifiers);
+        });
       } else if (action.Edit) {
         const cmd = {
           SelectAll: "selectAll",
@@ -243,6 +249,57 @@ function makeInput(view, protection, tools) {
         x = y = -1;
         mouse("mousemove");
       }
+    },
+  };
+  function resetInput() {
+    if (delivery) {
+      // A child can be waiting for Wayland focus. Don't let a later
+      // keyboard.enter resurrect an edit from a hidden or replaced pane.
+      const { actor } = delivery;
+      delivery = null;
+      try {
+        actor.sendAsyncMessage("CancelKeyboard");
+      } catch {
+        // An actor destroyed by a navigation has no pending target.
+      }
+    }
+    buttons = 0;
+    permittedUntil = contextUntil = 0;
+    cancelComposition();
+  }
+  function cancel() {
+    order.clear();
+    resetInput();
+  }
+  const order = orderedInput(
+    () => (closed ? null : view.active?.browsingContext?.currentWindowGlobal),
+    (action) => {
+      if (action.Motion || action.Scroll) return dispatch.pointer(action);
+      if (view.active === browser) beforeDispatch(action);
+      return dispatch.web(action);
+    },
+    () => {
+      resetInput();
+      emit("InputInterrupted");
+    },
+  );
+  return {
+    cancel,
+    reset() {
+      cancel();
+      view.menu.hide();
+      selection = hover = "";
+      cursor = "Default";
+      emit({ Cursor: "Default" });
+    },
+    pointer: order.push,
+    web(action) {
+      if (typeof action.Focus === "boolean") {
+        if (!action.Focus) cancel();
+        dispatch.web(action);
+        return;
+      }
+      order.push(action);
     },
   };
 }

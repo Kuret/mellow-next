@@ -46,3 +46,73 @@ fn browser_queued_clicks_precede_edits() -> Result<()> {
     type_between_fields("lagged-fields", Tab::open)?;
     type_between_fields("fields-frame", Tab::open)
 }
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_queued_clicks_precede_edits() -> Result<()> {
+    type_between_fields("lagged-fields", Tab::gecko)?;
+    type_between_fields("fields-frame", Tab::gecko)
+}
+
+fn gecko(path: &str) -> Result<(Site, Tab)> {
+    let a = Site::new(String::new())?;
+    let mut tab = Tab::gecko(&format!("{}/{path}", a.origin))?;
+    tab.host.web(A::Focus(true));
+    tab.title("Fields")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    Ok((a, tab))
+}
+
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_keyboard_focus_precedes_paste() -> Result<()> {
+    let (_site, mut tab) = gecko("key-fields")?;
+    tab.click(25.);
+    tab.type_key(65, 0, "a");
+    tab.type_key(66, 0, "b");
+    tab.key(9);
+    tab.host.web(A::Paste("two".into()));
+    tab.title("ab/two")?;
+    tab.type_key(67, 0, "c");
+    tab.click(25.);
+    tab.host.web(A::Text("á".into()));
+    // The test clicks inside the first input, so either caret position
+    // beside the second letter is fine. Never put the c in that input.
+    tab.wait(|e| {
+        matches!(e, E::Title{title,..} if title.ends_with("/twoc") && title.contains('á') && title.replace('á', "")=="ab/twoc")
+    })?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_late_press_discards_paste() -> Result<()> {
+    let (_site, mut tab) = gecko("busy-fields")?;
+    tab.click(75.);
+    tab.host.web(A::Paste("must stay local".into()));
+    tab.wait(|e| *e == E::InputInterrupted)?;
+    // The real release still reaches the page. A late or page-generated
+    // release cannot authorize a previously queued edit.
+    tab.title("Settled")?;
+    tab.host.web(A::Text("still blocked".into()));
+    tab.click(25.);
+    tab.host.web(A::Text("safe".into()));
+    tab.title("safe/")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_late_key_requires_a_fresh_click() -> Result<()> {
+    let (_site, mut tab) = gecko("slow-keys")?;
+    tab.click(25.);
+    tab.type_key(65, 0, "a");
+    tab.click(75.);
+    tab.wait(|e| *e == E::InputInterrupted)?;
+    tab.title("a/")?;
+    tab.host.web(A::Paste("must stay local".into()));
+    tab.type_key(66, 0, "b");
+    tab.click(75.);
+    tab.host.web(A::Text("safe".into()));
+    tab.title("a/safe")?;
+    Ok(())
+}
