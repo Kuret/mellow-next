@@ -260,7 +260,7 @@ fn probe_webkit(path: &std::path::Path) -> bool {
                 if !status.success() {
                     return false;
                 }
-                let expected = format!("{}-webkit\n", mellow_surface::WEB_PROTOCOL);
+                let expected = format!("{}\n", mellow_surface::webkit_protocol());
                 use rustix::fs::{OFlags, fcntl_setfl};
                 use std::io::Read;
                 let Some(mut pipe) = child.stdout.take() else {
@@ -303,9 +303,9 @@ fn webkit_requires_the_exact_helper_protocol() {
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
-    install("old-webkit");
-    assert!(!probe_webkit(&path));
     install(&format!("{}-webkit", mellow_surface::WEB_PROTOCOL));
+    assert!(!probe_webkit(&path));
+    install(&mellow_surface::webkit_protocol());
     assert!(probe_webkit(&path));
 }
 

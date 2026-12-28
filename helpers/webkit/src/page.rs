@@ -21,6 +21,7 @@ const EDITED: &str = r#"
             setTimeout(() => { pending = false; }, 100);
         }
     }
+    addEventListener("focusout", () => window.webkit.messageHandlers.blur.postMessage(true), true);
     addEventListener("input", edited, true);
     addEventListener("change", edited, true);
 })();"#;
@@ -119,6 +120,7 @@ pub struct Page {
     out: Output,
     find: Option<crate::find::Find>,
     dropdown: crate::dropdown::Dropdown,
+    ime: crate::input::Input,
     window: gtk::Window,
     web: WebView,
     manager: UserContentManager,
@@ -214,6 +216,13 @@ impl Page {
             manager.register_script_message_handler("edited", Some(WORLD)),
             "WebKit could not track form edits."
         );
+        let ime = crate::input::Input::install(&web, out, scale.clone());
+        let stale = ime.clone();
+        manager.connect_script_message_received(Some("blur"), move |_, _| stale.abandon());
+        ensure!(
+            manager.register_script_message_handler("blur", Some(WORLD)),
+            "WebKit could not track focus changes."
+        );
         controls(&web, out, scale.clone());
         let (width, height) = size.pixels().pair();
         let layer = gtk::Overlay::new();
@@ -233,6 +242,7 @@ impl Page {
             out,
             find: crate::find::Find::install(&web, out),
             dropdown,
+            ime,
             window,
             web,
             manager,
@@ -315,6 +325,7 @@ impl Page {
                 self.frozen = hidden;
                 self.apply_sound();
                 if hidden {
+                    self.ime.end(None, true);
                     self.dropdown.dismiss();
                     self.exit_fullscreen();
                 }
@@ -326,7 +337,10 @@ impl Page {
             }
             Control::Web(command) => {
                 let edit = command.edits_selection();
-                if edit && (self.dropdown.visible() || !self.settle_input().await) {
+                if edit
+                    && !matches!(command, Action::Focus(false))
+                    && (self.dropdown.visible() || !self.settle_input().await)
+                {
                     out.send(Event::Refused);
                 } else {
                     self.action(command)
@@ -391,6 +405,7 @@ impl Page {
                 web.grab_focus();
             }
             Action::Focus(false) => {
+                self.ime.end(None, true);
                 self.dropdown.dismiss();
                 GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE)
             }
@@ -413,9 +428,16 @@ impl Page {
                 self.muted = muted;
                 self.apply_sound();
             }
-            Action::Text(text) | Action::Paste(text) | Action::CommitComposition(text)
-                if !text.contains('\0') =>
-            {
+            Action::Compose {
+                text,
+                start,
+                end,
+                initial,
+            } => self.ime.update(text, start, end, initial),
+            Action::CommitComposition(text) => self.ime.end(Some(text), false),
+            Action::FinishComposition => self.ime.end(None, false),
+            Action::CancelComposition => self.ime.end(None, true),
+            Action::Text(text) | Action::Paste(text) if !text.contains('\0') => {
                 web.execute_editing_command_with_argument("InsertText", &text);
             }
             Action::Edit(edit) => web.execute_editing_command(match edit {

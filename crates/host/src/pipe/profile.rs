@@ -300,7 +300,7 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn paint(&self, display: &mut mellow_wayland::Profile) -> Result<()> {
-        let (events, flushed) = self
+        let (events, flushed, keyboard) = self
             .seat
             .as_ref()
             .map(|seat| seat.lock().unwrap().take())
@@ -316,7 +316,10 @@ impl Hub {
                 continue;
             };
             let frozen = route.state.frozen.load(Ordering::Acquire);
-            if !frozen && let Some(since) = *output.focus.lock().unwrap() {
+            if !frozen
+                && let Some(focus_time) = &output.focus
+                && let Some(since) = *focus_time.lock().unwrap()
+            {
                 focus = focus.max(Some((since, id)));
             }
             layout.insert(
@@ -324,7 +327,7 @@ impl Hub {
                 mellow_wayland::Viewport {
                     size: *output.viewport.lock().unwrap(),
                     frozen,
-                    focused: false,
+                    focused: !frozen && keyboard == Some(id),
                 },
             );
         }
@@ -458,6 +461,7 @@ impl Hub {
                     .lock()
                     .unwrap()
                     .handled(id)?;
+                self.notify();
                 continue;
             }
             // Drain the matching descriptor before looking up the route.
@@ -674,7 +678,10 @@ impl Pool {
     fn open(&mut self, url: String, size: Size, shield: bool) -> Result<PipeHost> {
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
-            output: self.hub.native.then(|| NativeOutput::new(size)),
+            output: self
+                .hub
+                .native
+                .then(|| NativeOutput::new(size, self.hub.seat.is_some())),
             ..State::default()
         });
         let control = Arc::new(Pending::default());
@@ -840,7 +847,7 @@ fn supervise(
                 .stdout(Stdio::piped())
                 .env(
                     "MELLOW_MODE",
-                    format!("{}-webkit{suffix}", mellow_surface::WEB_PROTOCOL),
+                    format!("{}{suffix}", mellow_surface::webkit_protocol()),
                 )
                 .env(
                     "MELLOW_WINDOWS",

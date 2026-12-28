@@ -2,6 +2,7 @@
 //! creates toplevels. HTML titles never become a Wayland routing key.
 mod dropdown;
 mod find;
+mod input;
 mod page;
 mod policy;
 mod session;
@@ -51,7 +52,7 @@ fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     if let Some(command) = args.next() {
         if command == "--probe" {
-            println!("{}-webkit", mellow_surface::WEB_PROTOCOL);
+            println!("{}", mellow_surface::webkit_protocol());
             return Ok(());
         }
         if command == "--version" {
@@ -70,11 +71,12 @@ fn main() -> Result<()> {
     }
     let namespace = env::var("MELLOW_WINDOWS")?;
     let mode = env::var("MELLOW_MODE")?;
-    let dedicated = mode == format!("{}-webkit-private", mellow_surface::WEB_PROTOCOL);
+    let protocol = mellow_surface::webkit_protocol();
+    let dedicated = mode == format!("{protocol}-private");
     ensure!(
         namespace.len() == 48
             && namespace.bytes().all(|c| c.is_ascii_alphanumeric())
-            && (dedicated || mode == format!("{}-webkit", mellow_surface::WEB_PROTOCOL))
+            && (dedicated || mode == protocol)
             && env::var("WAYLAND_DISPLAY")? == "wayland-0"
             && env::var("GDK_BACKEND")? == "wayland"
             && env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none(),

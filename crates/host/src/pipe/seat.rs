@@ -9,7 +9,7 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
-type Batch = (Vec<(ViewId, Input)>, Option<SyncSender<()>>);
+type Batch = (Vec<(ViewId, Input)>, Option<SyncSender<()>>, Option<ViewId>);
 
 #[derive(Default)]
 pub(super) struct Seat {
@@ -17,7 +17,8 @@ pub(super) struct Seat {
     events: Vec<(ViewId, Input)>,
     unflushed: bool,
     flushed: Option<SyncSender<()>>,
-    edit: Option<(ViewId, SyncSender<()>)>,
+    focus: Option<ViewId>,
+    edit: Option<(ViewId, bool, SyncSender<()>)>,
 }
 
 fn evdev(code: u16) -> Option<u32> {
@@ -98,7 +99,11 @@ fn key(code: u16, modifiers: u32, text: &str) -> Option<(u32, u32)> {
 
 impl Seat {
     pub(super) fn take(&mut self) -> Batch {
-        (std::mem::take(&mut self.events), self.flushed.take())
+        (
+            std::mem::take(&mut self.events),
+            self.flushed.take(),
+            self.focus,
+        )
     }
 
     // Keyboard and pointer activity goes through Wayland, while GTK
@@ -137,15 +142,21 @@ impl Seat {
             return None;
         }
         let (send, receive) = mpsc::sync_channel(1);
-        self.edit = Some((*id, send));
+        self.edit = Some((*id, matches!(command, WebAction::Focus(false)), send));
         Some(receive)
     }
 
     pub(super) fn handled(&mut self, id: ViewId) -> Result<()> {
-        let Some((expected, ack)) = self.edit.take() else {
+        let Some((expected, blur, ack)) = self.edit.take() else {
             anyhow::bail!("Unexpected edit receipt.");
         };
         ensure!(id == expected, "Unexpected edit target.");
+        // Losing Wayland focus makes GTK finalize the current preedit.
+        // Wait until the helper has resolved it according to the host's
+        // command before telling the display to move the keyboard.
+        if blur && self.focus == Some(id) {
+            self.focus = None;
+        }
         let _ = ack.try_send(());
         Ok(())
     }
@@ -190,6 +201,7 @@ impl Seat {
     pub(super) fn route(&mut self, message: &mut ProfileCommand) -> Result<bool> {
         let (id, command) = match message {
             ProfileCommand::Open { id, size, .. } => {
+                self.focus = Some(*id);
                 self.sizes.insert(*id, f64::from(size.factor()));
                 return Ok(false);
             }
@@ -201,6 +213,9 @@ impl Seat {
         };
         match command {
             Control::Close => {
+                if self.focus == Some(id) {
+                    self.focus = None;
+                }
                 self.sizes.remove(&id);
                 self.events.retain(|(view, _)| *view != id);
                 return Ok(false);
@@ -216,6 +231,11 @@ impl Seat {
                 self.push(id, Input::Scroll(*x * scale, *y * scale))?
             }
             Control::Input(event) => self.push(id, *event)?,
+            Control::Web(WebAction::Focus(true)) => {
+                self.focus = Some(id);
+                self.unflushed = true;
+                return Ok(false);
+            }
             Control::Web(WebAction::Leave) => self.push(id, Input::Motion(-20., -20.))?,
             Control::Web(WebAction::Click {
                 button,
@@ -223,6 +243,9 @@ impl Seat {
                 modifiers,
                 ..
             }) => {
+                if *down {
+                    self.focus = Some(id);
+                }
                 let code = match button {
                     Button::Left => 0x110,
                     Button::Right => 0x111,
@@ -296,6 +319,29 @@ mod tests {
         seat.take().1.unwrap().try_send(())?;
         done.try_recv()?;
         assert!(seat.before_control(&command).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn finishing_a_preedit_precedes_wayland_focus_loss() -> Result<()> {
+        let id = ViewId::MIN;
+        let mut seat = Seat::default();
+        seat.route(&mut ProfileCommand::Open {
+            id,
+            size: Size::new(720, 460),
+            url: "https://example.test/".into(),
+            shield: true,
+        })?;
+        let mut blur = ProfileCommand::Send {
+            id,
+            command: Control::Web(WebAction::Focus(false)),
+        };
+        assert!(!seat.route(&mut blur)?);
+        let done = seat.wait_for_edit(&blur).unwrap();
+        assert_eq!(seat.take().2, Some(id));
+        seat.handled(id)?;
+        done.try_recv()?;
+        assert_eq!(seat.take().2, None);
         Ok(())
     }
 

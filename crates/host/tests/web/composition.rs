@@ -42,7 +42,7 @@ fn gecko_composition() -> Result<()> {
     check(Tab::gecko)
 }
 
-fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
+pub(super) fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/ime", site.origin);
     let mut tab = open(&url)?;

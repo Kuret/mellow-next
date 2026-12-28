@@ -91,16 +91,16 @@ impl State {
 struct NativeOutput {
     viewport: Mutex<Size>,
     present: AtomicBool,
-    focus: Mutex<Option<Instant>>,
+    focus: Option<Mutex<Option<Instant>>>,
 }
 
 #[cfg(target_os = "linux")]
 impl NativeOutput {
-    fn new(size: Size) -> Self {
+    fn new(size: Size, uses_seat: bool) -> Self {
         Self {
             viewport: Mutex::new(Self::extent(size)),
             present: AtomicBool::new(false),
-            focus: Mutex::new(Some(Instant::now())),
+            focus: (!uses_seat).then(|| Mutex::new(Some(Instant::now()))),
         }
     }
 
@@ -333,7 +333,7 @@ impl PipeHost {
         };
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
-            output: backend.native().then(|| NativeOutput::new(size)),
+            output: backend.native().then(|| NativeOutput::new(size, false)),
             ..State::default()
         });
         let target = state.clone();
@@ -401,13 +401,17 @@ impl Host for PipeHost {
         }
         if self.web && action.valid() {
             #[cfg(target_os = "linux")]
-            if let Some(output) = &self.state.output
+            if let Some(focus) = self
+                .state
+                .output
+                .as_ref()
+                .and_then(|output| output.focus.as_ref())
                 && matches!(
                     action,
                     WebAction::Focus(_) | WebAction::Click { down: true, .. }
                 )
             {
-                *output.focus.lock().unwrap() =
+                *focus.lock().unwrap() =
                     (!matches!(action, WebAction::Focus(false))).then(Instant::now);
                 self.notify();
             }

@@ -9,6 +9,13 @@ use std::io::{Read, Write};
 /// exact marker in the release binaries before it distributes them.
 pub const WEB_PROTOCOL: &str = "MellowNext-Web-v19";
 
+/// The GTK input seat waits for edit receipts, including preedit updates.
+/// Refuse helpers with the old acknowledgment rules before opening a page.
+#[cfg(target_os = "linux")]
+pub fn webkit_protocol() -> String {
+    format!("{WEB_PROTOCOL}-webkit-v2")
+}
+
 /// Leave room for Chromium's Default directory, its subdirectories and
 /// SQLite sidecars in code paths that still use legacy Win32 APIs.
 #[cfg(windows)]
@@ -158,7 +165,14 @@ impl WebAction {
     pub fn edits_selection(&self) -> bool {
         matches!(
             self,
-            Self::Text(_) | Self::Paste(_) | Self::CommitComposition(_) | Self::Edit(_)
+            Self::Focus(false)
+                | Self::Text(_)
+                | Self::Paste(_)
+                | Self::Compose { .. }
+                | Self::CommitComposition(_)
+                | Self::FinishComposition
+                | Self::CancelComposition
+                | Self::Edit(_)
         )
     }
 }

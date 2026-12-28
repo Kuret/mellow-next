@@ -371,3 +371,8 @@ fn webkit_dropdown_cancel() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+#[ignore = "Requires WebKitGTK and the WebKit helper"]
+fn webkit_composition() -> Result<()> {
+    composition::check(private)
+}
