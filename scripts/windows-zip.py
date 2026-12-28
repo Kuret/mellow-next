@@ -86,6 +86,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
     else:
         files = {name: binaries / name for name in EXECUTABLES}
     files["credits/lucide-license.txt"] = ROOT / "artwork/lucide/LICENSE"
+    files["credits/gpui-renderer-d3d11.txt"] = ROOT / "vendor/gpui_renderer_d3d11/LICENSE-APACHE"
     files["credits/adaway.txt"] = ROOT / "crates/address/data/adaway.txt"
     for name in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
         files[f"credits/{name}"] = ROOT / "crates/blocking/data" / name

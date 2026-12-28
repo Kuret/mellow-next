@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/gpui_renderer_wgpu"]
+exclude = ["vendor/gpui_renderer_wgpu", "vendor/gpui_renderer_d3d11"]
 resolver = "3"
 
 [workspace.package]
@@ -40,6 +40,7 @@ debug = 0
 
 [patch.crates-io]
 gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [profile.release]
 strip = "debuginfo"
