@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# cc-rs detects Clang and supplies the Rust target. Zig expects a shorter
+# spelling. Keep the actual CPU and ABI explicit for every build script.
+set -euo pipefail
+case "${MELLOW_CPU:?}" in x86_64|aarch64) ;; *) exit 2 ;; esac
+args=()
+for arg in "$@"; do
+    [[ "$arg" == "--target=$MELLOW_CPU-unknown-linux-musl" ]] || args+=("$arg")
+done
+exec zig cc -target "$MELLOW_CPU-linux-musl" "${args[@]}"
