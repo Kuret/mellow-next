@@ -10,6 +10,14 @@ Mellow Next verifies the release again before downloading. **Cancel** removes th
 
 Close the browser before trying the new build. Extract it to a new folder. Back up test profiles first and use a copy to test the upgrade. Opening a profile in a newer engine can change the profile. Keep the old binary and a profile backup taken before the upgrade. The updater never opens the archive, runs an installer or replaces the running browser.
 
+## In a configured Android build
+
+In an ordinary Space, open **Settings → Browser updates**. Choose **Check for updates** to fetch signed metadata. Check the build number and size. Choose **Download build** followed by the build number. Mellow Next checks the release again and saves the file in the app’s private cache. **Cancel** or closing the menu discards the download.
+
+Mellow Next checks the APK’s package name, [version code](https://developer.android.com/studio/publish/versioning), SDK requirements and native libraries. The [current signing certificates](https://developer.android.com/reference/android/content/pm/SigningInfo#getApkContentsSigners()) must match the installed app’s certificates. A change of signer, including a planned rotation, requires separate review.
+
+After verification, choose **Save APK…** and select a new file. Mellow Next checks the digest again as it writes. If you decide to update, open that file in your files app and review the Android installer prompt. Mellow Next cannot install the update for you.
+
 ## Rehearse locally
 
 Use Linux with Python 3.11 or newer, OpenSSL and the [desktop build tools](BUILD.md#desktop). Build the verifier and install [tuftool](https://github.com/awslabs/tough/blob/develop/tuftool/README.md) with its lockfile. The [TUF client](../crates/update/src/lib.rs) uses tough 0.24.1. Check [upstream advisories](https://aws.amazon.com/security/security-bulletins/2026-019-aws/) before changing either pin.
@@ -35,6 +43,16 @@ python3 -B scripts/test-browser-update.py \
 
 Without `--package` it uses a small fixture. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
 
+### Check the Android menu
+
+Use the [Android build tools](BUILD.md#mobile) with `apksigner`, `aapt2` and `zipalign` on your path. Run this separately from other Android builds. Keep the four release variables and `MELLOW_TRIAL` unset.
+
+```sh
+python3 -B scripts/test-android-update.py --screenshots "$PWD/target/update-checks"
+```
+
+The test builds two debug APKs with a disposable release channel and verifies their signatures. It runs the Compose menu in Robolectric against a temporary HTTPS mirror. It cancels the first transfer, retries and compares the saved file with the signed APK. Robolectric supplies the package records and the file picker. The desktop JVM loads the native verifier built for the host. A device test still needs to check Android’s package manager, network trust, files app and installer.
+
 ### Check both engine upgrades
 
 Use the personal Linux package built with both engines. Install bubblewrap with working user namespaces. Allow disk space for a second Gecko source tree, both versions of Chromium and temporary profiles. The [older Gecko fixture](../scripts/tests/prior_gecko.py) uses the [Mozilla 162.0.1 archives](https://archive.mozilla.org/pub/firefox/releases/162.0.1/) in a separate build directory. The [CEF fixture](../scripts/tests/release_patch.py) checks a pinned SHA-256 before extracting the [earlier Chromium client](https://cef-builds.spotifycdn.com/index.html). Neither older runtime belongs in a release.
@@ -53,7 +71,7 @@ This runs the previous engines and the engines from the verified download in a n
 
 ## Prepare a channel
 
-Use a separate release directory for each channel. Configure the desktop **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
+Use a separate release directory for each channel. Configure desktop and direct Android distributions **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
 
 | Variable | Value |
 |---|---|
@@ -61,6 +79,8 @@ Use a separate release directory for each channel. Configure the desktop **at bu
 | `MELLOW_RELEASE_URL` | HTTPS directory ending in `/` without credentials, query or fragment |
 | `MELLOW_RELEASE_CHANNEL` | `preview` or `stable` |
 | `MELLOW_RELEASE_BUILD` | Positive build number of this package |
+
+For Android, the build number sets `versionCode` and must be between 1 and 2,100,000,000. The release builder rejects a mismatch between the release build number and the APK manifest. The configured debug output goes to `android/app/build/channel/outputs/apk/debug/app-debug.apk`. Keep test keys and builds out of production. Direct updates use the Mozilla root certificates bundled with the Android verifier. Local and paired test builds omit the updater library.
 
 The [HTTPS client](../crates/update/src/transport.rs) requires TLS 1.3, rejects redirects and has no access to the browser’s cookies or sync credentials. It accepts only the configured release directory. The server sees the client address, request times and file names. The [TUF roles](https://theupdateframework.io/docs/metadata/) separate who can authorize packages from who can publish a fresh timestamp. Keep private keys off the mirror. Distribute the initial root through an independently trusted build. Never take it from an unverified download or a sync message.
 

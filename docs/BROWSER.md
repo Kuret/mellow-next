@@ -286,9 +286,9 @@ The browser encrypts each saved profile with a separate key protected by Windows
 
 The file you import, explicit `--profile` files, lab data and the two-device host’s test credentials stay unencrypted. Anyone with those test keys can read ordinary and passwordless isolated tabs. Protected Spaces still require their own passwords.
 
-## Desktop updates
+## Browser updates
 
-Only builds with a configured [signed release channel](UPDATES.md) have **Settings → Browser updates**. From an ordinary Space, choose **Check for updates** to see the build number and size. Choose **Download build** to save the verified archive in Downloads. The browser leaves installation to you. The Windows and Android trial has no update channel.
+Only builds with a configured [signed release channel](UPDATES.md) have **Settings → Browser updates**. From an ordinary Space, choose **Check for updates** to see the build number and size. Choose **Download build** followed by the build number to start a transfer. Desktop saves the verified archive in Downloads. On Android, choose **Save APK…** after verification and select a new file. You decide when to install the update. The Windows and Android trial has no update channel.
 
 ## Limits of this build
 

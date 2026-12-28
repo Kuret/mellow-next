@@ -181,7 +181,7 @@ The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2
 
 ## Mobile
 
-**Android** · On Linux or macOS use JDK 21, the Android SDK platform 37.2, build tools and NDK 29.0.14206865. Set `ANDROID_HOME` to the SDK root. Gradle generates Kotlin bindings and builds both Rust libraries before packaging.
+**Android** · On Linux or macOS use JDK 21, the Android SDK platform 37.2, build tools and NDK 29.0.14206865. Set `ANDROID_HOME` to the SDK root. Gradle generates the Kotlin bindings and packages the shared Rust core for each supported architecture.
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
@@ -200,7 +200,7 @@ The script packages the current commit. It compiles each static library from tha
 
 ## Signed releases
 
-Follow [Check a signed release](UPDATES.md) to verify personal packages, test the desktop menu on a private display or run the offline engine upgrade checks. Run those checks separately from packaging.
+Follow [Check a signed release](UPDATES.md) to verify personal packages, test the desktop and Android update menus or run the offline engine upgrade checks. Run those checks separately from packaging.
 
 ## Reproduce the checks
 
