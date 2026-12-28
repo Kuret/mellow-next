@@ -1226,7 +1226,7 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     key("w")
     left.title("Walks near the lake · Mellow Next")
     print(
-        "Copy link saved only the destination address. Middle-click created a tab without loading it."
+        "Only the destination address went to the clipboard. Middle-click created a tab without loading it."
     )
     key("l", value=base + "/moving-links")
     left.pixel(color, x=800)
@@ -1374,7 +1374,7 @@ def exercise_groups(left, right, send, base, visits, mixed):
     tap(1)
     wait("nested tabs expanded", lambda: left.has_site_icon(198, 26))
     print(
-        "A context-created subfolder accepted a noncontiguous selection in sidebar order."
+        "A subfolder created from the folder menu accepted a noncontiguous selection in sidebar order."
     )
     tap(2, "shift")
     menu(2, 2, "Weekend")
