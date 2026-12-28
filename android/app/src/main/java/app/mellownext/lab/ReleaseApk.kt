@@ -50,7 +50,7 @@ internal data class ReleaseApk(val build: Int, val bytes: Long, val sha256: Stri
                 current.code() != installed.toLong() ||
                 build <= installed ||
                 target.code() != build.toLong() ||
-                target.splitNames?.isNotEmpty() == true
+                !target.splitNames.isNullOrEmpty()
         )
             return false
         val old = current.applicationInfo ?: return false
