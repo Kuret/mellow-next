@@ -1982,7 +1982,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
 
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, linked=False,
-    three=False, four=False, webkit=False
+    three=False, four=False, webkit=False, ladybird=False
 ):
     width = 1820 if four else 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -2027,6 +2027,9 @@ def exercise_pointer(
             time.sleep(0.18)
 
         clients = []
+        shell = os.environ.copy()
+        if ladybird:
+            shell["MELLOW_LADYBIRD_SITE_PORT"] = base.rsplit(":", 1)[1]
         for i in (1, 2):
             process = start(
                 f"peer-{i}",
@@ -2035,6 +2038,7 @@ def exercise_pointer(
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                env=shell if i == 1 else None,
             )
             wait("window layout", lambda count=i: len(windows(APP_ID)) == count)
             clients.append(process)
@@ -2050,7 +2054,12 @@ def exercise_pointer(
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed)
         if fullscreen:
-            return exercise_fullscreen(left, right, send, base, visits)
+            exercise_fullscreen(left, right, send, base, visits)
+            if ladybird:
+                binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
+                assert len(renderer_children(clients[0], binary)) == 1
+                assert not renderer_children(clients[1], binary)
+            return
         if links:
             return exercise_links(left, right, send, base, visits, change, mixed)
         key("n", value="Trails")
@@ -5087,10 +5096,8 @@ if __name__ == "__main__":
         action="store_true",
         help="compare Chromium, Gecko and WebKit",
     )
-    mode.add_argument(
-        "--ladybird-sites",
-        action="store_true",
-        help="test Ladybird site data in the offline lab",
+    cli.add_argument(
+        "--ladybird", action="store_true", help="use Ladybird in the offline lab"
     )
     mode.add_argument(
         "--four-engines",
@@ -5131,9 +5138,11 @@ if __name__ == "__main__":
         cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads or --device-sites.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
-    if args.ladybird_sites and args.mixed:
-        cli.error("Use --ladybird-sites on its own.")
-    if (args.four_engines or args.ladybird_sites) and not os.getenv("MELLOW_LADYBIRD"):
+    if args.ladybird and (
+        args.mixed or args.webkit or not (args.fullscreen or args.device_sites)
+    ):
+        cli.error("Use --ladybird with --fullscreen or --device-sites.")
+    if (args.four_engines or args.ladybird) and not os.getenv("MELLOW_LADYBIRD"):
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
@@ -5159,6 +5168,7 @@ if __name__ == "__main__":
                 three=args.three_engines,
                 four=args.four_engines,
                 webkit=args.webkit,
+                ladybird=args.ladybird,
             )
             if args.organize
             or args.links
@@ -5191,8 +5201,8 @@ if __name__ == "__main__":
             if args.dialogs
             else partial(exercise_downloads, webkit=args.webkit)
             if args.downloads
-            else partial(exercise_device_sites, webkit=args.webkit, ladybird=args.ladybird_sites)
-            if args.device_sites or args.ladybird_sites
+            else partial(exercise_device_sites, webkit=args.webkit, ladybird=args.ladybird)
+            if args.device_sites
             else exercise_persistent
             if args.persistent
             else partial(exercise_storage, packaged_ubo=args.packaged_ubo)
