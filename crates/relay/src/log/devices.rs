@@ -110,6 +110,7 @@ fn remove(tx: &Connection, actor: Id, request: Removal) -> Result<Reply> {
     tx.execute("UPDATE admissions SET retired=1, card=NULL WHERE device IN (SELECT device FROM devices WHERE revoked=1)",[])?;
     // An approval in progress only carries the previous key history.
     tx.execute("DELETE FROM invitations", [])?;
+    tx.execute("DELETE FROM join_checkpoint", [])?;
     let revision = package.revision;
     tx.execute(
         "INSERT INTO delivery(singleton,number,stamp,author,target,sealed) VALUES(1,?,?,?,?,?)

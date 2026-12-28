@@ -1,0 +1,187 @@
+//! A cache miss always leaves the ordered log intact. A new client can use
+//! a checkpoint only before it has ever been an author in this stream.
+use super::{
+    Connection, Envelope, Id, Log, OptionalExtension, Result, Revision, Seq, Stream,
+    TransactionBehavior, devices, params, setup,
+};
+use mellow_wire::checkpoint::{INTERVAL, MAX_BYTES, Point, valid_length};
+
+const TOTAL: usize = 32 * 1024 * 1024;
+
+pub(crate) struct Saved {
+    pub point: Point,
+    pub tip: Envelope,
+    pub sealed: Vec<u8>,
+}
+
+fn eligible(
+    db: &Connection,
+    server: Id,
+    device: Id,
+    stream: Stream,
+    revision: Revision,
+) -> Result<bool> {
+    if server != stream.server || !revision.valid() || devices::latest(db)? != revision {
+        return Ok(false);
+    }
+    let Some(owner) = setup::personal(db, server)? else {
+        return Ok(false);
+    };
+    if !Log::member(db, device, owner.scope)? {
+        return Ok(false);
+    }
+    // A personal relay may also contain a synthetic stream. Never infer
+    // membership from an unrelated enrollment or from a supplied parent.
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM admissions a JOIN streams s ON s.scope=?1 AND s.epoch=?2
+        LEFT JOIN scopes child ON child.child=s.scope
+        WHERE a.device=?3 AND a.scope=?4 AND a.epoch=?5 AND a.retired=0 AND
+        (s.scope=a.scope OR (child.parent=a.scope AND child.parent_epoch=a.epoch)))",
+        params![
+            stream.scope.to_string(),
+            stream.epoch.to_string(),
+            device.to_string(),
+            owner.scope.to_string(),
+            owner.epoch.to_string()
+        ],
+        |r| r.get(0),
+    )?)
+}
+
+fn tip(db: &Connection, point: Point) -> Result<Option<Envelope>> {
+    let raw: Option<Vec<u8>> = db
+        .query_row(
+            "SELECT l.envelope FROM log l JOIN streams s USING(scope)
+        WHERE l.scope=?1 AND l.seq=?2 AND l.op=?3 AND s.head>=?2 AND length(l.envelope)<=?4",
+            params![
+                point.stream.scope.to_string(),
+                point.seq,
+                point.op.to_string(),
+                mellow_wire::MAX_FRAME
+            ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else { return Ok(None) };
+    let envelope: Envelope = serde_json::from_slice(&raw)?;
+    Ok(point.matches(&envelope).then_some(envelope))
+}
+
+fn accepts(db: &Connection, server: Id, device: Id, point: Point, bytes: u32) -> Result<bool> {
+    if !point.valid()
+        || point.author != device
+        || !valid_length(bytes)
+        || !eligible(db, server, device, point.stream, point.revision)?
+        || tip(db, point)?.is_none()
+    {
+        return Ok(false);
+    }
+    let scope = point.stream.scope.to_string();
+    let previous: Option<Seq> = db
+        .query_row(
+            "SELECT seq FROM join_checkpoint WHERE scope=?",
+            [&scope],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if previous.is_some_and(|seq| point.seq < seq.saturating_add(INTERVAL)) {
+        return Ok(false);
+    }
+    let used: usize = db.query_row(
+        "SELECT COALESCE(SUM(length(sealed)),0) FROM join_checkpoint WHERE scope!=?",
+        [&scope],
+        |r| r.get(0),
+    )?;
+    Ok(used.saturating_add(bytes as usize) <= TOTAL)
+}
+
+impl Log {
+    pub(crate) fn checkpoint_access(
+        &self,
+        device: Id,
+        stream: Stream,
+        revision: Revision,
+    ) -> Result<bool> {
+        eligible(&self.db, self.server, device, stream, revision)
+    }
+
+    pub(crate) fn offers_checkpoint(&self, device: Id, point: Point, bytes: u32) -> Result<bool> {
+        accepts(&self.db, self.server, device, point, bytes)
+    }
+
+    pub(crate) fn save_checkpoint(
+        &mut self,
+        device: Id,
+        point: Point,
+        sealed: Vec<u8>,
+    ) -> Result<bool> {
+        if sealed.len() > MAX_BYTES {
+            return Ok(false);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The socket never holds the database lock. Membership, delivery
+        // revision, quota and a racing newer publisher must all be rechecked.
+        if !accepts(&tx, self.server, device, point, sealed.len() as u32)? {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO join_checkpoint(scope,seq,point,sealed) VALUES(?,?,?,?)
+             ON CONFLICT(scope) DO UPDATE SET seq=excluded.seq,point=excluded.point,sealed=excluded.sealed",
+            params![point.stream.scope.to_string(),point.seq,serde_json::to_vec(&point)?,sealed])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub(crate) fn load_checkpoint(
+        &self,
+        device: Id,
+        stream: Stream,
+        revision: Revision,
+    ) -> Result<Option<Saved>> {
+        let tx = self.db.unchecked_transaction()?;
+        if !eligible(&tx, self.server, device, stream, revision)? {
+            return Ok(None);
+        }
+        let scope = stream.scope.to_string();
+        let data:Option<(Seq,Vec<u8>,u32)>=tx.query_row(
+            "SELECT seq,point,length(sealed) FROM join_checkpoint WHERE scope=? AND length(point)<=1024",
+            [&scope], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let Some((seq, raw, bytes)) = data else {
+            return Ok(None);
+        };
+        let point: Point = serde_json::from_slice(&raw)?;
+        if !point.valid()
+            || point.stream != stream
+            || point.seq != seq
+            || point.revision != revision
+            || !valid_length(bytes)
+            || !eligible(&tx, self.server, point.author, stream, revision)?
+        {
+            return Ok(None);
+        }
+        // Never skip an unknown earlier edit made with this device identity,
+        // or use a cached point to conceal a missing prefix.
+        let complete: bool = tx.query_row(
+            "SELECT (SELECT count(*) FROM log WHERE scope=?1 AND seq BETWEEN 1 AND ?2)=?2
+            AND NOT EXISTS(SELECT 1 FROM log WHERE scope=?1 AND author=?3)",
+            params![scope, seq, device.to_string()],
+            |r| r.get(0),
+        )?;
+        if !complete {
+            return Ok(None);
+        }
+        let Some(tip) = tip(&tx, point)? else {
+            return Ok(None);
+        };
+        let sealed = tx.query_row(
+            "SELECT sealed FROM join_checkpoint WHERE scope=?",
+            [&scope],
+            |r| r.get(0),
+        )?;
+        Ok(Some(Saved { point, tip, sealed }))
+    }
+}
+#[cfg(test)]
+mod tests;

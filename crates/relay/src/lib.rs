@@ -1,4 +1,5 @@
 mod admission;
+mod checkpoint;
 mod direct;
 pub use direct::serve_direct;
 #[cfg(target_os = "linux")]
@@ -56,6 +57,7 @@ pub fn traced_router(db: Log, trace: Option<tokio::sync::mpsc::Sender<CommitTrac
     let mut routes = Router::new().route("/v1/live", get(upgrade));
     if db.is_personal() {
         routes = routes
+            .route(mellow_wire::checkpoint::PATH, get(checkpoint::upgrade))
             .route("/v1/link", get(register::upgrade))
             .route("/v1/devices", get(register::upgrade))
             .route("/v1/recovery", get(register::upgrade));

@@ -6,6 +6,7 @@ pub use archive::Archive;
 mod rebuild;
 #[cfg(feature = "restore")]
 pub use rebuild::Rebuild;
+mod checkpoint;
 mod devices;
 mod invitation;
 mod recovery;

@@ -36,6 +36,18 @@ async fn each_role_gets_one_bounded_request() {
     let mut log = Log::create(&dir.path().join("relay")).unwrap();
     let code = log.first_device("wss://my.example/v1/live", false).unwrap();
     let address = server(log).await;
+    let checkpoint = mellow_wire::checkpoint::PATH;
+    denied(auth(&address, checkpoint, code.permit()), 401).await;
+    denied(
+        auth(&address, &format!("{checkpoint}?query=1"), code.permit()),
+        403,
+    )
+    .await;
+    let mut from_page = auth(&address, checkpoint, code.permit());
+    from_page
+        .headers_mut()
+        .insert("origin", "https://my.example".parse().unwrap());
+    denied(from_page, 403).await;
     denied(auth(&address, "/v1/devices", code.permit()), 401).await;
     denied(auth(&address, "/v1/devices?query=1", code.permit()), 403).await;
     let mut cross = auth(&address, "/v1/devices", code.permit());
@@ -92,6 +104,7 @@ async fn each_role_gets_one_bounded_request() {
     assert!(!matches!(bad.next().await, Some(Ok(Message::Text(_)))));
     denied(auth(&address, "/v1/live", &token), 401).await;
     let lab = server(Log::create(&dir.path().join("lab")).unwrap()).await;
+    denied(auth(&lab, checkpoint, &token), 404).await;
     denied(auth(&lab, "/v1/link", &token), 404).await;
     denied(auth(&lab, "/v1/devices", &token), 404).await;
     denied(auth(&lab, "/v1/recovery", &token), 404).await;
