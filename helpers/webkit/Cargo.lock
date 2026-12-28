@@ -843,8 +843,6 @@ dependencies = [
  "mellow-address",
  "mellow-blocking",
  "mellow-surface",
- "serde_json",
- "url",
  "webkit6",
 ]
 

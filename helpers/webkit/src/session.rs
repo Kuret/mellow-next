@@ -72,48 +72,26 @@ pub fn open(saved: Option<&Path>, dedicated: bool) -> Result<NetworkSession> {
     Ok(session)
 }
 
-fn rule(host: &str) -> serde_json::Value {
-    // Match the request host, not the domain that initiated it. Keep
-    // top-level documents out of the list, as on iOS.
-    let host = host.replace('.', r"\.");
-    serde_json::json!({
-        "trigger": {
-            "url-filter":format!(r"^https?://([^/:?#@]+\.)?{host}\.?[:/]"),
-            "url-filter-is-case-sensitive":true,
-            "resource-type":["image","style-sheet","script","font","raw","media"]
-        },
-        "action":{"type":"block"}
-    })
+/// Run on the packaging host. Only the pinned rules go into this store.
+pub async fn compile(path: &Path) -> Result<UserContentFilter> {
+    let store = UserContentFilterStore::new(utf8(path)?);
+    let data = glib::Bytes::from_owned(mellow_blocking::webkit_rules()?);
+    let id = mellow_blocking::WEBKIT_FILTER_ID;
+    store.save_future(id, &data).await?;
+    Ok(store.load_future(id).await?)
 }
 
-/// The compiled rule store is local to this process's temporary home.
 pub async fn shield() -> Result<UserContentFilter> {
-    let path = env::current_dir()?.join("filter");
-    let store = UserContentFilterStore::new(utf8(&path)?);
-    let list: Vec<_> = mellow_address::filter_domains()
-        .into_iter()
-        .map(rule)
-        .collect();
-    let data = glib::Bytes::from_owned(serde_json::to_vec(&list)?);
-    Ok(store.save_future("mellow", &data).await?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn shield_matches_only_at_a_host_boundary() {
-        let rule = rule("ad.test");
-        assert_eq!(
-            rule["trigger"]["url-filter"],
-            r"^https?://([^/:?#@]+\.)?ad\.test\.?[:/]"
-        );
-        assert!(
-            !rule["trigger"]["resource-type"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|k| k == "document")
-        );
+    let mut bundled = env::current_exe()?;
+    bundled.set_file_name("webkit-filters");
+    if bundled.is_dir() && !bundled.is_symlink() {
+        let store = UserContentFilterStore::new(utf8(&bundled)?);
+        if let Ok(filter) = store.load_future(mellow_blocking::WEBKIT_FILTER_ID).await {
+            return Ok(filter);
+        }
     }
+    // A distribution upgrade may change WebKit's binary format. Never
+    // disable protection if that happens. Recompile in the disposable
+    // helper home, without trying to modify the installation.
+    compile(&env::current_dir()?.join("filter")).await
 }

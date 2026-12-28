@@ -47,8 +47,20 @@ fn main() -> Result<()> {
         (a, b, c) >= (2, 54, 6),
         "WebKitGTK 2.54.6 or later is required."
     );
-    if env::args().nth(1).as_deref() == Some("--version") {
-        println!("WebKitGTK {a}.{b}.{c}");
+    let mut args = env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        if command == "--version" {
+            println!("WebKitGTK {a}.{b}.{c}");
+            return Ok(());
+        }
+        ensure!(command == "--compile-filters", "Unknown WebKit option.");
+        let path = PathBuf::from(
+            args.next()
+                .context("Specify a new directory for the WebKit filters.")?,
+        );
+        ensure!(args.next().is_none(), "Provide just one filter directory.");
+        std::fs::create_dir(&path)?;
+        glib::MainContext::default().block_on(session::compile(&path))?;
         return Ok(());
     }
     let namespace = env::var("MELLOW_WINDOWS")?;
