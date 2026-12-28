@@ -355,6 +355,8 @@ impl WebEvent {
 }
 
 pub enum Packet {
+    /// Response to Prepare. No view exists yet.
+    Prepared,
     Pixels(Frame),
     /// The matching view ID and its one-use descriptor have already been
     /// queued on the private command socket. Never sent to a pipe-only host.
@@ -372,6 +374,7 @@ impl Packet {
         let mut signature = [0; 4];
         reader.read_exact(&mut signature)?;
         match &signature {
+            b"MLP1" => Ok(Self::Prepared),
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
             #[cfg(target_os = "linux")]
@@ -400,6 +403,11 @@ impl Packet {
 
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         match self {
+            Self::Prepared => {
+                out.write_all(b"MLP1")?;
+                out.flush()?;
+                Ok(())
+            }
             Self::Pixels(frame) => frame.write(out),
             #[cfg(target_os = "windows")]
             Self::Direct3D(offer) => {

@@ -10,6 +10,9 @@ pub type ViewId = NonZeroU32;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum ProfileCommand {
+    /// Ask the profile's UI thread to reply before disclosing a new address.
+    /// This step alone must not create a view or initiate a request.
+    Prepare(ViewId),
     Open {
         id: ViewId,
         size: Size,
@@ -39,7 +42,7 @@ impl ProfileCommand {
             Self::SettleInput(_) => {}
             #[cfg(target_os = "windows")]
             Self::Received(_) => {}
-            Self::Shutdown => {}
+            Self::Prepare(_) | Self::Shutdown => {}
         }
         Ok(())
     }
@@ -123,6 +126,29 @@ mod tests {
             let reply = ProfileReply::read(&mut bytes.as_slice())?.unwrap();
             assert_eq!(reply.id, id);
             assert!(matches!(reply.packet, Some(Packet::EditHandled(actual)) if actual == allowed));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn checking_a_profile_never_carries_the_destination() -> Result<()> {
+        for id in [ViewId::MIN, ViewId::MAX] {
+            let query = ProfileCommand::Prepare(id);
+            let mut bytes = vec![];
+            query.write(&mut bytes)?;
+            assert_eq!(bytes, format!("{{\"Prepare\":{id}}}\n").as_bytes());
+            assert_eq!(ProfileCommand::read(&mut bytes.as_slice())?, query);
+            bytes.clear();
+            ProfileReply {
+                id,
+                packet: Some(Packet::Prepared),
+            }
+            .write(&mut bytes)?;
+            assert_eq!(&bytes[..4], &id.get().to_le_bytes());
+            assert_eq!(&bytes[4..], b"MLP1");
+            let reply = ProfileReply::read(&mut bytes.as_slice())?.unwrap();
+            assert_eq!(reply.id, id);
+            assert!(matches!(reply.packet, Some(Packet::Prepared)));
         }
         Ok(())
     }

@@ -179,6 +179,7 @@ pub(super) fn run(saved: bool) -> Result<()> {
         });
         let delay = if views.is_empty() { 25 } else { 3 };
         match commands.recv_timeout(Duration::from_millis(delay)) {
+            Ok(ProfileCommand::Prepare(id)) => writer.prepared(id),
             Ok(ProfileCommand::Open {
                 id,
                 size,

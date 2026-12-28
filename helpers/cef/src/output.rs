@@ -22,6 +22,7 @@ impl Pending {
 
 enum Ready {
     Data(Arc<Output>),
+    Prepared(ViewId),
     Closed(ViewId),
     Heartbeat,
 }
@@ -46,6 +47,10 @@ impl Writer {
                         }
                         continue;
                     }
+                    Ready::Prepared(id) => ProfileReply {
+                        id,
+                        packet: Some(Packet::Prepared),
+                    },
                     Ready::Closed(id) => ProfileReply { id, packet: None },
                     Ready::Data(output) => {
                         let packet = match output.next() {
@@ -97,6 +102,10 @@ impl Writer {
 
     pub fn heartbeat(&self) {
         let _ = self.send.send(Ready::Heartbeat);
+    }
+
+    pub fn prepared(&self, id: ViewId) {
+        let _ = self.send.send(Ready::Prepared(id));
     }
 
     pub fn closed(&self, id: ViewId) {

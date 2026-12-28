@@ -158,6 +158,7 @@ fn main() -> Result<()> {
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
             match command {
+                ProfileCommand::Prepare(id) => Output(id).write(Some(Packet::Prepared)),
                 ProfileCommand::Open {
                     id,
                     size,
