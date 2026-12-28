@@ -63,6 +63,9 @@ pub fn open(saved: Option<&Path>, dedicated: bool) -> Result<NetworkSession> {
         );
         session
     };
+    if let Some(manager) = session.website_data_manager() {
+        manager.set_favicons_enabled(true);
+    }
     session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
     session.set_persistent_credential_storage_enabled(false);
     session.set_itp_enabled(true);

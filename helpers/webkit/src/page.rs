@@ -30,6 +30,24 @@ pub fn script(web: &WebView, source: &str) {
 }
 
 fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
+    web.connect_favicon_notify(move |web| {
+        if let Some(texture) = web.favicon()
+            && let Some(url) = web.uri().filter(|v| web_url(v))
+        {
+            let width = texture.width() as u32;
+            let height = texture.height() as u32;
+            if (1..=64).contains(&width) && (1..=64).contains(&height) {
+                let mut bgra = vec![0; (width * height * 4) as usize];
+                texture.download(&mut bgra, (width * 4) as usize);
+                out.send(Event::Icon {
+                    url: url.to_string(),
+                    width,
+                    height,
+                    bgra,
+                });
+            }
+        }
+    });
     web.connect_enter_fullscreen(move |_| {
         out.send(Event::Fullscreen(true));
         false
