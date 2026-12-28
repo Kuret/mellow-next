@@ -168,13 +168,19 @@ scripts/webkit-lab.sh
 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh
 ```
 
-The first command builds the debug helper and runs the WebKit tests. For the [three-engine check](RESULTS.md#linux-webkit), build the pointer and run this from the repository root with `MELLOW_BIN` pointing to the extracted `Mellow-Next` directory. Use the same private display tools as the other desktop checks below.
+The first command builds the debug helper and runs the WebKit tests. For the [Linux WebKit checks](RESULTS.md#linux-webkit), build the pointer and input method examples and run these commands from the repository root with `MELLOW_BIN` pointing to the extracted `Mellow-Next` directory. Use the same private display tools as the other desktop checks below.
 
 ```sh
-cargo build --locked -p mellow-wayland --example smoke-pointer
+cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
 export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
-MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit" python3 scripts/browser-smoke.py --three-engines
+export MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit"
+python3 scripts/browser-smoke.py --three-engines
+python3 scripts/browser-smoke.py --webkit --preedit
+python3 scripts/browser-smoke.py --webkit --fullscreen
+scripts/webkit-sites.sh
 ```
+
+The last command uses OpenSSL 3 and bubblewrap. It creates a temporary certificate for the HTTPS test site and trusts it only inside a private network and mount namespace. WebKitGTK needs HTTPS to save the test page’s Secure cookie, even on loopback.
 
 The optional package contains the helper and its compiled filters. Install WebKitGTK separately. Use `./Mellow-Next --webkit` to enable the helper in the extracted build.
 
