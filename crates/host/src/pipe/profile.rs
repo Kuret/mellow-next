@@ -16,6 +16,8 @@ pub struct SiteData {
     chromium: Option<Pool>,
     gecko: Option<Pool>,
     webkit: Option<Pool>,
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    ladybird: Option<Pool>,
     draining: Vec<Pool>,
 }
 
@@ -47,6 +49,8 @@ impl SiteData {
 
     fn pools(&self) -> impl Iterator<Item = &Pool> {
         let active = self.chromium.iter().chain(&self.gecko).chain(&self.webkit);
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        let active = active.chain(&self.ladybird);
         active.chain(&self.draining)
     }
 
@@ -151,6 +155,22 @@ impl SiteData {
         )
     }
 
+    /// Only the offline storage fixture can use a Ladybird profile. No
+    /// command or saved preference in the browser can select this path.
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    pub fn ladybird_probe(
+        &mut self,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        ensure!(
+            binary.is_absolute() && ladybird_url(&url),
+            "Ladybird requires a local test page."
+        );
+        self.open(binary, url, size, Backend::LadybirdProfile)
+    }
+
     fn open(
         &mut self,
         binary: PathBuf,
@@ -170,6 +190,8 @@ impl SiteData {
             Backend::Gecko { .. } => (&mut self.gecko, Engine::Gecko, true),
             #[cfg(target_os = "linux")]
             Backend::WebKit { filtering, .. } => (&mut self.webkit, Engine::WebKit, filtering),
+            #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+            Backend::LadybirdProfile => (&mut self.ladybird, Engine::LadybirdLab, true),
             #[cfg(target_os = "linux")]
             Backend::LadybirdProbe { .. } => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
@@ -230,6 +252,22 @@ pub(super) struct Hub {
     retired: AtomicBool,
     last_heartbeat: Mutex<Option<Instant>>,
     routes: Mutex<BTreeMap<ViewId, Route>>,
+}
+
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+fn ladybird_url(url: &str) -> bool {
+    let Some((port, path)) = url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|u| u.split_once('/'))
+    else {
+        return false;
+    };
+    port.parse::<std::num::NonZeroU16>()
+        .is_ok_and(|n| n.to_string() == port)
+        && matches!(
+            path,
+            "write-state" | "read-state" | "write-saved" | "screen"
+        )
 }
 
 fn refuse_files(event: &WebEvent) -> Option<Control> {
@@ -635,6 +673,8 @@ impl Pool {
         store: Option<Store>,
         restricted: bool,
     ) -> Result<Self> {
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        let restricted = restricted || engine == Engine::LadybirdLab;
         let saved = store.is_some();
         let store = store.map(|s| (s, engine));
         let binary = binary.canonicalize()?;
@@ -887,6 +927,22 @@ fn supervise(
                 .env("GSETTINGS_BACKEND", "memory")
                 .env("GTK_A11Y", "none");
             if let Some(lease) = &lease {
+                process.env("MELLOW_SITES", lease.path());
+            }
+            Connection::piped(&mut process)?
+        }
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        Backend::LadybirdProfile => {
+            let mut process = isolated(binary, dir.path());
+            process
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .env("MELLOW_MODE", "ladybird-profile-1");
+            if let Some(lease) = &lease {
+                ensure!(
+                    lease.path().starts_with("/tmp") && lease.path().ends_with("ladybird-lab"),
+                    "Probe pages require separate storage."
+                );
                 process.env("MELLOW_SITES", lease.path());
             }
             Connection::piped(&mut process)?

@@ -40,6 +40,9 @@ mod history;
 #[cfg(all(target_os = "linux", feature = "ladybird-comparison"))]
 #[path = "web/ladybird.rs"]
 mod ladybird;
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+#[path = "web/ladybird_profiles.rs"]
+mod ladybird_profiles;
 #[path = "web/partitions.rs"]
 mod partitions;
 #[cfg(all(target_os = "linux", feature = "patch-tests"))]

@@ -112,4 +112,5 @@ run_checks() {
 run_checks ladybird-tests engines
 if [[ $linked == ON ]]; then
     run_checks ladybird-comparison web
+    run_checks ladybird-profiles web
 fi
