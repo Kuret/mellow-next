@@ -66,6 +66,8 @@ struct State {
     failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
+    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    layer: ubo::Layer,
     web: bool,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -98,6 +100,8 @@ impl State {
             failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
+            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            layer: ubo::Layer::default(),
         }
     }
 
@@ -135,6 +139,17 @@ impl State {
             kind,
             ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME
         );
+        // A web-accessible extension frame may fetch the pinned extension's
+        // own bundled scripts and styles. Direct page requests still go
+        // through the normal resource gate.
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if self.tools.is_none()
+            && !main
+            && kind != ResourceType::SUB_FRAME
+            && self.layer.internal(url, origin)
+        {
+            return true;
+        }
         if !self.allowed(url, main) {
             return false;
         }
@@ -174,6 +189,10 @@ impl State {
         if self.tools.is_some() {
             return inspector::allowed(raw, main);
         }
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if let Some(allow) = self.layer.allows(raw, main) {
+            return allow;
+        }
         if self.web {
             let ok = web_resource(raw, main, self.filtering());
             if !ok && !main {
@@ -188,7 +207,17 @@ impl State {
 }
 
 impl State {
+    fn covered(&self) -> bool {
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        return self.layer.hidden.load(Ordering::Acquire);
+        #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
+        false
+    }
+
     fn accepts(&self, width: i32, height: i32) -> bool {
+        if self.covered() {
+            return false;
+        }
         let size = Viewport::new(width as u32, height as u32);
         size.pair() == (width, height) && self.size.lock().unwrap().accepts(size)
     }

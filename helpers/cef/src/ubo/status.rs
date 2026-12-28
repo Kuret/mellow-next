@@ -39,6 +39,20 @@ impl Api {
         Ok(Self { read, id })
     }
 
+    pub fn own_origin(&self, raw: &str) -> bool {
+        raw.strip_prefix("chrome-extension://") == Some(self.id.as_str())
+    }
+
+    pub fn resource<'a>(&self, raw: &'a str) -> Option<&'a str> {
+        raw.strip_prefix("chrome-extension://")?
+            .strip_prefix(&self.id)?
+            .strip_prefix('/')
+    }
+
+    pub fn url(&self, resource: &str) -> String {
+        format!("chrome-extension://{}/{resource}", self.id)
+    }
+
     pub fn status(&self, browser: &Browser) -> Option<Status> {
         let mut raw = Raw::default();
         // SAFETY: caller is on the CEF UI thread. The function checks
@@ -69,4 +83,35 @@ pub(in crate::worker) struct Status {
     pub tab_id: i32,
     pub enabled: bool,
     pub badge: String,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    unsafe extern "C" fn unused(_: i32, _: *mut Raw, _: usize) -> i32 {
+        0
+    }
+
+    #[test]
+    fn only_the_pinned_extensions_own_origin_has_resource_access() {
+        let api = Api {
+            read: unused,
+            id: "abcdef".into(),
+        };
+        let origin = "chrome-extension://abcdef";
+        assert!(api.own_origin(origin));
+        assert_eq!(api.resource(&api.url("css/ui.css")), Some("css/ui.css"));
+        for other in [
+            "chrome-extension://abcdef0",
+            "chrome-extension://abcdef.example",
+            "chrome-extension://abcdef@ghij",
+            "https://abcdef",
+            "null",
+        ] {
+            assert!(!api.own_origin(other));
+            assert!(
+                api.resource(&format!("{other}/web_accessible_resources/epicker-ui.html"))
+                    .is_none()
+            );
+        }
+    }
 }

@@ -124,6 +124,8 @@ impl View {
             self.close();
             return;
         }
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        self.blocker.poll(&self.host, &self.state, self.hidden);
         self.state.expire_dialog();
         self.state.expire_download();
         self.state.expire_files();
@@ -136,6 +138,8 @@ impl View {
             return;
         }
         self.closing = true;
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        self.blocker.close();
         self.state.hide_dialogs(true);
         self.state.hide_files(true);
         self.state.hide_capture(true);
@@ -169,6 +173,10 @@ impl View {
             inspectable,
             ..
         } = *self;
+        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        if self.blocker.route(&command, host, state, self.hidden) {
+            return;
+        }
         let web = state.web;
         if matches!(
             &command,
@@ -240,7 +248,7 @@ impl View {
                 state.hide_capture(frozen);
                 state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
-                host.was_hidden(frozen as i32);
+                host.was_hidden(i32::from(frozen || state.covered()));
                 if web {
                     self.hidden = frozen;
                     self.sound();

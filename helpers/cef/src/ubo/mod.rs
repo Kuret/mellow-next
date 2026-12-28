@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 
 mod canary;
 mod package;
+mod panel;
+pub(super) use panel::Layer;
 mod status;
 pub(super) use canary::check_ready;
 pub(super) use status::Status;
@@ -20,7 +22,7 @@ fn status(browser: &Browser) -> Option<Status> {
 pub(super) struct Guard {
     tab: Status,
     checked: Instant,
-    panel: mellow_surface::BlockerPanel,
+    overlay: Option<panel::Panel>,
 }
 
 impl Guard {
@@ -30,7 +32,7 @@ impl Guard {
         let guard = Self {
             tab,
             checked: Instant::now(),
-            panel: Default::default(),
+            overlay: None,
         };
         guard.report(page);
         Ok(guard)
@@ -40,7 +42,7 @@ impl Guard {
         page.emit(WebEvent::Protection {
             enabled: self.tab.enabled,
             badge: self.tab.badge.clone(),
-            panel: self.panel,
+            panel: self.overlay.as_ref().map(|p| p.kind).unwrap_or_default(),
         });
     }
 
