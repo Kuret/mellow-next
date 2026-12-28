@@ -131,7 +131,7 @@ pub(super) fn install(
     });
     ensure!(
         manager.register_script_message_handler_with_reply("page", Some(WORLD)),
-        "WebKit could not connect to the page."
+        "WebKit could not register the page message handler."
     );
     Ok(())
 }
