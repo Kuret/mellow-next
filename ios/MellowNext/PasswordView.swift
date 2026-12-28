@@ -6,7 +6,9 @@ struct PasswordView: View {
   @FocusState private var focused: Bool
   @Environment(\.look) private var look
 
-  private var confirming: Bool { request.first != nil }
+  private var confirming: Bool {
+    request.entry == nil && (request.first != nil || request.ticket != nil)
+  }
 
   private func submit() {
     guard request.ticket == nil else { return }
@@ -40,7 +42,7 @@ struct PasswordView: View {
         Text(
           confirming
             ? "Enter the same password again. You’ll need it on each device. If you forget it, the Space can’t be unlocked."
-            : "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security."
+            : "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Your device protects saved site data."
         )
         .foregroundStyle(look.sub).font(.subheadline)
       }
@@ -53,9 +55,19 @@ struct PasswordView: View {
         .padding(12)
         .background(look.field, in: RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(look.accent, lineWidth: 1))
+      if confirming {
+        VStack(alignment: .leading, spacing: 6) {
+          Toggle("Keep site data after locking", isOn: $request.rememberSites)
+            .disabled(busy)
+          Text(
+            "Applies only on this device. The Space password doesn’t encrypt saved site data."
+          )
+          .foregroundStyle(look.sub).font(.footnote)
+        }
+      }
       if let error = request.error { Text(error).font(.subheadline).foregroundStyle(.red) }
       Text(
-        "The Space stays unlocked while a page is on screen. Switching away locks it and discards unsaved edits."
+        "If no tab from this Space is visible for five minutes, it locks. Leaving Mellow Next can lock it sooner. Locking discards unsaved edits."
       )
       .font(.footnote).foregroundStyle(look.sub)
       HStack(spacing: 16) {

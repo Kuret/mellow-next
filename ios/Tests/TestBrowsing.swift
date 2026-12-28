@@ -867,6 +867,33 @@ private func exerciseProtectedSiteStorage() async throws {
   await ordinary.drain()
   precondition(ordinary.dataStore == main && ordinary.side.rows.isEmpty)
   clean.dispose()
+
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  access.start(title: "Campsites")
+  let draft = access.prompt!
+  draft.password = password
+  await access.submit(draft)
+  precondition(!draft.rememberSites)
+  draft.rememberSites = true
+  draft.password = "a different password"
+  await access.submit(draft)
+  precondition(!draft.rememberSites && draft.error != nil)
+  draft.password = password
+  await access.submit(draft)
+  draft.rememberSites = true
+  draft.password = password
+  await access.submit(draft)
+  let newStore = access.child!.dataStore!
+  precondition(!draft.rememberSites && newStore != main && newStore != saved && newStore != fresh)
+  let newID = access.child!.session.partitionId()!
+  access.close()
+  let entry = root.protectedSpaces().first { $0.id == newID }!
+  access.start(entry)
+  let reopenRequest = access.prompt!
+  precondition(!reopenRequest.rememberSites)
+  reopenRequest.password = password
+  await access.submit(reopenRequest)
+  precondition(access.child?.dataStore == newStore)
   ordinary.dispose()
 }
 

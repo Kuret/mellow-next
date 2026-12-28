@@ -6,6 +6,7 @@ final class PasswordRequest {
   let entry: ProtectedEntry?
   var password = ""
   var first: String?
+  var rememberSites = false
   var error: String?
   var ticket: String?
 
@@ -26,6 +27,7 @@ final class PasswordRequest {
     link = nil
     password = ""
     first = nil
+    rememberSites = false
     ticket = nil
     error = nil
   }
@@ -39,12 +41,14 @@ final class PasswordRequest {
     if let previous = first {
       first = nil
       if previous == value { return previous }
+      rememberSites = false
       error = "The passwords don’t match. Enter a new password."
     } else if value.unicodeScalars.count < 15
       || value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       error = "Choose a password of 15 to 256 characters."
     } else {
+      rememberSites = false
       first = value
     }
     return nil
@@ -277,13 +281,19 @@ final class SpaceAccess {
       let attempt = try root.beginProtected()
       request.ticket = attempt
       let scope = request.entry?.id
+      let remember = scope == nil && request.rememberSites
       let title = request.title
       let parent = root
       let session = try await Task.detached(priority: .userInitiated) {
         if let scope {
           return try parent.openProtected(ticket: attempt, space: scope, password: password)
         }
-        return try parent.createNamedProtected(ticket: attempt, title: title, password: password)
+        let created = try parent.createNamedProtected(
+          ticket: attempt, title: title, password: password)
+        // Creation already succeeded. Read back the choice in Browsing
+        // before reporting a storage failure, without asking for a second Space.
+        if remember { _ = try? created.changeMobileSites(expected: nil, remember: true) }
+        return created
       }.value
       guard prompt === request, request.ticket == attempt, !Task.isCancelled,
         session.protectedActive()
@@ -301,6 +311,9 @@ final class SpaceAccess {
       }
       let window = park(session, id: id)
       child = enteredSpace(window)
+      if remember && window.dataStore == nil {
+        window.message = "Space created. Couldn’t save site data. Check Settings."
+      }
       if let snapshot { window.reviewZen(snapshot) }
       if let link, let entry = request.entry {
         window.offered = IncomingLink(link, in: window, protectedLabel: entry.label)
@@ -309,6 +322,7 @@ final class SpaceAccess {
     } catch {
       guard prompt === request else { return }
       request.ticket = nil
+      request.rememberSites = false
       request.error = (error as? LabError)?.userMessage ?? "Couldn’t open this Space."
     }
   }
