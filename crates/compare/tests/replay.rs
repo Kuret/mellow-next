@@ -336,3 +336,16 @@ fn an_automatic_stop_waits_for_an_explicit_choice() {
     assert!(r.resume(1));
     assert!(r.stopped().is_none());
 }
+#[test]
+fn inertial_scroll_waits_for_release_and_uses_the_leading_pane() {
+    let mut r = Replay::new(2, 0).unwrap();
+    cycle(&mut r, 0, Action::Press, Purpose::Press);
+    assert!(r.after_swipe(100, 0, HERE, true).is_empty());
+    cycle(&mut r, 110, Action::Release, Purpose::Release);
+    assert!(r.after_swipe(120, 1, HERE, true).is_empty());
+    let p = inspect(&r.after_swipe(800, 0, HERE, true), 0);
+    assert_eq!(p.purpose, Purpose::AlignX);
+    let next = inspect(&r.answer(812, 0, ok(p, HERE)), 1);
+    assert_eq!(next.expected, Some(MARK));
+    assert!(r.answer(829, 1, ok(next, THERE)).is_empty());
+}
