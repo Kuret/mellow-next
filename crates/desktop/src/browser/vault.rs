@@ -24,6 +24,7 @@ pub(super) struct Gate {
     link: Option<Box<link::LinkSheet>>,
     password: Entity<Password>,
     first: Option<Zeroizing<String>>,
+    remember_sites: bool,
     ticket: Option<String>,
     _subscription: Subscription,
 }
@@ -40,6 +41,7 @@ impl Gate {
             link: None,
             password,
             first: None,
+            remember_sites: false,
             ticket: None,
             _subscription: observer,
         }
@@ -69,6 +71,7 @@ impl Gate {
 
     fn error(&mut self, message: impl Into<String>, cx: &mut Cx) {
         self.ticket = None;
+        self.remember_sites = false;
         self.password
             .update(cx, |input, _| input.error = Some(message.into()));
         cx.notify();
@@ -255,6 +258,17 @@ impl Browser {
         cx.notify();
     }
 
+    fn toggle_site_storage(&mut self, cx: &mut Cx) {
+        if let Some(gate) = &mut self.gate
+            && gate.entry.is_none()
+            && gate.first.is_some()
+            && gate.ticket.is_none()
+        {
+            gate.remember_sites = !gate.remember_sites;
+            cx.notify();
+        }
+    }
+
     pub(super) fn gate_key(&mut self, key: &str, cmd: bool, w: &mut Window, cx: &mut Cx) {
         let Some(gate) = &self.gate else { return };
         if gate.link.is_some() {
@@ -266,6 +280,7 @@ impl Browser {
             _ if gate.ticket.is_some() => {}
             "enter" => self.submit_gate(w, cx),
             "backspace" => gate.password.update(cx, |p, _| p.backspace()),
+            "s" if cmd => self.toggle_site_storage(cx),
             "a" if cmd => gate.password.update(cx, |p, _| p.select()),
             "v" if cmd => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -298,6 +313,7 @@ impl Browser {
             return;
         };
         let entry = gate.entry.clone();
+        let remember = entry.is_none() && gate.remember_sites;
         let title = gate.title.clone();
         let snapshot = gate.snapshot.clone();
         let incoming = gate
@@ -309,14 +325,20 @@ impl Browser {
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
             let attempt = ticket.clone();
-            let result = cx
+            let (result, save_failed) = cx
                 .background_executor()
                 .spawn(async move {
                     let password = std::mem::take(&mut *value);
-                    match entry {
+                    let opened = match entry {
                         Some(entry) => core.open_protected(attempt, entry.id, password),
                         None => core.create_named_protected(attempt, title, password),
-                    }
+                    };
+                    // A storage error must not prompt a second creation.
+                    let failed = remember
+                        && opened
+                            .as_ref()
+                            .is_ok_and(|child| child.change_site_storage(None, true).is_err());
+                    (opened, failed)
                 })
                 .await;
             let accepted = this
@@ -351,6 +373,11 @@ impl Browser {
                         return false;
                     }
                     this.enter_kept_partition(child, cx);
+                    if save_failed {
+                        this.tell(
+                            "Space created. Couldn’t save site data. Check Settings → Site data.",
+                        );
+                    }
                     if let Some(path) = snapshot {
                         this.review_zen(Some(path), cx);
                     }

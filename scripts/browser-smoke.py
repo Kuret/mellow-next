@@ -3055,13 +3055,35 @@ def exercise_device_sites(root, mixed):
         key("2")
         window.pixel(PLUM)
         assert len(list(home.rglob("*.owner"))) == 1
+        key("l", shift=True)
+        window.pixel(GREEN)
+        prior = requests["cookie"]
+        start_password_setup()
+        type_password()
+        key("s")
+        time.sleep(0.25)
+        if path := os.environ.get("MELLOW_SITE_SCREEN"):
+            checked("grim", path)
+        type_password()
+        window.title(PROTECTED_TITLE)
+        open_store(window)
+        assert len(list(home.rglob("*.owner"))) == 2
+        key("l", shift=True)
+        window.pixel(GREEN)
+        key("t", value="> protected space 1")
+        type_password()
+        window.title(PROTECTED_TITLE)
+        key("2")
+        window.pixel(GREEN)
+        assert requests["cookie"] == prior + 2, requests
         key("q")
         assert third.wait(timeout=12) == 0
+        print("Saving site data during setup kept the protected Space signed in.")
         print(
             "Two ordinary Spaces shared the saved sign-in. Locking preserved a separate sign-in in Orchard."
         )
         print(
-            "Turning off storage for Orchard left the ordinary profile signed in across a restart."
+            "Turning off saved site data for Orchard left the ordinary profile signed in across a restart."
         )
 
 

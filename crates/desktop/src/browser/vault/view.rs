@@ -54,14 +54,14 @@ impl Gate {
             return link.view(self, browser, cx);
         }
         let busy = self.ticket.is_some();
-        let confirm = self.first.is_some();
+        let confirm = self.entry.is_none() && (self.first.is_some() || busy);
         let (heading, detail, prompt, action) = if let Some(entry) = &self.entry {
             (
                 format!("Unlock {}", entry.label),
                 if self.incoming.is_some() {
-                    "Unlocking closes Preview. Choose the Space or a folder in the protected window to keep the address. Switching away locks the Space."
+                    "Unlocking closes Preview. Choose this Space or one of its folders to keep the address."
                 } else {
-                    "The Space stays unlocked while a page is on screen. Switching away locks it and discards unsaved edits."
+                    "If no tab from this Space is visible for five minutes, it locks. Leaving Mellow Next can lock it sooner. Locking discards unsaved edits."
                 },
                 "Password",
                 "Unlock",
@@ -76,7 +76,7 @@ impl Gate {
         } else {
             (
                 "Set password".into(),
-                "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Temporary cookies and cache files depend on your device’s security.",
+                "Use a unique test password of 15 to 256 characters. There’s no password reset. The password protects this Space’s records in Mellow Next. Your device protects saved site data.",
                 "New password",
                 "Continue",
             )
@@ -122,14 +122,31 @@ impl Gate {
         center().absolute().inset_0().bg(rgba(0x12152662)).child(
             popup_card(p)
                 .id("unlock-card").role(Role::Dialog).aria_label(heading.clone())
-                .w(px(406.)).p(px(22.)).gap(px(15.))
+                .w(px(406.)).max_h(relative(0.94)).overflow_y_scroll().p(px(22.)).gap(px(15.))
                 .child(hbox().gap(px(10.)).child(icon("lock",19.).text_color(p.accent))
                     .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(heading)))
                 .child(div().w_full().text_color(p.sub).line_height(px(19.)).child(detail))
                 .child(input)
+                .when(confirm, |el| el.child(
+                    vbox().w_full().flex_none().gap(px(6.))
+                        .child(hbox().id("save-protected-sites")
+                            .role(Role::CheckBox)
+                            .aria_label("Keep site data after locking")
+                            .aria_toggled(self.remember_sites.into())
+                            .w_full().h(px(30.)).px(px(6.)).gap(px(7.)).rounded(px(7.))
+                            .bg(p.field)
+                            .child(icon(if self.remember_sites { "check" } else { "square" }, 15.)
+                                .text_color(if self.remember_sites { p.accent } else { p.sub }))
+                            .child(ellipsis("Keep site data after locking"))
+                            .child(caption(if cfg!(target_os = "macos") { "⌘ S" } else { "Ctrl S" }, p.sub))
+                            .when(!busy, |el| el.cursor_pointer().hover(|el| el.bg(p.hover))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_site_storage(cx)))))
+                        .child(div().w_full().text_size(px(12.)).text_color(p.sub)
+                            .child("Applies only on this device. The Space password doesn’t encrypt saved site data."))
+                ))
                 .when_some(error, |el,e| el.child(div().text_color(p.danger).child(e)))
                 .when(self.entry.is_none(), |el|el.child(div().w_full().text_size(px(12.)).text_color(p.sub).child(
-                        "The Space stays unlocked while a page is on screen. Switching away locks it and discards unsaved edits.")))
+                        "If no tab from this Space is visible for five minutes, it locks. Leaving Mellow Next can lock it sooner. Locking discards unsaved edits.")))
                 .child(buttons))
     }
 }

@@ -260,6 +260,10 @@ impl Browser {
             return;
         }
         if self.gate.is_some() {
+            if cmd && keyname == "s" && e.is_held {
+                cx.stop_propagation();
+                return;
+            }
             self.gate_key(keyname, cmd, w, cx);
             return;
         }
