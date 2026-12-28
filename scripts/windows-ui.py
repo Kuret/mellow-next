@@ -107,14 +107,15 @@ def start_x(root, start, gpu, width, height):
 
 
 @contextmanager
-def prepare(files, archive, root, scale):
+def prepare(files, archive, root, scale, system_wine=False):
     prefix = root / "wine"
     env = {
         "HOME": str(root / "home"),
         "TMPDIR": str(root),
         "WINEPREFIX": str(prefix),
         "LANG": "C.UTF-8",
-        "PATH": (str(files / "bin") + ":" if files else "") + os.environ["PATH"],
+        "PATH": (str(files / "bin") + ":" if files and not system_wine else "")
+        + os.environ["PATH"],
         "WINEDEBUG": "-all",
         "WINEDLLOVERRIDES": "mscoree,mshtml=",
         "DXVK_LOG_LEVEL": "error",
@@ -151,6 +152,8 @@ def prepare(files, archive, root, scale):
                 ("dxvk", "d3d11.dll"),
                 ("dxvk", "dxgi.dll"),
             ]:
+                if system_wine and subdir == "icu":
+                    continue
                 binaries = files / "lib/wine" / subdir / "x86_64-windows"
                 if subdir == "dxvk" and not (binaries / pattern).is_file():
                     raise RuntimeError(f"Cannot find {binaries / pattern}.")
@@ -187,7 +190,7 @@ def prepare(files, archive, root, scale):
             )
             run("wineserver", "-w")
         env.update(
-            MELLOW_ACCELERATED="shared",
+            MELLOW_ACCELERATED="" if system_wine else "shared",
             MELLOW_GRAPHICS_TRACE="1",
             GPUI_DISABLE_DIRECT_COMPOSITION="1",
         )
@@ -349,7 +352,6 @@ def check_window(options, start, env, root):
                     key("ctrl+e")
                     key("Down")
                     key("Down")
-
                     key("Return")
 
                 def check_color(expected, x=0.6, seconds=10, engine=engine):
@@ -527,10 +529,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--wheel", action="store_true")
+    parser.add_argument(
+        "--system-wine",
+        action="store_true",
+        help="Run the wheel test under system Wine with Proton’s DXVK for the shell.",
+    )
     parser.add_argument("--registration", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
+    if args.system_wine and not (args.proton and args.wheel):
+        parser.error("--system-wine requires --wheel and --proton.")
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
     if args.proton:
@@ -542,5 +551,7 @@ if __name__ == "__main__":
         (root / "home").mkdir(mode=0o700)
         with headless_display(root, w, h) as start:
             start_x(root, start, args.proton, w, h)
-            with prepare(args.proton, args.archive, root, args.scale) as env:
+            with prepare(
+                args.proton, args.archive, root, args.scale, args.system_wine
+            ) as env:
                 check_window(args, start, env, root)

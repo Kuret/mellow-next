@@ -129,6 +129,9 @@ On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in it
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --wheel --scale 1.5
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --wheel
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
 ```
