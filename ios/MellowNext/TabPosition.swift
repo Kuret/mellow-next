@@ -30,6 +30,11 @@ struct TabPickup: Hashable, Sendable {
     } == picks
   }
 
+  var tabs: [TabPick] {
+    if folder { return [] }
+    return picks.isEmpty ? [TabPick(id: source, positionId: originalPosition)] : picks
+  }
+
   func excludes(in side: Sidebar) -> Set<String> {
     var excluded = Set(picks.map { $0.id })
     excluded.insert(source)
@@ -141,6 +146,35 @@ extension Browsing {
     }) { [weak self] first in
       guard let self, side.spaceId == pickup.space, selected == active else { return }
       select(pickup.picks.contains(where: { $0.id == active }) ? active : first)
+    }
+  }
+
+  func splitDestination(_ source: TabPickup, on id: String) -> TabPick? {
+    guard !source.folder, !side.locked, preview == nil, sheet == nil, panes.contains(id),
+      source.current(in: side), source.revision == layout?.revision,
+      let target = side.rows.first(where: { $0.id == id && !$0.folder })
+    else { return nil }
+    let additions = Set(source.tabs.map(\.id)).subtracting([id])
+    guard !additions.isEmpty,
+      side.rows.filter({ additions.contains($0.id) && !$0.folder && !$0.split }).count
+        == additions.count
+    else { return nil }
+    return target.pick
+  }
+
+  func dock(_ source: TabPickup, on target: TabPick, edge: SplitEdge) {
+    guard splitDestination(source, on: target.id) == target,
+      let newTab = source.tabs.first(where: { $0.id != target.id })?.id
+    else { return }
+    let active = selected
+    write({ core in
+      try core.splitAt(
+        sourceSpace: source.space, picks: source.tabs, target: target, expected: source.revision,
+        edge: edge)
+    }) { [weak self] _ in
+      guard let self, side.spaceId == source.space, selected == active else { return }
+      let projected = session.layout(tab: target.id)?.project(target.id, wide: wide)
+      select(projected?.contains(newTab) == true ? target.id : newTab)
     }
   }
 

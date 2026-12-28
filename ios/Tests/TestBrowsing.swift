@@ -1267,6 +1267,24 @@ private func exerciseTabPositions() async throws {
   precondition(browser.selected == second.id && browser.layout?.dividers.first?.vertical == true)
   precondition(browser.marked.isEmpty && browser.pages[link.id] == nil)
 
+  let extra = try session.openUrl(space: space, url: "https://ridge.test/photo")
+  browser.refresh()
+  let target = browser.side.item(second.id)!.pick
+  let source = browser.pickup(browser.side.item(extra.id)!)
+  precondition(browser.splitDestination(source, on: link.id) == nil)
+  precondition(browser.splitDestination(source, on: second.id) == target)
+  precondition(browser.splitDestination(browser.pickup(hotels), on: second.id) == nil)
+  precondition(
+    browser.splitDestination(browser.pickup(browser.side.item(link.id)!), on: second.id) == nil)
+  browser.dock(source, on: target, edge: splitEdge(x: 0.3, y: 0.91)!)
+  await browser.drain()
+  precondition(browser.selected == extra.id && browser.layout?.panes.count == 3)
+  precondition(browser.layout?.panes.map(\.tab) == [second.id, extra.id, link.id])
+  browser.select(second.id)
+  precondition(browser.splitDestination(source, on: second.id) == nil)
+  browser.dock(source, on: target, edge: .top)
+  await browser.drain()
+  precondition(browser.selected == second.id && browser.message == nil)
 }
 // Arguments and logs never carry codes. The JVM parent owns the other end
 // of these pipes, which stand in for the QR and user-verified digits.

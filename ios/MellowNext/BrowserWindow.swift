@@ -49,6 +49,7 @@ private struct PageView: View {
         }.padding(24)
       }
     }
+    .modifier(PaneDrop(browser: browser, id: id))
     .simultaneousGesture(
       TapGesture().onEnded {
         if browser.selected != id && page != nil { browser.select(id) }
@@ -263,6 +264,7 @@ struct BrowserWindow: View {
         if fraction > 0 {
           Color.black.opacity(0.27 * fraction).ignoresSafeArea()
             .onTapGesture { browser.reveal = false }.gesture(drag(width))
+            .modifier(RevealDropArea(browser: browser))
         }
         SidebarView(browser: browser).frame(width: width)
           .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
