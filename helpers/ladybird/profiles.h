@@ -8,6 +8,7 @@
 #include <LibWebView/CookieJar.h>
 
 #include "composition.h"
+#include "keyboard.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -28,7 +29,7 @@ bool profile_fixture(URL::URL const& url)
     return path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv
-        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv;
+        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv;
 }
 
 struct ProfilePane {
@@ -42,6 +43,7 @@ public:
     {
     }
 
+    bool form { false };
     NonnullOwnPtr<WebView::HeadlessWebView> view;
     Controls controls;
     MarkedText composition;
@@ -144,7 +146,8 @@ struct ProfileTest {
                 loop.quit(8);
         };
         auto pane = make<ProfilePane>(move(view));
-        if (url->serialize_path() == "/ime"sv)
+        pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
+        if (pane->form)
             pane->composition.watch(stream, id);
         panes.set(id, move(pane));
         last_id = id;
@@ -227,7 +230,8 @@ struct ProfileTest {
         if (auto event = command->get_object("Web"sv); event.has_value()) {
             if (auto key = event->get_object("Key"sv); key.has_value()) {
                 // A release can arrive after focus switches to this view.
-                return Comparison::navigate(page, *key) || !key->get_bool("down"sv).value_or(true)
+                auto accepted = pane.form ? FormInput::keyboard(page, *key) : Comparison::navigate(page, *key);
+                return accepted || !key->get_bool("down"sv).value_or(true)
                     || Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
             }
             if (auto zoom = event->get_u32("Zoom"sv); zoom.has_value() && *zoom >= 50 && *zoom <= 200) {

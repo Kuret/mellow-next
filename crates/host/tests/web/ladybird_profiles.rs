@@ -303,18 +303,18 @@ fn ladybird_keeps_sibling_views_alive_after_an_unsupported_shortcut() -> Result<
     };
     let mut editor = open()?;
     let mut second = open()?;
-    let enter = |down| A::Key {
-        code: 13,
+    let unsupported = |down| A::Key {
+        code: 124,
         modifiers: 0,
-        text: "\r".into(),
+        text: String::new(),
         down,
     };
-    second.host.web(enter(false));
+    second.host.web(unsupported(false));
     second.host.web(A::Leave);
     second.host.web(A::Mute(true));
     second.host.web(A::Zoom(125));
     for action in [
-        enter(true),
+        unsupported(true),
         A::Click {
             button: Button::Middle,
             down: true,
@@ -346,4 +346,47 @@ fn ladybird_video_fullscreen() -> Result<()> {
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_video_playback() -> Result<()> {
     video::playback(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let host = launch(
+        &mut profile,
+        format!("{}/ime", site.origin),
+        Size::new(720, 460),
+    )?;
+    let mut tab = Tab { host, seen: vec![] };
+    tab.title("Preedit")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    tab.title("First field")?;
+    let type_key = |tab: &mut Tab, code, modifiers, text: &str| {
+        for down in [true, false] {
+            tab.host.web(A::Key {
+                code,
+                modifiers,
+                text: text.into(),
+                down,
+            });
+        }
+    };
+    for (code, flags, text) in [
+        (65, 0, "a"),
+        (53, 2, "%"),
+        (190, 0, "."),
+        (0, 0, "é"),
+        (0, 0, "🗾"),
+    ] {
+        type_key(&mut tab, code, flags, text);
+    }
+    tab.title("0/0:a%.é🗾/")?;
+    type_key(&mut tab, 37, 0, "");
+    type_key(&mut tab, 8, 0, "");
+    tab.title("0/0:a%.🗾/")?;
+    type_key(&mut tab, 9, 0, "");
+    type_key(&mut tab, 66, 2, "B");
+    tab.title("0/0:a%.🗾/B")
 }
