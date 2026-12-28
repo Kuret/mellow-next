@@ -82,7 +82,7 @@ def exercise(binary, before, after, engine):
     cmd.extend(
         ["--chdir", "/tmp", "/tmp/web", "--ignored", "--nocapture", "--exact", name]
     )
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=160, text=True)
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=160, text=True, check=False)
     print(result.stdout)
     result.check_returncode()
     if f"test {name} ... ok" not in result.stdout:
