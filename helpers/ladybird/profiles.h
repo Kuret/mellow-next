@@ -13,6 +13,7 @@
 #include "history.h"
 #include "ublock.h"
 #include "extension_guard.h"
+#include "graphics.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -62,6 +63,7 @@ public:
 struct ProfileTest {
     Core::EventLoop& loop;
     FILE* stream;
+    FramePublisher& frames;
     HashMap<u32, NonnullOwnPtr<ProfilePane>> panes;
     u32 last_id { 0 };
     u32 selected { 0 };
@@ -175,7 +177,7 @@ struct ProfileTest {
         auto view = created.release_value();
         auto& page = *view;
         viewport->apply(page);
-        page.set_presents_from_cpu_memory(true);
+        page.set_presents_from_cpu_memory(!frames.uses_textures());
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
         // The default headless callbacks invent their own screen size.
@@ -201,7 +203,7 @@ struct ProfileTest {
         page.on_close = [close_later] { close_later(); };
         page.on_web_content_crashed = [close_later](auto) { close_later(); };
         page.on_ready_to_paint = [this, &page, id] {
-            if (!paint(page, stream, id))
+            if (!frames.present(page, stream, id))
                 loop.quit(4);
         };
         page.on_load_finish = [this, id, &page, expected = *url](auto const& loaded) {
@@ -449,6 +451,8 @@ ErrorOr<int> run_profile_probe()
     if (!loopback_only() || !home.has_value() || !home->starts_with("/tmp/"sv)
         || access("/mellow-fixture/ublock.xpi", R_OK) != 0)
         return 2;
+    if (Core::Environment::get("MELLOW_DMABUF"sv).has_value() && (saved.has_value() || Core::Environment::get("MELLOW_FILTER"sv).has_value()))
+        return 2;
     if (saved.has_value() && (!saved->starts_with("/tmp/"sv) || !saved->ends_with("/ladybird-lab"sv)
             || LexicalPath { *saved }.string() != *saved))
         return 2;
@@ -525,7 +529,8 @@ ErrorOr<int> run_profile_probe()
             return 7;
         app->begin_extension_window();
     }
-    ProfileTest test { loop, stream, {} };
+    FramePublisher frames(input);
+    ProfileTest test { loop, stream, frames, {} };
     app->open_tool = [&test](auto const& source) { return test.open_tool(source); };
     WebView::ExtensionTabs::set_ui_window_request_handler([&test](auto const& request, auto respond) {
         if (auto key = test.open_popup(request); key.has_value())

@@ -50,6 +50,14 @@ class ProbeApp final : public WebView::Application {
     }
     bool should_coordinate_browser_process() const override { return owns_profile(); }
 #ifdef MELLOW_LADYBIRD_LINKED
+#    ifdef USE_VULKAN_DMABUF_IMAGES
+    Vector<u64> platform_presentation_drm_format_modifiers() const override
+    {
+        if (Core::Environment::get("MELLOW_DMABUF"sv) == "2"sv)
+            return { 0ull };
+        return {};
+    }
+#    endif
     bool m_place_tabs { false };
     bool ui_places_tabs_in_windows() const override { return m_place_tabs; }
 
