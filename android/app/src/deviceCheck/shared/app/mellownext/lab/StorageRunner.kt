@@ -3,6 +3,7 @@ package app.mellownext.lab
 import android.graphics.Color
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.core.graphics.get
 import androidx.webkit.WebViewFeature
 import app.mellownext.core.Evidence
 import app.mellownext.core.Session
@@ -18,11 +19,11 @@ internal enum class StorageIssue(val explanation: String) {
     Missing("The page did not find all the data it saved earlier."),
     NotFresh("The page expected an empty store and found existing data."),
     WrongTab("Session storage did not stay with its tab."),
-    Icon("Gecko returned an unexpected site icon."),
+    Icon("GeckoView returned an unexpected site icon."),
     Requests("The page loaded an unexpected number of times."),
     Timeout("The page took more than 45 seconds to report its result."),
     Closed("The test page closed or failed to load."),
-    Setup("The check could not finish setting up the test."),
+    Setup("The check could not finish setup."),
 }
 
 internal class StorageFailure(val issue: StorageIssue) : IllegalStateException(issue.explanation)
@@ -58,7 +59,7 @@ private suspend fun expectedIcon(tab: MobileTab): Boolean {
     val icon = tab.icon ?: return false
     return icon.width == 24 &&
         icon.height == 24 &&
-        (0..23).all { y -> (0..23).all { x -> icon.getPixel(x, y) == Color.BLACK } }
+        (0..23).all { y -> (0..23).all { x -> icon[x, y] == Color.BLACK } }
 }
 
 private suspend fun verify(

@@ -50,7 +50,13 @@ class PreviewTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as LabApplication
         val activities =
             app.packageManager.queryIntentActivities(request, 0).map { it.activityInfo.name }
-        assertTrue(activities.contains(PreviewActivity::class.java.name))
+        if (app.packageName == "app.mellownext.checks") {
+            assertTrue(activities.none { it.startsWith("app.mellownext.lab.") })
+            val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
+            assertEquals(SiteCheckActivity::class.java.name, launch?.component?.className)
+        } else {
+            assertTrue(activities.contains(PreviewActivity::class.java.name))
+        }
         assertFalse(activities.contains(BrowserActivity::class.java.name))
         val address = checkNotNull(incoming(request))
         val page = PreviewPage(address)

@@ -121,7 +121,7 @@ android {
     val checks = file("src/deviceCheck/shared").absolutePath
     if (deviceTests) {
         sourceSets["main"].kotlin.directories.add(checks)
-        sourceSets["debug"].manifest.srcFile("src/deviceCheck/AndroidManifest.xml")
+        sourceSets["main"].manifest.srcFile("src/deviceCheck/AndroidManifest.xml")
         sourceSets["androidTest"].kotlin.directories.add(file("src/deviceCheck/kotlin").absolutePath)
     } else {
         sourceSets["test"].kotlin.directories.add(checks)

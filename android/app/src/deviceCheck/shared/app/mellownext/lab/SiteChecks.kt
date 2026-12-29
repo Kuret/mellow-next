@@ -30,8 +30,9 @@ internal data class CheckLine(
         get() =
             when (status) {
                 CheckStatus.Idle ->
-                    if (engine == Engine.Gecko) "Private tabs start fresh after you lock a Space."
-                    else "Uses separate Android WebView profiles."
+                    if (engine == Engine.Gecko)
+                        "Locking an isolated Space clears its GeckoView site data."
+                    else "Isolated Spaces can keep site data after locking."
                 CheckStatus.Unavailable -> "This WebView can’t keep separate profiles."
                 CheckStatus.Passed -> "All $visitCount visits and reloads passed."
                 CheckStatus.Stopped -> "The check stopped before it finished."
