@@ -10,7 +10,7 @@ import subprocess as sp
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -425,14 +425,67 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
     return results
 
 
-def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0):
+def traffic_counters(relay, log):
+    offset = log.stat().st_size
+    relay.stdin.write(b"traffic\n")
+    relay.stdin.flush()
+
+    def reply():
+        if relay.poll() is not None:
+            raise RuntimeError("The test relay stopped before reporting traffic.")
+        with log.open("rb") as stream:
+            stream.seek(offset)
+            for line in stream:
+                if line.startswith(b"Traffic ") and line.endswith(b"\n"):
+                    _, incoming, outgoing, connections = line.split()
+                    return int(incoming), int(outgoing), int(connections)
+
+    return wait_for(reply)
+
+
+@contextmanager
+def observe_traffic(relay, root, stats, peers, rtt_ms):
+    if stats is None:
+        yield
+        return
+    log = root / "relay"
+    start_in, start_out, active = traffic_counters(relay, log)
+    if active != peers:
+        raise RuntimeError(
+            "Unexpected number of initial sync connections.", active, peers
+        )
+    yield
+    # Leave queued replies and receipts enough time to reach the relay
+    # before asking the loopback server for its final byte counts.
+    time.sleep(0.35 + (rtt_ms or 0) * 0.003)
+    incoming, outgoing, connections = traffic_counters(relay, log)
+    if incoming <= start_in or outgoing <= start_out or connections < active:
+        raise RuntimeError(
+            "The test relay reported incomplete or decreasing traffic counters."
+        )
+    stats.update(
+        to_relay=incoming - start_in,
+        from_relay=outgoing - start_out,
+        initial_connections=active,
+        new_connections=connections - active,
+    )
+
+
+def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None):
     metadata = {"engine": engine, "rtt_ms": rtt_ms}
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
         site(mixed=bool(mix)) as (base, loads),
         browser_display(
-            root, count, WIDTH, HEIGHT, rtt_ms=rtt_ms, author=bool(resumes)
+            root,
+            count,
+            WIDTH,
+            HEIGHT,
+            rtt_ms=rtt_ms,
+            author=bool(resumes),
+            traffic=traffic is not None,
         ) as (start, profiles, relay),
+        ExitStack() as observations,
     ):
         pointer = start("pointer", pointer_binary, root, stdin=sp.PIPE)
         wait_for(has_pointer)
@@ -508,6 +561,9 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0):
             visible(templates[0], row, False) for row in initial
         ):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
+        observations.enter_context(
+            observe_traffic(relay, root, traffic, count + bool(resumes), rtt_ms)
+        )
         if resumes:
             return resume_trials(root, relay, focus, templates, resumes, trace, rtt_ms)
         if mix:
@@ -601,7 +657,10 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--pairs", type=int, default=10)
     workload.add_argument(
-        "--mix", type=int, metavar="ROUNDS", help="Time ten mixed sidebar edits per round"
+        "--mix",
+        type=int,
+        metavar="ROUNDS",
+        help="Time ten mixed sidebar edits per round",
     )
     workload.add_argument(
         "--resume",
@@ -613,6 +672,11 @@ def main():
         "--rtt-ms", type=int, help="Upper bound on simulated round trip to the relay"
     )
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
+    parser.add_argument(
+        "--traffic",
+        action="store_true",
+        help="Count TCP payload bytes in both directions on the test relay",
+    )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
     if args.resume is not None and args.engine is not None:
@@ -632,6 +696,7 @@ def main():
     if not os.environ.get("MELLOW_CEF_OSR"):
         parser.error("Run through scripts/desktop-lab.sh or set MELLOW_CEF_OSR.")
     start = time.monotonic()
+    traffic = {} if args.traffic else None
     with (
         args.trace.open("x") as trace,
         tempfile.TemporaryDirectory(
@@ -647,6 +712,7 @@ def main():
             args.rtt_ms,
             args.resume,
             args.mix,
+            traffic,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -665,6 +731,11 @@ def main():
         )
         for kind in dict.fromkeys(r["kind"] for r in rows):
             summary[kind] = describe([r for r in rows if r["kind"] == kind])
+    if traffic:
+        total = traffic["to_relay"] + traffic["from_relay"]
+        summary["traffic"] = dict(
+            traffic, total_bytes=total, bytes_per_trial=round(total / len(rows), 2)
+        )
     print(json.dumps(summary, indent=2))
 
 

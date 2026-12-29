@@ -435,10 +435,12 @@ cargo build --locked -p mellow-wayland --example smoke-pointer
 cargo build --locked --release -p mellow-desktop -p mellow-lab
 out=$(mktemp -d)
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --pairs 5000 --trace "$out/browser.jsonl"
-scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --mix 1000 --trace "$out/mixed.jsonl"
+scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --mix 1000 --traffic --trace "$out/mixed.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 2 --pairs 50 --engine Gecko --rtt-ms 150 --trace "$out/gecko.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --resume 100 --rtt-ms 150 --trace "$out/resume.jsonl"
 ```
+
+With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP payload bytes in each direction across all clients, starting after they connect. This includes WebSocket framing, heartbeat messages, reconnects and any setup for the workload, such as creating the two folders. It excludes article loads, IP and TCP headers and the initial handshakes. The test uses loopback without TLS. `bytes_per_trial` is the average for one edit or one resume trial. `child_cpu_s` includes the virtual display, input tools and screen captures.
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 

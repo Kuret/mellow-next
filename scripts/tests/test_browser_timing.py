@@ -145,6 +145,49 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertIsNone(row["remote_us"])
         self.assertEqual(row["presented_us"], [None, end // 1000])
 
+    def test_traffic_counters_exclude_startup_and_include_reconnections(self):
+        observe = timing["observe_traffic"]
+        samples = iter([(1000, 2000, 6), (1750, 6500, 9)])
+        stats = {}
+        with (
+            patch.dict(
+                observe.__wrapped__.__globals__,
+                traffic_counters=lambda *_: next(samples),
+            ),
+            patch("time.sleep"),
+            observe(None, Path(), stats, 6, 150),
+        ):
+            self.assertEqual(stats, {})
+        self.assertEqual(
+            stats,
+            {
+                "to_relay": 750,
+                "from_relay": 4500,
+                "initial_connections": 6,
+                "new_connections": 3,
+            },
+        )
+
+    def test_reject_incomplete_traffic_samples(self):
+        observe = timing["observe_traffic"]
+        for initial, final in [
+            ((60, 120, 1), (80, 145, 2)),
+            ((60, 120, 2), (60, 145, 2)),
+            ((60, 120, 2), (80, 0, 2)),
+            ((60, 120, 2), (80, 145, 1)),
+        ]:
+            samples = iter([initial, final])
+            with (
+                patch.dict(
+                    observe.__wrapped__.__globals__,
+                    traffic_counters=lambda *_, points=samples: next(points),
+                ),
+                patch("time.sleep"),
+                self.assertRaises(RuntimeError),
+                observe(None, Path(), {}, 2, None),
+            ):
+                pass
+
     def test_count_every_miss_including_exactly_one_second(self):
         rows = [{"elapsed_us": value} for value in [100000] * 98 + [1010000, 1000000]]
         summary = timing["describe"](rows)

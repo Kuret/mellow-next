@@ -289,11 +289,21 @@ def private_display(directory, count, width, height=760, *, keyring=False, rtt_m
 
 @contextmanager
 def browser_display(
-    directory, count, width, height, *, keyring=False, rtt_ms=None, author=False
+    directory,
+    count,
+    width,
+    height,
+    *,
+    keyring=False,
+    rtt_ms=None,
+    author=False,
+    traffic=False,
 ):
     with headless_display(directory, count * width, height, keyring=keyring) as start:
         db = directory / "profiles"
         link = [] if rtt_ms is None else [str(rtt_ms)]
+        if traffic:
+            link.append("--traffic")
         relay = start(
             "relay",
             BIN / "mellow-lab",
@@ -301,7 +311,7 @@ def browser_display(
             db,
             str(count),
             *link,
-            stdin=sp.PIPE if author else sp.DEVNULL,
+            stdin=sp.PIPE if author or traffic else sp.DEVNULL,
         )
         wait_for(
             lambda: (
