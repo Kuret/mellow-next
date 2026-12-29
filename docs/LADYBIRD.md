@@ -102,6 +102,36 @@ Each of the five runs sampled every scale for three seconds. The table shows med
 
 This run used ANGLE with Mesa llvmpipe for software rendering. Filling a canvas with one color is a small workload. Measure a real page, the desktop compositor, energy use and multiple active tabs before treating these numbers as typical browsing costs.
 
+## Linux GPU frames
+
+The [snapshot helper](../helpers/ladybird/graphics.h) can send the shell a DMA-BUF for each frame. Ladybird [reuses its own buffers](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/PageBackingStores.h#L21-L43) as soon as the view advances. The helper uses Vulkan to copy the visible pixels once into a separate linear image before it returns control. The shell can keep that image as long as it needs. The test held the first texture through three seconds of animation and checked that every pixel stayed the same.
+
+Only the disposable test profile can use this path. To try it, choose a render node you can access and part of the GPU name that WebGL reports. The following commands use the Radeon 610M on the test machine.
+
+```sh
+export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
+export MELLOW_RENDERER_MATCH="Radeon 610M"
+scripts/ladybird-lab.sh --snapshot
+scripts/ladybird-window.sh --graphics
+```
+
+The snapshot lab measures the same animation twice, first with pixel data sent through a pipe and then with DMA-BUF. The table shows medians across five runs of each. CPU time and PSS cover the six helper processes. They exclude the test reader, shell, display compositor and GPU work.
+
+| GPU output | Frame size | Frames per second | p95 gap | CPU time per frame | PSS |
+|---|---|---:|---:|---:|---:|
+| Pipe | 1280 × 720 | 60.1 | 17.9 ms | 2.06 ms | 249 MiB |
+| DMA-BUF | 1280 × 720 | 60.3 | 17.5 ms | 1.07 ms | 249 MiB |
+| Pipe | 1920 × 1080 | 60.2 | 17.9 ms | 4.22 ms | 260 MiB |
+| DMA-BUF | 1920 × 1080 | 60.0 | 17.5 ms | 0.94 ms | 249 MiB |
+| Pipe | 2560 × 1440 | 59.9 | 19.0 ms | 7.81 ms | 283 MiB |
+| DMA-BUF | 2560 × 1440 | 60.0 | 18.3 ms | 1.00 ms | 251 MiB |
+
+The initial GPU run took 1.1 s to deliver its first complete frame through the pipe. In the repeated tests, the median was 510 ms through the pipe and 564 ms with DMA-BUF. The biggest saving was CPU time during continuous animation.
+
+In the [Sway window test](../scripts/graphics-smoke.py), GPUI imported 59.8, 59.9, 58.9 and 60.2 images per second at 100%, 150%, 200% and 100% scale. At each scale the test saw 16 distinct frames on the virtual display, checked both corners and opened Finder over the animation. These rates measure imports into GPUI. They do not measure screen refresh. The same display checks passed when the shell used Lavapipe and read the images back. To repeat that check, set `MELLOW_TEST_WINDOW_ICD` to the path of a Lavapipe driver manifest under `/usr` and rerun `--graphics`.
+
+Vulkan validation passed for Mellow’s copy and for the GPUI window. Enabling validation for all Ladybird processes also reported [a pipeline barrier error](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdPipelineBarrier.html) (`VUID-vkCmdPipelineBarrier-pImageMemoryBarriers-02819`). That happened on both delivery paths. Keep the experiment separate from regular browsing while investigating it.
+
 ## Four engines in one window
 
 With the snapshot, Ladybird led a hover and a click. The same button appeared on opposite sides in different panes. All four engines followed the click to the same address. Chromium then led a drag and a nested scroll in both directions. The lists had different lengths. In one run all four scroll positions were within 0.1 percentage points of each other.

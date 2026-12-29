@@ -108,6 +108,8 @@ A WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% s
 
 With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers and laptops on battery still need testing.
 
+In the [Ladybird lab](LADYBIRD.md#linux-gpu-frames), a Radeon 610M delivered 60 frames per second to the Rust host at 2560 × 1440. Passing a separate GPU image to the shell reduced median CPU time in the six helper processes from 7.81 to 1.00 ms per frame. The first frame took longer. We measured 564 ms with DMA-BUF and 510 ms through the pipe. Both window tests passed, including the fallback when the shell could not import the image.
+
 ### Windows graphics on Linux
 
 The [Windows interface test](../scripts/windows-ui.py) ran the desktop ZIP under Proton with DXVK on a Radeon 610M. It checked the orientation, colors and motion of a WebGL 2 page at 100%, 125%, 150% and 200% scale. At each scale Finder opened over the animation and closed. Sampling 120 intervals per run gave 40.5 to 60.0 imports per second in GPUI. These figures measure imports into the shell on this Linux host. Native Windows presentation, DirectComposition and mixed-DPI displays still need hardware tests.
