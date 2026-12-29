@@ -9,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+#[path = "startup/retention.rs"]
+mod retention;
+
 const COLD_LIMIT: Duration = Duration::from_secs(8);
 const DEADLINE: Duration = Duration::from_secs(30);
 
