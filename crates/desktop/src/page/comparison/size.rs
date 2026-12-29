@@ -1,7 +1,7 @@
 //! Keep the viewport used for layout separate from the on-screen destination.
 //! A fixed comparison uses one image pixel per logical pixel at 100% zoom.
 //! Resizing or moving the window only changes the destination rectangle.
-use super::{Rect, Size, label, rect, viewport};
+use super::{Rect, Size, grid_cell, label, rect, split, viewport};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PageSize(Option<Size>);
@@ -49,6 +49,34 @@ impl PageSize {
             .unwrap_or_default()
     }
 
+    pub(super) fn cell(self, bounds: Rect, index: usize, count: usize) -> Rect {
+        let Some(size) = self.0 else {
+            return split(bounds, index, count);
+        };
+        // Choose the largest equal previews without reordering panes.
+        // On a tie keep neighbors side by side.
+        let mut columns = count;
+        let mut best = 0.;
+        for lanes in (1..=count)
+            .rev()
+            .filter(|lanes| count.is_multiple_of(*lanes))
+        {
+            let (page, _) = label(grid_cell(bounds, 0, count, lanes));
+            let fit = Self::fit(size, page);
+            if fit > best {
+                columns = lanes;
+                best = fit;
+            }
+        }
+        grid_cell(bounds, index, count, columns)
+    }
+
+    fn fit(size: Size, area: Rect) -> f32 {
+        (f32::from(area.size.width) / size.width() as f32)
+            .min(f32::from(area.size.height) / size.height() as f32)
+            .min(1.)
+    }
+
     pub(super) fn layout(self, cell: Rect, scale: f32) -> (Rect, Option<Rect>, Size) {
         let (area, caption) = label(cell);
         let Some(size) = self.0 else {
@@ -56,9 +84,7 @@ impl PageSize {
         };
         let w = f32::from(area.size.width);
         let h = f32::from(area.size.height);
-        let fit = (w / size.width() as f32)
-            .min(h / size.height() as f32)
-            .min(1.);
+        let fit = Self::fit(size, area);
         let width = (size.width() as f32 * fit).round().max(1.);
         let height = (size.height() as f32 * fit).round().max(1.);
         let view = rect(
@@ -67,6 +93,15 @@ impl PageSize {
             width,
             height,
         );
+        let caption = caption.map(|label| {
+            let label_width = width.max(w.min(320.));
+            rect(
+                f32::from(area.left()) + ((w - label_width) * 0.5).floor(),
+                view.bottom().into(),
+                label_width,
+                label.size.height.into(),
+            )
+        });
         (view, caption, size)
     }
 }
@@ -74,7 +109,7 @@ impl PageSize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::comparison::{Pane, split};
+    use crate::page::comparison::Pane;
     use gpui::{point, px};
 
     #[test]
@@ -97,7 +132,8 @@ mod tests {
         let frame = PageSize::fixed(390, 844).unwrap();
         let (phone, label, physical) = frame.layout(cell, 1.5);
         assert_eq!(phone, rect(16., 23., 390., 844.));
-        assert_eq!(label, caption);
+        assert_eq!(caption, Some(rect(11., 875., 400., 26.)));
+        assert_eq!(label, Some(rect(16., 867., 390., 26.)));
         assert_eq!(physical, Size::new(390, 844));
         assert_eq!(frame.layout(cell, 2.), frame.layout(cell, 1.));
     }
@@ -109,7 +145,7 @@ mod tests {
                 for &(width, height) in PRESETS {
                     let preset = PageSize::fixed(width, height).unwrap();
                     for i in 0..n {
-                        let cell = split(rect(220., 7., w, h), i, n);
+                        let cell = preset.cell(rect(220., 7., w, h), i, n);
                         let (view, label, size) = preset.layout(cell, 1.5);
                         assert_eq!(size, Size::new(width.into(), height.into()));
                         assert!(view.left() >= cell.left() && view.right() <= cell.right());
@@ -127,6 +163,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn landscape_previews_stack_when_that_gives_both_more_room() {
+        let bounds = rect(232., 7., 701., 746.);
+        let portrait = PageSize::fixed(390, 844).unwrap();
+        let landscape = PageSize::fixed(844, 390).unwrap();
+        assert_eq!(portrait.cell(bounds, 1, 2), rect(585., 7., 347., 746.));
+        assert_eq!(landscape.cell(bounds, 1, 2), rect(232., 383., 701., 370.));
+        let wide = rect(232., 7., 1581., 946.);
+        assert_eq!(landscape.cell(wide, 3, 4), rect(1025., 483., 787., 470.));
     }
 
     #[test]

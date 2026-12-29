@@ -1963,14 +1963,14 @@ def exercise_linked(left, right, send, base, visits, mixed):
                 both("viewport/" + dimensions)
                 time.sleep(0.35)
                 capture(label)
-            # The old button position is now in the margin. It must not
-            # send input to the scaled-down view.
-            click(299, 117)
+            # The wide viewports stack. A click above the first page
+            # must not reach it, even inside the same layout cell.
+            click(370, 10)
             time.sleep(0.2)
             assert not any(path.endswith("/click") for path in visits), visits
-        button = 805 if mixed else 299
+        button = 805 if mixed else 370
         x = 590 if mixed else 232
-        move(button, 117 if mixed else (height - 26) // 2 - 56)
+        move(button, 117 if mixed else 65)
         both("hover")
         send("press")
         send("release")

@@ -291,7 +291,7 @@ impl Browser {
                             .aria_label(format!("{label}. {action}"))
                             .tooltip(hint(action))
                             .hover(move |d| d.bg(p.hover))
-                            .child(ellipsis(label))
+                            .child(ellipsis(label).text_center())
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.run(Op::Linked(Control::Viewport(step)), w, cx)
                             })),

@@ -61,7 +61,6 @@ pub struct Pane {
 }
 
 fn split(bounds: Rect, index: usize, count: usize) -> Rect {
-    let (x, y) = (f32::from(bounds.left()), f32::from(bounds.top()));
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let columns = if count == 4 && width < 4. * 310. && height >= 246. {
         // Four phone-width panes otherwise shrink below the renderer's
@@ -75,6 +74,12 @@ fn split(bounds: Rect, index: usize, count: usize) -> Rect {
     } else {
         count
     };
+    grid_cell(bounds, index, count, columns)
+}
+
+fn grid_cell(bounds: Rect, index: usize, count: usize, columns: usize) -> Rect {
+    let (x, y) = (f32::from(bounds.left()), f32::from(bounds.top()));
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let share = |extent: f32, lanes: usize| {
         ((extent - GAP * (lanes - 1) as f32) / lanes as f32)
             .floor()
@@ -402,7 +407,7 @@ impl Comparison {
                 Pane::new(
                     engine,
                     &url,
-                    split(bounds, index, count),
+                    page_size.cell(bounds, index, count),
                     scale,
                     engines.supports("Ladybird"),
                     page_size,
@@ -563,7 +568,9 @@ impl Comparison {
         self.scale = scale;
         let count = self.panes.len();
         for n in 0..count {
-            let (b, caption, size) = self.page_size.layout(split(bounds, n, count), scale);
+            let (b, caption, size) = self
+                .page_size
+                .layout(self.page_size.cell(bounds, n, count), scale);
             self.panes[n].caption = caption;
             if self.panes[n].size != size || self.panes[n].bounds != b {
                 self.invalidate(n, Reason::Layout);
