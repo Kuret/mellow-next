@@ -499,8 +499,9 @@ impl Tab {
             };
             ensure!(
                 start.elapsed() < Duration::from_secs(8),
-                "No matching event at {}. Remaining events {:#?}",
+                "No matching event at {}. Opening status {:?}. Remaining events {:#?}",
                 std::panic::Location::caller(),
+                self.host.opening_status(),
                 self.seen
             );
             thread::sleep(Duration::from_millis(8));
