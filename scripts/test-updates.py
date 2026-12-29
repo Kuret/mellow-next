@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -42,7 +43,7 @@ def package(directory, marker):
     return path
 
 
-def exercise(work, verifier, real):
+def exercise(work, verifier, real, ladybird=False):
     v1 = Authority(work / "old")
     v2 = Authority(work / "new", previous=v1)
     first = package(work / "build1", "initial")
@@ -204,6 +205,13 @@ def exercise(work, verifier, real):
                     f"{product} passed the signed HTTPS round trip ({details['bytes']} bytes)."
                 )
 
+                if ladybird:
+                    subprocess.run(
+                        ["bash", ROOT / "scripts/tests/ladybird-upgrade.sh", verified],
+                        check=True,
+                        timeout=420,
+                    )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -217,12 +225,26 @@ def main():
         default=[],
         help="Also round-trip this unpaired package.",
     )
+    parser.add_argument(
+        "--ladybird-upgrade",
+        action="store_true",
+        help="Test the verified lab against the previous Ladybird build.",
+    )
     args = parser.parse_args()
+    if args.ladybird_upgrade and [path.name for path in args.package] != [
+        PRODUCTS["ladybird-linux-x64"]
+    ]:
+        parser.error("Use --ladybird-upgrade with the offline Ladybird package alone.")
     if not __debug__:
         parser.error("Enable Python assertions for this test.")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="mellow-release-") as directory:
-        exercise(Path(directory), args.verifier.resolve(strict=True), args.package)
+        exercise(
+            Path(directory),
+            args.verifier.resolve(strict=True),
+            args.package,
+            args.ladybird_upgrade,
+        )
 
 
 if __name__ == "__main__":
