@@ -654,6 +654,38 @@ fn ladybird_ime_change_focus_during_composition() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_ime_focus_after_update() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    for candidate in ["jump", "return"] {
+        let mut tab = history_page(&mut profile, &format!("{}/ime", site.origin))?;
+        tab.title("Preedit")?;
+        tab.painted([208, 112, 20, 255])?;
+        tab.click(25.);
+        tab.title("First field")?;
+        let preedit = |text: &str, initial| A::Compose {
+            text: text.into(),
+            initial,
+            start: 0,
+            end: 0,
+        };
+        tab.host.web(preedit(candidate, true));
+        // A timer moves focus after the composition event. It can even
+        // move back to the original input during the same task.
+        tab.title("Focus moved")?;
+        tab.host.web(preedit("stale", false));
+        tab.host.web(A::CommitComposition("late".into()));
+        tab.host.web(A::Text("ok".into()));
+        tab.title("Next ok")?;
+        ensure!(!tab.seen.iter().any(|e| matches!(e, E::Title {title,..}
+            if title.contains("stale") || title.contains("late"))));
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_ime_burst_composition() -> Result<()> {

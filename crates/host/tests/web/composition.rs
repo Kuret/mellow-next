@@ -23,14 +23,21 @@ grow.onclick = () => {
 note.onclick = () => document.title = "First field";
 second.onclick = () => document.title = "Second field";
 let moved = false;
-function switchField() {
+let destination;
+function switchField(back = false) {
     second.value = "";
     second.focus();
+    if (back) {
+        note.focus();
+        note.value = "";
+    }
+    destination = back ? note : second;
     moved = true;
     document.title = "Focus moved";
 }
 note.addEventListener("compositionupdate", event => {
     if (event.data === "jump") setTimeout(switchField, 0);
+    if (event.data === "return") setTimeout(() => switchField(true), 0);
     if (event.data === "now") switchField();
 });
 note.addEventListener("input", () => {
@@ -38,7 +45,7 @@ note.addEventListener("input", () => {
 });
 function report() {
     if (moved) {
-        if (second.value) document.title = "Next " + second.value;
+        if (destination.value) document.title = "Next " + destination.value;
         return;
     }
     document.title = starts + '/' + ends + ':' + note.value + '/' + second.value;
