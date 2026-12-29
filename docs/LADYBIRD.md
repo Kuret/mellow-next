@@ -75,15 +75,18 @@ Follow [Run the experiment](#run-the-experiment) and use the snapshot build. Ins
 scripts/ladybird-window.sh --site ./dist
 scripts/ladybird-window.sh --site ./dist --save ./engines.png
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --save ./pair.png
+scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
 ```
 
 By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close. In Ladybird, you can use the pointer and navigation keys. Typing is disabled.
 
-With `--save`, the launcher waits for all engines to display the same address before saving the whole window. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960. The labels under the panes show each engine’s viewport.
+With `--save`, the launcher waits for all engines to display the same address and report their viewport sizes. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960.
+
+Use `--zoom` to start at a page zoom from 50% to 200%. The last two examples keep the window size constant so you can check where a responsive layout changes. The labels under the panes show each engine’s viewport width and height in CSS pixels. The [window test](../scripts/ladybird-site-smoke.py) verified that a CSS media query changed the background in both Gecko and Ladybird at 125% zoom.
 
 The [launcher](../scripts/ladybird_site.py) copies the site into memory. It accepts HTML, CSS, JavaScript, WebAssembly, JSON, web manifests, images and fonts. The limits are 16 MiB per file, 64 MiB total and 2,048 files and folders. Hidden files, symbolic links, hard links and special files stop the run. The site opens at `/case/compare`. Use relative or root-relative asset URLs and fragment links. Leaving that page stops Ladybird. Remote services, frames and form submissions are unavailable.
 
-The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks a two-engine PNG and a four-engine hover and click on a second private display.
+The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images and verifies a hover and click in all four engines on a second private display.
 
 ## What passed
 

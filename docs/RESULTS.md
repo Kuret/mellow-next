@@ -92,6 +92,14 @@ The desktop preview transfers rendered pixels through local helpers. Chromium us
 
 In [the busy form test](../crates/host/tests/web/input_order.rs), a script delayed each click while the test alternated ten characters between two fields. Gecko put all ten in the second field. Its [input queue](../helpers/gecko/order.js) now waits for the click to reach the page before it forwards a key, and for that key before the next click. The test passed in a top-level page and an iframe on Linux and under Wine. After an interrupted click, typing and pasting need a fresh click. A completed conversion also drops its reference to the field, so a late message cannot end a newer composition.
 
+### Comparison at different zoom levels
+
+In the [Linux window test](../scripts/browser-smoke.py), a 390 × 720 pane at 125% page zoom gave a viewport of 312 × 576 CSS pixels. Ladybird led all four engines through a hover and click. After the page changed the address, Chromium led a drag and two scrolls in a nested list. Each pane received one click and one drag. The lists stopped within 0.1 percentage points of each other. A button with different text paused input.
+
+On X11 with 125% display scaling and 125% page zoom, the same pane size gave Chromium a viewport of 370 × 585 CSS pixels and Gecko 366 × 580. Each label now uses the engine’s own measurement. The Gecko helper could stop when it reported fractional dimensions. The [regression test](../crates/host/tests/web/comparison.rs) checks that the helper rounds them the same way as the page.
+
+On a page with wide scrollbars, the hit test in Chromium landed on a neighboring control when the pointer was over a password field. The [hit test](../crates/compare/src/target.js) now includes the scrollbars when mapping a pointer position into the page. Ten Linux runs with each engine leading at 100% and 125% page zoom stopped at the password fields. The adjacent button received one click in each pane.
+
 ### Linked scrolling
 
 Under Wine at 150% scaling, the two lists once stopped at 10.93% and 7.29% after a wheel gesture. In a [repeatable test](../crates/host/tests/web/comparison.rs), the leading list kept moving for 340 ms. Without a later check, the two lists stopped at 10% and 40%. Mellow now rechecks both list positions after the initial correction. Both lists reached 40% with one wheel event each in Chromium and Gecko on Linux and under Wine. A new click, a navigation, a different target or pausing the comparison cancels the extra check.
