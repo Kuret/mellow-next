@@ -1,10 +1,10 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
-#[cfg(feature = "ladybird-guide")]
+#[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
 mod guide;
 #[cfg(all(target_os = "macos", feature = "native-webkit"))]
 mod macos;
-#[cfg(feature = "ladybird-guide")]
+#[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
 pub use guide::GuideCheck;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 mod steps;
@@ -34,7 +34,7 @@ pub(super) fn allows_webkit(address: &str) -> bool {
 
 pub struct Pane {
     pub engine: &'static str,
-    #[cfg(feature = "ladybird-guide")]
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
     guide: Option<guide::Report>,
     pub version: String,
     pub bounds: Rect,
@@ -156,7 +156,7 @@ impl Pane {
         Self {
             engine,
             version: String::new(),
-            #[cfg(feature = "ladybird-guide")]
+            #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
             guide: None,
             bounds,
             caption,
@@ -563,7 +563,7 @@ impl Comparison {
                     }
                     self.panes[i].loading = running;
                 }
-                #[cfg(feature = "ladybird-guide")]
+                #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                 Event::Title { url, title }
                     if url == self.original && mellow_host::guide::port(&url).is_some() =>
                 {

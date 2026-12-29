@@ -25,7 +25,8 @@ mod presentation;
 mod preview;
 #[cfg(any(
     all(target_os = "linux", feature = "ladybird-site"),
-    feature = "ladybird-guide"
+    feature = "ladybird-guide",
+    feature = "mac-webkit"
 ))]
 pub(super) mod sample;
 mod selection;

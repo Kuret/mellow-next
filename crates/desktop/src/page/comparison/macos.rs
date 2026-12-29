@@ -111,7 +111,7 @@ impl NativePane {
             measuring: false,
             visible: false,
             reported: false,
-            check_title: (embedded && mellow_host::guide::verifying()).then(String::new),
+            check_title: None,
             down: Cell::new(false),
             serial: Cell::new(0),
         })
@@ -129,6 +129,11 @@ impl NativePane {
             }
         }
         self.appkit.get().cloned()
+    }
+
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
+    pub(super) fn watch_guide(&mut self) {
+        self.check_title.get_or_insert_with(String::new);
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -244,7 +249,7 @@ impl NativePane {
         if self.visible
             && let Some(last) = &mut self.check_title
         {
-            // SAFETY: this is our own main-thread, embedded guide.
+            // SAFETY: read only the title of the built-in test page.
             if let Some(title) = unsafe { self.view.title() }
                 && title.length() <= 256
                 && *last != title.to_string()

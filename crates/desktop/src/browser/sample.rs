@@ -1,5 +1,5 @@
 //! Single-window comparison for the bundled guide or a developer's offline
-//! site. Neither entry point opens a saved profile or a relay connection.
+//! site. No entry point opens a saved profile or a relay connection.
 use super::Browser;
 use crate::{assets, open, window_options};
 use anyhow::{Context as _, Result, ensure};
@@ -38,15 +38,34 @@ pub(crate) fn guide(args: Vec<String>) -> Result<()> {
         anyhow::bail!("Start this comparison with --compare-guide Ladybird,Chromium 100.");
     };
     mellow_host::guide::helper().context("Build the Ladybird guide helper first.")?;
+    built_in(names, zoom, "Ladybird")
+}
+
+#[cfg(feature = "mac-webkit")]
+pub(crate) fn webkit(args: Vec<String>) -> Result<()> {
+    let [names, zoom] = args.as_slice() else {
+        anyhow::bail!("Run --check-webkit-comparison Chromium,WebKit 100 to test linked input.");
+    };
+    built_in(names, zoom, "WebKit")
+}
+
+#[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
+fn built_in(names: &str, zoom: &str, required: &str) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let guide = runtime.block_on(mellow_probe::guide::Guide::start(
-        mellow_host::guide::verifying(),
-    ))?;
+    let check = required == "WebKit" || mellow_host::guide::verifying();
+    let guide = runtime.block_on(mellow_probe::guide::Guide::start(check))?;
     let url = format!("http://127.0.0.1:{}/case/guide", guide.port);
-    show(Adapters::installed().for_guide(), url, names, zoom, &[])
+    let available = Adapters::installed().for_comparison(&url, false);
+    #[cfg(feature = "ladybird-guide")]
+    let available = if required == "Ladybird" {
+        available.for_guide()
+    } else {
+        available
+    };
+    show(available, url, names, zoom, required, &[])
 }
 
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
@@ -65,6 +84,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
         url,
         names,
         zoom,
+        "Ladybird",
         steps,
     )
 }
@@ -74,6 +94,7 @@ fn show(
     url: String,
     names: &str,
     zoom: &str,
+    required: &str,
     _steps: &[String],
 ) -> Result<()> {
     let zoom = zoom.parse::<u16>()?;
@@ -82,8 +103,8 @@ fn show(
         "Choose a zoom level from 50% to 200%."
     );
     let (engines, leader) = available
-        .fixture_group(names)
-        .context("Choose Ladybird and at least one other installed engine.")?;
+        .fixture_group(names, required)
+        .with_context(|| format!("Choose {required} and at least one other installed engine."))?;
     #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     let mut steps = mellow_desktop::page::comparison::SiteSteps::start(&url, engines, _steps)?;
     let root = tempfile::tempdir()?;
@@ -91,11 +112,15 @@ fn show(
     let updates = root.path().join("updates");
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let result = failure.clone();
-    #[cfg(feature = "ladybird-guide")]
-    let verify = mellow_desktop::page::comparison::GuideCheck::start(&url, leader);
-    #[cfg(feature = "ladybird-guide")]
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
+    let verify = mellow_desktop::page::comparison::GuideCheck::start(
+        &url,
+        leader,
+        required == "WebKit" || mellow_host::guide::verifying(),
+    );
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
     let checked = failure.clone();
-    #[cfg(feature = "ladybird-guide")]
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
     if verify.is_some() {
         // Closing the window before the final observation must not pass.
         *failure.borrow_mut() = Some(anyhow::anyhow!("The guide check ended early."));
@@ -124,7 +149,7 @@ fn show(
                         Comparison::new(url, engines, leader, bounds, w.scale_factor())
                             .map(Box::new);
                     cx.spawn(async move |entity, cx| {
-                        #[cfg(feature = "ladybird-guide")]
+                        #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                         let mut verify = verify;
                         let mut last = String::new();
                         let mut initial_zoom = (zoom != 100).then_some(zoom);
@@ -142,7 +167,7 @@ fn show(
                                     scene.set_zoom(percent);
                                     cx.notify();
                                 }
-                                #[cfg(feature = "ladybird-guide")]
+                                #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                                 if let Some(check) = verify.as_mut() {
                                     match check.advance(scene) {
                                         Ok(false) => cx.notify(),

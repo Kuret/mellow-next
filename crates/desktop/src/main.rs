@@ -178,6 +178,10 @@ fn start_session(options: &Options) -> Result<Session> {
 }
 
 fn run() -> Result<()> {
+    #[cfg(feature = "mac-webkit")]
+    if std::env::args().nth(1).as_deref() == Some("--check-webkit-comparison") {
+        return browser::sample::webkit(std::env::args().skip(2).collect());
+    }
     #[cfg(feature = "ladybird-guide")]
     if std::env::args().nth(1).as_deref() == Some("--compare-guide") {
         return browser::sample::guide(std::env::args().skip(2).collect());

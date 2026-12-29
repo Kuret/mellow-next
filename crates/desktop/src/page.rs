@@ -292,11 +292,12 @@ impl Adapters {
 
     #[cfg(any(
         all(target_os = "linux", feature = "ladybird-site"),
-        feature = "ladybird-guide"
+        feature = "ladybird-guide",
+        feature = "mac-webkit"
     ))]
-    pub fn fixture_group(self, list: &str) -> Option<(Self, usize)> {
+    pub fn fixture_group(self, list: &str, required: &str) -> Option<(Self, usize)> {
         let names = list.split(',').collect::<Vec<_>>();
-        if !names.contains(&"Ladybird") {
+        if !names.contains(&required) {
             return None;
         }
         let group = self.comparisons().into_iter().find(|group| {
@@ -1147,9 +1148,12 @@ mod tests {
     #[test]
     fn fixture_groups_require_named_peers_and_resolve_the_first_leader() {
         let all = Adapters(15);
-        assert_eq!(all.fixture_group("Ladybird,Gecko"), Some((Adapters(10), 1)));
         assert_eq!(
-            all.fixture_group("WebKit,Chromium,Ladybird"),
+            all.fixture_group("Ladybird,Gecko", "Ladybird"),
+            Some((Adapters(10), 1))
+        );
+        assert_eq!(
+            all.fixture_group("WebKit,Chromium,Ladybird", "Ladybird"),
             Some((Adapters(13), 1))
         );
         for group in [
@@ -1159,9 +1163,30 @@ mod tests {
             "Chromium,Ladybird,Ladybird",
             "Unknown,Ladybird",
         ] {
-            assert_eq!(all.fixture_group(group), None, "{group}");
+            assert_eq!(all.fixture_group(group, "Ladybird"), None, "{group}");
         }
-        assert_eq!(Adapters(10).fixture_group("Chromium,Ladybird"), None);
+        assert_eq!(
+            Adapters(10).fixture_group("Chromium,Ladybird", "Ladybird"),
+            None
+        );
+    }
+
+    #[cfg(feature = "mac-webkit")]
+    #[test]
+    fn webkit_checks_require_the_native_pane_with_at_least_one_other_peer() {
+        let local = Adapters(7);
+        let group = |names| local.fixture_group(names, "WebKit");
+        assert_eq!(group("Chromium,WebKit"), Some((Adapters(5), 0)));
+        assert_eq!(group("WebKit,Gecko"), Some((Adapters(6), 1)));
+        assert_eq!(group("WebKit,Chromium,Gecko"), Some((local, 2)));
+        for invalid in [
+            "WebKit",
+            "Chromium,Gecko",
+            "Ladybird,WebKit",
+            "WebKit,WebKit",
+        ] {
+            assert_eq!(group(invalid), None);
+        }
     }
 
     #[test]

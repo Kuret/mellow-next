@@ -83,8 +83,8 @@ pub struct GuideCheck {
 }
 
 impl GuideCheck {
-    pub fn start(url: &str, leader: usize) -> Option<Self> {
-        if !mellow_host::guide::verifying() || mellow_host::guide::port(url).is_none() {
+    pub fn start(url: &str, leader: usize, verify: bool) -> Option<Self> {
+        if !verify || mellow_host::guide::port(url).is_none() {
             return None;
         }
         Some(Self {
@@ -97,6 +97,13 @@ impl GuideCheck {
     }
 
     pub fn advance(&mut self, scene: &mut Comparison) -> Result<bool> {
+        ensure!(mellow_host::guide::port(&scene.original).is_some());
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
+        for pane in &mut scene.panes {
+            if let Some(native) = &mut pane.native {
+                native.watch_guide();
+            }
+        }
         if let Some(stop) = scene.stopped() {
             bail!(
                 "The comparison paused in {} during {:?} ({:?}).",
