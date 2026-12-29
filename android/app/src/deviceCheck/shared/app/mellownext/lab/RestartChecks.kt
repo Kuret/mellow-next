@@ -52,7 +52,7 @@ internal class RestartChecks(initial: RestartPhase = RestartPhase.Empty) {
                 CheckStatus.Passed ->
                     buildString {
                         append(
-                            "GeckoView kept ordinary site data and opened isolated Spaces with empty stores."
+                            "GeckoView kept ordinary site data and started fresh in the isolated and protected Spaces."
                         )
                         if (Engine.Chromium in engines)
                             append(" Chromium restored all four profiles.")
@@ -64,13 +64,13 @@ internal class RestartChecks(initial: RestartPhase = RestartPhase.Empty) {
                 else ->
                     when (phase) {
                         RestartPhase.Close ->
-                            "Test data saved. Close Mellow Checks, then open it again within 30 minutes."
+                            "Test data saved. Close Mellow Checks, then open it again within 30 minutes of saving."
                         RestartPhase.Verify ->
                             "Mellow Checks has restarted. Check which cookies and site data the engines kept."
                         RestartPhase.Interrupted ->
                             "The last check didn’t finish. Save fresh test data to start over."
                         RestartPhase.Expired ->
-                            "The last test expired. Save fresh test data to start over."
+                            "The last check expired. Save fresh test data to start over."
                         RestartPhase.Empty ->
                             "Mellow Checks will save test data in two ordinary Spaces, two isolated Spaces and one protected Space."
                     }

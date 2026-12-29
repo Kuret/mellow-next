@@ -178,7 +178,7 @@ internal fun CheckScreen(
             if (checks.selected == CheckKind.Restart) {
                 val restart = checks.restart
                 Text(
-                    "Test saved sign-ins with local pages. This closes only Mellow Checks. Your browser stays open.",
+                    "Check which cookies and site data survive a restart. Closing Mellow Checks leaves your browser open.",
                     color = p.sub,
                 )
                 CheckCard(
