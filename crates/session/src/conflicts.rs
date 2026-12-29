@@ -1,6 +1,8 @@
 //! Recover explicit edits that lost their revision race on this device.
 //! The relay history is immutable. A decision is local unless the user
 //! chooses to send a new edit against the version they just reviewed.
+mod position;
+
 use crate::{LabError, Session, navigation::space_id};
 use mellow_model::{Command, Conflict, Id, Model, Parent};
 use mellow_sync::LostEdit;
@@ -22,26 +24,42 @@ pub struct EditReview {
     pub blocked: Option<String>,
 }
 
-// Select a stable window before filtering by Space or decision. A hidden
-// item must not reappear when a newer one is resolved or a tab moves.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Field {
+    Name(Id),
+    SpaceName(Id),
+    Position(Id),
+}
+
+// Bound each category independently, before filtering by Space or decision.
+// A burst of moves should never push a name out of the review list.
 fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
     let mut seen = BTreeSet::new();
-    lost.iter()
-        .rev()
-        .filter(|entry| entry.reason == Conflict::Stale)
-        .filter_map(|entry| match entry.command {
-            Command::Rename { id, .. } => Some(((false, id), entry)),
-            Command::RenameSpace { id, .. } => Some(((true, id), entry)),
-            _ => None,
-        })
-        .take(LIMIT)
-        // Keep only the last name typed for each item. Filter before
-        // applying decisions so resolving it cannot reveal earlier drafts.
-        .filter_map(move |(key, entry)| seen.insert(key).then_some(entry))
+    let mut names = LIMIT;
+    let mut moves = LIMIT;
+    lost.iter().rev().filter(move |entry| {
+        let (key, remaining) = match entry.command {
+            Command::Rename { id, .. } if entry.reason == Conflict::Stale => {
+                (Field::Name(id), &mut names)
+            }
+            Command::RenameSpace { id, .. } if entry.reason == Conflict::Stale => {
+                (Field::SpaceName(id), &mut names)
+            }
+            Command::Move { id, .. } => (Field::Position(id), &mut moves),
+            _ => return false,
+        };
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        // Only offer the final edit to this field, even after it is dismissed.
+        seen.insert(key)
+    })
 }
 
 fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Command)> {
     let (kind, current, mine, revision, command) = match &entry.command {
+        Command::Move { id, at, .. } => return position::review(model, space, entry.op, *id, *at),
         Command::Rename { id, title, .. } => {
             let item = model.nodes.get(id)?;
             if item.parent.value != Parent::Essentials && model.space_of(*id) != Some(space) {
@@ -98,8 +116,8 @@ fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Com
 
 #[uniffi::export]
 impl Session {
-    /// Only this stream's own losing commands are eligible. Page titles,
-    /// addresses, passwords and other devices' edits never enter the list.
+    /// Only explicit losing commands from this device and stream are eligible.
+    /// Page title updates and navigation events are handled independently.
     pub fn edit_reviews(&self, space: String) -> Vec<EditReview> {
         let Ok(space) = space_id(&space) else {
             return vec![];
