@@ -10,7 +10,7 @@ impl Browser {
     }
 
     pub(super) fn can_move_address(&self, id: &str, url: &str, revision: &str) -> bool {
-        !self.core.is_protected()
+        !self.sidebar.locked
             && self.preview.is_none()
             && self.pages.get(id).is_none_or(|page| {
                 !page.document.private_result
@@ -24,7 +24,10 @@ impl Browser {
 
     pub(super) fn review_move(&mut self, tab: String, target: String, at: Pos) {
         match self.core.review_address_move(tab, target) {
-            Ok(review) if self.can_move_address(&review.tab, &review.url, &review.revision) => {
+            Ok(review)
+                if review.receipt.is_some()
+                    || self.can_move_address(&review.tab, &review.url, &review.revision) =>
+            {
                 self.popup(Panel::ConfirmMove(Box::new(review)), at)
             }
             Ok(_) => self.tell("Open this tab’s saved address before moving it."),
@@ -36,11 +39,14 @@ impl Browser {
     }
 
     pub(super) fn move_address(&mut self, request: AddressMove, cx: &mut Cx) {
-        if !self.can_move_address(&request.tab, &request.url, &request.revision) {
+        if !request.available
+            || !self.can_move_address(&request.tab, &request.url, &request.revision)
+        {
             self.tell("The page changed. Review the address again.");
             return;
         }
         let core = self.core.clone();
+        let owner = Arc::downgrade(&core);
         let label = request.target.label.clone();
         let id = request.tab.clone();
         self.importing = true;
@@ -52,10 +58,18 @@ impl Browser {
                 .await;
             let _ = entity.update(cx, |this, cx| {
                 this.importing = false;
+                if !owner.ptr_eq(&Arc::downgrade(&this.core)) || this.sidebar.locked {
+                    cx.notify();
+                    return;
+                }
                 // Normal reconciliation retains a draft in its original
                 // partition. Never hand a renderer to the other session.
                 let draft = this.pages.get(&id).is_some_and(Page::needs_recovery);
                 this.update_side(cx);
+                if !owner.ptr_eq(&Arc::downgrade(&this.core)) || this.sidebar.locked {
+                    cx.notify();
+                    return;
+                }
                 this.refresh_moves();
                 match result {
                     Ok(_) if draft => {

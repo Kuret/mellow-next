@@ -332,6 +332,11 @@ impl Browser {
             }
             _ => self.typing = None,
         }
+        if let Op::MoveAddress(request) = &op
+            && !matches!(&self.menu, Some((Panel::ConfirmMove(shown), _)) if shown == request)
+        {
+            return;
+        }
         if let Op::Keep(offer, _) = &op
             && !matches!(&self.menu, Some((Panel::Destination(current), _)) if Arc::ptr_eq(offer, current))
         {

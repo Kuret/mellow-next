@@ -4876,9 +4876,11 @@ def exercise_isolated(root, mixed):
             "A remote close while away preserves the editable draft inside its isolated Space."
         )
 
-        def move(confirm):
+        def move(confirm, steps=1):
             key("t", value="> move to")
-            checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+            for _ in range(steps):
+                checked("wtype", "-s", "120", "-k", "Down")
+            checked("wtype", "-s", "80", "-k", "Return")
             if confirm:
                 checked("wtype", "-s", "120", "-k", "Down")
             checked("wtype", "-s", "110", "-k", "Return", "-s", "180")
@@ -4915,6 +4917,60 @@ def exercise_isolated(root, mixed):
         assert visits["/lake"] == 4, visits
         print(
             "Moving an address in either direction requires confirmation. The original form stays editable in its own Space."
+        )
+
+        # Workshop already exists but was locked above. Open both
+        # destinations in the same window and keep the peer in Home.
+        right.focus()
+        key("t", value="> workshop")
+        right.title(space)
+        ordinary(right)
+        start_password_setup()
+        type_password()
+        type_password()
+        protected_space(right)
+        ordinary(right)
+        before = visits.copy()
+        move(False, 2)
+        right.title(journal)
+        move(True, 2)
+        right.title(EMPTY)
+        assert before == visits, visits
+        key("Page_Down", shift=True)
+        right.title(space)
+        key("Page_Down", shift=True)
+        protected_space(right)
+        assert before == visits, visits
+        key("1")
+        right.pixel(BLUE)
+        assert visits["/lake"] == before["/lake"] + 1, visits
+        print("Moving to a protected Space loaded the page only after selection.")
+
+        # A direct move between two separate stores must never pass through
+        # the ordinary journal. A typed draft stays in the source renderer.
+        checked("wtype", "-s", "150", "-d", "18", DRAFT)
+        right.pixel(GREEN)
+        move(False, 2)
+        right.pixel(GREEN)
+        move(True, 2)
+        right.pixel(GREEN)
+        checked("wtype", "-s", "90", "s")
+        right.pixel("ffdddd")
+        key("Page_Up", shift=True)
+        right.title(space)
+        assert visits["/lake"] == before["/lake"] + 1, visits
+        key("2")
+        right.pixel(BLUE)
+        assert visits["/lake"] == before["/lake"] + 2, visits
+        key("Page_Down", shift=True)
+        protected_space(right)
+        right.pixel("ffdddd")
+        key("l", shift=True)
+        right.title(EMPTY)
+        left.pixel(GREEN)
+        assert len(windows(APP_ID)) == 2
+        print(
+            "The isolated Space received the address in a new tab. The draft stayed in the protected Space."
         )
 
 

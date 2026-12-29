@@ -456,15 +456,17 @@ impl Browser {
             }
             ConfirmMove(m) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
-                v.push(Item::new(
-                    "arrow-up-right",
-                    if m.receipt.is_some() {
-                        "Finish move"
-                    } else {
-                        "Move address"
-                    },
-                    Op::MoveAddress(m.clone()),
-                ));
+                if m.available && self.can_move_address(&m.tab, &m.url, &m.revision) {
+                    v.push(Item::new(
+                        "arrow-up-right",
+                        if m.receipt.is_some() {
+                            "Finish move"
+                        } else {
+                            "Move address"
+                        },
+                        Op::MoveAddress(m.clone()),
+                    ));
+                }
                 if let Some(receipt) = &m.receipt {
                     v.push(
                         Item::new(
@@ -503,23 +505,14 @@ impl Browser {
                     && self.can_move_address(id, &row.url, &row.navigation_id)
                 {
                     for target in self.core.address_targets() {
+                        let (icon, hint) = match target.kind {
+                            SpaceKind::Ordinary => ("layers", "Ordinary"),
+                            SpaceKind::Isolated => ("box", "Isolated"),
+                            SpaceKind::Protected => ("lock", "Protected"),
+                        };
                         v.push(
-                            Item::new(
-                                if target.kind == SpaceKind::Isolated {
-                                    "box"
-                                } else {
-                                    "layers"
-                                },
-                                target.label,
-                                Op::ReviewMove(id.clone(), target.id),
-                            )
-                            .hint(
-                                if target.kind == SpaceKind::Isolated {
-                                    "Isolated…"
-                                } else {
-                                    "Ordinary…"
-                                },
-                            ),
+                            Item::new(icon, target.label, Op::ReviewMove(id.clone(), target.id))
+                                .hint(hint),
                         );
                     }
                 }
@@ -1217,26 +1210,46 @@ impl Browser {
                 "Choose an address to finish or stop its move.",
             ),
             ConfirmMove(m) => {
-                let destination = if m.target.kind == SpaceKind::Isolated {
-                    "isolated"
-                } else {
-                    "ordinary"
-                };
-                let title = if m.receipt.is_some() {
-                    "Finish this move?"
-                } else {
-                    "Move only the address?"
+                let label = &m.target.label;
+                let destination = match m.target.kind {
+                    SpaceKind::Ordinary => format!("the ordinary Space “{label}”"),
+                    SpaceKind::Isolated => format!("the isolated Space “{label}”"),
+                    SpaceKind::Protected => label.clone(),
                 };
                 let stop_note = if m.receipt.is_some() {
                     " Stopping keeps the original tab and any copy already saved."
                 } else {
                     ""
                 };
+                if !m.available || !self.can_move_address(&m.tab, &m.url, &m.revision) {
+                    let step = if m.available {
+                        "Open the saved address in the original tab."
+                    } else {
+                        "Unlock the destination Space first."
+                    };
+                    return (
+                        "Move paused".into(),
+                        format!(
+                            "{step} Then review the move to {destination} again.{stop_note}\n\n{}",
+                            m.url
+                        ),
+                    );
+                }
+                let warning = if self.core.is_protected() && m.target.kind != SpaceKind::Protected {
+                    " Anyone with access to that Space can read the address without this Space’s password."
+                } else {
+                    ""
+                };
+                let title = if m.receipt.is_some() {
+                    "Finish this move?"
+                } else {
+                    "Move only the address?"
+                };
                 return (
                     title.into(),
                     format!(
-                        "A new tab in the {destination} Space “{}” will save the full address, including any query or fragment. Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved.{stop_note}\n\n{}",
-                        m.target.label, m.url
+                        "A new tab in {destination} will save the full address, including any query or fragment.{warning} Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved.{stop_note}\n\n{}",
+                        m.url
                     ),
                 );
             }
