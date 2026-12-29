@@ -40,6 +40,25 @@ class StorageRunnerTest {
     }
 
     @Test
+    fun savedAndSessionCookiesHaveIndependentLifetimes() {
+        val persistent = sample().copy(fresh = 0u, restored = 1u)
+        assertNull(persistent.problem(1u, true, false))
+        assertEquals(StorageIssue.LostCookie, persistent.problem(1u, true, true))
+        val both = persistent.copy(reusedSession = 1u)
+        assertNull(both.problem(1u, true, true))
+        assertEquals(StorageIssue.OldCookie, both.problem(1u, true, false))
+        val reload = both.copy(ready = 2u, stored = 2u, restored = 2u, reusedTab = 1u)
+        assertNull(reload.problem(2u, true, false))
+        assertEquals(StorageIssue.LostCookie, reload.problem(2u, true, true))
+        assertNull(reload.copy(reusedSession = 2u).problem(2u, true, true))
+        assertEquals(
+            StorageIssue.OldCookie,
+            reload.copy(reusedSession = 2u).problem(2u, true, false),
+        )
+        assertEquals(StorageIssue.Crossed, both.copy(leaks = 1u).problem(1u, true, false))
+    }
+
+    @Test
     fun aLeakTakesPriorityAndPartialEvidenceCannotPass() {
         val first = sample()
         assertEquals(

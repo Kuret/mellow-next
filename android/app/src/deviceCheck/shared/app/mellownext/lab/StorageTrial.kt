@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import app.mellownext.core.Action
+import app.mellownext.core.LabException
 import app.mellownext.core.Page
 import app.mellownext.core.Session
 import java.net.URI
@@ -78,13 +79,19 @@ internal class StorageTrial(
                 val port = restartPort
                 if (port == null) session.storagePage(step.slot)
                 else
-                    session.restartPage(step.slot, port).also {
-                        val actual = URI(it.url).port
-                        check(
-                            actual in 1024..65535 && (port.toInt() == 0 || port.toInt() == actual)
-                        )
-                        restartPort = actual.toUShort()
-                    }
+                    try {
+                            session.restartPage(step.slot, port)
+                        } catch (_: LabException.Profile) {
+                            throw StorageFailure(StorageIssue.Origin)
+                        }
+                        .also {
+                            val actual = URI(it.url).port
+                            check(
+                                actual in 1024..65535 &&
+                                    (port.toInt() == 0 || port.toInt() == actual)
+                            )
+                            restartPort = actual.toUShort()
+                        }
             }
         val space = state.side.spaceId
         val id =

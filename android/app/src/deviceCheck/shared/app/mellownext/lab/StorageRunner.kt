@@ -20,6 +20,9 @@ internal enum class StorageIssue(val explanation: String) {
     Missing("The page did not find all the data it saved earlier."),
     NotFresh("The page expected an empty store and found existing data."),
     WrongTab("Session storage did not stay with its tab."),
+    OldCookie("A session cookie survived the app restart."),
+    LostCookie("A session cookie disappeared while the app was open."),
+    Origin("The local test site couldn’t reopen on its original port."),
     Icon("GeckoView returned an unexpected site icon."),
     Requests("The page loaded an unexpected number of times."),
     Timeout("The page took more than 45 seconds to report its result."),
@@ -31,7 +34,11 @@ internal class StorageFailure(val issue: StorageIssue) : IllegalStateException(i
 
 // Each URL belongs to exactly one tab and is visited twice (open and reload).
 // The server independently checks the cookie sent by the renderer.
-internal fun Evidence.problem(requests: UInt, restoredAtOpen: Boolean): StorageIssue? {
+internal fun Evidence.problem(
+    requests: UInt,
+    restoredAtOpen: Boolean,
+    sessionAtOpen: Boolean? = null,
+): StorageIssue? {
     require(requests in 1u..2u)
     val expectFresh = if (restoredAtOpen) 0u else 1u
     return when {
@@ -41,6 +48,10 @@ internal fun Evidence.problem(requests: UInt, restoredAtOpen: Boolean): StorageI
         fresh != expectFresh || restored != requests - expectFresh ->
             if (fresh < expectFresh) StorageIssue.NotFresh else StorageIssue.Missing
         reusedTab != requests - 1u -> StorageIssue.WrongTab
+        sessionAtOpen == false && reusedSession >= requests -> StorageIssue.OldCookie
+        sessionAtOpen != null &&
+            reusedSession != (if (sessionAtOpen) requests else requests - 1u) ->
+            StorageIssue.LostCookie
         else -> null
     }
 }
@@ -69,6 +80,7 @@ private suspend fun verify(
     tab: MobileTab,
     requests: UInt,
     restoredAtOpen: Boolean,
+    sessionAtOpen: Boolean?,
 ): UInt {
     return withTimeoutOrNull(45_000) {
         var found: Evidence
@@ -79,7 +91,7 @@ private suspend fun verify(
             if (found.ready >= requests && !tab.loading) break
             delay(35)
         } while (true)
-        found.problem(requests, restoredAtOpen)?.let { throw StorageFailure(it) }
+        found.problem(requests, restoredAtOpen, sessionAtOpen)?.let { throw StorageFailure(it) }
         found.engineMajor
     } ?: throw StorageFailure(StorageIssue.Timeout)
 }
@@ -91,6 +103,7 @@ internal suspend fun samplePage(
     tab: MobileTab,
     probe: Page,
     restored: Boolean,
+    sessionAtOpen: Boolean? = null,
     onVersion: (UInt) -> Unit,
 ): Boolean {
     val driver = actions.factory(tab)
@@ -99,10 +112,10 @@ internal suspend fun samplePage(
     try {
         frame.addView(view)
         tab.lifecycle(true, true)
-        val major = verify(origin, probe.id, tab, 1u, restored)
+        val major = verify(origin, probe.id, tab, 1u, restored, sessionAtOpen)
         onVersion(major)
         tab.refresh()
-        verify(origin, probe.id, tab, 2u, restored)
+        verify(origin, probe.id, tab, 2u, restored, sessionAtOpen)
         return tab.engine != Engine.Gecko || expectedIcon(tab)
     } finally {
         (view.parent as? ViewGroup)?.removeView(view)
