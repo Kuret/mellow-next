@@ -1,23 +1,23 @@
 //! Keep a manual password manager handoff local to one document. Nothing
 //! opens the manager or reads a vault. Only normal OS input reaches the page.
 use super::*;
-use mellow_desktop::page::LoginTarget;
+use mellow_desktop::page::{LoginTarget, SignIn};
 
 pub(super) enum Typing {
-    Page(LoginTarget),
+    Page(SignIn),
     Paused,
 }
 
 pub(super) fn help(origin: &str) -> &'static str {
     if !origin.starts_with("https://") {
-        return "Use made-up details on this local test page. Check the site, start sign-in mode, then select a field. Typing pauses if the page changes.";
+        return "Use made-up details on this test page. Check the site, then choose a sign-in field on the main page. Typing pauses if the page changes.";
     }
     if cfg!(target_os = "windows") {
-        "Check the site before you start sign-in mode. Select a field, then open your password manager. In 1Password, Ctrl+Shift+Space opens Quick Access. Check the field again before using Auto-Type. Typing pauses if the page changes."
+        "Check the site before you start sign-in mode. Select a field on the main page, then open your password manager. In 1Password, Ctrl+Shift+Space opens Quick Access. Check the field again before using Auto-Type. Typing pauses if the page changes."
     } else if cfg!(target_os = "macos") {
-        "Check the site before you start sign-in mode. Select a field, then find the login in your password manager. Check the selected field before pasting. Typing pauses if the page changes."
+        "Check the site before you start sign-in mode. Select a field on the main page, then find the login in your password manager. Check the selected field before pasting. Typing pauses if the page changes."
     } else {
-        "Check the site before you start sign-in mode. Select a field, then open your password manager. In 1Password, Ctrl+Shift+Space opens Quick Access. Check the selected field before pasting. Typing pauses if the page changes."
+        "Check the site before you start sign-in mode. Select a field on the main page, then open your password manager. In 1Password, Ctrl+Shift+Space opens Quick Access. Check the selected field before pasting. Typing pauses if the page changes."
     }
 }
 
@@ -46,11 +46,10 @@ impl Browser {
 
     pub(super) fn start_login(&mut self, target: LoginTarget, w: &Window) {
         if w.is_window_active()
-            && self
-                .login_page()
-                .is_some_and(|page| page.accepts_login(&target))
+            && self.login_page().is_some()
+            && let Some(session) = self.page_mut().and_then(|page| page.begin_login(target))
         {
-            self.typing = Some(Typing::Page(target));
+            self.typing = Some(Typing::Page(session));
         } else {
             self.tell("The page changed. Check the site again.");
         }
@@ -76,9 +75,20 @@ impl Browser {
         self.typing.is_none() || self.review_typing() && w.is_window_active()
     }
 
+    pub(super) fn login_field_ready(&self) -> bool {
+        match &self.typing {
+            None => true,
+            Some(Typing::Paused) => false,
+            Some(Typing::Page(session)) => self
+                .login_page()
+                .is_some_and(|page| page.accepts_login(session) && page.has_login_field()),
+        }
+    }
+
     pub(super) fn typing_indicator(&self, cx: &mut Cx) -> Option<AnyElement> {
         let p = self.theme;
         let (text, color) = match self.typing.as_ref()? {
+            Typing::Page(_) if !self.login_field_ready() => ("Select a field", p.sub),
             Typing::Page(_) => ("Sign-in mode", p.accent),
             Typing::Paused => ("Typing paused", p.danger),
         };

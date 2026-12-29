@@ -6,6 +6,8 @@ mod download;
 mod health;
 pub use download::{Download, Publication};
 mod inspector;
+mod login;
+pub use login::SignIn;
 mod reader;
 mod switching;
 mod text;
@@ -57,6 +59,7 @@ pub struct Page {
     pending_input: PendingInput,
     pub document: Document,
     context: Arc<()>,
+    sign_in: login::Guard,
     text_focus: TextFocus,
     capture: Option<Capture>,
     question: Option<dialog::Question>,
@@ -439,6 +442,7 @@ impl Page {
         Self {
             preview: document.detached(),
             text_focus: TextFocus::default(),
+            sign_in: login::Guard::default(),
             pending_input: PendingInput::default(),
             capture: None,
             question: None,
@@ -515,7 +519,11 @@ impl Page {
     }
 
     fn login_origin(&self) -> Option<String> {
-        if self.document.private_result || self.fullscreen.is_some() || self.capture.is_some() {
+        if !matches!(self.engine, "Chromium" | "Gecko")
+            || self.document.private_result
+            || self.fullscreen.is_some()
+            || self.capture.is_some()
+        {
             return None;
         }
         self.review_origin()
@@ -523,11 +531,6 @@ impl Page {
 
     pub fn login_target(&self) -> Option<LoginTarget> {
         Some(LoginTarget::new(&self.context, self.login_origin()?))
-    }
-
-    pub fn accepts_login(&self, target: &LoginTarget) -> bool {
-        self.login_origin()
-            .is_some_and(|origin| target.matches(&self.context, &origin))
     }
 
     /// An unloaded sidebar row, an error screen or a provisional navigation
@@ -781,7 +784,7 @@ impl Page {
             _ => {}
         }
         if let Some(host) = &self.host {
-            host.web(action);
+            self.sign_in.send(host.as_ref(), action);
         }
     }
     pub fn motion(&mut self, position: Point<Pixels>) {
@@ -1047,7 +1050,13 @@ impl Page {
                 }
                 WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
                 WebEvent::Refused if self.visible => out.push(Signal::Refused),
-                WebEvent::InputInterrupted if self.visible => out.push(Signal::InputInterrupted),
+                WebEvent::SignInField(field) => self.sign_in.field_changed(field),
+                WebEvent::InputInterrupted => {
+                    self.sign_in.interrupt();
+                    if self.visible {
+                        out.push(Signal::InputInterrupted);
+                    }
+                }
                 _ => {}
             }
         }

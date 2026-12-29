@@ -687,6 +687,9 @@ impl Browser {
                 }
                 Signal::SoundFailed => self.tell("Couldn’t change sound for this tab."),
                 Signal::Refused => self.tell("Mellow Next blocked this page’s request."),
+                Signal::InputInterrupted if self.typing.is_some() && !self.review_typing() => {
+                    self.tell("Typing paused. Press Escape and check the page before trying again.");
+                }
                 Signal::InputInterrupted => self.tell("Mellow Next couldn’t confirm which field to use. Click the field and try again."),
                 Signal::Context {
                     link,

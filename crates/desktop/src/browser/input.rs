@@ -233,6 +233,10 @@ impl Browser {
         true
     }
     pub(super) fn paste_page(&mut self, cx: &mut Cx) {
+        if !self.login_field_ready() {
+            self.typing = Some(login::Typing::Paused);
+            return;
+        }
         if self.tools_clipboard_blocked() {
             return;
         }
