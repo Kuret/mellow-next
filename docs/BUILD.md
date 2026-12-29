@@ -238,7 +238,7 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
-To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch uses a new helper and a fresh profile. Odd runs use temporary site data and even runs use a new saved profile.
+To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. Odd runs use temporary site data. Even runs use a new saved profile.
 
 ```sh
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
@@ -247,7 +247,7 @@ python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --test startup -- --ignored --nocapture
 ```
 
-Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. Each launch that takes eight seconds counts as a failure, even if the page loads before the test stops watching at 30 seconds. The test never reloads a stalled page.
+Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. A launch that is still loading at eight seconds counts as a failure. The test keeps collecting results for up to 30 seconds. The test never reloads a stalled page.
 
 **Windows graphics** · Set `$env:MELLOW_ACCELERATED = "1"` in PowerShell before starting Mellow Next to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. Set it to `"shared"` to try Direct3D 11 texture sharing as well. Leave it unset for the default software renderer. Preview and protected Spaces keep software rendering. The shell still uses Direct3D for its own window.
 

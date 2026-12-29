@@ -140,7 +140,7 @@ if __name__ == "__main__":
     tests.add_argument(
         "--starts",
         type=int,
-        help="Record the first page in this many Chromium launches.",
+        help="Record first-page timing for this many Chromium launches.",
     )
     parser.add_argument(
         "--gecko-compositor",

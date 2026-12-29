@@ -343,7 +343,11 @@ The test window displayed Chromium beside Gecko, opened Chromium DevTools on the
 
 After Alt+F4 in a [linked comparison test](../scripts/windows-ui.py) at 150% display scale, Linux reported that Wine had received `SIGKILL`. A separate Windows process watching that exit read code 0 from Mellow Next. The test now waits for the complete Windows exit code. With a stand-in executable, it rejected codes 1, 256, 257 and `0xc0000005` and accepted 0. The wheel, registration, Chromium storage, Gecko storage and linked comparison checks all passed on the next run. The source of the signal is still unknown.
 
-On a few runs under Wine, Chromium did not paint its first frame within 25 seconds. The cause is still open. Check startup and shutdown on native Windows.
+The [startup check](BUILD.md#windows-and-macos) launched the packaged Chromium helper 160 times on Linux and 160 times under Wine 11.21. Each launch used a new temporary or saved profile and the same small local page. All 160 Linux launches finished within 344 ms. Under Wine, 159 launches finished within 2.22 seconds. Launch 132 reported its version but never requested the page or answered a heartbeat in 30 seconds.
+
+Wine reported an illegal instruction during that attempt. Using the module address from other launches, the [matching CEF symbols](https://cef-builds.spotifycdn.com/index.html) point to [Chromium’s shared memory setup for the renderer](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108/content/browser/renderer_host/render_process_host_impl.cc#2313). We didn’t capture the module address from that failed process, so the exact cause is still open.
+
+In another 320 launches under Wine with crash dialogs off, launch 198 also stopped after the version report. Wine logged `sendmsg: Bad file descriptor`. The other 319 launches finished within two seconds. Neither Wine run passed. Both stalls occurred with new saved profiles. Check startup and shutdown on native Windows before drawing conclusions about the installed browser.
 
 ## Windows and Android sync check
 
