@@ -83,21 +83,36 @@ pub const SAMPLE_ICON: &[u8] = &[
 ];
 
 pub struct Probe {
-    base: String,
+    bound: std::net::SocketAddr,
     visits: Visits,
     task: JoinHandle<()>,
 }
 
 impl Probe {
     pub async fn start() -> anyhow::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let base = format!("http://{}", listener.local_addr()?);
+        Self::start_at(0).await
+    }
+
+    /// A process restart must not silently switch origins. If the assigned
+    /// ephemeral port is now in use the check cannot run.
+    pub async fn start_at(port: u16) -> anyhow::Result<Self> {
+        anyhow::ensure!(port == 0 || port >= 1024);
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let bound = listener.local_addr()?;
         let visits = Visits::default();
         let router = routes(visits.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        Ok(Self { base, visits, task })
+        Ok(Self {
+            bound,
+            visits,
+            task,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.bound.port()
     }
 
     pub fn open(&self, isolated: bool) -> (Uuid, String) {
@@ -139,7 +154,7 @@ impl Probe {
                 counts: Counters::default(),
             },
         );
-        (id, format!("{}/case/{id}/{space}", self.base))
+        (id, format!("http://{}/case/{id}/{space}", self.bound))
     }
     pub fn counters(&self, id: Uuid) -> Option<Counters> {
         self.visits.0.lock().unwrap().get(&id).map(|v| v.counts)
@@ -407,6 +422,25 @@ mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn restart_keeps_the_origin_without_reusing_any_old_route() {
+        assert!(Probe::start_at(80).await.is_err());
+        let mut server = Probe::start().await.unwrap();
+        let port = server.port();
+        assert!(port >= 1024);
+        assert!(Probe::start_at(port).await.is_err());
+        let (old, url) = server.saved_storage(1);
+        assert!(url.starts_with(&format!("http://127.0.0.1:{port}/")));
+        server.task.abort();
+        let _ = (&mut server.task).await;
+        let new = Probe::start_at(port).await.unwrap();
+        assert_eq!(port, new.port());
+        assert!(new.counters(old).is_none());
+        let (_, new_url) = new.saved_storage(1);
+        assert!(new_url.starts_with(&format!("http://127.0.0.1:{port}/")));
+        assert_ne!(url, new_url);
+    }
 
     #[test]
     fn reports_only_the_relevant_version() {
