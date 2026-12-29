@@ -1,8 +1,7 @@
 #pragma once
 
-// Only the offline profile fixture uses this adapter. The comparison helper
-// has no way to inject text into pages. Ladybird owns the marked range and
-// chooses the underline and selection within it.
+// Only offline forms and the static-site launcher use this adapter.
+// Ladybird owns the marked range and chooses its underline and selection.
 class MarkedText {
 public:
     explicit MarkedText(WebView::HeadlessWebView& page)
@@ -78,7 +77,7 @@ public:
     }
 
 private:
-    // Only the two top-level test forms enable this path. One typed IPC
+    // The pinned Linux snapshot checks the original field. One IPC
     // message per update, with no cross-process focus check or DOM snapshot.
     void send(Utf16String const& text, bool initial, bool commit)
     {

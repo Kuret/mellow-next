@@ -159,7 +159,7 @@ ErrorOr<int> ladybird_main(Main::Arguments)
 #ifdef MELLOW_LADYBIRD_LINKED
     if (mode == "ladybird-profile-2"sv)
         return run_profile_probe();
-    bool site = mode == "ladybird-site-1"sv;
+    bool site = mode == "ladybird-site-2"sv;
     linked = site || mode == "ladybird-compare-1"sv;
 #endif
     if (!address.has_value() || (mode != "ladybird-probe-1"sv && !linked) || !loopback_only())
@@ -222,6 +222,7 @@ ErrorOr<int> ladybird_main(Main::Arguments)
         };
     }
     if (site) {
+        controls.editor.emplace(*page, stream);
         history.emplace(*page, loop, stream, 0, *url, HistoryProbe::Mode::StaticSite);
     } else if (linked) {
         page->on_load_finish = [&](auto const& loaded) {

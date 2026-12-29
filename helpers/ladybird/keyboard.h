@@ -3,8 +3,8 @@
 #include <AK/Utf8View.h>
 #include <LibWebCommon/Page/InputEvent.h>
 
-// Only the form fixture receives ordinary typing. Linked comparisons
-// continue to use Comparison::navigate and its short list of safe keys.
+// The form fixture and independent site panes accept local typing.
+// Shared input uses only the navigation keys in Comparison::navigate.
 namespace FormInput {
 
 inline Web::UIEvents::KeyCode position(u32 code)

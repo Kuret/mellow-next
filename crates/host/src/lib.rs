@@ -155,6 +155,14 @@ pub fn launch(mode: Mode, binary: PathBuf, url: String, size: Size) -> Result<Bo
         )?)),
     }
 }
+/// Only the offline site launcher sets a matching entry address. The
+/// bundled guide and the fixed comparison fixture never opt into typing.
+#[cfg(target_os = "linux")]
+pub fn standalone_ladybird_site(url: &str) -> bool {
+    cfg!(feature = "ladybird-comparison")
+        && std::env::var("MELLOW_STATIC_ENTRY").as_deref() == Ok(url)
+}
+
 /// The snapshot can only join a disposable comparison against the lab's
 /// fixed local page. The helper independently verifies the URL and refuses
 /// to run when any non-loopback interface is present.

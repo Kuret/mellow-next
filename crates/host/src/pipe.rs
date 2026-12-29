@@ -302,8 +302,8 @@ impl Backend {
                         "MELLOW_MODE",
                         if !self.web_channel() {
                             "ladybird-probe-1"
-                        } else if std::env::var("MELLOW_STATIC_ENTRY").as_deref() == Ok(address) {
-                            "ladybird-site-1"
+                        } else if crate::standalone_ladybird_site(address) {
+                            "ladybird-site-2"
                         } else {
                             "ladybird-compare-1"
                         },

@@ -13,6 +13,9 @@
 #include <cstdio>
 #ifdef MELLOW_LADYBIRD_LINKED
 #include "comparison.h"
+#    ifndef MELLOW_LADYBIRD_GUIDE
+#        include "site_input.h"
+#    endif
 #endif
 
 namespace {
@@ -203,6 +206,9 @@ struct Controls {
 #ifdef MELLOW_LADYBIRD_LINKED
     void leave() { pointer.leave(view); }
     FILE* linked_output { nullptr };
+#    ifndef MELLOW_LADYBIRD_GUIDE
+    Optional<SiteInput> editor {};
+#    endif
 
     bool web(JsonObject const& command)
     {
@@ -224,8 +230,8 @@ struct Controls {
             view.set_zoom(*zoom / 100.);
             return true;
         }
-        // Keep the experiment muted throughout. It has no general text
-        // entry, clipboard integration, page chooser or navigation API.
+        // Keep the experiment muted. No clipboard, page chooser or
+        // navigation API is available in this mode.
         if (command.get_bool("Mute"sv).has_value())
             return true;
         return Comparison::emit(linked_output, "Refused"sv, JsonValue { });
@@ -240,6 +246,13 @@ struct Controls {
         auto const& command = decoded.value().as_object();
 #ifdef MELLOW_LADYBIRD_LINKED
         if (linked_output) {
+#    ifndef MELLOW_LADYBIRD_GUIDE
+            if (editor.has_value()) {
+                auto handled = editor->handle(command);
+                if (handled.has_value())
+                    return *handled;
+            }
+#    endif
             if (auto pulse = command.get_object("Pulse"sv); pulse.has_value())
                 return Comparison::pulse(view, linked_output, *pulse);
             if (auto event = command.get_object("Web"sv); event.has_value())
