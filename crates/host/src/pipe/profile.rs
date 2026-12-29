@@ -1177,6 +1177,8 @@ fn supervise(
                     format!("{}-ubo", mellow_surface::WEB_PROTOCOL),
                 );
             }
+            #[cfg(target_os = "linux")]
+            super::audio::configure(&mut process, false);
             process.env("MELLOW_PROFILE", "1");
             if let Some(lease) = &lease {
                 #[cfg(windows)]
@@ -1218,6 +1220,9 @@ fn supervise(
                 .env("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
                 .env("GSETTINGS_BACKEND", "memory")
                 .env("GTK_A11Y", "none");
+            if !dedicated {
+                super::audio::configure(&mut process, false);
+            }
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());
             }

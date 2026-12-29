@@ -758,6 +758,9 @@ impl Drop for PipeHost {
 }
 
 #[cfg(target_os = "linux")]
+mod audio;
+
+#[cfg(target_os = "linux")]
 fn wayland_socket() -> Option<PathBuf> {
     use std::{env, os::unix::fs::FileTypeExt};
     let display = PathBuf::from(env::var_os("WAYLAND_DISPLAY")?);

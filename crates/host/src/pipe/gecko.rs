@@ -130,6 +130,8 @@ pub(super) fn connect(
         Mode::Profile {
             namespace, capture, ..
         } => {
+            #[cfg(target_os = "linux")]
+            super::audio::configure(&mut command, true);
             if capture {
                 command.env("MELLOW_MEDIA", "1");
             }
