@@ -131,6 +131,7 @@ impl Shared {
             return Err(reason);
         }
         let previous = db.received();
+        let conflicts = db.lost().map(<[_]>::len);
         if let Some(account) = self.account.get() {
             let keys = account.history();
             let stream = self.parent.unwrap_or(db.binding().stream);
@@ -157,7 +158,16 @@ impl Shared {
                 .ok_or(Stop::Invalid)?;
             self.continuity()
                 .remember(db.binding().stream, last.seq, last.envelope.header.op);
+            // Only the author may issue a new command. Replaying a checkpoint,
+            // a locked stream or an incomplete connection never triggers one.
+            let ready = self.view.borrow().connection == Connection::Connected;
+            let merged = conflicts
+                .filter(|_| ready)
+                .and_then(|before| db.merge_last_resize(before));
             self.publish(&db).map_err(|_| Stop::Invalid)?;
+            if let Some(envelope) = merged {
+                self.outgoing.send_replace(envelope.header.counter);
+            }
         }
         Ok(())
     }

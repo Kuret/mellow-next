@@ -1,6 +1,7 @@
 mod bootstrap;
 mod exchange;
 mod progress;
+mod resize;
 mod spans;
 mod trail;
 mod transit;
