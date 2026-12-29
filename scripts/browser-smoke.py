@@ -1912,6 +1912,30 @@ def exercise_linked(left, right, send, base, visits, mixed):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.6)
         capture("open")
+        # The differing button positions must light up in the captured
+        # follower frame, with neither engine receiving input during review.
+        key("d")
+        reference = 840 if mixed else 480
+        follower = 480 if mixed else 840
+        left.pixel("1470d0", x=reference, y=50)
+        left.pixel("373737", x=follower, y=50)
+        left.pixel("ffa242", x=300 if mixed else 655, y=117)
+        capture("highlights")
+        click(805 if mixed else 299, 117)
+        checked("wtype", "-k", "Tab", "-k", "space")
+        left.pixel("1470d0", x=follower, y=50)
+        capture("originals")
+        key("1" if mixed else "2")
+        checked("wtype", "-s", "75", "-k", "space")
+        left.pixel("373737", x=reference, y=50)
+        left.pixel("1470d0", x=follower, y=50)
+        capture("reference")
+        move(130, 84)
+        assert not any(path.endswith(("/hover", "/click")) for path in visits), visits
+        checked("wtype", "-k", "Escape")
+        left.pixel("1470d0", x=reference, y=50)
+        left.title("Compare engines · Mellow Next")
+        print("Pixel highlights followed the reference. The live pages received no input.")
         # Both views must paint the new viewport and return to the original
         # size before the normal hover and click sequence can resume.
         checked("wtype", "-k", "F11")
