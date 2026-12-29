@@ -885,6 +885,12 @@ fn ladybird_video_playback() -> Result<()> {
 
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_video_embedded_playback() -> Result<()> {
+    video::embedded_playback(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = SiteData::default();

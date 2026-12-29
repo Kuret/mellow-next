@@ -158,6 +158,7 @@ impl Site {
                             <script>oninput=()=>document.title=one.value+'/'+two.value</script>"#.to_vec(),
                         "/gutter" => include_bytes!("web/gutter.html").to_vec(),
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),
+                        "/movie" if !remote.is_empty() => video::embed(&remote),
                         "/movie" => video::PAGE.as_bytes().to_vec(),
                         "/luma.webm" => {
                             mime = "video/webm";

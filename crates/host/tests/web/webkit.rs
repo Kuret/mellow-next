@@ -324,6 +324,12 @@ fn webkit_mute() -> Result<()> {
 fn webkit_playback() -> Result<()> {
     video::playback(launch)
 }
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_embedded_playback() -> Result<()> {
+    video::embedded_playback(launch)
+}
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_find() -> Result<()> {
