@@ -124,11 +124,11 @@ Start-Process .\mellow-desktop.exe
 Remove-Item Env:MELLOW_ACCELERATED
 ```
 
-In the two-device Windows package, use `Mellow-Next.exe`. To keep software rendering for the next launch, choose it in Settings. Closing the window alone leaves the previous setting in place.
+In the two-device Windows package, use `Mellow-Next.exe`. To keep software rendering for the next launch, choose **Use software rendering** in Settings. Closing the window without changing Settings leaves the saved choice in place.
 
 On Linux, use the [graphics test](#chromium-graphics-on-linux) with `--saved-setting --validate` and repeat with `--gecko`. The test changes the setting through Finder, restarts with a software override, then restarts without the override. It checks GPU imports, animated pixels and Finder at three scales. It also checks that choosing software rendering stops the imports on the next launch. Run the Gecko test on a system with exactly one accessible DRM render node. On a system with several GPUs, [choose a node explicitly](#gecko-graphics-on-linux) for a separate test.
 
-For Windows, add `--saved-setting` to the [Windows window test](../scripts/windows-ui.py). Run it with Proton and DXVK for Direct3D imports and again with plain Wine for the fallback. Each test uses a fresh profile.
+For Windows, run the [window test](../scripts/windows-ui.py) with `--saved-setting` in system Wine. It checks the fallback to software rendering, a live draft and Preview. Run it again with `--graphics --proton "$PROTON_FILES"` on a GPU to check Direct3D imports, recovery after stopping the helper and switching between a still page and an animation. Each test uses a fresh profile. Test [text fields on native Windows](RESULTS.md#windows-graphics-on-linux) as well.
 
 ### Chromium graphics on Linux
 

@@ -379,7 +379,7 @@ def check_window(options, start, env, root):
     log = root / "peer-1"
     if options.sound:
         env["PULSE_SERVER"] = "unix:/run/sound/pulse/native"
-    if options.saved_setting:
+    if options.saved_setting or options.graphics:
         env.pop("MELLOW_ACCELERATED", None)
         first, closed = browser_process(start, env, profile, "peer-1")
 
@@ -619,6 +619,28 @@ def check_window(options, start, env, root):
                 seconds=20,
             )
         print("Reloaded the page after terminating the Chromium helper.")
+        if options.graphics:
+            # A static document can have just one paint. Check that the first
+            # view's last in-flight frame never replaces the second view.
+            with site(
+                b'<!doctype html><title>Quarry</title><body style="background:#375b80">'
+            ) as still:
+                for _ in range(3):
+                    key("ctrl+t")
+                    checked("xdotool", "type", "--delay", "18", still)
+                    key("Return")
+                    wait_for(lambda: matches(center(snapshot()), (55, 91, 128)))
+                    assert checked("xdotool", "getwindowname", window).startswith(
+                        b"Quarry"
+                    )
+                    key("ctrl+w")
+                    wait_for(loaded)
+                    greens.clear()
+                    wait_for(animated)
+            print("Switched between a still page and an animated page three times.")
+            key("alt+F4")
+            wait_closed(12)
+            return
         # A second launch must deliver one Preview to *this* window, with
         # a disposable cookie jar and without navigating the draft away.
         with site(DRAFT) as draft, site(INCOMING) as link:
@@ -720,9 +742,16 @@ if __name__ == "__main__":
     )
     mode.add_argument("--registration", action="store_true")
     mode.add_argument("--saved-setting", action="store_true")
+    mode.add_argument(
+        "--graphics",
+        action="store_true",
+        help="Test the saved setting, GPU recovery and tab switching. Skip the form check.",
+    )
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
+    if args.graphics and not args.proton:
+        parser.error("Use --graphics with --proton.")
     if args.sound and (
         os.environ.get("MELLOW_NULL_SINK") != "check"
         or not Path("/run/sound/pulse/native").is_socket()
