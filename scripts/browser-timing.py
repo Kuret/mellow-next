@@ -76,25 +76,26 @@ def site():
             server.join()
 
 
-def ink(rgb, stride, x, y):
+def ink(rgb, stride, x, y, columns=100):
     # Compare glyph strokes, not the fill. Hover, focus and selection can
     # change the background of an otherwise identical row.
     mask = set()
     for line in range(ROWS):
         base = (y + line) * stride + x * 3 + 1
         color = rgb[base + 14 * 3]
-        for col, value in enumerate(rgb[base + 20 * 3 : base + 100 * 3 : 3]):
+        for col, value in enumerate(rgb[base + 20 * 3 : base + columns * 3 : 3], 20):
             if abs(value - color) > 38:
-                mask.add(line * 80 + col)
+                mask.add(line * 256 + col)
     return mask
 
 
-def capture(count):
+def capture(count, first=0, rows=2, columns=100):
     # All windows are sampled together, on the same display and clock.
     width = count * WIDTH
-    height = STEP + ROWS
+    height = (rows - 1) * STEP + ROWS
+    top = START + first * STEP
     begin = time.monotonic_ns()
-    ppm = checked("grim", "-g", f"0,{START} {width}x{height}", "-t", "ppm", "-")
+    ppm = checked("grim", "-g", f"0,{top} {width}x{height}", "-t", "ppm", "-")
     captured = time.monotonic_ns()
     magic, size, maximum, rgb = ppm.split(b"\n", 3)
     if (magic, size, maximum, len(rgb)) != (
@@ -105,7 +106,7 @@ def capture(count):
     ):
         raise RuntimeError("Unexpected capture format or scale.")
     samples = [
-        (ink(rgb, width * 3, x, 0), ink(rgb, width * 3, x, STEP))
+        tuple(ink(rgb, width * 3, x, row * STEP, columns) for row in range(rows))
         for x in range(0, width, WIDTH)
     ]
     return captured, (captured - begin) // 1000, samples
@@ -125,19 +126,35 @@ def visible(template, sample, opened):
 
 
 def measure_action(trace, number, source, kind, templates, send, metadata):
-    count = len(templates)
+    def read():
+        end, cost, frame = capture(len(templates))
+        return (
+            end,
+            cost,
+            [
+                visible(template, sample, kind == "open")
+                for template, sample in zip(templates, frame, strict=True)
+            ],
+        )
+
+    return measure_visible(
+        trace, number, source, kind, len(templates), send, metadata, read
+    )
+
+
+def measure_visible(trace, number, source, kind, count, send, metadata, read):
     observations = [None] * count
     samples = 0
     captured_us = 0
     start = time.monotonic_ns()
     send()
     while True:
-        end, cost, frame = capture(count)
+        end, cost, frame = read()
         elapsed = (end - start) // 1000
         captured_us = max(captured_us, cost)
         samples += 1
-        for i, (template, sample) in enumerate(zip(templates, frame, strict=True)):
-            if visible(template, sample, kind == "open"):
+        for i, shown in enumerate(frame):
+            if shown:
                 if observations[i] is None:
                     observations[i] = elapsed
             else:
@@ -447,7 +464,9 @@ def main():
     start = time.monotonic()
     with (
         args.trace.open("x") as trace,
-        tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-pixels-")) as directory,
+        tempfile.TemporaryDirectory(
+            prefix=test_directory_prefix("mellow-pixels-")
+        ) as directory,
     ):
         rows = trial(
             Path(directory),
