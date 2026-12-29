@@ -450,6 +450,7 @@ internal fun MobileFinder(
         if (choices.isNotEmpty() || kind == Card.History)
             HorizontalDivider(Modifier.padding(horizontal = 7.dp), color = p.line)
         if (kind == Card.History) {
+            EditReviewOptions(state)
             HistoryBar(
                 state,
                 saved,

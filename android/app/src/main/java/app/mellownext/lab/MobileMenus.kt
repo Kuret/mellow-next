@@ -19,10 +19,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
+import app.mellownext.core.EditReview
 import app.mellownext.core.LinkStep
 import app.mellownext.core.SpaceKind
 import app.mellownext.core.searchEngines
 import app.mellownext.core.webAddress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal class MobileActions(
     val extension: () -> Blocker? = { null },
@@ -109,6 +112,37 @@ internal fun Note(value: String) {
 }
 
 @Composable
+internal fun EditReviewOptions(state: BrowserState, list: Boolean = false) {
+    val side = state.side
+    if (side.locked || (!list && side.conflicts == 0uL)) return
+    val space = side.spaceId
+    key(state, space) {
+        val choices by
+            produceState<List<EditReview>?>(null, side.sequence, side.conflicts) {
+                value = withContext(Dispatchers.IO) { state.core.editReviews(space) }
+            }
+        val entries = choices
+        if (entries != null && list) {
+            Note(
+                if (entries.isEmpty()) "No changes to review."
+                else "Two devices changed the same item. Choose an item to see both versions."
+            )
+            for (choice in entries) {
+                key(choice.token) {
+                    Option(R.drawable.ic_pencil, choice.current, choice.mine) {
+                        state.reviewEdit(choice)
+                    }
+                }
+            }
+        } else if (!entries.isNullOrEmpty()) {
+            Option(R.drawable.ic_pencil, "Review conflicts", entries.size.toString()) {
+                state.show(Card.EditReviews)
+            }
+        }
+    }
+}
+
+@Composable
 private fun Divider() {
     HorizontalDivider(
         Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -150,6 +184,8 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Unfinished -> "Unfinished moves"
         Card.Split -> "Split with"
         Card.Sync -> "Sync"
+        Card.EditReviews -> "Review conflicts"
+        Card.ResolveEdit -> sheet.review?.kind.orEmpty()
         Card.SwitchProfile -> if (side.paired) "Switch to local tabs?" else "Switch to synced tabs?"
         Card.SpaceEngine -> "Engine for " + side.spaceName
         Card.TabEngine -> "Tab engine"
@@ -293,11 +329,25 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         )
                     }
                 }
+                Card.EditReviews -> EditReviewOptions(state, list = true)
+                Card.ResolveEdit ->
+                    sheet.review?.let { choice ->
+                        if (choice.space == side.spaceId && !side.locked) {
+                            Note("Current\n${choice.current}\n\nMy change\n${choice.mine}")
+                            Option(R.drawable.ic_check, "Keep current") {
+                                state.resolveEdit(choice, false)
+                            }
+                            Option(R.drawable.ic_undo_2, "Use my change") {
+                                state.resolveEdit(choice, true)
+                            }
+                            Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                        }
+                    }
                 Card.Sync -> {
                     val canSwitch = !state.separate && state.core.canSwitchProfile()
                     Note(
                         if (side.paired)
-                            "${side.status} · ${side.pending} pending · ${side.conflicts} conflicts"
+                            "${side.status} · ${side.pending} pending · ${side.conflicts} past conflicts"
                         else if (canSwitch)
                             "Sync is paused. These tabs, Spaces and site data stay on this device."
                         else if (!state.separate && (actions.otherEdits() || state.hasLocalEdits))
@@ -314,6 +364,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 }
                             }
                         if (details.isNotEmpty()) Note(details)
+                        EditReviewOptions(state)
                     }
                     val page =
                         remember(state.core, side.paired) {

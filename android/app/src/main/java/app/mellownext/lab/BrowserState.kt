@@ -9,6 +9,8 @@ internal enum class Card {
     New,
     Address,
     History,
+    EditReviews,
+    ResolveEdit,
     Find,
     NewFolder,
     NewSpace,
@@ -59,6 +61,7 @@ internal data class Sheet(
     val batch: TabBatch? = null,
     val placement: DropTarget? = null,
     val close: CloseReview? = null,
+    val review: EditReview? = null,
 )
 
 internal data class EngineRequest(
@@ -965,6 +968,33 @@ internal class BrowserState(
             val visit = withContext(io) { tab.document.reopenAddress(core, space, url) }
             update()
             if (side.spaceId == space) select(visit.id)
+        }
+    }
+
+    private fun canReview(choice: EditReview) =
+        active && foreground && !side.locked && choice.space == side.spaceId
+
+    fun reviewEdit(choice: EditReview) {
+        if (sheet?.card == Card.EditReviews && canReview(choice))
+            sheet = Sheet(Card.ResolveEdit, review = choice)
+    }
+
+    fun resolveEdit(choice: EditReview, useMine: Boolean) {
+        if (sheet?.card != Card.ResolveEdit || sheet?.review !== choice || !canReview(choice))
+            return
+        dismiss()
+        queue {
+            if (!canReview(choice)) return@queue
+            try {
+                withContext(io) { core.resolveEdit(choice, useMine) }
+                if (canReview(choice))
+                    message =
+                        if (useMine) "Your change is ready to sync."
+                        else "Kept the current version."
+            } catch (_: LabException.Changed) {
+                if (canReview(choice))
+                    message = "This choice is out of date. Open Sync to review the latest changes."
+            }
         }
     }
 
