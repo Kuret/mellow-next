@@ -103,6 +103,10 @@ impl Probe {
         self.case(if isolated { "isolated" } else { "ordinary" })
     }
 
+    pub fn linked(&self) -> (Uuid, String) {
+        self.case("linked")
+    }
+
     pub fn wheel(&self) -> String {
         self.case("wheel").1
     }
@@ -193,6 +197,9 @@ async fn page(
     }
     if space != expected && !(expected == "guard" && space == "ordinary") {
         return Err(StatusCode::NOT_FOUND);
+    }
+    if space == "linked" {
+        return Ok(Html(include_str!("linked.html").to_owned()));
     }
     if space == "wheel" {
         return Ok(Html(WHEEL.to_owned()));
@@ -409,6 +416,30 @@ mod tests {
             assert_eq!((result.fresh, result.restored), (fresh, restored));
         }
         assert_eq!(run.counters(id).unwrap().reused_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn only_a_live_comparison_can_open_the_input_check() {
+        let run = Probe::start().await.unwrap();
+        let (id, url) = run.linked();
+        let (ordinary, _) = run.open(false);
+        assert!(url.ends_with(&format!("/case/{id}/linked")));
+        let router = routes(run.visits.clone());
+        let get = |id| {
+            let path = format!("/case/{id}/linked");
+            router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+        };
+        assert_eq!(get(ordinary).await.unwrap().status(), StatusCode::NOT_FOUND);
+        let response = get(id).await.unwrap();
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        assert_eq!(body, include_str!("linked.html"));
+        run.clear();
+        assert_eq!(get(id).await.unwrap().status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

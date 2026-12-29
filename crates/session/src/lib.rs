@@ -385,6 +385,10 @@ impl Session {
         Ok(self.test_server()?.open(isolated).into())
     }
 
+    pub fn linked_page(&self) -> Result<Page, LabError> {
+        Ok(self.test_server()?.linked().into())
+    }
+
     pub fn storage_page(&self, slot: u8) -> Result<Page, LabError> {
         Ok(self.test_server()?.storage(slot).into())
     }
@@ -538,6 +542,9 @@ mod tests {
         let page = s.page(false).unwrap();
         assert!(s.probe.get().is_some());
         assert!(s.evidence(page.id.clone()).is_some());
+        let linked = s.linked_page().unwrap();
+        assert_ne!(linked.id, page.id);
+        assert!(linked.url.ends_with("/linked"));
         let sample = s.storage_page(2).unwrap();
         assert_ne!(sample.id, page.id);
         assert!(sample.url.ends_with("/store-2"));
@@ -548,6 +555,7 @@ mod tests {
         assert!(s.sidebar().rows.is_empty());
         assert!(s.page(false).is_err());
         assert!(s.storage_page(2).is_err());
+        assert!(s.linked_page().is_err());
         assert!(s.pane_ids(tab).is_err());
         assert!(s.ubo_check().is_err());
         assert!(
