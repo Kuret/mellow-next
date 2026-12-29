@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # find . -mindepth 1 -type f -printf '%P\0' -o -type d -printf '%P/\0' | LC_ALL=C sort -z | sha256sum
 INVENTORIES = {
     # Mozilla artifacts.
-    "8e7c4a72f83109b8e57933c95b4b0fd6cab3d2b95d4c0d2b0d3efd4749e85954",
+    "b79ba5f58b1e5ea943bbd64d6701fb1d704990d0a7ce87458b044048dc04ef27",
     # Linux source build. This adds the Gecko audio patch, license and
     # stamp. There are no Mozilla binary signatures or crash reporters.
-    "0beed04c36b52001e62e90b4c1954928abf397bd9b2c24bf9a9bedacdc31dd52",
+    "611880319b89178e7301c08d4a775e0b88c7615186832390f159b3948b64a6bb",
 }
 LIMIT = 2 * 1024**3
 
@@ -35,6 +35,7 @@ def pinned_files():
         "example/index.html": helper / "example.html",
         "example/stillwater.jpg": ROOT / "artwork/stillwater.jpg",
         "credits/pins.json": pins,
+        "credits/gpui-linux.txt": ROOT / "vendor/gpui_platform_linux/LICENSE-APACHE",
         **{
             f"credits/{kind}-target.patch": helper / f"{kind}-target.patch"
             for kind in ("ime", "file", "download")
