@@ -376,6 +376,15 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             key("Escape")
             wait_page()
             print("Pixel inspection highlighted the moved button without clicking it.")
+            for dimensions in ("390/844", "844/390", "768/1024", "1280/800", "1440/900"):
+                key("ctrl+shift+m")
+                both("viewport/" + dimensions)
+                time.sleep(0.25)
+            key("ctrl+shift+m")
+            wait_page()
+            time.sleep(0.4)
+            assert visits["/compare"] == 3
+            print("Both engines matched all five fixed sizes without reloading.")
             point(0, 0.19, 0.15)
             both("hover")
             click()
