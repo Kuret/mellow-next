@@ -19,6 +19,7 @@ private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
 
 @MainActor
 func exerciseBrowser() async throws {
+  try exerciseSidebarUpdates()
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let store = TestDeviceStorage()
@@ -1904,4 +1905,32 @@ private func exerciseCapturePermissions() async throws {
   stopped[1]()
   precondition(page.closed && !capture.busy && browser.side.item(page.tab) != nil)
   browser.dispose()
+}
+@MainActor
+private func exerciseSidebarUpdates() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  let space = browser.side.spaceId
+  let ids = try (1...9).map {
+    try session.openUrl(space: space, url: "https://example.test/\($0)").id
+  }
+  browser.refresh()
+  let first = browser.side
+  _ = try session.perform(action: .rename, selected: ids[4], value: "Middle")
+  browser.refresh()
+  precondition(first.rows[4].title != browser.side.rows[4].title)
+  precondition(browser.side.rows == session.workspace(space: space).rows)
+  try session.relocate(item: ids[2], placement: .after, anchor: ids[7])
+  try session.closeTab(tab: ids[0])
+  try session.relocate(item: ids[4], placement: .essentials, anchor: "")
+  browser.refresh()
+  let full = session.workspace(space: space)
+  precondition(browser.side.rows == full.rows && browser.side.essentials == full.essentials)
+  precondition(browser.pages.isEmpty)
+  _ = session.workspacePatch(space: space, cursor: browser.side.cursor)
+  try session.closeTab(tab: ids[6])
+  browser.refresh()
+  precondition(browser.side.rows == session.workspace(space: space).rows)
 }

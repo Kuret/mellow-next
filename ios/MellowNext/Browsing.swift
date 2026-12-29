@@ -147,6 +147,32 @@ enum WebKitRuntime {
   }
 }
 
+private extension SidebarPatch {
+  func applying(to old: Sidebar) -> Sidebar {
+    guard !runs.isEmpty else { return fresh }
+    var next = fresh
+    if runs.count == 1, let run = runs.first,
+      run.start == 0, run.previous == 0, Int(run.count) == old.rows.count, fresh.rows.isEmpty
+    {
+      next.rows = old.rows
+      return next
+    }
+    var rows: [Row] = []
+    rows.reserveCapacity(runs.reduce(fresh.rows.count) { $0 + Int($1.count) })
+    var offset = 0
+    for run in runs {
+      let end = offset + Int(run.start) - rows.count
+      rows.append(contentsOf: fresh.rows[offset..<end])
+      offset = end
+      let start = Int(run.previous)
+      rows.append(contentsOf: old.rows[start..<(start + Int(run.count))])
+    }
+    rows.append(contentsOf: fresh.rows[offset...])
+    next.rows = rows
+    return next
+  }
+}
+
 extension Sidebar {
   func item(_ id: String) -> Row? {
     essentials.first { $0.id == id } ?? rows.first { $0.id == id }
@@ -297,7 +323,7 @@ final class Browsing {
     let prefs = session.preferences()
     self.prefs = prefs
     currentRevision = session.revision()
-    let side = session.workspace(space: prefs.spaceId)
+    let side = session.workspacePatch(space: prefs.spaceId, cursor: "").fresh
     self.side = side
     if !side.locked { pendingMoves = session.pendingAddressMoves() }
     selected = side.item(prefs.selectedTab)?.folder == false ? prefs.selectedTab : ""
@@ -430,7 +456,7 @@ final class Browsing {
   }
 
   private func update() {
-    side = session.workspace(space: side.spaceId)
+    side = session.workspacePatch(space: side.spaceId, cursor: side.cursor).applying(to: side)
     pruneSelection()
     if side.item(selected) == nil && !recovered.contains(selected) { selected = "" }
     layout = session.layout(tab: selected)
@@ -474,7 +500,7 @@ final class Browsing {
     capture.leave()
     resetSelection()
     selections[side.spaceId] = selected
-    side = session.workspace(space: space)
+    side = session.workspacePatch(space: space, cursor: "").fresh
     let id = selections[side.spaceId] ?? ""
     selected = (side.item(id)?.folder == false || recovered.contains(id)) ? id : ""
     layout = session.layout(tab: selected)
