@@ -97,13 +97,14 @@ scripts/ladybird-window.sh
 scripts/ladybird-window.sh --sites
 scripts/ladybird-window.sh --fullscreen
 scripts/ladybird-window.sh --preedit
+scripts/ladybird-window.sh --reader
 ```
 
 The [window test](../scripts/ladybird-window.sh) builds the experimental desktop app in `target/ladybird/desktop`. The two clients, the test site and the relay run in a private network namespace on a headless Wayland display. The first command runs **Compare with linked input**. The lab build offers Ladybird in this menu only at the test site’s `/case/compare` address. The Ladybird pane supports pointer input and navigation keys. It rejects text entry. The helper also checks the address and refuses to start if a network interface other than loopback is present. It receives no personal profile or sync credentials. No Ladybird preference is stored or sent to other devices.
 
 The second command tests [Space locks](#space-locks-in-the-browser). It starts a private D-Bus session and a temporary GNOME keyring. It routes only `/field-check` and `/field-check?save` on the test server’s port to Ladybird.
 
-The third command plays a video on `/lookout` next to a Chromium pane. The fourth checks Japanese composition with a Wayland input method on `/preedit`. Each run gives Ladybird access only to its own test page.
+The third command plays a video on `/lookout` next to a Chromium pane. The fourth checks Japanese composition with a Wayland input method on `/preedit`. The fifth checks [screen reader access](#screen-reader-checks) on `/reader` and needs the [AT-SPI test tools](BUILD.md#reproduce-the-checks). Each run gives Ladybird access only to its own test page.
 
 ## Compare your own static site
 
@@ -260,6 +261,14 @@ The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separat
 - **Process isolation.** The [Linux test](../crates/host/tests/web/ladybird_process.rs) identified the process rendering the page. It had no effective capabilities, could not gain privileges on exec and had more [seccomp filters](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Services/RendererSandboxLinux.cpp#L16-L52) than its parent. This check covers one renderer in a private test environment.
 - **Busy page.** The helper answered while a page was busy. The [renderer check](../helpers/ladybird/comparison.h) waited for the page itself to respond without running JavaScript in the tab.
 - **Stalled helper.** With the profile process suspended, the host discarded its frames and events immediately. A second profile still accepted typing. Reopening the first waited for the old writer to stop and restored the last saved sign-in. The old helper, its observed children and its temporary directory were gone. Three consecutive runs passed.
+
+### Screen reader checks
+
+The [Linux helper](../helpers/ladybird/accessibility.h) reads [Ladybird’s accessibility tree](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/AccessibilityTreeManager.h#L21-L35). It sends the desktop app up to 384 items and 28 KiB of labels. Form values stay out of those labels. On a long page, the helper reserves room for the focused control even if earlier items fill the list.
+
+The first window test could read the button but could not press it. Mellow had assumed the new page already had keyboard focus. The desktop now sends each engine the actual focus state the first time it displays a page. In three consecutive Hyprland runs, a [test client](../scripts/reader_test.py) on a private AT-SPI bus pressed the button, followed keyboard focus and toggled a checkbox twice. Opening Finder, switching Spaces and locking the Space each removed the page from the accessibility tree.
+
+In ten [helper test runs](../crates/host/tests/web/ladybird_process.rs), changing the button label invalidated an earlier request to press it. The heading kept the same ID. The helper also ignored stale requests after the page was hidden or shown again. Test with Orca, embedded frames and a physical keyboard before relying on this for navigation.
 
 ### Download approval
 
