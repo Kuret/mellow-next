@@ -2558,6 +2558,34 @@ def exercise_offline(root, mixed):
             "chosen name on both devices."
         )
 
+        # Create a grid independently on each peer. The two grids use
+        # different stable IDs and contain the same tabs in opposite order.
+        key("t", value="> work offline")
+        time.sleep(0.35)
+        key("s", shift=True, value="Review notes")
+        left.pixel(color, x=390)
+        left.pixel(PLUM, x=795)
+        right.focus()
+        key("1")
+        right.title("Review notes · Mellow Next")
+        key("s", shift=True, value="Moon tide")
+        right.pixel(PLUM, x=390)
+        right.pixel(color, x=795)
+        time.sleep(0.35)
+        left.focus()
+        key("t", value="> resume sync")
+        left.pixel(PLUM, x=390)
+        left.pixel(color, x=795)
+        time.sleep(0.35)
+        loaded = visits.copy()
+        review("Down")
+        checked("wtype", "-k", "Return")
+        for peer in [left, right]:
+            peer.pixel(color, x=390)
+            peer.pixel(PLUM, x=795)
+        assert visits == loaded, visits
+        print("Both windows adopted the reviewed split without reloading either pane.")
+
 
 def exercise_history(root, mixed):
     with (
