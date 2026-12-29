@@ -281,7 +281,7 @@ fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
         Some("/field-check" | "/field-check?save")
     ) || matches!(
         url.strip_prefix(&format!("http://127.0.0.1:{port}")),
-        Some("/lookout" | "/preedit")
+        Some("/lookout" | "/preedit" | "/animation")
     )
 }
 

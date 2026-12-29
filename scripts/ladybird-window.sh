@@ -27,8 +27,22 @@ if [[ ${MELLOW_TEST_HYPRLAND:-} == 1 ]]; then
     source scripts/tests/hyprland.sh
     bind_test_hyprland runtime
 fi
+runner=scripts/browser-smoke.py
 test_mode=(--four-engines)
-if [[ ${1:-} == --sites && $# == 1 ]]; then
+if [[ ${1:-} == --graphics && $# == 1 ]]; then
+    # Sway can change output scale without restarting the test window.
+    [[ ${MELLOW_TEST_HYPRLAND:-} != 1 ]]
+    # shellcheck source=scripts/tests/render-node.sh
+    source scripts/tests/render-node.sh
+    bind_test_render_node runtime
+    match=${MELLOW_RENDERER_MATCH:?Set MELLOW_RENDERER_MATCH to part of the GPU name.}
+    runtime+=(--setenv MELLOW_RENDERER_MATCH "$match")
+    runner=scripts/graphics-smoke.py
+    test_mode=(--ladybird --validate --timings)
+    if [[ -n ${MELLOW_TEST_WINDOW_ICD:-} ]]; then
+        test_mode+=(--window-icd "$MELLOW_TEST_WINDOW_ICD" --expect-readback)
+    fi
+elif [[ ${1:-} == --sites && $# == 1 ]]; then
     test_mode=(--ladybird --device-sites)
     certs=$(mktemp -d)
     trap 'rm -rf -- "$certs"' EXIT
@@ -71,4 +85,4 @@ timeout -k 3s 100s bwrap --die-with-parent --new-session --unshare-all --clearen
     --ro-bind "$PWD/scripts" /work/scripts --ro-bind "$PWD/crates/host/tests/web" /work/crates/host/tests/web \
     --ro-bind "$PWD/crates/lab/src/trial" /work/crates/lab/src/trial --ro-bind "$PWD/artwork" /work/artwork \
     --ro-bind "$PWD/target/debug/examples/smoke-pointer" /work/target/debug/examples/smoke-pointer \
-    "${runtime[@]}" --chdir /work -- python3 scripts/browser-smoke.py "${test_mode[@]}"
+    "${runtime[@]}" --chdir /work -- python3 "$runner" "${test_mode[@]}"

@@ -6,8 +6,17 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from wayland_test import BIN, checked, private_display, sway, wait_for, windows
+from wayland_test import (
+    BIN,
+    checked,
+    private_display,
+    renderer_children,
+    sway,
+    wait_for,
+    windows,
+)
 from webgl_test import matches, site
 
 
@@ -87,6 +96,11 @@ def animate(root, options):
         private_display(root, 2, 720, 918) as (start, profiles),
     ):
         env = dict(os.environ, MELLOW_ACCELERATED="shared", MELLOW_GRAPHICS_TRACE="1")
+        if options.ladybird:
+            env.update(
+                MELLOW_LADYBIRD_SITE_PORT=str(urlsplit(url).port),
+                MELLOW_LADYBIRD_TEXTURES="1",
+            )
         if options.validate:
             env.update(VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation")
         if options.window_icd:
@@ -124,6 +138,10 @@ def animate(root, options):
         )
         wait_for(lambda: window()["name"].startswith("WebGL2 "), seconds=20)
         print(window()["name"])
+        if options.ladybird:
+            helper = Path(env["MELLOW_LADYBIRD"]).resolve(strict=True)
+            assert len(renderer_children(process, helper)) == 1
+            assert env["MELLOW_RENDERER_MATCH"] in window()["name"]
         mode = "Readback" if options.expect_readback else "Vulkan"
         wait_for(lambda: mode + " texture " in inspect(log))
         counts = []
@@ -153,6 +171,7 @@ if __name__ == "__main__":
     parser.add_argument("--expect-readback", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--timings", action="store_true")
+    parser.add_argument("--ladybird", action="store_true")
     args = parser.parse_args()
     if not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
