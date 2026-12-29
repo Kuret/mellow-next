@@ -502,3 +502,45 @@ fn a_split_choice_never_displaces_another_tab_or_reveals_a_closed_one() {
     assert_eq!(b.sidebar().pending, 0);
     task.abort();
 }
+#[test]
+fn separate_dividers_converge_without_overwriting_either_adjustment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let first = tab(&a, "Bay");
+    let other = tab(&a, "Pier");
+    let last = tab(&a, "Ridge");
+    a.split_tabs(first.clone(), other.clone(), false).unwrap();
+    a.split_tabs(other.clone(), last, true).unwrap();
+    separate(&a, &b);
+    let initial = b.layout(first.clone()).unwrap();
+    let base_sequence = b.sidebar().sequence;
+    b.set_divider(
+        initial.grid_id.clone(),
+        initial.revision.clone(),
+        initial.dividers[1].id.clone(),
+        42,
+        true,
+    )
+    .unwrap();
+    resize(&a, &first, 65, false);
+    resize(&a, &first, 59, false);
+    settle(&a);
+    b.set_online(true);
+    wait_for("the compatible resizes", || {
+        [&a, &b].into_iter().all(|s| {
+            let layout = s.layout(first.clone()).unwrap();
+            layout.dividers[0].first_percent == 59 && layout.dividers[1].first_percent == 42
+        })
+    });
+    settle(&b);
+    for s in [&a, &b] {
+        assert_eq!(s.sidebar().sequence, base_sequence + 4);
+        assert!(s.edit_reviews(String::new()).is_empty());
+        assert_eq!(s.layout(first.clone()).unwrap().grid_id, initial.grid_id);
+    }
+    drop(b);
+    let b = Session::desktop(&dir.path().join("phone"), None).unwrap();
+    assert!(b.edit_reviews(String::new()).is_empty());
+    assert_eq!(b.layout(first).unwrap().dividers[1].first_percent, 42);
+    task.abort();
+}
