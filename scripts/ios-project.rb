@@ -24,7 +24,7 @@ project.files.each do |file|
   if file.path == "../target/generated/ios/MellowCore.swift"
     file.path = "Core/MellowCore.swift"
   else
-    abort "Unknown external file." unless file.path.match?(%r{\A\.\./\.\./(?:crates/(?:address|blocking)/data|artwork)/[^/]+\z})
+    abort "Unknown external file." unless file.path == "../../crates/session/src/site-icon.js" || file.path.match?(%r{\A\.\./\.\./(?:crates/(?:address|blocking)/data|artwork)/[^/]+\z})
     path = file.real_path
     dest = output + "Resources" + path.basename
     abort "Duplicate resource." if dest.exist?
@@ -52,6 +52,8 @@ end
 # The test scheme must never replace a browser installation or include
 # the device checks in a regular build of the exported Xcode project.
 app = copy.targets.first
+icons = app.resources_build_phase.files_references.select { |f| f.path.end_with?("/site-icon.js") }
+abort "Missing site icon script." unless icons.one? && FileUtils.compare_file(icons.first.real_path, "crates/session/src/site-icon.js")
 checks = app.build_configurations.find { |c| c.name == "SiteCheck" }
 abort "Missing WebKit test configuration." unless checks
 app.build_configurations.each do |config|
