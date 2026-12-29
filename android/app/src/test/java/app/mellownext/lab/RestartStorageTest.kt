@@ -48,6 +48,20 @@ class RestartStorageTest {
         }
 
     @Test
+    fun theUserGetsThirtyMinutesAfterTheLastWrite() = runBlocking {
+        val dir = folder.newFolder()
+        val data = File(dir, "data")
+        var now = 100L
+        val first = RestartStorage(dir, RestartReceipt(data) { now }) { now }
+        first.start(RestartPhase.Empty) { _, _, _ -> now += 60_000L }
+        val next = RestartReceipt(data, UUID.randomUUID()) { now }
+        now += 1_800_000L
+        assertEquals(RestartPhase.Verify, next.state())
+        now++
+        assertEquals(RestartPhase.Expired, next.state())
+    }
+
+    @Test
     fun aRecreatedActivityCannotConsumeOrClearTheFirstRun() = runBlocking {
         val dir = folder.newFolder()
         val process = UUID.randomUUID()

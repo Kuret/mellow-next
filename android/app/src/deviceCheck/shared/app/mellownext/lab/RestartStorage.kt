@@ -55,7 +55,9 @@ internal class RestartStorage(
             }
             currentCoroutineContext().ensureActive()
             if (verify) return@withLock RestartPhase.Empty
-            receipt.save(started, saved)
+            val completed = now()
+            check(completed - started in 0L..1_800_000L)
+            receipt.save(completed, saved)
             check(receipt.state() == RestartPhase.Close)
             keep = true
             RestartPhase.Close
