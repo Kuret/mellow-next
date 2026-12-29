@@ -127,6 +127,8 @@ Mellow checks that tabs in the same profile share cookies, local storage and Ind
 
 **Copy results** copies the operating system, CPU architecture, engine versions when available and each result. A failure includes the step that failed. The report omits addresses, file paths and account details. The checks keep the report on this device.
 
+On Linux and Windows the report also lists the restrictions the operating system applied to the processes that drew the test page. **Passed** covers page behavior and site data. If **Check engines** shows **Review**, Mellow couldn’t confirm the expected restrictions. Keep the report and use only disposable test data. The restriction check covers one page and can’t establish that the entire browser is safe.
+
 ### Try full uBlock Origin in Chromium on Linux
 
 If the extracted Linux x64 package includes `cef-ubo`, quit Mellow Next and run `./Mellow-Next --chromium-ubo`. Choose the shield to open the extension or its logger. Run `./Mellow-Next` without the flag to go back to the built-in Chromium blocker.

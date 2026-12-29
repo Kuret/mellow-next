@@ -433,6 +433,15 @@ The `--device-sites` tests use a private Secret Service keyring and a new deskto
 
 To check scheduled clearing on Linux, set `MELLOW_TEST_CLOCK` to the absolute path of your installed `libfaketime.so.1` and run the `--persistent` test above. Repeat with `--mixed`. The test advances the desktop process clock by two days on one restart. The browser helpers, the relay and the host keep their normal clocks. Do not change the system clock.
 
+### Check renderer restrictions
+
+Use `--check-renderers` in place of `--check-engines` for a stricter check. It requires Chromium, Gecko and any enabled optional engines to pass the engine checks and meet the following conditions on the first local page.
+
+- On Linux, every matching process in the helper’s process tree must have [`NoNewPrivs`, no effective capabilities and a seccomp filter](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html). The filter count must exceed Mellow’s. Chromium can report the same process ID in several PID namespaces. Mellow checks the innermost matching processes in those namespaces. For WebKitGTK it checks every web process from the helper.
+- On Windows, Mellow verifies [job membership](https://learn.microsoft.com/en-us/windows/win32/api/jobapi/nf-jobapi-isprocessinjob) before reading the renderer’s [access token](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-gettokeninformation). The integrity level must be at most `0x1000`. The token must be restricted or belong to an AppContainer.
+
+Missing evidence and unsupported platforms fail the stricter check. Keep native sandbox tests in the release checklist. The report omits process IDs.
+
 ### Run on Hyprland
 
 Use the extracted Linux browser. Install Hyprland 0.57, `hyprctl`, `kwin_wayland`, D-Bus, `grim`, `wtype` and bubblewrap. Choose a DRM render node you can access. The example uses the Radeon 610M on the test host. The test starts its own Hyprland session on a virtual KWin output. Neither compositor has access to your desktop session or physical input devices.
