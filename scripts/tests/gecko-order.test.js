@@ -180,7 +180,7 @@ test("a hidden pane cannot deliver a pending edit on a later focus event", async
     }
   }
 });
-test("Gecko releases only the completed composition for a field", async () => {
+test("a finished composition ignores a later end or cancel for that field", async () => {
   const sent = [];
   const replies = [];
   const actor = {
