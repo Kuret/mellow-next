@@ -1,6 +1,8 @@
 //! Local, short-lived input matching between disposable engine panes.
 //! There is no tab, profile, URL, typed text or network client on this channel.
+mod pixels;
 mod replay;
+pub use pixels::*;
 pub use replay::*;
 
 use serde::{Deserialize, Serialize};
