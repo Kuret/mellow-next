@@ -499,7 +499,7 @@ impl Tab {
             };
             ensure!(
                 start.elapsed() < Duration::from_secs(8),
-                "No matching event at {}. Opening status {:?}. Remaining events {:#?}",
+                "Timed out waiting for a matching event at {}. Opening status {:?}. Unmatched events {:#?}",
                 std::panic::Location::caller(),
                 self.host.opening_status(),
                 self.seen
