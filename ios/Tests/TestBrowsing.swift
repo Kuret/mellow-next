@@ -285,7 +285,19 @@ private func exerciseEngineDefaults() throws {
   try session.relocate(item: tab.id, placement: .essentials, anchor: "")
   side = session.workspace(space: home)
   precondition(side.engineInheritance(.tabEngine, target: tab.id) == "Use global default")
-  precondition(side.item(tab.id)?.requested == "Gecko")
+  precondition(WebKitRuntime.requested(side.item(tab.id)) == "Requested engine · Gecko")
+  _ = try session.perform(action: .tabEngine, selected: tab.id, value: "WebKit")
+  precondition(WebKitRuntime.requested(session.workspace(space: home).item(tab.id)) == nil)
+  _ = try session.perform(action: .globalEngine, selected: "", value: "Inherit")
+  _ = try session.perform(action: .tabEngine, selected: tab.id, value: "Inherit")
+  precondition(WebKitRuntime.requested(session.workspace(space: home).item(tab.id)) == nil)
+  precondition(
+    WebKitRuntime.label(framework: "WebKit.framework", version: "8618.2.3") == "WebKit build 8618.2.3"
+  )
+  precondition(WebKitRuntime.label(framework: "MellowNext.app", version: "1.0") == "WebKit")
+  for value in [nil, "", "unknown", "8\nGecko", String(repeating: "1", count: 65)] {
+    precondition(WebKitRuntime.label(framework: "WebKit.framework", version: value) == "WebKit")
+  }
 }
 
 @MainActor

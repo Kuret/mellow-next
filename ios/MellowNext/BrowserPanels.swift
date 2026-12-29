@@ -230,6 +230,12 @@ private struct ProtectionsView: View {
           Text(verbatim: origin).font(.body.weight(.medium))
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.layoutDirection, .leftToRight)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: WebKitRuntime.current)
+            if !page.preview, let requested = WebKitRuntime.requested(browser.row) {
+              Text(verbatim: requested).foregroundStyle(.secondary)
+            }
+          }.font(.subheadline)
           if !browser.protectedSpace && !page.preview {
             Button("Copy origin", systemImage: "doc.on.doc") {
               guard browser.active === page, page.activeOrigin == origin else { return }
@@ -239,14 +245,10 @@ private struct ProtectionsView: View {
             }
           }
         } header: {
-          HStack {
-            if origin.hasPrefix("https://") {
-              Text("HTTPS")
-            } else {
-              Text("Unencrypted HTTP").foregroundStyle(.orange)
-            }
-            Spacer()
-            Text("WebKit")
+          if origin.hasPrefix("https://") {
+            Text("HTTPS")
+          } else {
+            Text("Unencrypted HTTP").foregroundStyle(.orange)
           }
         }
         Section {
@@ -300,7 +302,7 @@ private struct PreferencesView: View {
         }
         EngineChoice(
           browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
-        LabeledContent("On this device", value: "WebKit")
+        LabeledContent("On this device", value: WebKitRuntime.current)
         Label("Tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
         if browser.protectedSpace {

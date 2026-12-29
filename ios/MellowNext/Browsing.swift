@@ -120,6 +120,33 @@ final class BrowserPage {
   }
 }
 
+// The page can supply its own user agent. Identify the loaded system framework directly.
+enum WebKitRuntime {
+  #if os(iOS)
+    static let current: String = {
+      let framework = Bundle(for: WKWebView.self)
+      return label(
+        framework: framework.bundleURL.lastPathComponent,
+        version: framework.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+    }()
+  #endif
+
+  static func label(framework: String, version: String?) -> String {
+    guard framework == "WebKit.framework", let version, version.utf8.count <= 64,
+      version.first?.isNumber == true,
+      version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == ".") })
+    else { return "WebKit" }
+    return "WebKit build \(version)"
+  }
+
+  static func requested(_ row: Row?) -> String? {
+    guard let engine = row?.requested, engine != "Inherit" && engine != "WebKit" else {
+      return nil
+    }
+    return "Requested engine · \(engine)"
+  }
+}
+
 extension Sidebar {
   func item(_ id: String) -> Row? {
     essentials.first { $0.id == id } ?? rows.first { $0.id == id }

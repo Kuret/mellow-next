@@ -8,18 +8,25 @@ struct EngineChoice: View {
 
   var body: some View {
     Menu {
-      ForEach(["Inherit", "WebKit", "Gecko", "Chromium"], id: \.self) { name in
-        let label =
-          name == "Inherit" ? browser.side.engineInheritance(action, target: target) : name
-        Button {
-          browser.edit(action, target, name)
-        } label: {
-          if name == value { Label(label, systemImage: "checkmark") } else { Text(label) }
+      Section {
+        ForEach(["Inherit", "WebKit", "Gecko", "Chromium"], id: \.self) { name in
+          let label =
+            name == "Inherit" ? browser.side.engineInheritance(action, target: target) : name
+          Button {
+            browser.edit(action, target, name)
+          } label: {
+            if name == value { Label(label, systemImage: "checkmark") } else { Text(label) }
+          }
         }
+      } header: {
+        Text(verbatim: WebKitRuntime.current)
       }
       if action == .globalEngine {
         Text("This sets the default for all Spaces. This device uses WebKit.")
       } else if action == .tabEngine {
+        if let requested = WebKitRuntime.requested(browser.side.item(target)) {
+          Text(verbatim: requested)
+        }
         Text(
           "Your choice syncs across devices. Only WebKit runs here. Linked input needs two engines on the same device."
         )
