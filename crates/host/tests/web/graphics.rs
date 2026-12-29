@@ -216,8 +216,12 @@ fn scale_changes(mut tab: Tab, base: Size) -> Result<()> {
             // layout. Check the first canvas we would show to the user.
             let stride = frame.size.width() as usize * 4;
             let sample = &frame.pixels[..4];
-            let line = |bytes: &[u8]| bytes.chunks_exact(4).take_while(|px| *px == sample).count();
-            let width = line(&frame.pixels[..stride]);
+            let width = frame.pixels[..stride]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take_while(|px| *px == sample)
+                .count();
             let height = frame
                 .pixels
                 .chunks_exact(stride)
