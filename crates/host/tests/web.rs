@@ -72,6 +72,8 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[path = "web/sign_in.rs"]
+mod sign_in;
 #[cfg(all(target_os = "linux", feature = "audio-tests"))]
 #[path = "web/sound.rs"]
 mod sound;
@@ -155,6 +157,8 @@ impl Site {
                         "/case/guide" => webkit::guide_scroll_check(),
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/read-controls" => include_bytes!("web/read-controls.html").to_vec(),
+                        "/sign-in" => sign_in::form(&remote).into_bytes(),
+                        "/sign-in-frame" => sign_in::FRAME.as_bytes().to_vec(),
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
                         "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" | "/file-fields" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
