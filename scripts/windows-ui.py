@@ -561,7 +561,16 @@ def check_window(options, start, env, root):
                 key("Tab")
                 checked("xdotool", "type", "--delay", "28", "river5")
                 wait_for(lambda: matches(background(), (37, 172, 130)))
+                key("Tab")
+                time.sleep(0.18)
+                type_name()
+                time.sleep(0.25)
+                assert matches(background(), (37, 172, 130)), (
+                    f"Sign-in typed into notes in {engine}"
+                )
                 key("Escape")
+                type_name()
+                wait_for(lambda: matches(background(), (130, 81, 171)))
                 print(f"{engine} kept the sample text on the reviewed page.")
             key("alt+F4")
             key("Right")

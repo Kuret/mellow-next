@@ -3302,6 +3302,18 @@ def exercise_login(root, mixed):
         checked("wtype", "-k", "Tab", "-s", "95", "-d", "14", "river5")
         left.pixel(GREEN)
         capture("filled")
+        # A regular note field is outside the sign-in target. Check that
+        # input is withheld, then prove the textarea really had focus.
+        checked("wtype", "-k", "Tab", "-s", "150", "-d", "12", "sample", "-s", "240")
+        left.pixel(GREEN)
+        capture("notes")
+        checked("wtype", "-k", "Escape", "-s", "160", "-d", "12", "notes")
+        left.pixel(PLUM)
+        checked("wtype", "-M", "shift", "-k", "Tab", "-m", "shift", "-s", "190")
+        key("p", shift=True)
+        checked(
+            "wtype", "-s", "120", "-k", "Down", "-s", "90", "-k", "Return", "-s", "240"
+        )
         assert visits == {"/practice": 2}, visits
         right.focus()
         key("1")
