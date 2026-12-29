@@ -289,12 +289,48 @@ def replay(root, command, site):
             raise RuntimeError(
                 f"{name} exited with {result.returncode}. {result.stderr}"
             )
+        if color is None:
+            return path, result.stdout
         with Image.open(path) as image:
             if not matches(image, color, panes):
                 colors = [bytes(image.getpixel((x, 389))[:3]).hex() for x in panes]
                 raise RuntimeError(
                     f"{name} expected {color} in all panes. Saw {colors}."
                 )
+
+    # The one-level change covers the whole page only in Ladybird. It
+    # should stay below the default threshold outside the 50×60 marker.
+    pixels = root / "pixels"
+    pixels.mkdir()
+    (pixels / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Spot the difference</title>
+        <style>
+          html{background:#1470d0}
+          .spot{position:absolute;left:40px;top:80px;width:50px;height:60px;background:#a67204}
+        </style>
+        <div></div>
+        <script>
+          if (navigator.userAgent.includes("Ladybird/")) {
+            document.documentElement.style.background = "#1470d1"
+            document.querySelector("div").className = "spot"
+          }
+        </script>
+    """)
+    path, report = run("highlights", pixels, ["differences"], None)
+    for engine in ("Chromium", "Gecko", "WebKit"):
+        assert f"{engine} vs Ladybird · 3000 of 358800 pixels differ" in report, report
+    with Image.open(path) as image:
+        for x in (296, 692, 1088):
+            assert image.getpixel((x, 126))[:3] == (255, 162, 66)
+            assert image.getpixel((x, 216))[:3] == (55, 55, 55)
+        assert image.getpixel((1484, 126))[:3] == (166, 114, 4)
+    path, report = run("exact", pixels, ["lead Chromium", "differences exact"], None)
+    for engine in ("Gecko", "WebKit"):
+        assert f"{engine} vs Chromium · 0 of 358800 pixels differ" in report, report
+    assert "Ladybird vs Chromium · 358800 of 358800 pixels differ" in report, report
+    with Image.open(path) as image:
+        assert image.getpixel((1484, 216))[:3] == (255, 162, 66)
+    print("The 3,000-pixel marker and the one-level color change both matched.")
 
     press = "click 125 100"
     run("hover", site, ["hover 125 100"], "5544cc")
