@@ -205,13 +205,21 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
     def restored():
         wait_for(lambda: dimensions() == size)
         wait_for(
-            lambda: color(snapshot(), (left + 390 * scale, top + height / 2), teal)
+            lambda: color(snapshot(), (left + 390 * scale, top + height / 3), teal)
         )
         wait_for(
             lambda: color(
                 snapshot(), (left + width - 80 * scale, top + height / 2), purple
             )
         )
+
+    def toolbox():
+        # A live inspector has icons and text where the bottom of the
+        # solid-color video used to be. Allow for both Firefox themes.
+        corner = (left + 264 * scale, top + height * 0.53)
+        opposite = (left + 450 * scale, top + height - 37 * scale)
+        strip = snapshot().crop(tuple(map(round, (*corner, *opposite))))
+        return strip.getcolors(maxcolors=35) is None
 
     def movie():
         wait_for(lambda: dimensions() == screen)
@@ -220,8 +228,9 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
             def both_edges(value=value):
                 image = snapshot()
                 return all(
-                    color(image, (x, screen[1] / 2), value)
+                    color(image, (x, y), value)
                     for x in (32, screen[0] - 32)
+                    for y in (screen[1] / 2, screen[1] - 65)
                 )
 
             wait_for(both_edges, 15)
@@ -239,20 +248,27 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
         wait_for(lambda: color(snapshot(), center, teal), 25)
         enter("ctrl+shift+s", "ridge")
         restored()
-        for exit_with_escape in (True, False):
-            click(left + 390 * scale, top + height / 2)
+        exits = ["Escape", None]
+        if engine == "Gecko":
+            key("F12")
+            wait_for(toolbox, 15)
+            exits.append("F12")
+        for shortcut in exits:
+            click(left + 390 * scale, top + height / 3)
             movie()
-            if exit_with_escape:
-                key("Escape")
+            if shortcut:
+                key(shortcut)
             else:
                 click(screen[0] / 2, screen[1] / 2)
             restored()
+            if engine == "Gecko":
+                wait_for(toolbox, 15)
         key("F11")
         wait_for(lambda: dimensions() == screen)
         wait_for(
             lambda: color(snapshot(), (screen[0] - 80 * scale, screen[1] / 2), purple)
         )
-        click(390 * scale, screen[1] / 2)
+        click(390 * scale, screen[1] / 3)
         movie()
         key("Escape")
         wait_for(
