@@ -1,5 +1,8 @@
 //! A disposable, loopback-only origin shared by the test engines. No route accepts
 //! a destination URL, returns sync information or controls the native application.
+#[cfg(feature = "ladybird-guide")]
+pub mod guide;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
