@@ -155,7 +155,9 @@ Android needs GeckoView and a System WebView that supports both named profiles a
 
 ### Compare pixels
 
-On desktop or Android, choose **Compare pixels** or press **Ctrl+D**. Mellow captures one frame from each pane. The pages keep running in the background. Pointer input and typing do not reach the pages until you return to them. This option needs a frame from every engine. It’s unavailable with native WebKit on Mac.
+On desktop or Android, choose **Compare pixels** or press **Ctrl+D**. Mellow captures one frame from each pane. The pages keep running in the background. Pointer input and typing do not reach the pages until you return to them. This option needs a frame from every engine. Desktop and Android capture the panes separately, so a moving image can change between captures.
+
+On macOS, [WebKit’s snapshot](https://developer.apple.com/documentation/webkit/wkwebview/takesnapshot%28with%3Acompletionhandler%3A%29) can omit video or WebGL content. Use a still page for this comparison. While waiting for WebKit, press **Escape** or choose **Cancel capture** to return to the live pages.
 
 On Android, use the layers button at the top. Wait for any scrolling to finish. Both panes must be visible and free of unsaved edits. Lock any open protected Spaces first. Android blocks screen captures while one is open. Mellow reads only the two page areas and keeps the images in memory.
 

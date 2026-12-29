@@ -23,6 +23,8 @@ The [optional Mac build](BUILD.md#mac-webkit-comparison) passed Rust type checks
 
 The same linked input check passed on Linux with WebKitGTK. It tested WebKit with Chromium, with Gecko and with both engines at 100%, 125% and 200% zoom on Sway and Hyprland. Each engine took a turn as leader. All 42 turns passed. The separate [four-engine guide](LADYBIRD.md#compare-the-built-in-trail-guide) passed another 24 turns with Ladybird. A WebKitGTK test of the [Mac scroll script](../crates/desktop/src/page/comparison/native-scroll.js) checked the whole page, a nested list and horizontal and vertical scrolling inside a panel.
 
+The [guide check](BUILD.md#mac-webkit-comparison) now tests the frame size and two known corner colors before any engine takes input. The two-, three- and four-engine Linux runs passed at all three zoom levels on both compositors. The [capture tests](../crates/desktop/src/page/comparison/difference.rs) rejected missing, partial and late replies, a change of document and a change of scale. Mac WebKit uses an asynchronous [snapshot](../crates/desktop/src/page/comparison/macos/snapshot.rs). Capturing a real Mac page still needs a hardware test.
+
 ## Linux WebKit
 
 The [optional Linux helper](BUILD.md#webkitgtk-on-linux) ran with WebKitGTK 2.54.6 on a private Wayland display. The test host loaded the libraries from a separate staging directory. The Linux package relies on the target distribution to supply them.
