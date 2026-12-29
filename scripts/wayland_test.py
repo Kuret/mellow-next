@@ -347,10 +347,13 @@ def browser_display(
     rtt_ms=None,
     author=False,
     traffic=False,
+    direct_tls=False,
 ):
     with headless_display(directory, count * width, height, keyring=keyring) as start:
         db = directory / "profiles"
         link = [] if rtt_ms is None else [str(rtt_ms)]
+        if direct_tls:
+            link.append("--direct-tls")
         if traffic:
             link.append("--traffic")
         relay = start(
@@ -362,12 +365,16 @@ def browser_display(
             *link,
             stdin=sp.PIPE if author or traffic else sp.DEVNULL,
         )
-        wait_for(
-            lambda: (
+        def ready():
+            if relay.poll() is not None:
+                raise RuntimeError("The test relay stopped during setup.")
+            return (
                 (db / f"peer-{count}.mellow.json").is_file()
                 and (directory / "relay").stat().st_size
             )
-        )
+
+        # A fresh TLS setup pairs real devices in sequence before serving.
+        wait_for(ready, seconds=90 + (rtt_ms or 0) * 0.15 if direct_tls else 10)
         start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.2)
         yield start, db, relay

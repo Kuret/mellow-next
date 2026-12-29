@@ -646,9 +646,11 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
 
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
-    stall_seconds=None, folder_tabs=0, uploads=0,
+    stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False,
 ):
     metadata = link_parameters(rtt_ms)
+    if direct_tls:
+        metadata["direct_tls"] = True
     if engine:
         metadata["engine"] = engine
     author = bool(resumes or uploads or folder_tabs)
@@ -665,6 +667,7 @@ def trial(
             rtt_ms=rtt_ms,
             author=author,
             traffic=traffic is not None,
+            direct_tls=direct_tls,
         ) as (start, profiles, relay),
         ExitStack() as observations,
     ):
@@ -969,6 +972,11 @@ def main():
         help="Suspend the page helper before the first drag in each mixed round and wait this many seconds",
     )
     parser.add_argument(
+        "--direct-tls",
+        action="store_true",
+        help="Pair fresh test devices on a loopback relay with mutual TLS",
+    )
+    parser.add_argument(
         "--traffic",
         action="store_true",
         help="Count TCP payload bytes in both directions on the test relay",
@@ -1026,6 +1034,7 @@ def main():
             args.stall_renderer,
             args.folder_tabs,
             args.upload,
+            args.direct_tls,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1034,6 +1043,8 @@ def main():
         "total_s": round(time.monotonic() - start, 2),
         "child_cpu_s": round(process.ru_utime + process.ru_stime, 2),
     }
+    if args.direct_tls:
+        summary["direct_tls"] = True
     if args.folder_tabs:
         summary.update(folder_tabs=args.folder_tabs, setup_s=rows[0]["setup_s"])
     if args.upload:
