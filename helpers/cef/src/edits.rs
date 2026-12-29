@@ -78,6 +78,9 @@ const LISTENER: &str = r#"(notify => {
         composing = undefined;
         notify(true);
     }, true);
+    addEventListener("mouseup", event => {
+        if (event.isTrusted) notify(false, false, false);
+    }, true);
     let sent = false;
     const mark = event => {
         if (!event.isTrusted || sent) return;
@@ -105,7 +108,13 @@ wrap_v8_handler! {
             let kind = match arguments.map_or(0, |args| args.len()) {
                 0 => EDITED,
                 1 => IME_BLUR,
-                _ => IME_READY,
+                2 => IME_READY,
+                _ => {
+                    if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame()) {
+                        super::sign_in::released(&frame);
+                    }
+                    return 1;
+                }
             };
             if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame())
                 && let Some(mut message) = process_message_create(Some(&CefString::from(kind))) {

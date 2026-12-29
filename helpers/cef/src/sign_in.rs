@@ -5,6 +5,7 @@ use super::*;
 use std::num::NonZeroU32;
 
 const FIELD: &str = "MellowFieldFocused";
+const RETAINED: &str = "MellowFieldRetained";
 const BLUR: &str = "MellowFieldCleared";
 
 fn eligible(node: &Domnode) -> bool {
@@ -32,6 +33,26 @@ pub(super) fn focused(frame: &Frame, node: Option<&Domnode>) {
     }
 }
 
+// Clicking the already focused field need not produce a focus callback.
+// Check the current node from the renderer after a real mouse release.
+wrap_domvisitor! {
+    struct Current { frame: Frame }
+    impl Domvisitor {
+        fn visit(&self, document: Option<&mut Domdocument>) {
+            if document.and_then(|doc| doc.focused_node()).as_ref().is_some_and(eligible)
+                && let Some(mut message) = process_message_create(Some(&CefString::from(RETAINED))) {
+                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+            }
+        }
+    }
+}
+
+pub(super) fn released(frame: &Frame) {
+    if frame.is_main() == 1 && frame.is_valid() == 1 {
+        frame.visit_dom(Some(&mut Current::new(frame.clone())));
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Field {
     serial: u32,
@@ -55,7 +76,8 @@ impl State {
             return false;
         }
         let eligible = match CefString::from(&message.name()).to_string().as_str() {
-            FIELD => frame.is_some_and(|f| f.is_valid() == 1 && f.is_main() == 1),
+            RETAINED if self.field.lock().unwrap().current.is_some() => return true,
+            FIELD | RETAINED => frame.is_some_and(|f| f.is_valid() == 1 && f.is_main() == 1),
             BLUR => false,
             _ => return false,
         };

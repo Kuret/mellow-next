@@ -253,6 +253,24 @@ impl View {
             return;
         }
         let web = state.web;
+        // A click and a paste can be waiting in the same pipe read.
+        // Never reuse the old field while Blink is processing the click.
+        if web
+            && matches!(
+                &command,
+                Control::Input(Input::Button(_, true))
+                    | Control::Web(
+                        WebAction::Click { down: true, .. }
+                            | WebAction::Key {
+                                code: 9,
+                                down: true,
+                                ..
+                            }
+                    )
+            )
+        {
+            state.focus_field(false);
+        }
         if matches!(
             &command,
             Control::Web(

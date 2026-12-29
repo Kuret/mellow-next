@@ -52,8 +52,12 @@ fn exercise(launch: fn(&str) -> Result<Tab>) -> Result<()> {
     ensure!(tab.host.sign_in(first, A::Paste("x".into())));
     tab.wait(|e| matches!(e, E::InputInterrupted))?;
     // The failed stale paste must not have reached the new control.
+    tab.click(25.);
+    field(&mut tab)?;
     tab.click(75.);
-    ensure!(tab.host.sign_in(second, A::Paste("x".into())));
+    let current = field(&mut tab)?;
+    ensure!(current != second);
+    ensure!(tab.host.sign_in(current, A::Paste("x".into())));
     tab.title("Edit 2")?;
     for y in [125., 175., 225., 275.] {
         tab.click(25.);
@@ -93,4 +97,74 @@ fn browser_sign_in_stays_in_the_selected_top_level_field() -> Result<()> {
 #[ignore = "requires Gecko"]
 fn gecko_sign_in_stays_in_the_selected_top_level_field() -> Result<()> {
     exercise(Tab::gecko)
+}
+
+#[test]
+#[ignore = "requires Chromium"]
+fn browser_clicking_an_active_input_requires_a_fresh_sign_in_field() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut tab = Tab::open(&format!("{}/sign-in", site.origin))?;
+    tab.host.web(A::Focus(true));
+    tab.title("Login")?;
+    tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    let first = field(&mut tab)?;
+    tab.click(25.);
+    let next = field(&mut tab)?;
+    ensure!(first != next);
+    ensure!(tab.host.sign_in(next, A::Paste("x".into())));
+    tab.title("Edit 1")?;
+    tab.host.stop();
+    Ok(())
+}
+
+fn immediate(launch: fn(&str) -> Result<Tab>) -> Result<()> {
+    let other = Site::new(String::new())?;
+    let site = Site::new(other.origin.clone())?;
+    let mut tab = launch(&format!("{}/sign-in", site.origin))?;
+    tab.host.web(A::Focus(true));
+    tab.title("Login")?;
+    tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
+    tab.painted([208, 112, 20, 255])?;
+    for y in [75., 175., 225., 125.] {
+        tab.click(25.);
+        let first = field(&mut tab)?;
+        tab.seen.clear();
+        // Queue the paste before receiving the new focus from the renderer.
+        tab.click(y);
+        ensure!(tab.host.sign_in(first, A::Paste("x".into())));
+        let edited = std::cell::Cell::new(false);
+        tab.wait(|event| {
+            if matches!(event, E::Edited) {
+                edited.set(true);
+            }
+            matches!(event, E::InputInterrupted | E::Edited)
+        })?;
+        ensure!(!edited.get(), "Received input after moving to y={y}");
+        // Wait for the new field on the first click before beginning
+        // the next pair. Rejected keys can beat renderer notifications.
+        if y == 75. {
+            ensure!(field(&mut tab)? != first);
+        }
+        ensure!(
+            !tab.seen.iter().any(|e| matches!(e, E::Edited)),
+            "Input after changing fields at y={y}"
+        );
+        tab.seen.clear();
+    }
+    tab.host.stop();
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Chromium"]
+fn browser_queued_sign_in_waits_for_focus() -> Result<()> {
+    immediate(Tab::open)
+}
+
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_queued_sign_in_waits_for_focus() -> Result<()> {
+    immediate(Tab::gecko)
 }
