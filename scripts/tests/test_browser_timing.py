@@ -113,6 +113,13 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertFalse(prepared(templates, [self.empty] * 2, 1, True))
         self.assertFalse(prepared(templates, [self.inserted, (set(), set())], 1, True))
 
+    def test_each_receiver_catches_up_on_both_opens_and_closes(self):
+        for count in (2, 5):
+            seen = set()
+            for i in range(2 * count):
+                seen.add((timing["resume_receiver"](i, count), i % 2))
+            self.assertEqual(seen, {(n, k) for n in range(count) for k in (0, 1)})
+
     def test_resume_clock_follows_the_returning_window(self):
         measure = timing["measure_action"]
         frames = [

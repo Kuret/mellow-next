@@ -216,6 +216,12 @@ def link_parameters(rtt_ms):
     return fields
 
 
+def resume_receiver(i, count):
+    # The change alternates between an open and a close. Rotate an even
+    # number of peers after each round so every peer sees both changes.
+    return (i + (i // count if count % 2 == 0 else 0)) % count
+
+
 def resume_trials(
     root, author, focus, templates, rounds, trace, metadata, *, finder, enter, sample
 ):
@@ -228,7 +234,7 @@ def resume_trials(
     wait_for(lambda: author_progress(b"Ready"))
     results = []
     for i in range(rounds):
-        receiver = i % count
+        receiver = resume_receiver(i, count)
         opening = i % 2 == 0
         focus(receiver)
         finder("> work offline")
