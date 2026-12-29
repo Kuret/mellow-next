@@ -170,6 +170,10 @@ impl SiteData {
         );
         let filter = ladybird_filter(&url)?;
         ensure!(
+            !url.ends_with("/uploads") || (!self.restricted && self.saved.is_none()),
+            "The Ladybird file selection test needs a temporary profile outside any isolated Space."
+        );
+        ensure!(
             filter.is_none() || (self.saved.is_some() && self.ladybird.is_none()),
             "Ladybird profile tests need a separate lab store."
         );
@@ -258,6 +262,8 @@ enum Phase {
 }
 
 struct Route {
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    picker_test: Option<String>,
     open: Option<Opening>,
     state: Arc<State>,
     control: Arc<Pending>,
@@ -310,23 +316,35 @@ fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
     match path {
         "editor" | "corner" | "write-state" | "read-state" | "write-saved" | "crash-view"
         | "permissions" | "observe" | "screen" | "ime" | "busy" | "cinema" | "movie"
-        | "lookout" | "preedit" | "animation" => Ok(None),
+        | "lookout" | "preedit" | "animation" | "uploads" => Ok(None),
         "write-filter" => Ok(Some("install")),
         "read-filter" | "picker" | "dynamic" => Ok(Some("read")),
         _ => bail!("Ladybird requires a local test page."),
     }
 }
 
-fn refuse_files(event: &WebEvent) -> Option<Control> {
-    use mellow_surface::{DownloadCommand, DownloadEvent, UploadEvent, UploadReply};
-    match event {
-        WebEvent::Download(DownloadEvent::Offer(offer)) => {
-            Some(Control::Download(DownloadCommand::Cancel(offer.id)))
+impl Route {
+    fn refuse_files(&self, event: &WebEvent) -> Option<Control> {
+        use mellow_surface::{DownloadCommand, DownloadEvent, UploadEvent, UploadReply};
+        match event {
+            WebEvent::Download(DownloadEvent::Offer(offer)) => {
+                Some(Control::Download(DownloadCommand::Cancel(offer.id)))
+            }
+            WebEvent::Upload(UploadEvent::Show(request)) => {
+                // One offline loopback test. Never grant file access to other
+                // views, downloads or media capture, even in this same helper.
+                #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                if self
+                    .picker_test
+                    .as_ref()
+                    .is_some_and(|url| request.matches(url))
+                {
+                    return None;
+                }
+                Some(Control::Upload(UploadReply::cancel(request.id)))
+            }
+            _ => None,
         }
-        WebEvent::Upload(UploadEvent::Show(request)) => {
-            Some(Control::Upload(UploadReply::cancel(request.id)))
-        }
-        _ => None,
     }
 }
 
@@ -653,7 +671,7 @@ impl Hub {
                 // transfer that the Space's policy forbids.
                 if !self.can_transfer_files
                     && let Some(Packet::Event(event)) = &packet
-                    && let Some(cancel) = refuse_files(event)
+                    && let Some(cancel) = route.refuse_files(event)
                 {
                     if route.control.push(cancel) {
                         let _ = wake.try_send(());
@@ -875,6 +893,9 @@ impl Pool {
         routes.insert(
             id,
             Route {
+                #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                picker_test: (self.engine == Engine::LadybirdLab && url.ends_with("/uploads"))
+                    .then(|| url.clone()),
                 open: Some(Opening {
                     phase: Phase::Queued,
                     size,
@@ -1197,6 +1218,8 @@ mod tests {
         hub.routes.lock().unwrap().insert(
             id,
             Route {
+                #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                picker_test: None,
                 open: Some(Opening {
                     phase: Phase::Queued,
                     size: Size::new(410, 290),
@@ -1208,6 +1231,46 @@ mod tests {
             },
         );
         (state, control)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    #[test]
+    fn only_the_picker_test_can_make_an_upload_offer_at_its_own_origin() {
+        use mellow_surface::{
+            DownloadCommand, DownloadEvent, DownloadId, DownloadOffer, UploadEvent, UploadId,
+            UploadRequest,
+        };
+        let hub = Hub::default();
+        insert(&hub, ViewId::MIN);
+        insert(&hub, ViewId::MAX);
+        let mut routes = hub.routes.lock().unwrap();
+        let route = routes.get_mut(&ViewId::MIN).unwrap();
+        let url = "http://127.0.0.1:8080/uploads";
+        route.picker_test = Some(url.into());
+        let upload = |origin: &str| {
+            WebEvent::Upload(UploadEvent::Show(UploadRequest {
+                id: UploadId::MIN,
+                origin: origin.into(),
+                multiple: false,
+            }))
+        };
+        let offer = upload("http://127.0.0.1:8080");
+        assert_eq!(route.refuse_files(&offer), None);
+        assert!(
+            route
+                .refuse_files(&upload("http://127.0.0.1:8081"))
+                .is_some()
+        );
+        assert_eq!(
+            route.refuse_files(&WebEvent::Download(DownloadEvent::Offer(DownloadOffer {
+                id: DownloadId::MIN,
+                url: url.into(),
+                name: "sample.txt".into(),
+                bytes: None,
+            }))),
+            Some(Control::Download(DownloadCommand::Cancel(DownloadId::MIN)))
+        );
+        assert!(routes[&ViewId::MAX].refuse_files(&offer).is_some());
     }
 
     #[test]

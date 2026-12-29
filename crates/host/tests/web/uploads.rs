@@ -11,6 +11,8 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Pick<
 <input type=file webkitdirectory>
 <button onclick="document.body.style.background='#327aba';document.title='Responsive'">Back</button>
 <iframe sandbox="allow-scripts" style="border:0;width:230px;height:60px" srcdoc="<body style='margin:0;background:#02abcd'><input type=file style='height:50px;width:210px' onclick='if(event.isTrusted)parent.postMessage(1,&quot;*&quot;)'>"></iframe>
+<button style="position:absolute;left:300px;top:320px" onclick="single.multiple=true;document.title='Multiple'">Multiple</button>
+<button style="position:absolute;left:300px;top:385px" onclick="single.disabled=true;document.title='Disabled'">Disable</button>
 <button style="position:absolute;top:320px" onclick="single.replaceWith(single.cloneNode());document.title='Replaced'">Replace</button>
 <button style="position:absolute;top:385px" onclick="history.pushState(null,'','?next');document.title='Next'">Next step</button>
 <script>

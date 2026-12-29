@@ -60,6 +60,11 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
         "https://127.0.0.1:8080/field-check?save#x",
         "https://127.0.0.1:8080/field-check?save&x",
         "https://127.0.0.1:8080/write-state",
+        "https://127.0.0.1:8080/uploads",
+        "http://127.0.0.1:8080/uploads#x",
+        "http://127.0.0.1:8080/uploads?next",
+        "http://localhost:8080/uploads",
+        "http://127.0.0.1:8080@host.invalid/uploads",
         "https://127.0.0.1:8080@host.invalid/field-check",
         "http://127.0.0.1:8080@somewhere.invalid/read-state",
     ] {
@@ -85,6 +90,85 @@ fn profile_experiment_rejects_non_fixture_addresses_before_launch() {
     }
     assert!(!profile.in_use());
 }
+#[test]
+fn picker_requires_a_temporary_unrestricted_test_profile() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    for mut profile in [
+        SiteData::restricted(None),
+        SiteData::restricted(Some(store.clone())),
+        SiteData::saved(store),
+    ] {
+        let in_use = profile.in_use();
+        let error = profile
+            .ladybird_probe(
+                "/missing".into(),
+                "http://127.0.0.1:8080/uploads".into(),
+                Size::new(720, 460),
+            )
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "The Ladybird file selection test needs a temporary profile outside any isolated Space."
+        );
+        assert_eq!(profile.in_use(), in_use);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_file_choice() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/uploads", site.origin);
+    let mut profile = SiteData::default();
+    let mut open = || -> Result<Tab> {
+        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.address(&url, true)?;
+        Ok(tab)
+    };
+    let mut tab = open()?;
+    let mut sibling = open()?;
+    for view in [&mut tab, &mut sibling] {
+        view.title("Pick")?;
+        view.painted([0xd0, 0x70, 0x14, 0xff])?;
+    }
+    uploads::selections(&mut tab, &mut sibling, &site.origin, false)?;
+    uploads::late_reply(&mut open()?, &site.origin)?;
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("Düne.txt");
+    std::fs::write(&file, "ridge")?;
+    for (y, title) in [(340., "Multiple"), (405., "Disabled")] {
+        let mut view = open()?;
+        view.title("Pick")?;
+        view.painted([0xd0, 0x70, 0x14, 0xff])?;
+        let ticket = uploads::ask(&mut view, 22., &site.origin, false)?;
+        let selection = view
+            .host
+            .upload_target(ticket.id)
+            .unwrap()
+            .choose(vec![file.clone()])?
+            .prepare()?;
+        view.click_at(330., y, Button::Left);
+        view.title(title)?;
+        // An early withdrawal and a rejection on reply are both safe.
+        view.host.answer_upload(ticket.id, Some(selection));
+        uploads::closed(&mut view, ticket.id, false)?;
+        view.click(225.);
+        view.title("Responsive")?;
+        assert!(
+            !view
+                .seen
+                .iter()
+                .any(|e| matches!(e, E::Edited | E::Upload(_)))
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_ordinary_and_two_isolated_profiles() -> Result<()> {
