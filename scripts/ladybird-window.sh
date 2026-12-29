@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Use the packaged engines, a dedicated shell build and synthetic data.
-# The shared script's network server, two clients, Sway and relay run
+# The shared script's network server, two clients, compositor and relay run
 # entirely inside one new namespace. The host desktop stays inaccessible.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,6 +22,11 @@ cargo build --locked -p mellow-wayland --example smoke-pointer
 cargo build --locked --release -p mellow-desktop --features ladybird-lab --target-dir target/ladybird/desktop
 desktop="$PWD/target/ladybird/desktop/release/mellow-desktop"
 runtime=()
+if [[ ${MELLOW_TEST_HYPRLAND:-} == 1 ]]; then
+    # shellcheck source=scripts/tests/hyprland.sh
+    source scripts/tests/hyprland.sh
+    bind_test_hyprland runtime
+fi
 test_mode=(--four-engines)
 if [[ ${1:-} == --sites && $# == 1 ]]; then
     test_mode=(--ladybird --device-sites)
@@ -32,11 +37,11 @@ if [[ ${1:-} == --sites && $# == 1 ]]; then
     runtime+=(--ro-bind "$certs" /mellow-tls --setenv MELLOW_FIXTURE_TLS /mellow-tls)
     # Give the test bus its own identity without mounting /etc/passwd
     # or the host's machine ID. The test unlocks a disposable keyring.
-    exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"
-    exec 4<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
-    runtime+=(--ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/machine-id)
-    runtime+=(--ro-bind "$PWD/crates/lab/src/trial" /work/crates/lab/src/trial)
-    runtime+=(--ro-bind "$PWD/artwork/dusk.svg" /work/artwork/dusk.svg)
+    if [[ ${MELLOW_TEST_HYPRLAND:-} != 1 ]]; then
+        exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"
+        exec 4<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
+        runtime+=(--ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/machine-id)
+    fi
 elif [[ ${1:-} == --fullscreen && $# == 1 ]]; then
     test_mode=(--ladybird --fullscreen)
 elif [[ ${1:-} == --preedit && $# == 1 ]]; then
@@ -64,5 +69,6 @@ timeout -k 3s 100s bwrap --die-with-parent --new-session --unshare-all --clearen
     --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
     --ro-bind "$desktop" /app/mellow-desktop --ro-bind "$bin/mellow-lab" /app/mellow-lab \
     --ro-bind "$PWD/scripts" /work/scripts --ro-bind "$PWD/crates/host/tests/web" /work/crates/host/tests/web \
+    --ro-bind "$PWD/crates/lab/src/trial" /work/crates/lab/src/trial --ro-bind "$PWD/artwork" /work/artwork \
     --ro-bind "$PWD/target/debug/examples/smoke-pointer" /work/target/debug/examples/smoke-pointer \
     "${runtime[@]}" --chdir /work -- python3 scripts/browser-smoke.py "${test_mode[@]}"
