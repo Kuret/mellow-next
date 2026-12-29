@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build a test Gecko renderer that keeps WebRender frames for headless windows."""
+"""Build Gecko with generic Linux audio stream names or headless WebRender output."""
 
 import argparse
+import mmap
 import os
 import shutil
 import subprocess
@@ -18,6 +19,8 @@ else:
 HERE = build.HERE / "compositor"
 OUT = build.REPO / "target/gecko-compositor"
 PATCH = HERE / "webrender.patch"
+AUDIO_OUT = build.REPO / "target/gecko-audio"
+AUDIO_PATCH = HERE / "audio.patch"
 # These are build inputs, separate from the stock Firefox binary archives.
 WASI = "wasi-sdk-34.0-x86_64-linux.tar.gz"
 WINRT = "Microsoft.WindowsAppRuntime.Redist.2.5.zip"
@@ -165,10 +168,12 @@ def version_file(source):
         )
 
 
-def patch_source(source):
+def patch_source(source, patch=None):
+    patch = patch or PATCH
+    label = "WebRender patch" if patch == PATCH else "audio patch"
     command = ["git", "apply"]
     applied = subprocess.run(
-        [*command, "--reverse", "--check", PATCH],
+        [*command, "--reverse", "--check", patch],
         cwd=source,
         stderr=subprocess.PIPE,
         check=False,
@@ -176,13 +181,13 @@ def patch_source(source):
     if applied.returncode:
         # git apply refuses a partial match. Never silently build stock Gecko.
         try:
-            build.run(*command, "--check", PATCH, cwd=source, stderr=subprocess.PIPE)
+            build.run(*command, "--check", patch, cwd=source, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as error:
             raise ValueError(
-                "This Gecko source tree does not match the WebRender patch."
+                f"This Gecko source tree does not match the {label}."
             ) from error
-        build.run(*command, PATCH, cwd=source)
-    build.run(*command, "--reverse", "--check", PATCH, cwd=source)
+        build.run(*command, patch, cwd=source)
+    build.run(*command, "--reverse", "--check", patch, cwd=source)
 
 
 def verify_config(obj):
@@ -212,19 +217,55 @@ def copy_windows_for_test(destination):
         shutil.copyfile(path, target)
 
 
-def environment(platform):
-    config = OUT / f"{platform}.mozconfig"
+def audio_digest(library):
+    with (
+        library.open("rb") as stream,
+        mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image,
+    ):
+        if image.find(b"Mellow Next audio\0") < 0:
+            raise ValueError("Rebuild Gecko with the audio patch.")
+    return build.digest(library) + "\n"
+
+
+def copy_linux_audio(destination):
+    obj = AUDIO_OUT / "linux"
+    if (obj / "mellow-audio.sha256").read_text().strip() != build.digest(AUDIO_PATCH):
+        raise ValueError("Rebuild Gecko with the current audio patch.")
+    verify_config(obj)
+    stage = obj / "dist/firefox"
+    build.verify_stage(stage)
+    names = (HERE / "linux.files").read_text().splitlines()
+    files = build.runtime_files(stage, names, "gecko")
+    marker = files["gecko/mellow-audio.sha256"]
+    if marker.read_text() != audio_digest(files["gecko/libxul.so"]):
+        raise ValueError("Gecko’s audio stamp belongs to a different build.")
+    files.update(build.support_files("credits"))
+    for name in [
+        "compositor.py",
+        "compositor/common.mozconfig",
+        "compositor/linux.mozconfig",
+        "compositor/audio.patch",
+        "compositor/linux.files",
+    ]:
+        files[f"credits/gecko/{name}"] = build.HERE / name
+    files["credits/gecko/cubeb-license.txt"] = AUDIO_OUT / "src/media/libcubeb/LICENSE"
+    build.copy_files(files, destination)
+
+
+def environment(platform, root=None):
+    root = root or OUT
+    config = root / f"{platform}.mozconfig"
     text = (HERE / "common.mozconfig").read_text() + (
         HERE / f"{platform}.mozconfig"
     ).read_text()
     if not config.exists() or config.read_text() != text:
         config.write_text(text)
-    state = OUT / "build-state"
+    state = root / "build-state"
     state.mkdir(exist_ok=True)
     (state / "machrc").write_text("[mach_telemetry]\nis_employee = false\n")
     return dict(
         os.environ,
-        MOZ_GECKO_OUT=str(OUT),
+        MOZ_GECKO_OUT=str(root),
         MOZBUILD_STATE_PATH=str(state),
         MOZCONFIG=str(config),
         MOZ_BUILD_DATE=build.BUILD_ID,
@@ -237,28 +278,30 @@ def environment(platform):
     )
 
 
-def build_source(platform, jobs, refresh):
-    build.OUT = OUT
-    build.SOURCE = OUT / "src"
+def build_source(platform, jobs, refresh, *, audio=False):
+    if audio and platform != "linux":
+        raise ValueError("The audio build requires Linux.")
+    root = AUDIO_OUT if audio else OUT
+    patch = AUDIO_PATCH if audio else PATCH
+    build.OUT = root
+    build.SOURCE = root / "src"
     build.FILES.update(INPUTS)
     build.CACHE.mkdir(parents=True, exist_ok=True)
-    (OUT / "tools/bin").mkdir(parents=True, exist_ok=True)
-    obj = OUT / platform
-    stamp = obj / "mellow-compositor.sha256"
+    (root / "tools/bin").mkdir(parents=True, exist_ok=True)
+    obj = root / platform
+    stamp = obj / ("mellow-audio.sha256" if audio else "mellow-compositor.sha256")
     build.prepare_source()
     version_file(build.SOURCE)
-    patch_source(build.SOURCE)
+    patch_source(build.SOURCE, patch)
     build.install_modules()
-    env = environment(platform)
-    unpack(WASI, OUT / "wasi")
+    env = environment(platform, root)
+    unpack(WASI, root / "wasi")
     if platform == "windows":
         windows_tools(env)
-    pin = build.digest(PATCH)
+    pin = build.digest(patch)
     if refresh:
         if not stamp.exists() or stamp.read_text().strip() != pin:
-            raise ValueError(
-                "Build the current WebRender patch before refreshing the modules."
-            )
+            raise ValueError(f"Build {patch.name} before refreshing the modules.")
         verify_config(obj)
     else:
         stamp.unlink(missing_ok=True)
@@ -287,6 +330,8 @@ def build_source(platform, jobs, refresh):
     stage = obj / "dist/firefox"
     # These are our builds. Never transplant signatures from the artifact build.
     build.stage_runtime(stage, obj, build.fetch("ublock.xpi"))
+    if audio:
+        (stage / "mellow-audio.sha256").write_text(audio_digest(stage / "libxul.so"))
 
 
 if __name__ == "__main__":
@@ -296,8 +341,19 @@ if __name__ == "__main__":
     cli.add_argument(
         "--refresh", action="store_true", help="rebuild after JavaScript-only changes"
     )
+    cli.add_argument(
+        "--audio", action="store_true", help="use generic Linux audio stream names"
+    )
+    cli.add_argument(
+        "--copy-linux", type=Path, help="copy the verified Linux audio build"
+    )
     args = cli.parse_args()
     if sys.platform != "linux" or os.uname().machine != "x86_64" or args.jobs < 1:
         cli.error("Use an x86-64 Linux host with at least one build job.")
     os.umask(0o077)
-    build_source(args.platform, args.jobs, args.refresh)
+    if args.copy_linux:
+        if not args.audio or args.platform != "linux" or args.refresh:
+            cli.error("Use --copy-linux with linux --audio.")
+        copy_linux_audio(args.copy_linux)
+    else:
+        build_source(args.platform, args.jobs, args.refresh, audio=args.audio)

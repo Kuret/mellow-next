@@ -1,0 +1,14 @@
+diff --git a/media/libcubeb/src/cubeb.c b/media/libcubeb/src/cubeb.c
+--- a/media/libcubeb/src/cubeb.c
++++ b/media/libcubeb/src/cubeb.c
+@@ -456,4 +456,5 @@ cubeb_stream_init(cubeb * context, cubeb_stream ** stream,
+-  r = context->ops->stream_init(context, stream, stream_name, input_device,
++  // The page can supply an address or tab title as its stream name.
++  r = context->ops->stream_init(context, stream, "Mellow Next audio", input_device,
+                                 input_stream_params, output_device,
+                                 output_stream_params, latency, data_callback,
+                                 state_callback, user_ptr);
+@@ -564,2 +565,2 @@ cubeb_stream_set_name(cubeb_stream * stream, char const * stream_name)
+-  return stream->context->ops->stream_set_name(stream, stream_name);
++  return stream->context->ops->stream_set_name(stream, "Mellow Next audio");
+ }

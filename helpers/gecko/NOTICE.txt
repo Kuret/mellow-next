@@ -1,8 +1,11 @@
 Mellow Next · Private Gecko renderer
 
 This experimental renderer uses Gecko from Mozilla Firefox 162.0.2.
-The packaged renderer uses Mozilla artifact builds. A separate local
-test build applies compositor/webrender.patch to the same Gecko source.
+Most packages use Mozilla artifact builds. Linux packages that play
+page sound in Gecko use the same Firefox source with compositor/audio.patch.
+The patch keeps page titles and addresses out of the system mixer.
+See cubeb-license.txt for the license that covers the modified cubeb code.
+The separate local WebRender test uses compositor/webrender.patch.
 Mozilla does not publish or support Mellow Next. The renderer is for
 private tests. Replace it with a fresh build when you update the engine.
 

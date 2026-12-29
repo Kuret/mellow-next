@@ -28,6 +28,48 @@ class SourceBuild(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, flag):
                         compositor.verify_config(self.root)
 
+    def test_mixer_labels_require_the_matching_linux_library(self):
+        obj = self.root / "linux"
+        config = obj / "config/autoconf.mk"
+        config.parent.mkdir(parents=True)
+        config.write_text("".join(f"{flag} = 1\n" for flag in compositor.SANDBOXES))
+        marker = obj / "mellow-audio.sha256"
+        marker.write_text(compositor.build.digest(compositor.AUDIO_PATCH))
+        stage = obj / "dist/firefox"
+        license_file = self.root / "src/media/libcubeb/LICENSE"
+        license_file.parent.mkdir(parents=True)
+        license_file.write_text("cubeb")
+        names = (compositor.HERE / "linux.files").read_text().splitlines()
+        for name in names:
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"test")
+        library = stage / "libxul.so"
+        output = self.root / "app"
+        with (
+            patch.object(compositor, "AUDIO_OUT", self.root),
+            patch.object(compositor.build, "verify_stage"),
+        ):
+            with self.assertRaisesRegex(ValueError, "audio patch"):
+                compositor.copy_linux_audio(output)
+            library.write_bytes(b"Mellow Next audio\0")
+            with self.assertRaisesRegex(ValueError, "different build"):
+                compositor.copy_linux_audio(output)
+            self.assertFalse(output.exists())
+            (stage / "mellow-audio.sha256").write_text(compositor.audio_digest(library))
+            (stage / "libxul.so.sig").write_text("stale")
+            compositor.copy_linux_audio(output)
+            self.assertFalse((output / "gecko/libxul.so.sig").exists())
+            self.assertTrue((output / "credits/gecko/compositor/audio.patch").is_file())
+            self.assertTrue((output / "credits/gecko/cubeb-license.txt").is_file())
+            self.assertEqual(
+                (output / "gecko/mellow-audio.sha256").read_text().strip(),
+                compositor.build.digest(output / "gecko/libxul.so"),
+            )
+            marker.write_text("earlier")
+            with self.assertRaisesRegex(ValueError, "current audio patch"):
+                compositor.copy_linux_audio(output)
+
     def test_windows_test_runtime_contains_only_this_build(self):
         obj = self.root / "windows"
         stage = obj / "dist/firefox"
