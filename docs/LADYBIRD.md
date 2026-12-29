@@ -88,6 +88,21 @@ The [launcher](../scripts/ladybird_site.py) copies the site into memory. It acce
 
 The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images and verifies a hover and click in all four engines on a second private display.
 
+## Build the standalone Linux lab
+
+After [building the snapshot](#run-the-experiment), keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory with Chromium, Gecko and WebKit. Install zstd. The [packaging script](../scripts/ladybird-package.sh) puts all four engines and [a trail guide](../helpers/ladybird/example.html) in a separate archive. The archive includes the [runtime requirements](../helpers/ladybird/README.md) and license notices.
+
+```sh
+scripts/ladybird-package.sh
+out=$(mktemp -d)
+tar --zstd -C "$out" -xf target/dist/ladybird/Mellow-Ladybird-Linux-x64.tar.zst
+python3 scripts/ladybird-site-smoke.py --kit "$out/Mellow-Ladybird"
+```
+
+The last command checks the extracted folder. On x86-64 Linux, the check saved Gecko and Ladybird comparisons at 100% and 125% zoom. With Ladybird leading, all four engines followed the hover and click. In the trail guide they switched walks and scrolled to the final stop and back.
+
+To try the extracted lab over SSH, open its `Mellow-Ladybird` folder and run `./Mellow-Ladybird --site ./example --save ./engines.png`. Replace `./example` with the directory containing your own static site. This launcher needs no Rust toolchain or source checkout. Its desktop executable refuses to start as a browser, open saved profiles or run engine checks. It only starts a comparison on a private loopback network.
+
 ## What passed
 
 On both revisions, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
