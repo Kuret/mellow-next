@@ -6,13 +6,21 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import release_gecko
+
 PRODUCT = "ladybird-linux-x64"
 ROOT = Path(__file__).resolve().parents[1]
 # Include directories as well as file names, so a dropped profile, extra
 # interpreter or missing sandbox component requires a deliberate review.
 # In a reviewed extracted Mellow-Ladybird directory:
 # find . -mindepth 1 -type f -printf '%P\0' -o -type d -printf '%P/\0' | LC_ALL=C sort -z | sha256sum
-INVENTORY = "8e7c4a72f83109b8e57933c95b4b0fd6cab3d2b95d4c0d2b0d3efd4749e85954"
+INVENTORIES = {
+    # Mozilla artifacts.
+    "8e7c4a72f83109b8e57933c95b4b0fd6cab3d2b95d4c0d2b0d3efd4749e85954",
+    # Linux source build. This adds the Gecko audio patch, license and
+    # stamp. There are no Mozilla binary signatures or crash reporters.
+    "0beed04c36b52001e62e90b4c1954928abf397bd9b2c24bf9a9bedacdc31dd52",
+}
 LIMIT = 2 * 1024**3
 
 
@@ -42,7 +50,7 @@ def pinned_files():
     }
 
 
-def check_stream(stream, inventory, pinned):
+def check_stream(stream, inventories, pinned):
     names = set()
     hashes = {}
     manifest = None
@@ -90,10 +98,11 @@ def check_stream(stream, inventory, pinned):
         name if name in hashes or name == "SHA256SUMS" else name + "/" for name in names
     )
     digest = hashlib.sha256(b"".join(path.encode() + b"\0" for path in paths))
-    if not root or digest.hexdigest() != inventory:
+    if not root or digest.hexdigest() not in inventories:
         raise ValueError(
             "Check the files and folders in the Ladybird lab before signing."
         )
+    release_gecko.check_audio(hashes, "runtime/")
     expected = "".join(f"{hashes[name]}  ./{name}\n" for name in sorted(hashes))
     if manifest != expected.encode() or not pinned.items() <= hashes.items():
         raise ValueError("Check the Ladybird lab checksums, launcher and pinned files.")
@@ -104,6 +113,6 @@ def check_lab(path):
         ["zstd", "-qdc", "--", path], stdout=subprocess.PIPE
     ) as unpack:
         with unpack.stdout as stream:
-            check_stream(stream, INVENTORY, pinned_files())
+            check_stream(stream, INVENTORIES, pinned_files())
         if unpack.wait():
             raise ValueError("Couldn’t read the compressed Ladybird lab archive.")

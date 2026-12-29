@@ -115,7 +115,7 @@ class LadybirdLab(unittest.TestCase):
                 archive.addfile(entry)
         test_inventory = hashlib.sha256(b"SHA256SUMS\0app\0").hexdigest()
         lab.check_stream(
-            io.BytesIO(stream.getvalue() + tail), test_inventory, {"app": good}
+            io.BytesIO(stream.getvalue() + tail), {test_inventory}, {"app": good}
         )
 
     def test_exact_files_and_recorded_checksums(self):

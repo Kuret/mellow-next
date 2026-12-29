@@ -116,6 +116,8 @@ For Android, the build number sets `versionCode` and must be between 1 and 2,100
 
 The [HTTPS client](../crates/update/src/transport.rs) requires TLS 1.3, rejects redirects and has no access to the browser’s cookies or sync credentials. It accepts only the configured release directory. The server sees the client address, request times and file names. The [TUF roles](https://theupdateframework.io/docs/metadata/) separate who can authorize packages from who can publish a fresh timestamp. Keep private keys off the mirror. Distribute the initial root through an independently trusted build. Never take it from an unverified download or a sync message.
 
+Linux archives can include the [Gecko audio build](BUILD.md#linux-page-audio). For both the desktop browser and the separate Ladybird lab, the [release check](../scripts/release_gecko.py) matches the build stamp to the packaged library and the patch to the source tree. It also checks for the cubeb license. Run the audio checks before signing.
+
 The [release builder](../scripts/update-repository.py) accepts [known personal packages](../crates/update/products.json). Build and verify each package first, including its platform signature where applicable. Use the same build number for the set. Run the following example from the repository root with a private staging directory, an existing test root and the signing keys for the release roles. Keep the root signing keys offline.
 
 ```sh
