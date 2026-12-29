@@ -716,7 +716,15 @@ impl Host for PipeHost {
         self.profile
             .as_ref()
             .and_then(std::sync::Weak::upgrade)
-            .is_some_and(|hub| hub.restart_stalled())
+            .zip(self.view)
+            .is_some_and(|(hub, id)| {
+                let fresh = hub.restart_stalled(id);
+                if hub.stopping() {
+                    let _ = self.wake.try_send(());
+                    self.notify();
+                }
+                fresh
+            })
     }
     fn stop(&self) {
         if !self.state.stop.swap(true, Ordering::AcqRel) {

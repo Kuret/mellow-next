@@ -26,6 +26,12 @@ fn webkit_partition() -> Result<()> {
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_stalled_restart_preserves_saved_data() -> Result<()> {
+    partitions::stalled_restart(mellow_sites::Engine::WebKit, launch)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_saved_profile() -> Result<()> {
     partitions::saved_profile(launch)
 }

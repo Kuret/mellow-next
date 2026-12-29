@@ -56,6 +56,12 @@ fn picker_rules_stay_in_one_partition() -> Result<()> {
 
 #[test]
 #[ignore = "requires a separate Linux CEF with uBlock Origin"]
+fn stalled_restart_preserves_saved_data() -> Result<()> {
+    partitions::stalled_restart(mellow_sites::Engine::ChromiumUblock, launch)
+}
+
+#[test]
+#[ignore = "requires a separate Linux CEF with uBlock Origin"]
 fn saved_profile() -> Result<()> {
     partitions::saved_profile(launch)
 }

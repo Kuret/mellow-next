@@ -230,7 +230,7 @@ impl SiteData {
             // open a second writer or interrupt that sibling.
             let suspended = self.draining.iter().any(|old| {
                 old.engine == engine
-                    && old.saved
+                    && old.hub.saved
                     && old.hub.retired.load(Ordering::Acquire)
                     && old.running()
             });
@@ -275,6 +275,7 @@ pub(super) struct Hub {
     pub(super) capture: capture::Watch,
     can_capture: bool,
     can_transfer_files: bool,
+    saved: bool,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     test_files: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
@@ -492,7 +493,11 @@ impl Hub {
         })
     }
 
-    pub(super) fn restart_stalled(&self) -> bool {
+    pub(super) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    pub(super) fn restart_stalled(&self, current: ViewId) -> bool {
         if self.retired.load(Ordering::Acquire) {
             return true;
         }
@@ -502,6 +507,20 @@ impl Hub {
             .unwrap()
             .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
         {
+            return false;
+        }
+        // A confirmed restart can close a saved helper if the caller is its
+        // last live tab. Reserve that decision under the same lock as open()
+        // so no new tab can join during shutdown. The replacement waits on
+        // the original store lease, including while its owner is flushing.
+        let routes = self.routes.lock().unwrap();
+        if self.saved
+            && routes.contains_key(&current)
+            && routes
+                .iter()
+                .all(|(&id, route)| id == current || route.state.stop.load(Ordering::Acquire))
+        {
+            self.stop.store(true, Ordering::Release);
             return false;
         }
         // Never kill a sibling's draft on a restart. A suspended process
@@ -864,7 +883,6 @@ pub fn browse_webkit(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn
 
 pub(super) struct Pool {
     engine: Engine,
-    saved: bool,
     hub: Arc<Hub>,
     worker: Option<JoinHandle<()>>,
     wake: SyncSender<()>,
@@ -889,6 +907,7 @@ impl Pool {
         ensure!(binary.is_file(), "Choose a browser host executable.");
         let (wake, reader) = mpsc::sync_channel(1);
         let hub = Arc::new(Hub {
+            saved,
             native: backend.native(),
             #[cfg(target_os = "linux")]
             seat: (engine == Engine::WebKit).then(Mutex::default),
@@ -917,7 +936,6 @@ impl Pool {
             })?;
         Ok(Self {
             engine,
-            saved,
             hub,
             worker: Some(worker),
             wake,
@@ -941,9 +959,7 @@ impl Pool {
     }
 
     fn stopped(&self) -> bool {
-        self.hub.stop.load(Ordering::Acquire)
-            || self.hub.retired.load(Ordering::Acquire)
-            || !self.running()
+        self.hub.stopping() || self.hub.retired.load(Ordering::Acquire) || !self.running()
     }
 
     fn open(&mut self, url: String, size: Size, shield: bool) -> Result<PipeHost> {
@@ -1609,14 +1625,32 @@ mod tests {
         let (first, _) = insert(&hub, ViewId::MIN);
         let (sibling, _) = insert(&hub, ViewId::MAX);
         *hub.last_heartbeat.lock().unwrap() = Some(Instant::now());
-        assert!(!hub.restart_stalled());
+        assert!(!hub.restart_stalled(ViewId::MIN));
         *hub.last_heartbeat.lock().unwrap() = Some(Instant::now() - Duration::from_secs(8));
-        assert!(hub.restart_stalled());
+        assert!(hub.restart_stalled(ViewId::MIN));
         assert!(!hub.drained());
         first.stop.store(true, Ordering::Release);
         assert!(!hub.drained());
         sibling.stop.store(true, Ordering::Release);
         assert!(hub.drained());
+    }
+
+    #[test]
+    fn only_a_live_sibling_prevents_reopening_the_saved_profile() {
+        for active in [true, false] {
+            let hub = Hub {
+                saved: true,
+                ..Hub::default()
+            };
+            let (current, _) = insert(&hub, ViewId::MIN);
+            let (sibling, _) = insert(&hub, ViewId::MAX);
+            sibling.stop.store(!active, Ordering::Release);
+            assert_eq!(hub.restart_stalled(ViewId::MIN), active);
+            assert_eq!(hub.stopping(), !active);
+            assert_eq!(hub.retired.load(Ordering::Acquire), active);
+            assert!(!current.stop.load(Ordering::Acquire));
+            assert_eq!(sibling.stop.load(Ordering::Acquire), !active);
+        }
     }
 
     #[test]

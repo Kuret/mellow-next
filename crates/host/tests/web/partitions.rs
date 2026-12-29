@@ -297,6 +297,69 @@ fn gecko_saved_profile() -> Result<()> {
     saved_profile(|profile, url, size| profile.gecko(binary.clone().into(), url, size))
 }
 
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_stalled_restart_preserves_saved_data() -> Result<()> {
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    stalled_restart(mellow_sites::Engine::Chromium, |profile, url, size| {
+        profile.chromium(binary.clone().into(), url, size, true)
+    })
+}
+
+#[test]
+#[ignore = "requires the Gecko helper"]
+fn gecko_stalled_restart_preserves_saved_data() -> Result<()> {
+    let binary = env::var("MELLOW_GECKO")?;
+    stalled_restart(mellow_sites::Engine::Gecko, |profile, url, size| {
+        profile.gecko(binary.clone().into(), url, size)
+    })
+}
+
+pub(super) fn stalled_restart(
+    engine: mellow_sites::Engine,
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let home = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
+    let open = |owner: &mut SiteData, path: &str| -> Result<Tab> {
+        let host = launch(
+            owner,
+            format!("{}/{path}", site.origin),
+            Size::new(720, 460),
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    {
+        let mut profile = SiteData::saved(store.clone());
+        open(&mut profile, "write-saved")?.title("Ready cookie local page index cache worker")?;
+    }
+    {
+        // Keep the new helper waiting on a real, exclusive engine lease.
+        // Confirm Restart before the only tab can send its URL. The new
+        // process must wait too, without falling back to an empty store.
+        let lease = store.claim(engine)?;
+        let mut profile = SiteData::saved(store.clone());
+        let blocked = open(&mut profile, "write-state")?;
+        assert_eq!(
+            blocked.host.opening_status(),
+            Some(mellow_host::OpeningStatus::Queued)
+        );
+        assert!(!blocked.host.restart_stalled());
+        blocked.host.stop();
+        let mut retry = open(&mut profile, "read-state")?;
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            retry.host.opening_status(),
+            Some(mellow_host::OpeningStatus::Queued)
+        );
+        drop(lease);
+        retry.title("Ready cookie local - index cache worker")?;
+    }
+    store.erase()?;
+    Ok(())
+}
+
 pub(super) fn saved_profile(
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {

@@ -40,6 +40,12 @@ fn ladybird_partition() -> Result<()> {
 
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_stalled_restart_preserves_saved_data() -> Result<()> {
+    partitions::stalled_restart(mellow_sites::Engine::LadybirdLab, launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_saved_profile() -> Result<()> {
     partitions::saved_profile(launch)
 }
