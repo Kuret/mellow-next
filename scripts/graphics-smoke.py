@@ -12,6 +12,7 @@ from wayland_test import (
     BIN,
     checked,
     default_engine,
+    gecko_executable,
     private_display,
     renderer_children,
     sway,
@@ -156,8 +157,7 @@ def animate(root, options):
             helper = Path(env.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve(
                 strict=True
             )
-            if helper.with_name("firefox-bin").exists():
-                helper = helper.with_name("firefox-bin")
+            helper = gecko_executable(helper)
             assert len(renderer_children(process, helper)) == 1
             assert "llvmpipe" not in window()["name"].lower()
             wait_for(lambda: "Wayland client DMA-BUF imported" in inspect(log))

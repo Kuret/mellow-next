@@ -33,6 +33,7 @@ from wayland_test import (
     close_window,
     default_engine,
     focus_window,
+    gecko_executable,
     has_pointer,
     headless_display,
     key,
@@ -1100,10 +1101,7 @@ def helper_binary(mixed):
         if mixed
         else os.environ["MELLOW_CEF_OSR"]
     ).resolve()
-    # Mozilla's Linux launcher execs the adjacent application binary.
-    if mixed and binary.with_name("firefox-bin").exists():
-        binary = binary.with_name("firefox-bin")
-    return binary
+    return gecko_executable(binary) if mixed else binary
 
 
 def exercise_link(root, mixed, change_server=False):

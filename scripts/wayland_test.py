@@ -1,5 +1,6 @@
 """Run the browser checks on a private display with a disposable relay."""
 
+import filecmp
 import json
 import os
 import re
@@ -37,6 +38,15 @@ def default_engine(gecko, *, webkit=False):
     key("t", value="> default engine")
     steps = ["-k", "Down", "-s", "75"] * (3 if webkit else 2 if gecko else 1)
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
+
+
+def gecko_executable(launcher):
+    # The artifact build execs firefox-bin. Local builds ship two identical
+    # copies of the browser and run the one we launched.
+    sibling = launcher.with_name("firefox-bin")
+    if sibling.is_file() and not filecmp.cmp(launcher, sibling, shallow=False):
+        return sibling
+    return launcher
 
 
 def renderer_children(browser, binary):
