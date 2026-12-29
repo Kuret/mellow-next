@@ -28,7 +28,7 @@ def isolated(original):
 
 def flows(rows, port, count):
     if count not in (2, 5) or not 1024 <= port <= 65535:
-        raise ValueError("Invalid local trial.")
+        raise ValueError("Use 2 or 5 browsers and a relay port from 1024 to 65535.")
     ports = set()
     for row in rows:
         origin, dest = row.split()[2:4]
