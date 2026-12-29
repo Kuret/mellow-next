@@ -294,6 +294,11 @@ impl Pane {
                     self.health.reply(*id, now);
                 }
             });
+            #[cfg(feature = "mac-webkit")]
+            if view.preparing_filters() {
+                self.health.pause();
+                return false;
+            }
             self.health.need_frame(now, self.awaiting_frame);
             if !self.awaiting_frame
                 && let Some(pulse) = self.health.check(now, true)

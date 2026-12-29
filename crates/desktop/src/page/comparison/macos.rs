@@ -188,6 +188,13 @@ impl NativePane {
         "WKWebView".into()
     }
 
+    #[cfg(feature = "mac-webkit")]
+    pub(super) fn preparing_filters(&self) -> bool {
+        self.network
+            .as_ref()
+            .is_some_and(navigation::Network::preparing_filters)
+    }
+
     pub(super) fn poll(
         &mut self,
         lane: usize,
@@ -413,7 +420,6 @@ impl Drop for NativePane {
             self.view.stopLoading();
             #[cfg(feature = "mac-webkit")]
             if self.network.is_some() {
-                self.view.setHidden(true);
                 self.view.setUIDelegate(None);
                 self.view.setNavigationDelegate(None);
             }

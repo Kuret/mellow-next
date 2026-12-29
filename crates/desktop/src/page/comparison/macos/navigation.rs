@@ -356,6 +356,10 @@ impl Network {
         Ok(())
     }
 
+    pub(super) fn preparing_filters(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.delegate.ivars().finished.get()
     }

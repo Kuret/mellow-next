@@ -8,6 +8,7 @@ use std::{
     cell::OnceCell,
     rc::Rc,
     sync::mpsc::{self, TryRecvError},
+    time::{Duration, Instant},
 };
 
 type List = Retained<WKContentRuleList>;
@@ -17,6 +18,7 @@ pub(super) struct Rules {
     store: Retained<WKContentRuleListStore>,
     name: Retained<NSString>,
     step: Step,
+    started: Instant,
 }
 
 enum Step {
@@ -43,10 +45,16 @@ impl Rules {
             store,
             name,
             step: Step::Checking(result),
+            started: Instant::now(),
         })
     }
 
     pub(super) fn ready(&mut self) -> Result<Option<List>, ()> {
+        // The first compilation can take longer than a frame timeout.
+        // Bound both the lookup and compilation and fail before loading.
+        if self.started.elapsed() > Duration::from_secs(25) {
+            return Err(());
+        }
         match &self.step {
             Step::Checking(slot) => match slot.get() {
                 Some(Some(list)) => return Ok(Some(list.clone())),
