@@ -3,8 +3,10 @@ package app.mellownext.lab
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import app.mellownext.core.Action
 import app.mellownext.core.LinkCommand
 import app.mellownext.core.LinkStep
+import app.mellownext.core.Session
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -25,6 +27,82 @@ class BrowserActivityTest {
         compose.waitUntil(7500) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             condition()
+        }
+    }
+
+    @Test
+    fun aReviewShowsBothNamesButNeverReplacesANewerOne() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as LabApplication
+        val temp = java.nio.file.Files.createTempDirectory("review").toFile()
+        val profiles = temp.resolve("profiles")
+        val relay =
+            ProcessBuilder(System.getProperty("mellow.lab"), "local", profiles.path, "2")
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        try {
+            checkNotNull(relay.inputStream.bufferedReader().readLine())
+            val local = app.profiles.open()
+            val phone = local.pairProfile(profiles.resolve("peer-1.mellow.json").readBytes())
+            app.profiles.replace(local, phone)
+            app.profiles.release(local)
+            Session.open(temp.resolve("peer").path, profiles.resolve("peer-2.mellow.json").path)
+                .use { peer ->
+                    val tab = peer.openUrl("", "https://ferry.test/")
+                    waitForCore { phone.sidebar().rows.singleOrNull()?.id == tab.id }
+                    phone.setOnline(false)
+                    waitForCore { !phone.sidebar().connected }
+                    phone.perform(Action.RENAME, tab.id, "Ferry at dawn")
+                    peer.perform(Action.RENAME, tab.id, "South crossing")
+                    waitForCore { peer.sidebar().pending == 0uL }
+                    phone.setOnline(true)
+                    waitForCore { phone.editReviews("").size == 1 }
+                    val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+                    try {
+                        val owner = screen.get().owner
+                        waitForCore { owner.partitions != null && !owner.busy }
+                        val state = checkNotNull(owner.partitions).root
+                        fun open(card: Card, name: String) {
+                            compose.runOnIdle {
+                                owner.welcome = false
+                                state.message = null
+                                state.show(card)
+                            }
+                            val button = hasText("Review conflicts") and hasClickAction()
+                            compose.waitUntil(7500) {
+                                compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNode(button).performClick()
+                            val change =
+                                hasText(name) and hasText("Ferry at dawn") and hasClickAction()
+                            compose.waitUntil(7500) {
+                                compose.onAllNodes(change).fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNode(change).performClick()
+                            compose
+                                .onNodeWithText("Current\n$name\n\nMy change\nFerry at dawn")
+                                .assertIsDisplayed()
+                        }
+                        open(Card.Sync, "South crossing")
+                        compose.onRoot().saveScreen("name-review")
+                        peer.perform(Action.RENAME, tab.id, "North crossing")
+                        waitForCore { phone.sidebar().rows.single().title == "North crossing" }
+                        compose.onNodeWithText("Use my change").performClick()
+                        waitForCore { state.message != null }
+                        assertEquals("North crossing", phone.editReviews("").single().current)
+                        assertEquals(0uL, phone.sidebar().pending)
+                        open(Card.History, "North crossing")
+                        compose.onNodeWithText("Use my change").performClick()
+                        waitForCore { peer.sidebar().rows.single().title == "Ferry at dawn" }
+                        assertTrue(phone.editReviews("").isEmpty())
+                        assertTrue(state.tabs.isEmpty())
+                    } finally {
+                        screen.pause().stop().destroy()
+                    }
+                }
+        } finally {
+            relay.destroy()
+            if (!relay.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) relay.destroyForcibly()
+            temp.deleteRecursively()
         }
     }
 
