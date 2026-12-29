@@ -82,7 +82,22 @@ impl Pair {
         let commands = self
             .replay
             .input(self.now(), self.replay.leader(), Gesture { at, action });
-        self.perform(commands)
+        self.perform(commands)?;
+        // The shell keeps polling after a release while a pane finishes
+        // applying focus. Do not send another press to make it progress.
+        if action == Action::Release {
+            let start = Instant::now();
+            while !self.replay.settled() && self.replay.stopped().is_none() {
+                ensure!(
+                    start.elapsed() < Duration::from_secs(2),
+                    "The comparison did not finish releasing the pointer."
+                );
+                thread::sleep(Duration::from_millis(8));
+                let commands = self.replay.tick(self.now());
+                self.perform(commands)?;
+            }
+        }
+        Ok(())
     }
 
     fn apply(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
