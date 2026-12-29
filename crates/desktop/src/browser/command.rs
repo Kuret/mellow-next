@@ -219,6 +219,12 @@ impl Browser {
     pub(super) fn install_profile(&mut self, core: Arc<Session>, cx: &mut Cx) {
         self.drop_all(cx);
         let old = std::mem::replace(&mut self.core, core);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            // The listener must revoke grants on the current profile even
+            // when the compositor has stopped asking for frames.
+            self.login = vault::Watch::start(&self.core, cx.background_executor());
+        }
         cx.background_executor()
             .spawn(async move { drop(old) })
             .detach();
