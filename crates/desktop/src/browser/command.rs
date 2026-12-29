@@ -18,6 +18,8 @@ pub(super) enum Panel {
     App,
     Settings,
     #[cfg(any(windows, target_os = "linux"))]
+    Acceleration(bool),
+    #[cfg(any(windows, target_os = "linux"))]
     WebLinks(web_links::Review),
     Appearance,
     Provider,
@@ -121,6 +123,8 @@ pub(super) enum Op {
     Search(String),
     Remember,
     Clear,
+    #[cfg(any(windows, target_os = "linux"))]
+    PageGraphics(Option<bool>),
     ChangeSites(site_data::Change),
     SetSiteInterval(mellow_model::Id, u16),
     Download(downloads::Action),
@@ -639,6 +643,8 @@ impl Browser {
                 self.prefs.search = t;
                 self.saved();
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            Op::PageGraphics(choice) => self.page_graphics(choice, at),
             Op::ChangeSites(change) => self.change_sites(change, cx),
             Op::SetSiteInterval(id, days) => self.set_site_interval(id, days, at, cx),
             Op::Remember => {

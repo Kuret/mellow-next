@@ -192,6 +192,20 @@ impl Browser {
                 v.push(Item::new("settings", "Settings", Menu(Settings)).hint("Ctrl ,"));
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            Acceleration(saved) => {
+                for (active, icon, title) in [
+                    (true, "zap", "Use hardware acceleration"),
+                    (false, "monitor", "Use software rendering"),
+                ] {
+                    v.push(Item::new(
+                        marked(active == *saved, icon),
+                        title,
+                        Op::PageGraphics(Some(active)),
+                    ));
+                }
+                v.push(Item::new("arrow-left", "Back to Settings", Menu(Settings)).gap());
+            }
             Settings => {
                 v.push(
                     Item::new("palette", "Appearance", Menu(Appearance))
@@ -225,6 +239,14 @@ impl Browser {
                         &s.global_engine
                     }),
                 );
+                #[cfg(any(windows, target_os = "linux"))]
+                if !self.core.is_isolated() {
+                    v.push(Item::new(
+                        "zap",
+                        "Hardware acceleration",
+                        Op::PageGraphics(None),
+                    ));
+                }
                 v.push(Item::new(
                     "layers",
                     "Space settings",
@@ -1081,6 +1103,8 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            #[cfg(any(windows, target_os = "linux"))]
+            Acceleration(saved) => ("Hardware acceleration", page_graphics::details(*saved)),
             EngineChecks => return ("Engine checks".into(), self.checks.summary()),
             Updates => return self.updates.header(),
             #[cfg(any(windows, target_os = "linux"))]

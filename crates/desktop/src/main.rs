@@ -220,6 +220,10 @@ fn run() -> Result<()> {
     {
         eprintln!("Mellow Next can’t receive links from other windows in this profile.");
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    if !options.lab {
+        mellow_host::acceleration::configure(session.acceleration_preference());
+    }
     #[cfg(target_os = "linux")]
     if !options.lab {
         // An optional helper can have missing shared libraries. Check once

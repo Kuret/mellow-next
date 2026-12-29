@@ -19,6 +19,8 @@ mod keys;
 mod linked;
 mod login;
 mod menus;
+#[cfg(any(windows, target_os = "linux"))]
+mod page_graphics;
 mod panes;
 mod preedit;
 mod presentation;
