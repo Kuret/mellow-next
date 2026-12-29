@@ -1,0 +1,395 @@
+"""Static site for an offline comparison. Only the in-memory ZIP crosses into the lab."""
+
+import argparse
+import contextlib
+import http.server
+import json
+import os
+import selectors
+import signal
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import unquote
+from zipfile import ZipFile
+
+ENGINES = ("Ladybird", "Chromium", "Gecko", "WebKit")
+TYPES = {
+    "html": "text/html",
+    "css": "text/css",
+    "js": "text/javascript",
+    "mjs": "text/javascript",
+    "wasm": "application/wasm",
+    "json": "application/json",
+    "webmanifest": "application/manifest+json",
+    "svg": "image/svg+xml",
+    "ico": "image/x-icon",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "avif": "image/avif",
+    "woff": "font/woff",
+    "woff2": "font/woff2",
+    "ttf": "font/ttf",
+    "otf": "font/otf",
+}
+LIMIT = 16 * 1024 * 1024
+POLICY = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; "
+    "object-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; "
+    "base-uri 'self'; worker-src 'self' blob:"
+)
+
+
+def mime(name):
+    return TYPES.get(Path(name).suffix[1:].lower())
+
+
+def snapshot(site, stream):
+    """Never bind a source directory into the browser or extract files by name."""
+    if site.is_symlink() or not site.is_dir():
+        raise ValueError("Choose a directory of built static files.")
+    total = count = 0
+
+    def fail(error):
+        raise error
+
+    with ZipFile(stream, "w") as archive:
+        for folder, dirs, files, parent in os.fwalk(site, onerror=fail):
+            prefix = Path(folder).relative_to(site)
+            if len(prefix.parts) > 16:
+                raise ValueError("The site has more than 16 levels of folders.")
+            for name in dirs + files:
+                count += 1
+                if count > 2048:
+                    raise ValueError("The site has more than 2,048 files and folders.")
+                if name.startswith(".") or "\\" in name or not name.isprintable():
+                    raise ValueError(
+                        "Remove hidden files and unusual file names from the test site."
+                    )
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    continue
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or not mime(name)
+                ):
+                    raise ValueError(
+                        f"Unsupported file or link in the test site: {prefix / name}"
+                    )
+                with open_at(parent, name) as item:
+                    actual = os.fstat(item.fileno())
+                    if not os.path.samestat(info, actual) or actual.st_nlink != 1:
+                        raise ValueError(
+                            "A file changed while Mellow copied it. Try again."
+                        )
+                    data = item.read(LIMIT + 1)
+                    total += len(data)
+                    if len(data) > LIMIT or total > 4 * LIMIT:
+                        raise ValueError(
+                            "Use files up to 16 MiB and a site up to 64 MiB."
+                        )
+                    archive.writestr(str(prefix / name), data)
+        if "index.html" not in archive.namelist():
+            raise ValueError("The site needs an index.html file at the top level.")
+    stream.seek(0)
+
+
+def open_at(parent, name):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+    return os.fdopen(os.open(name, flags, dir_fd=parent), "rb")
+
+
+def resource(path):
+    # The helper accepts just this document. Accommodate bundles built
+    # with both root-relative and document-relative asset URLs.
+    path = unquote(path.partition("?")[0])
+    if path == "/case/compare":
+        return "index.html"
+    if not path.startswith("/") or "\\" in path or not path.isprintable():
+        return None
+    key = path.removeprefix("/")
+    if not mime(key) or any(
+        not part or part.startswith(".") for part in key.split("/")
+    ):
+        return None
+    return key
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        item = resource(self.path)
+        host = f"127.0.0.1:{self.server.server_port}"
+        if item and item not in self.server.items:
+            item = item.removeprefix("case/")
+        if self.headers.get_all("Host") != [host] or item not in self.server.items:
+            self.send_error(404)
+            return
+        entry = self.server.items[item]
+        self.send_response(200)
+        self.send_header("Content-Type", mime(item))
+        self.send_header("Content-Length", str(entry.file_size))
+        self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(self.server.archive.read(entry))
+
+    do_HEAD = do_GET
+
+
+def serve(engines):
+    # Reached only in the second process, after bubblewrap unshares the network.
+    devices = Path("/proc/net/dev").read_text().splitlines()[2:]
+    if [dev.split(":")[0].strip() for dev in devices] != ["lo"]:
+        raise ValueError("The test server needs a private loopback network.")
+    with (
+        ZipFile(sys.stdin.buffer) as archive,
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+    ):
+        server.items = {entry.filename: entry for entry in archive.infolist()}
+        server.archive = archive
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            return sp.call(
+                [
+                    "/app/mellow-desktop",
+                    "--compare-fixture",
+                    str(server.server_port),
+                    engines,
+                ],
+                stdin=sp.DEVNULL,
+            )
+        finally:
+            server.shutdown()
+
+
+@contextlib.contextmanager
+def process(*command, **kwargs):
+    child = sp.Popen(command, **kwargs)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=4)
+            except sp.TimeoutExpired:
+                child.kill()
+                child.wait()
+        if child.stdout:
+            child.stdout.close()
+
+
+def parent_socket():
+    name = os.environ.get("WAYLAND_DISPLAY")
+    if name:
+        path = Path(name)
+        if not path.is_absolute():
+            path = Path(os.environ.get("XDG_RUNTIME_DIR", "")) / path
+        if path.is_absolute() and path.is_socket():
+            return path
+    raise ValueError("Start this from Wayland or use --save to run without a display.")
+
+
+def sway(env, *args):
+    return json.loads(
+        sp.check_output(
+            ["swaymsg", "-s", env["SWAYSOCK"], "-r", *args], env=env, timeout=5
+        )
+    )
+
+
+@contextlib.contextmanager
+def display(headless, width, height):
+    # The browser only sees a nested compositor. The host bus, clipboard,
+    # Wayland socket, Sway command socket and input devices stay outside.
+    with tempfile.TemporaryDirectory(prefix="mellow-", dir="/tmp") as work:
+        root = Path(work)
+        config = root / "sway.conf"
+        config.write_text(
+            f"output * mode {width}x{height}\n"
+            "default_border none\nswaybg_command -\nxwayland disable\nfocus_follows_mouse no\n"
+        )
+        env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in os.environ}
+        env.update(
+            LANG="C.UTF-8",
+            HOME=work,
+            XDG_RUNTIME_DIR=work,
+            WLR_RENDERER="pixman",
+            WLR_BACKENDS="headless" if headless else "wayland",
+            WLR_WL_OUTPUTS="1",
+            WLR_HEADLESS_OUTPUTS="1",
+        )
+        if not headless:
+            env["WAYLAND_DISPLAY"] = str(parent_socket())
+        with process("sway", "-c", config, stdin=sp.DEVNULL, env=env) as compositor:
+            until = time.monotonic() + 10
+            while time.monotonic() < until and compositor.poll() is None:
+                socket = next(
+                    (p for p in root.glob("wayland-*") if p.is_socket()), None
+                )
+                ipc = next(root.glob(f"sway-ipc.*.{compositor.pid}.sock"), None)
+                if socket and ipc:
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("The private Sway display did not start.")
+            env.update(WAYLAND_DISPLAY=str(socket), SWAYSOCK=str(ipc))
+            outputs = sway(env, "-t", "get_outputs")
+            if len(outputs) != 1 or (headless and outputs[0]["name"] != "HEADLESS-1"):
+                raise RuntimeError("Expected one private output.")
+            yield env, compositor
+
+
+def first_frame(child, compositor, delay):
+    until = time.monotonic() + 45
+    ready = None
+    with selectors.DefaultSelector() as selector:
+        selector.register(child.stdout, selectors.EVENT_READ)
+        while (
+            child.poll() is None
+            and compositor.poll() is None
+            and time.monotonic() < until
+        ):
+            if selector.select(timeout=0.1):
+                line = child.stdout.readline()
+                if not line:
+                    break
+                if line == b"MELLOW_SAMPLE ready\n":
+                    ready = time.monotonic()
+                elif line == b"MELLOW_SAMPLE failed\n":
+                    raise RuntimeError(
+                        "An engine stopped before the comparison was ready."
+                    )
+                elif line == b"MELLOW_SAMPLE loading\n":
+                    ready = None
+            if ready is not None and time.monotonic() >= ready + delay:
+                return
+    raise RuntimeError("Some panes did not load. Use --verbose to see the engine logs.")
+
+
+def run(args, sandbox):
+    if args.save and (args.save.suffix != ".png" or args.save.exists()):
+        raise ValueError("Choose a new PNG file for --save.")
+    with os.fdopen(os.memfd_create("static-assets"), "w+b") as site:
+        snapshot(args.site, site)
+        with display(bool(args.save), args.width, args.height) as (env, compositor):
+            command = [
+                *sandbox,
+                "--ro-bind",
+                env["WAYLAND_DISPLAY"],
+                "/tmp/lab-display",
+                "--setenv",
+                "WAYLAND_DISPLAY",
+                "lab-display",
+                "--ro-bind",
+                str(Path(__file__).absolute()),
+                "/server.py",
+                "--chdir",
+                "/tmp",
+                "--",
+                "python3",
+                "-I",
+                "/server.py",
+                "--serve",
+                ",".join(args.engines),
+            ]
+            with process(
+                *command,
+                stdin=site,
+                stdout=sp.PIPE,
+                bufsize=0,
+                stderr=None if args.verbose else sp.DEVNULL,
+            ) as browser:
+                first_frame(browser, compositor, args.delay if args.save else 0)
+                if args.save:
+                    frame = sp.check_output(
+                        ["grim", "-o", "HEADLESS-1", "-"], env=env, timeout=8
+                    )
+                    if (
+                        not frame.startswith(b"\x89PNG\r\n\x1a\n")
+                        or browser.poll() is not None
+                    ):
+                        raise RuntimeError("Could not capture the comparison.")
+                    with args.save.open("xb") as output:
+                        output.write(frame)
+                    print(f"Saved {', '.join(args.engines)} to {args.save}")
+                    return 0
+                print(f"{args.engines[0]} leads. Press Escape to close.", flush=True)
+                while compositor.poll() is None and browser.poll() is None:
+                    time.sleep(0.1)
+                return browser.poll() or 0
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "--serve":
+        return serve(argv[1])
+    parser = argparse.ArgumentParser(prog="scripts/ladybird-window.sh")
+    parser.add_argument(
+        "--site", type=Path, required=True, help="directory with index.html"
+    )
+    parser.add_argument(
+        "--engines",
+        nargs="+",
+        choices=ENGINES,
+        default=ENGINES,
+        help="include Ladybird and at least one peer. The first engine leads.",
+    )
+    parser.add_argument(
+        "--save", type=Path, help="save a PNG on a private headless display"
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="show the engines’ diagnostic output"
+    )
+    parser.add_argument("--width", type=int, default=1820)
+    parser.add_argument("--height", type=int, default=960)
+    parser.add_argument(
+        "--delay", type=float, default=0.75, help="seconds after all panes load"
+    )
+    split = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:split])
+    if (
+        len(args.engines) != len(set(args.engines))
+        or len(args.engines) < 2
+        or "Ladybird" not in args.engines
+    ):
+        parser.error(
+            "Choose Ladybird and at least one other engine. List each engine once."
+        )
+    if not (
+        680 <= args.width <= 3840
+        and 440 <= args.height <= 2160
+        and 0 <= args.delay <= 20
+    ):
+        parser.error(
+            "Use a size from 680×440 to 3840×2160 and a delay from 0 to 20 seconds."
+        )
+    if argv[split : split + 2] != ["--", "bwrap"]:
+        parser.error("Use scripts/ladybird-window.sh to start the lab.")
+    return run(args, argv[split + 1 :])
+
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
+        sys.exit(str(error))
