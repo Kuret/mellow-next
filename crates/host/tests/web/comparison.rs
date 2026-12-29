@@ -90,7 +90,7 @@ impl Pair {
             while !self.replay.settled() && self.replay.stopped().is_none() {
                 ensure!(
                     start.elapsed() < Duration::from_secs(2),
-                    "The comparison did not finish releasing the pointer."
+                    "Linked input did not settle after the pointer release."
                 );
                 thread::sleep(Duration::from_millis(8));
                 let commands = self.replay.tick(self.now());
