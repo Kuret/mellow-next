@@ -41,7 +41,7 @@ The host can take a consistent snapshot with `target/release/mellow-relay backup
 
 ## Run the desktop engine checks
 
-In an ordinary Space, choose **Settings → About Mellow Next → Check engines → Run checks**. [The checks](BROWSER.md#check-desktop-engines) use local pages and temporary profiles. Choose **Copy results** to keep a record of the run. Then scroll and type with a real mouse wheel, keyboard and IME. The checks send input directly to the page host and can miss a problem between the physical device and the browser.
+In an ordinary Space, choose **Settings → About Mellow Next → Check engines → Run checks**. [The checks](BROWSER.md#check-desktop-engines) use local pages and temporary profiles. They restart each available engine to verify which site data it keeps. Your own tabs stay open. Choose **Copy results** to keep a record of the run. Then scroll and type with a real mouse wheel, keyboard and IME. The checks send input directly to the page host and can miss a problem between the physical device and the browser.
 
 ## Check Android site data
 

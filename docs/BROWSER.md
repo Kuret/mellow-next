@@ -121,7 +121,9 @@ Temporary Chromium profiles skip optional component updates when Chromium policy
 
 In an ordinary Space, open **Settings → About Mellow Next → Check engines** or type `> check engines` in Finder. Choose **Run checks**. You can close the menu and open it again while the checks run. **Cancel** closes the test pages.
 
-Mellow opens local pages in temporary profiles. Each available engine must draw a frame at 150% scale, scroll the page and a nested list in both directions, scroll sideways, click a field and type `Café`. Mellow sends these events directly to the page host. It also checks that cookies, local storage and IndexedDB survive a reload and reach a second tab in the same profile. Two additional profiles must keep their own data. Session storage must survive the reload and stay in the original tab.
+Mellow creates three temporary profiles on disk for each engine. It opens only local pages in them. Each available engine must draw a frame at 150% scale, scroll the page and a nested list in both directions, scroll sideways, click a field and type `Café`. Mellow sends these events directly to the page host. The local test page saves different data in each profile.
+
+Mellow checks that tabs in the same profile share cookies, local storage and IndexedDB. Session storage must survive a reload and stay in the original tab. Mellow then restarts the engine. Persistent cookies, local storage and IndexedDB must still be there, and session cookies must be gone. Clearing one isolated Space must leave the other two profiles intact. Mellow removes the test profiles when the checks finish or you cancel.
 
 **Copy results** copies the operating system, CPU architecture, engine versions when available and each result. A failure includes the step that failed. The report omits addresses, file paths and account details. The checks keep the report on this device.
 
