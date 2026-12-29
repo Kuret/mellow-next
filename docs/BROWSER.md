@@ -295,11 +295,13 @@ On another device, choose **Isolated Space 1**. The name appears after that devi
 
 ### Move an address between ordinary and isolated Spaces
 
-Right-click or hold a tab, choose **Move to…**, then pick an isolated Space. From an isolated Space, choose an ordinary Space. Review the full address before you confirm. Query parameters and fragments can contain sensitive information.
+Right-click or hold a tab, choose **Move to…**, then pick a Space. To move directly between two isolated Spaces, open both on this device first. An unlocked protected Space appears by number, such as **Protected Space 1**. Its name stays private.
+
+Check the full address before you confirm. Query parameters and fragments can contain sensitive information. If you move an address out of a protected Space, anyone who can open the destination can read it without the original password. If you use sync, the address also reaches linked devices in the destination Space.
 
 Mellow Next saves a new tab in the destination Space before it closes the original. Select that tab to load the page. Sign-ins, page history and unsaved edits stay in the original Space. Look in **Recovered on this device** for an open draft.
 
-After an interruption, open **Unfinished moves** in the original Space’s menu. **Finish move** leaves a single tab in the destination Space, reusing any copy already saved. **Stop move** keeps the original tab and any copy already saved. You can’t move addresses into or out of a protected Space.
+If a protected Space locks during a move, unlock it and review the move again. After an interruption, open **Unfinished moves** in the original Space’s menu. **Finish move** leaves one tab in the destination Space and reuses any copy already saved. **Stop move** keeps the original tab and any copy already saved. You can stop a move while the destination is locked.
 
 ## Test a protected Space
 
