@@ -246,8 +246,8 @@ impl Browser {
                 if self.can_register_links() {
                     v.push(Item::new(
                         "globe",
-                        "Windows web links",
-                        Op::WindowsLinks(windows_links::Action::Review),
+                        web_links::LABEL,
+                        Op::ConfigureLinks(web_links::Action::Review),
                     ));
                 }
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));

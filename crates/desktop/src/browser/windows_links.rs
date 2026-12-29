@@ -1,6 +1,8 @@
 use super::*;
 use mellow_desktop::windows_links::{self as registration, State};
 
+pub(super) const LABEL: &str = "Windows web links";
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Review {
     Current(State),
@@ -24,7 +26,7 @@ impl Review {
                 "This adds Mellow Next to Default apps for HTTP and HTTPS links on your Windows account. You choose the default in Windows. Links open in Preview. Use test pages only.",
             ),
             Self::Current(State::Registered) => (
-                "Windows web links",
+                LABEL,
                 "Mellow Next is listed in Default apps. Windows decides which browser opens HTTP and HTTPS links. Remove this listing before moving or deleting the folder.",
             ),
             Self::Current(State::Incomplete) => (
@@ -64,7 +66,7 @@ impl Review {
         let settings = Entry::new(
             "monitor",
             "Open Default apps",
-            Op::WindowsLinks(Action::Settings),
+            Op::ConfigureLinks(Action::Settings),
         );
         let cancel = Entry::new("x", "Cancel", Op::Disabled);
         match self {
@@ -73,7 +75,7 @@ impl Review {
                 Entry::new(
                     "plus",
                     "Add to Default apps",
-                    Op::WindowsLinks(Action::Register),
+                    Op::ConfigureLinks(Action::Register),
                 ),
             ],
             Self::Current(State::Registered) => vec![settings, remove, back],
@@ -82,7 +84,7 @@ impl Review {
                 Entry::new(
                     "refresh-cw",
                     "Repair listing",
-                    Op::WindowsLinks(Action::Register),
+                    Op::ConfigureLinks(Action::Register),
                 ),
                 remove,
             ],
@@ -92,7 +94,7 @@ impl Review {
                 Entry::new(
                     "trash-2",
                     "Remove listing",
-                    Op::WindowsLinks(Action::Remove),
+                    Op::ConfigureLinks(Action::Remove),
                 )
                 .danger(),
             ],
@@ -102,10 +104,7 @@ impl Review {
 }
 
 impl Browser {
-    pub(super) fn can_register_links(&self) -> bool {
-        self.inbox.handles_default_profile() && !self.core.is_isolated()
-    }
-    pub(super) fn windows_links(&mut self, action: Action, at: Pos) {
+    pub(super) fn configure_links(&mut self, action: Action, at: Pos) {
         if !self.can_register_links() {
             return;
         }

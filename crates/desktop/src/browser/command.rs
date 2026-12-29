@@ -18,7 +18,7 @@ pub(super) enum Panel {
     App,
     Settings,
     #[cfg(windows)]
-    WebLinks(windows_links::Review),
+    WebLinks(web_links::Review),
     Appearance,
     Provider,
     Sync,
@@ -72,7 +72,7 @@ pub(super) enum Op {
     CancelChecks,
     SignIn(mellow_desktop::page::LoginTarget),
     #[cfg(windows)]
-    WindowsLinks(windows_links::Action),
+    ConfigureLinks(web_links::Action),
     Sheet(Sheet),
     Select(String),
     Switch(String, String),
@@ -446,7 +446,7 @@ impl Browser {
                 self.popup(Panel::EngineChecks, at);
             }
             #[cfg(windows)]
-            Op::WindowsLinks(action) => self.windows_links(action, at),
+            Op::ConfigureLinks(action) => self.configure_links(action, at),
             Op::Select(id) => self.select(id, cx),
             Op::Switch(space, id) => {
                 if self.sidebar.space_id != space {

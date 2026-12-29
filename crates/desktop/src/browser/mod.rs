@@ -39,7 +39,8 @@ mod updates;
 mod upload;
 mod vault;
 #[cfg(windows)]
-mod windows_links;
+#[path = "windows_links.rs"]
+mod web_links;
 mod workspaces;
 
 use command::{Entry, Op, Panel, Sheet};
@@ -260,6 +261,11 @@ impl Browser {
             this.review_zen(zen, cx);
         }
         this
+    }
+
+    #[cfg(windows)]
+    fn can_register_links(&self) -> bool {
+        self.inbox.handles_default_profile() && !self.core.is_isolated()
     }
 
     fn row(&self, id: &str) -> Option<&Row> {
