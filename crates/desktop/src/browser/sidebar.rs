@@ -292,6 +292,19 @@ impl Browser {
                 .size(px(23.)),
             );
         }
+        let temporary = self.temporary_restart();
+        if temporary {
+            row = row.child(
+                self.tool(
+                    "temporary-tab",
+                    "circle-alert",
+                    "Temporary session · View site data",
+                    Op::Menu(Panel::Sites),
+                    cx,
+                )
+                .size(px(23.)),
+            );
+        }
         let link = hbox()
             .id("address")
             .flex_1()
@@ -340,7 +353,8 @@ impl Browser {
             // Keep space for the host, especially in a narrow rail or with the HTTP warning.
             let fixed = if engine == "Chromium" { 124 } else { 102 }
                 + if url.starts_with("http://") { 22 } else { 0 };
-            let compact = label.len() * 6 + fixed > usize::from(self.prefs.sidebar_width);
+            let compact =
+                temporary || label.len() * 6 + fixed > usize::from(self.prefs.sidebar_width);
             row = row.child(
                 center()
                     .id("adapter")

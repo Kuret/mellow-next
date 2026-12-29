@@ -197,7 +197,18 @@ impl Browser {
         .detach();
     }
 
+    pub(super) fn temporary_restart(&self) -> bool {
+        self.storage.generation().is_some()
+            && self.page().is_some_and(Page::uses_temporary_site_data)
+    }
+
     pub(super) fn site_header(&self) -> (String, String) {
+        if self.temporary_restart() {
+            return (
+                "Temporary session".into(),
+                "This tab restarted while other tabs were still using the saved site data. Its cookies and sign-ins are temporary. These settings still apply to the saved site data.".into(),
+            );
+        }
         let scope = if self.core.is_isolated() {
             "Only this isolated Space uses this site data."
         } else {

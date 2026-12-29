@@ -539,6 +539,14 @@ impl Page {
             .flatten()
     }
 
+    pub fn uses_temporary_site_data(&self) -> bool {
+        !self.preview
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| !host.uses_saved_site_data())
+    }
+
     pub fn engine_label(&self) -> String {
         if self.version.is_empty() {
             self.engine.to_owned()

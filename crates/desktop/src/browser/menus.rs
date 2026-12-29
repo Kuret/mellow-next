@@ -236,7 +236,9 @@ impl Browser {
                         .hint(if pref.remember_history { "On" } else { "Off" }),
                 );
                 v.push(Item::new("hard-drive", "Site data", Menu(Sites)).hint(
-                    if self.storage.generation().is_some() {
+                    if self.temporary_restart() {
+                        "Temporary session"
+                    } else if self.storage.generation().is_some() {
                         "Saved"
                     } else {
                         "Temporary"

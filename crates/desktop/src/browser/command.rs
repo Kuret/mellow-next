@@ -480,7 +480,7 @@ impl Browser {
                     let reset = self.pages[&id].retire_stalled_session();
                     self.retire(&id, cx);
                     self.select(id, cx);
-                    if reset {
+                    if reset && (self.storage.generation().is_none() || self.temporary_restart()) {
                         self.tell("This page is using a fresh session. Other tabs keep their original session.");
                     }
                 }
