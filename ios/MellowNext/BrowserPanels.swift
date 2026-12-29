@@ -492,7 +492,7 @@ private struct EditReviewLink: View {
                 }
               }
             } footer: {
-              Text("Two devices changed the same item. Choose an item to see both versions.")
+              Text("Choose an item to see what changed on each device.")
             }
           }
           .navigationTitle("Review conflicts")
@@ -501,8 +501,13 @@ private struct EditReviewLink: View {
               Form {
                 Section("Current") { Text(verbatim: choice.current) }
                 Section("My change") { Text(verbatim: choice.mine) }
+                if let reason = choice.blocked {
+                  Text(reason).foregroundStyle(.secondary)
+                }
                 Button("Keep current") { browser.resolveEdit(choice, useMine: false) }
-                Button("Use my change") { browser.resolveEdit(choice, useMine: true) }
+                if choice.blocked == nil {
+                  Button("Use my change") { browser.resolveEdit(choice, useMine: true) }
+                }
                 Button("Cancel", role: .cancel) { selected = nil }
               }
               .navigationTitle(choice.kind)

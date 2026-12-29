@@ -846,10 +846,14 @@ impl Browser {
                     v.push(
                         Item::new(
                             "pencil",
-                            choice.current.clone(),
+                            choice.current.lines().next().unwrap_or_default().to_owned(),
                             Menu(ChooseEdit(Arc::new(choice.clone()))),
                         )
-                        .note(format!("{} · {}", choice.kind, choice.mine)),
+                        .note(format!(
+                            "{} · {}",
+                            choice.kind,
+                            choice.mine.lines().next().unwrap_or_default()
+                        )),
                     );
                 }
             }
@@ -859,11 +863,13 @@ impl Browser {
                     "Keep current",
                     Op::ResolveEdit(choice.clone(), false),
                 ));
-                v.push(Item::new(
-                    "undo-2",
-                    "Use my change",
-                    Op::ResolveEdit(choice.clone(), true),
-                ));
+                if choice.blocked.is_none() {
+                    v.push(Item::new(
+                        "undo-2",
+                        "Use my change",
+                        Op::ResolveEdit(choice.clone(), true),
+                    ));
+                }
                 v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc").gap());
             }
             SavedTabs(offline) => {
@@ -1294,9 +1300,14 @@ impl Browser {
             History => ("Recent pages", ""),
             ReviewEdits(_) => (
                 "Review conflicts",
-                "Two devices changed the same item. Choose an item to see both versions.",
+                "Choose an item to see what changed on each device.",
             ),
-            ChooseEdit(choice) => return (choice.kind.clone(), String::new()),
+            ChooseEdit(choice) => {
+                return (
+                    choice.kind.clone(),
+                    choice.blocked.clone().unwrap_or_default(),
+                );
+            }
             SavedTabs(true) => (
                 "Offline addresses",
                 "Another device changed the same tab. Choose an address you visited offline to open it in a new tab.",
@@ -1480,7 +1491,11 @@ impl Browser {
                 .as_ref()
                 .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 54.)
             + if let ChooseEdit(choice) = panel {
-                let rows = |name: &str| (name.chars().count() as f32 / 38.).ceil().max(1.);
+                let rows = |name: &str| {
+                    name.lines()
+                        .map(|line| (line.chars().count() as f32 / 38.).ceil().max(1.))
+                        .sum::<f32>()
+                };
                 64. + 19. * (rows(&choice.current) + rows(&choice.mine))
             } else {
                 0.

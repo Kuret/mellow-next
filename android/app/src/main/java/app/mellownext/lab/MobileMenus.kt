@@ -139,11 +139,15 @@ internal fun EditReviewOptions(state: BrowserState, list: Boolean = false) {
         if (entries != null && list) {
             Note(
                 if (entries.isEmpty()) "No changes to review."
-                else "Two devices changed the same item. Choose an item to see both versions."
+                else "Choose an item to see what changed on each device."
             )
             for (choice in entries) {
                 key(choice.token) {
-                    Option(R.drawable.ic_pencil, choice.current, choice.mine) {
+                    Option(
+                        R.drawable.ic_pencil,
+                        choice.current.substringBefore('\n'),
+                        choice.mine.substringBefore('\n'),
+                    ) {
                         state.reviewEdit(choice)
                     }
                 }
@@ -349,13 +353,15 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         if (choice.space == side.spaceId && !side.locked) {
                             ReviewValue("Current", choice.current)
                             ReviewValue("My change", choice.mine)
+                            choice.blocked?.let { Note(it) }
                             Divider()
                             Option(R.drawable.ic_check, "Keep current") {
                                 state.resolveEdit(choice, false)
                             }
-                            Option(R.drawable.ic_undo_2, "Use my change") {
-                                state.resolveEdit(choice, true)
-                            }
+                            if (choice.blocked == null)
+                                Option(R.drawable.ic_undo_2, "Use my change") {
+                                    state.resolveEdit(choice, true)
+                                }
                             Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                         }
                     }
