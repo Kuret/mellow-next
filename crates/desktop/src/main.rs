@@ -1,4 +1,7 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(
+    all(target_os = "windows", not(feature = "ladybird-guide")),
+    windows_subsystem = "windows"
+)]
 
 mod assets;
 mod browser;
@@ -145,7 +148,7 @@ fn main() -> std::process::ExitCode {
     if let Err(error) = run() {
         let message = format!("Could not open Mellow Next. {error:#}");
         eprintln!("{message}");
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", not(feature = "ladybird-guide")))]
         if !std::env::args().any(|arg| arg == "--trace") {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
             let text: Vec<u16> = message.encode_utf16().chain([0]).collect();

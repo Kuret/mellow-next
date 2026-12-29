@@ -77,6 +77,15 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
     let updates = root.path().join("updates");
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let result = failure.clone();
+    #[cfg(feature = "ladybird-guide")]
+    let verify = mellow_desktop::page::comparison::GuideCheck::start(&url, leader);
+    #[cfg(feature = "ladybird-guide")]
+    let checked = failure.clone();
+    #[cfg(feature = "ladybird-guide")]
+    if verify.is_some() {
+        // Closing the window before the final observation must not pass.
+        *failure.borrow_mut() = Some(anyhow::anyhow!("The guide check ended early."));
+    }
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
@@ -101,6 +110,8 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
                         Comparison::new(url, engines, leader, bounds, w.scale_factor())
                             .map(Box::new);
                     cx.spawn(async move |entity, cx| {
+                        #[cfg(feature = "ladybird-guide")]
+                        let mut verify = verify;
                         let mut last = "";
                         let mut initial_zoom = (zoom != 100).then_some(zoom);
                         loop {
@@ -116,6 +127,17 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
                                 {
                                     scene.set_zoom(percent);
                                     cx.notify();
+                                }
+                                #[cfg(feature = "ladybird-guide")]
+                                if let Some(check) = verify.as_mut() {
+                                    match check.advance(scene) {
+                                        Ok(false) => cx.notify(),
+                                        finished => {
+                                            *checked.borrow_mut() = finished.err();
+                                            browser.end_comparison(cx);
+                                            return None;
+                                        }
+                                    }
                                 }
                                 Some(check_status(scene))
                             }) else {
@@ -146,10 +168,11 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
             })
             .detach();
         });
-    mellow_host::wait_for_renderers(Duration::from_secs(2));
+    let drained = mellow_host::wait_for_renderers(Duration::from_secs(2));
     if let Some(error) = result.take() {
         return Err(error);
     }
+    ensure!(drained, "A comparison helper took too long to close.");
     Ok(())
 }
 

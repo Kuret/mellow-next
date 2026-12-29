@@ -1,7 +1,11 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
+#[cfg(feature = "ladybird-guide")]
+mod guide;
 #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
 mod macos;
+#[cfg(feature = "ladybird-guide")]
+pub use guide::GuideCheck;
 mod measurement;
 use measurement::Measurement;
 
@@ -19,6 +23,8 @@ use std::{
 
 pub struct Pane {
     pub engine: &'static str,
+    #[cfg(feature = "ladybird-guide")]
+    guide: Option<guide::Report>,
     pub version: String,
     pub bounds: Rect,
     pub caption: Option<Rect>,
@@ -139,6 +145,8 @@ impl Pane {
         Self {
             engine,
             version: String::new(),
+            #[cfg(feature = "ladybird-guide")]
+            guide: None,
             bounds,
             caption,
             cursor: CursorStyle::Arrow,
@@ -528,6 +536,12 @@ impl Comparison {
                         self.panes[i].measurement = Measurement::new(Instant::now());
                     }
                     self.panes[i].loading = running;
+                }
+                #[cfg(feature = "ladybird-guide")]
+                Event::Title { url, title }
+                    if url == self.original && mellow_host::guide::port(&url).is_some() =>
+                {
+                    self.panes[i].guide = guide::Report::parse(&title);
                 }
                 Event::Version(v) => self.panes[i].version = v,
                 Event::Cursor(pointer) => self.panes[i].cursor = cursor(pointer),
