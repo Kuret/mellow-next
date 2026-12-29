@@ -1,4 +1,4 @@
-//! Feed an offline browser 200 ordered edits on an otherwise idle relay.
+//! Feed an offline browser 200 ordered edits, or reconnect their author.
 //! Only the last one changes the tab list in the visible Space. Seeing
 //! that row therefore proves the preceding 199 edits were replayed.
 
@@ -104,7 +104,8 @@ pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -
     // credentials from the user or accept arbitrary network commands.
     let mut round = 0;
     let mut offset = 0;
-    for line in io::stdin().lines() {
+    let mut lines = io::stdin().lines();
+    while let Some(line) = lines.next() {
         let line = line?;
         if line == "traffic"
             && let Some(stats) = &traffic
@@ -129,7 +130,7 @@ pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -
             continue;
         }
         ensure!(
-            round < 1000 && client.network_enabled() && line == "batch",
+            round < 1000 && client.network_enabled() && matches!(line.as_str(), "batch" | "queue"),
             "Expected a batch request."
         );
         let start = round * MISSED;
@@ -138,13 +139,30 @@ pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -
             client.snapshot().applied == offset + start,
             "The display trial received an unexpected edit."
         );
+        let queue = line == "queue";
+        if queue {
+            client.set_online(false);
+            until(&client, |s| s.connection == Connection::Offline).await?;
+        }
         for i in start..start + MISSED {
             client.edit(edit(i, client.snapshot().model.as_deref().unwrap()))?;
         }
-        let state = until(&client, |s| {
-            s.applied == offset + start + MISSED && s.pending == 0
-        })
-        .await?;
+        let target = offset + start + MISSED;
+        if queue {
+            let state = client.snapshot();
+            ensure!(
+                state.applied == offset + start && state.pending as u64 == MISSED,
+                "The offline queue changed before reconnecting."
+            );
+            println!("Queued {target}");
+            io::stdout().flush()?;
+            ensure!(
+                lines.next().transpose()?.as_deref() == Some("reconnect"),
+                "Expected a reconnect request."
+            );
+            client.set_online(true);
+        }
+        let state = until(&client, |s| s.applied == target && s.pending == 0).await?;
         ensure!(
             state.conflicts == 0,
             "Unexpected conflict in display trial."
