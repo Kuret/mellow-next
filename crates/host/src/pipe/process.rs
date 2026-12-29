@@ -112,10 +112,26 @@ impl Process {
     /// No handle from an unrelated job can become a source of textures.
     #[cfg(windows)]
     pub(super) fn texture_source(&self, pid: u32) -> Option<OwnedHandle> {
+        self.job_member(
+            pid,
+            windows_sys::Win32::System::Threading::PROCESS_DUP_HANDLE,
+        )
+    }
+
+    #[cfg(windows)]
+    pub(super) fn renderer_member(&self, pid: u32) -> Option<OwnedHandle> {
+        if pid == self.child.id() {
+            return None;
+        }
+        self.job_member(pid, 0)
+    }
+
+    #[cfg(windows)]
+    fn job_member(&self, pid: u32, extra: u32) -> Option<OwnedHandle> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
         use windows_sys::Win32::System::{
             JobObjects::IsProcessInJob,
-            Threading::{OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_INFORMATION},
+            Threading::{OpenProcess, PROCESS_QUERY_INFORMATION},
         };
 
         if pid == 0 || pid == std::process::id() {
@@ -123,7 +139,7 @@ impl Process {
         }
         // SAFETY: use a non-inheritable process handle. Wine also
         // requires the full query right for the job membership check.
-        let raw = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_DUP_HANDLE, 0, pid) };
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | extra, 0, pid) };
         if raw.is_null() {
             return None;
         }
@@ -213,6 +229,10 @@ mod tests {
         assert!(first.texture_source(second.child.id()).is_none());
         assert!(first.texture_source(std::process::id()).is_none());
         assert!(first.texture_source(0).is_none());
+        assert!(first.renderer_member(first.child.id()).is_none());
+        assert!(first.renderer_member(second.child.id()).is_none());
+        assert!(first.renderer_member(std::process::id()).is_none());
+        assert!(first.renderer_member(0).is_none());
         Ok(())
     }
 

@@ -6,8 +6,10 @@ mod lifetime;
 pub use lifetime::wait_for_renderers;
 mod process;
 mod profile;
+mod renderer;
 #[cfg(target_os = "linux")]
 pub use profile::browse_webkit;
+pub use renderer::RendererStatus;
 #[cfg(target_os = "linux")]
 mod seat;
 mod temporary;
@@ -504,6 +506,17 @@ impl Host for PipeHost {
                 renderer: false,
             });
         }
+    }
+    fn renderer_status(&self) -> Option<RendererStatus> {
+        if let (Some(hub), Some(id)) = (
+            self.profile.as_ref().and_then(std::sync::Weak::upgrade),
+            self.view,
+        ) && !self.state.stop.load(Ordering::Acquire)
+            && let Some(check) = hub.renderer.get()
+        {
+            return check.poll(id, |command| self.post(command));
+        }
+        Some(RendererStatus::Unsupported)
     }
     fn can_request_capture(&self) -> bool {
         self.capture && self.view.is_some() && !self.state.stop.load(Ordering::Acquire)

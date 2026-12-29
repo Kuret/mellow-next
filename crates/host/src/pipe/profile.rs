@@ -271,6 +271,7 @@ struct Route {
 
 #[derive(Default)]
 pub(super) struct Hub {
+    pub(super) renderer: std::sync::OnceLock<renderer::Check>,
     pub(super) capture: capture::Watch,
     can_capture: bool,
     can_transfer_files: bool,
@@ -627,6 +628,12 @@ impl Hub {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
+            if let Some(Packet::Event(WebEvent::RendererProcess(pid))) = packet {
+                if let Some(check) = self.renderer.get() {
+                    check.received(id, pid);
+                }
+                continue;
+            }
             if matches!(packet, Some(Packet::Prepared)) {
                 if let Some(route) = self.routes.lock().unwrap().get_mut(&id)
                     && let Some(open) = &mut route.open
@@ -914,6 +921,9 @@ impl Pool {
             .checked_add(1)
             .context("The browser session ended.")?;
         let id = ViewId::new(self.next).unwrap();
+        if let Some(check) = renderer::Check::for_page(self.engine, id, &url) {
+            let _ = self.hub.renderer.set(check);
+        }
         routes.insert(
             id,
             Route {
@@ -1168,6 +1178,9 @@ fn supervise(
         }
         if let Some(status) = child.try_wait()? {
             bail!("{label} stopped ({status}).")
+        }
+        if let Some(check) = hub.renderer.get() {
+            check.sample(&child);
         }
         // A release can race the loop condition above. If the writer
         // just sent Shutdown, still allow the process to flush its store.

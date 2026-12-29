@@ -29,8 +29,8 @@ pub use pipe::browse_webkit;
 pub use pipe::texture_probe;
 use pipe::{Backend, PipeHost};
 pub use pipe::{
-    FileSelection, PreparedUpload, SiteData, UploadTarget, cleanup_temporary_profiles,
-    wait_for_renderers,
+    FileSelection, PreparedUpload, RendererStatus, SiteData, UploadTarget,
+    cleanup_temporary_profiles, wait_for_renderers,
 };
 use std::path::PathBuf;
 
@@ -39,6 +39,10 @@ pub trait Host: Send {
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false
+    }
+    /// One asynchronous OS observation on the local engine check's first document.
+    fn renderer_status(&self) -> Option<RendererStatus> {
+        Some(RendererStatus::Unsupported)
     }
     fn can_request_capture(&self) -> bool {
         false
