@@ -97,14 +97,21 @@ done
 run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
-    local -a upgrade=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
+    local -a options=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
     if [[ ${3:-} == frames ]]; then
         # The CPU and memory samples must only include this helper tree.
         tests=(--exact graphics::ladybird_animation)
+        if [[ -n ${MELLOW_TEST_RENDER_NODE:-} ]]; then
+            # shellcheck source=scripts/tests/render-node.sh
+            source scripts/tests/render-node.sh
+            bind_test_render_node options
+            local match=${MELLOW_RENDERER_MATCH:?Set MELLOW_RENDERER_MATCH to part of the GPU name.}
+            options+=(--setenv MELLOW_RENDERER_MATCH "$match")
+        fi
     elif [[ -n ${3:-} ]]; then
         # The registry associates an add-on ID with its first path. Mount
         # just one verified XPI at that path in each private namespace.
-        upgrade+=(--bind "$stage/upgrade" /tmp/extension-upgrade --setenv MELLOW_EXTENSION_UPGRADE "$3")
+        options+=(--bind "$stage/upgrade" /tmp/extension-upgrade --setenv MELLOW_EXTENSION_UPGRADE "$3")
         tests=(--exact ladybird_profiles::ladybird_extension_upgrade)
         if [[ $3 == prior ]]; then
             helper=mellow-ladybird-prior
@@ -124,7 +131,7 @@ run_checks() {
         --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
         --ro-bind "$testbin" /test --ro-bind "$root/$xpi" /mellow-fixture/ublock.xpi \
-        "${upgrade[@]}" "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
+        "${options[@]}" "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
     if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
         echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
         [[ $linked == OFF ]] || exit 1

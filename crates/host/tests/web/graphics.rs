@@ -107,7 +107,9 @@ fn measure_animation(
         });
         if let Some(name) = renderer {
             eprintln!("Animation renderer {name}");
-            if chromium && let Ok(expected) = env::var("MELLOW_RENDERER_MATCH") {
+            if (chromium || env::var_os("MELLOW_LADYBIRD").is_some())
+                && let Ok(expected) = env::var("MELLOW_RENDERER_MATCH")
+            {
                 ensure!(
                     name.starts_with("WebGL2 ") && !expected.is_empty() && name.contains(&expected),
                     "Unexpected renderer {name}"
