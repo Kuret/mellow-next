@@ -71,9 +71,9 @@ internal class FilterChecks(initial: FilterPhase = FilterPhase.Install) {
                 phase == FilterPhase.Remove ->
                     "The last check didn’t finish. Remove the test extension before running another check."
                 phase == FilterPhase.Close ->
-                    "Installed. Close Mellow Checks and open it again to test the first page after restart."
+                    "Test extension installed. Close Mellow Checks, then open it again from the launcher to test the first page after restart."
                 phase == FilterPhase.Verify ->
-                    "Mellow Checks has restarted. Open the first local page with uBlock Origin, try an isolated tab, then check again after removal."
+                    "Mellow Checks has restarted. Tap Check first page. The check loads the first local page with uBlock Origin, then an isolated tab, then a page after removal."
                 removed -> "Test extension removed."
                 status == CheckStatus.Stopped -> "The check stopped before it finished."
                 status == CheckStatus.Passed ->

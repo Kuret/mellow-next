@@ -263,7 +263,7 @@ internal fun CheckScreen(
                 if (checks.selected == CheckKind.Filters) {
                     if (checks.filters.phase == FilterPhase.Install)
                         Text(
-                            "Download uBlock Origin $UBO_VERSION from Mozilla. The extension can read and change ordinary test pages and update its filter lists. It runs only in Mellow Checks. The test removes it before the final visit.",
+                            "Download uBlock Origin $UBO_VERSION from Mozilla. The extension can read and change ordinary test pages and update its filter lists. It runs only in Mellow Checks. The check removes the test copy before the final visit.",
                             color = p.sub,
                         )
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
