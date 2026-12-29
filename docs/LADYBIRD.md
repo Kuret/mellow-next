@@ -57,7 +57,17 @@ scripts/desktop-lab.sh python3 scripts/ladybird-local.py --guide
 
 Choose **Ridge** in the Ladybird pane. Check that the other panes switch walks too. Scroll the list to the last stop and back. Press **Escape** to close the window. To lead with Chromium at 125% zoom, add `--engines Chromium Ladybird --zoom 125`. To include Gecko, set `MELLOW_GECKO` to the Mellow Next Gecko helper and use `--engines Ladybird Chromium Gecko`. On Linux you can also include `WebKit` after setting `MELLOW_WEBKIT` to the Mellow Next WebKit helper.
 
-Ladybird renders a compiled copy of the trail guide and photo. The other panes load the same trail guide from a temporary loopback server. The helper uses that server’s port to identify the comparison. It accepts no address, site files, extensions or saved profile.
+Ladybird renders a compiled copy of the trail guide and photo. Chromium, Gecko and the Linux WebKit pane load the same trail guide from a temporary loopback server. The Ladybird helper uses that server’s port to identify the comparison. It accepts no address, site files, extensions or saved profile.
+
+On macOS, you can also try Ladybird beside the system WebKit without building Chromium. From the source directory, run the following command.
+
+```sh
+python3 scripts/ladybird-local.py --guide --engines Ladybird WebKit
+```
+
+The [macOS WebKit pane](../crates/desktop/src/page/comparison/macos.rs) displays the embedded guide in a [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview) with a [temporary data store](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/nonpersistent%28%29). GPUI draws the sidebar and controls over the native view. The experiment sends pointer events directly to that view. It scrolls the list of stops or the page with JavaScript. This leaves trackpad momentum and native wheel events untested.
+
+On a Mac, check hover in both panes and confirm that each click gets one response. Change the leader and repeat. Resize the window, try 125% zoom and move it between displays. Check that the labels update and that no click passes through a menu. The [Linux WebKit test](../crates/host/tests/web/webkit.rs) verified the embedded document and the scroll routine at 100%, 125% and 200% display scale. AppKit input and placement still need a native Mac run.
 
 A separate Linux build from the unmodified snapshot passed three runs of the native check. The first frame arrived in 348–367 ms. On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
 
