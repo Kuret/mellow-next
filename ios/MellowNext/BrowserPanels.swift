@@ -469,6 +469,53 @@ private struct KeepDestinationList: View {
   }
 }
 
+private struct EditReviewLink: View {
+  let browser: Browsing
+  @State private var selected: EditReview?
+
+  var body: some View {
+    if !browser.side.locked && browser.side.conflicts > 0 {
+      let space = browser.side.spaceId
+      let entries = browser.session.editReviews(space: space)
+      if !entries.isEmpty {
+        NavigationLink {
+          List {
+            Section {
+              ForEach(entries, id: \.token) { entry in
+                Button {
+                  selected = entry
+                } label: {
+                  VStack(alignment: .leading, spacing: 5) {
+                    Text(entry.current).lineLimit(1)
+                    Text(entry.mine).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                  }
+                }
+              }
+            } footer: {
+              Text("Two devices changed the same item. Choose an item to see both versions.")
+            }
+          }
+          .navigationTitle("Review conflicts")
+          .navigationDestination(item: $selected) { choice in
+            if !browser.side.locked && choice.space == browser.side.spaceId {
+              Form {
+                Section("Current") { Text(verbatim: choice.current) }
+                Section("My change") { Text(verbatim: choice.mine) }
+                Button("Keep current") { browser.resolveEdit(choice, useMine: false) }
+                Button("Use my change") { browser.resolveEdit(choice, useMine: true) }
+                Button("Cancel", role: .cancel) { selected = nil }
+              }
+              .navigationTitle(choice.kind)
+            }
+          }
+        } label: {
+          Label("Review conflicts (\(entries.count))", systemImage: "pencil")
+        }
+      }
+    }
+  }
+}
+
 struct BrowserPanels: View {
   let browser: Browsing
   let panel: Panel
@@ -506,7 +553,8 @@ struct BrowserPanels: View {
       Section {
         LabeledContent("Status", value: browser.side.status)
         LabeledContent("Pending", value: String(browser.side.pending))
-        LabeledContent("Conflicts", value: String(browser.side.conflicts))
+        LabeledContent("Past conflicts", value: String(browser.side.conflicts))
+        EditReviewLink(browser: browser)
         if linked {
           TimelineView(.periodic(from: .now, by: 1)) { _ in
             Text(browser.session.syncDetails())
@@ -782,6 +830,7 @@ struct BrowserPanels: View {
       let offline = saved.filter { $0.offline }
       let closed = saved.filter { !$0.offline }
       List {
+        EditReviewLink(browser: browser)
         if !offline.isEmpty {
           Section {
             savedButtons(offline)

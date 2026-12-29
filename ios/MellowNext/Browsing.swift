@@ -624,6 +624,27 @@ final class Browsing {
     }
   }
 
+  func resolveEdit(_ choice: EditReview, useMine: Bool) {
+    guard live, sheet == .sync || sheet == .history, !side.locked, side.spaceId == choice.space
+    else { return }
+    sheet = nil
+    write({ core in
+      do {
+        try core.resolveEdit(choice: choice, useMine: useMine)
+        return true
+      } catch LabError.Changed {
+        return false
+      }
+    }) { [weak self] applied in
+      guard let self, !side.locked, side.spaceId == choice.space else { return }
+      if applied {
+        message = useMine ? "Your change is ready to sync." : "Kept the current version."
+      } else {
+        message = "This choice is out of date. Open Sync to review the latest changes."
+      }
+    }
+  }
+
   func restore(token: String? = nil) {
     let space = side.spaceId
     write({ core in
