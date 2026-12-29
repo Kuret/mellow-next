@@ -73,7 +73,7 @@ For the private proxy transport, the relay also accepts `mellow-relay serve DB 1
 
 ## Desktop
 
-**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon, GBM and Pixman development files. The app needs fonts and a Vulkan driver. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
+**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon, GBM and Pixman development files. The app needs fonts and a Vulkan or EGL driver. On Mesa 22.3, software Vulkan can leave the window blank. Install Mesa’s OpenGL and EGL drivers. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
 
 ```sh
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
@@ -83,6 +83,30 @@ scripts/linux-package.sh
 ```
 
 The [desktop launcher](../scripts/desktop-lab.sh) builds the CEF helper, picks up a staged Linux Gecko build and also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
+
+### Build for Debian 12
+
+The private Linux archive targets glibc 2.36 on x86-64. A build on a newer host can make even the first window require newer libraries. To match that glibc target, install bubblewrap and binutils on the build host. Prepare an unpacked Debian 12 amd64 root with the following packages and their dependencies. The root needs a standard `/usr` layout and an empty `/mnt`.
+
+```sh
+apt-get install --no-install-recommends \
+    build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+    libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+    libgbm-dev libwayland-dev libfontconfig1-dev libfreetype-dev libpixman-1-dev \
+    libvulkan-dev libssl-dev libzstd-dev libclang-dev clang lld cmake ninja-build \
+    perl nasm ca-certificates git python3
+```
+
+Run the following on the build host after installing the [Gecko prerequisites](#test-webrender-output-from-source). Replace the path with the unpacked root.
+
+```sh
+cargo fetch --locked --target x86_64-unknown-linux-gnu
+MELLOW_LINUX_COMPAT_ROOT=/path/to/debian-12 MELLOW_GECKO_AUDIO=1 scripts/linux-package.sh
+```
+
+The [offline build](../scripts/linux-baseline.sh) mounts the Debian root, Rust toolchain, sources and crate archives read-only. It writes the desktop, lab, relay and rescue tools under `target/linux-compat/bin/release`. Gecko uses [Mozilla’s pinned sysroot](https://firefox-ci-tc.services.mozilla.com/api/queue/v1/task/U73-EM1wRTObw63G24CSQA/artifacts/public/chain-of-trust.json) under `target/gecko-audio-compat`. To refresh only its JavaScript, run `python3 helpers/gecko/compositor.py linux --audio --linux-compat --refresh`.
+
+The remaining engine helpers build on the host. Before packaging, the [runtime check](../scripts/linux-runtime.py) scans every ELF file for glibc, libstdc++, C++ ABI and GCC symbol versions beyond the Debian 12 limits. It cannot verify that a machine has the required shared libraries or graphics drivers. Run the [X11 checks](#run-on-x11) on the target distribution too. Optional WebKit still needs WebKitGTK 6.0 version 2.54.6 or later.
 
 ### Chromium graphics on Linux
 
@@ -519,7 +543,7 @@ The listing follows the [Desktop Entry format](https://specifications.freedeskto
 
 ### Run on X11
 
-The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Openbox session and keyring. It needs Xvfb, xauth, xprop, xwininfo, xdotool, Openbox with its themes, D-Bus, GNOME Keyring and Pillow with XCB support. Use a Vulkan driver that works on Xvfb. We ran the tests with Mesa’s Lavapipe.
+The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Openbox session and keyring. It needs Xvfb, xauth, xprop, xwininfo, xdotool, Openbox with its themes, D-Bus, GNOME Keyring and Pillow with XCB support. Use a Vulkan or EGL driver that works on Xvfb. We ran the tests with Mesa’s Lavapipe.
 
 ```sh
 export MELLOW_BIN=/absolute/path/to/Mellow-Next
