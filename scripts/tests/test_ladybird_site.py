@@ -149,8 +149,20 @@ class Samples(unittest.TestCase):
                 if 50 <= percent <= 200:
                     self.assertEqual(main(argv), percent)
                 else:
-                    with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                    with (
+                        patch("sys.stderr", io.StringIO()),
+                        self.assertRaises(SystemExit),
+                    ):
                         main(argv)
+
+    def test_site_arguments_cannot_add_another_launcher(self):
+        main = driver["main"]
+        with (
+            patch.dict(main.__globals__, run=lambda *_: self.fail()),
+            patch("sys.stderr", io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            main(["--site", str(self.site), "--", "bwrap", "--", "bwrap"])
 
     def test_nested_display_never_guesses_a_host_socket(self):
         with (

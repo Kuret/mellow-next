@@ -339,7 +339,8 @@ def run(args, sandbox):
 def main(argv):
     if len(argv) == 3 and argv[0] == "--serve":
         return serve(argv[1], argv[2])
-    parser = argparse.ArgumentParser(prog="scripts/ladybird-window.sh")
+    launcher = os.environ.get("MELLOW_SITE_LAUNCHER", "scripts/ladybird-window.sh")
+    parser = argparse.ArgumentParser(prog=launcher)
     parser.add_argument(
         "--site", type=Path, required=True, help="directory with index.html"
     )
@@ -384,8 +385,8 @@ def main(argv):
         )
     if not 50 <= args.zoom <= 200:
         parser.error("Choose a zoom level from 50% to 200%.")
-    if argv[split : split + 2] != ["--", "bwrap"]:
-        parser.error("Use scripts/ladybird-window.sh to start the lab.")
+    if argv.count("--") != 1 or argv[split : split + 2] != ["--", "bwrap"]:
+        parser.error(f"Use {launcher} to start the lab.")
     return run(args, argv[split + 1 :])
 
 
