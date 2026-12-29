@@ -296,6 +296,11 @@ const REGULAR: [(&str, &str); 5] = [
     ("SHA256SUMS", "text/plain"),
 ];
 
+const CHECKS: (&str, &str) = (
+    "Mellow-Next-Checks.apk",
+    "application/vnd.android.package-archive",
+);
+
 const APPLE: [(&str, &str); 2] = [
     ("Mellow-Next-iOS.zip", "application/zip"),
     ("Mellow-Next-Apple-source.zip", "application/zip"),
@@ -426,6 +431,14 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         app = download(app, "", files, name, mime)?;
     }
     if available {
+        let checks = match personal.join(CHECKS.0).symlink_metadata() {
+            Ok(_) => {
+                app = download(app, "/personal", &personal, CHECKS.0, CHECKS.1)?;
+                include_str!("trial/checks.html")
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => "",
+            Err(error) => return Err(error.into()),
+        };
         let apple = APPLE
             .iter()
             .any(|(name, _)| personal.join(name).symlink_metadata().is_ok());
@@ -470,6 +483,7 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
         let start = move || async move {
             Html(
                 include_str!("trial/personal.html")
+                    .replace("<!-- checks -->", checks)
                     .replace("<!-- server -->", setup)
                     .replace("<!-- apple -->", cards)
                     .replace("<!-- apple instructions -->", instructions),

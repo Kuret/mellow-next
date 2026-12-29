@@ -429,7 +429,8 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
             .status(),
         StatusCode::NOT_FOUND
     );
-    for (name, _) in APPLE {
+    assert!(!std::str::from_utf8(&html)?.contains(CHECKS.0));
+    for (name, _) in APPLE.into_iter().chain([CHECKS]) {
         let path = format!("/personal/{name}");
         assert_eq!(
             previous
@@ -440,6 +441,16 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
             StatusCode::NOT_FOUND
         );
     }
+    let checks = personal.join(CHECKS.0);
+    symlink(&link, &checks)?;
+    assert!(load().is_err());
+    fs::remove_file(&checks)?;
+    fs::write(&checks, "")?;
+    assert!(load().is_err());
+    fs::write(&checks, "regular checks")?;
+    let check_only = load()?.oneshot(request("/personal", true)).await?;
+    let html = to_bytes(check_only.into_body(), 65536).await?;
+    assert!(std::str::from_utf8(&html)?.contains(CHECKS.0));
     fs::write(personal.join(APPLE[0].0), "regular project")?;
     assert!(load().is_err());
     let source = personal.join(APPLE[1].0);
@@ -523,7 +534,7 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
                 .contains("script-src 'none'")
         );
     }
-    for (name, mime) in REGULAR.into_iter().chain(APPLE) {
+    for (name, mime) in REGULAR.into_iter().chain(APPLE).chain([CHECKS]) {
         let path = format!("/personal/{name}");
         assert!(personal_page.contains(&path));
         assert_eq!(
