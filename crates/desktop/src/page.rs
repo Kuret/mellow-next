@@ -250,7 +250,11 @@ impl Adapters {
     // received from another device) can never enable this helper.
     #[cfg(feature = "ladybird-guide")]
     pub fn for_guide(self) -> Self {
-        Self(self.0 | Self::LADYBIRD)
+        let mut enabled = self.0 | Self::LADYBIRD;
+        if cfg!(target_os = "macos") {
+            enabled |= Self::WEBKIT;
+        }
+        Self(enabled)
     }
 
     pub fn supports(self, name: &str) -> bool {
@@ -1157,7 +1161,13 @@ mod tests {
             local
         );
         #[cfg(feature = "ladybird-guide")]
-        assert!(local.for_guide().supports("Ladybird"));
+        {
+            assert!(local.for_guide().supports("Ladybird"));
+            assert_eq!(
+                Adapters(0).for_guide().supports("WebKit"),
+                cfg!(target_os = "macos")
+            );
+        }
         assert_eq!(
             local.for_comparison("https://example.test/case/compare"),
             local

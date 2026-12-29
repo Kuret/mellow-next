@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result};
 use std::{env, num::NonZeroU16, path::PathBuf};
 
-pub(crate) fn port(url: &str) -> Option<NonZeroU16> {
+pub fn port(url: &str) -> Option<NonZeroU16> {
     let value = url
         .strip_prefix("http://127.0.0.1:")?
         .strip_suffix("/case/guide")?;

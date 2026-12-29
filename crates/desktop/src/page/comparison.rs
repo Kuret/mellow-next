@@ -1,5 +1,7 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
+#[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+mod macos;
 mod measurement;
 use measurement::Measurement;
 
@@ -26,6 +28,8 @@ pub struct Pane {
     pub loading: bool,
     pub failed: bool,
     host: Option<Box<dyn Host>>,
+    #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+    native: Option<macos::Guide>,
     size: Size,
     measurement: Measurement,
     text_focus: TextFocus,
@@ -121,6 +125,13 @@ impl Pane {
                 .and_then(|path| mellow_host::browse_webkit(path, url.into(), size).ok()),
             _ => None,
         };
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        let native = (engine == "WebKit")
+            .then(|| macos::Guide::new(url))
+            .flatten();
+        let failed = host.is_none();
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        let failed = failed && native.is_none();
         if let Some(renderer) = host.as_ref() {
             renderer.web(Web::Focus(true));
             renderer.web(Web::Mute(true));
@@ -134,8 +145,10 @@ impl Pane {
             image: None,
             url: String::new(),
             loading: true,
-            failed: host.is_none(),
+            failed,
             host,
+            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            native,
             size,
             measurement: Measurement::new(Instant::now()),
             text_focus: TextFocus::default(),
@@ -145,7 +158,15 @@ impl Pane {
             shared: false,
         }
     }
+    #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+    pub fn native_view(&self, w: &mut gpui::Window, cx: &mut App) -> Option<gpui::NativeView> {
+        self.native.as_ref()?.mount(w, cx)
+    }
     fn web(&self, action: Web) {
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        if let Some(view) = &self.native {
+            view.web(&action);
+        }
         if let Some(host) = self.host.as_ref()
             && self.text_focus.accepts(&action)
         {
@@ -153,6 +174,10 @@ impl Pane {
         }
     }
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        if let Some(view) = &self.native {
+            view.send(command);
+        }
         if let Some(host) = self.host.as_mut() {
             self.port.send(host.as_mut(), self.size, command);
         }
@@ -175,6 +200,8 @@ impl Pane {
 
     fn close(&mut self, cx: &mut App) {
         self.clear(cx);
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        self.native.take();
         if let Some(host) = self.host.take() {
             host.stop();
             cx.background_executor()
@@ -190,6 +217,10 @@ impl Pane {
             self.awaiting_frame = true;
             self.measurement = Measurement::new(Instant::now());
             self.size = size;
+            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            if let Some(view) = &mut self.native {
+                view.invalidate();
+            }
             if let Some(host) = self.host.as_mut() {
                 host.send(Input::Resize(size));
             }
@@ -205,11 +236,23 @@ impl Pane {
             drop(host.take_surface());
         }
         self.awaiting_frame = true;
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        if let Some(view) = &mut self.native {
+            view.invalidate();
+        }
         self.web(Web::Zoom(percent));
     }
 
+    pub fn has_content(&self) -> bool {
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        if self.native.is_some() {
+            return !self.awaiting_frame;
+        }
+        self.image.is_some()
+    }
+
     fn presented(&self) -> bool {
-        !self.failed && self.image.is_some() && !self.awaiting_frame && !self.stalled()
+        !self.failed && self.has_content() && !self.awaiting_frame && !self.stalled()
     }
 
     pub fn ready(&self) -> bool {
@@ -220,6 +263,26 @@ impl Pane {
     }
 
     fn poll(&mut self, events: &mut Vec<(usize, Event)>, lane: usize, cx: &mut App) -> bool {
+        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        if let Some(view) = &mut self.native {
+            let before = self.awaiting_frame;
+            let stalled = self.health.stalled().is_some();
+            let now = Instant::now();
+            let start = events.len();
+            self.awaiting_frame = !view.poll(lane, events, self.bounds.size);
+            events[start..].iter().for_each(|(_, event)| {
+                if let Event::Pulse(id) = event {
+                    self.health.reply(*id, now);
+                }
+            });
+            self.health.need_frame(now, self.awaiting_frame);
+            if !self.awaiting_frame
+                && let Some(pulse) = self.health.check(now, true)
+            {
+                view.pulse(pulse);
+            }
+            return self.awaiting_frame != before || stalled != self.stalled();
+        }
         let Some(host) = self.host.as_ref() else {
             return false;
         };

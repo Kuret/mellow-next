@@ -490,7 +490,14 @@ impl Browser {
                         .rounded(radius),
                 );
             }
-            if pane.image.is_none() || pane.stalled() {
+            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            if let Some(view) = pane.native_view(w, cx) {
+                // Capture physical input in GPUI. Replaying a checked event
+                // directly in WKWebView must not also deliver its raw click.
+                root = root.child(place(pane.bounds).overflow_hidden().child(view));
+                card = card.bg(gpui::transparent_black()).occlude();
+            }
+            if !pane.has_content() || pane.stalled() {
                 let label = if pane.failed {
                     format!(
                         "{} stopped. Restart the comparison to try again.",
