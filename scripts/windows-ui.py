@@ -379,6 +379,19 @@ def check_window(options, start, env, root):
     log = root / "peer-1"
     if options.sound:
         env["PULSE_SERVER"] = "unix:/run/sound/pulse/native"
+    if options.saved_setting:
+        env.pop("MELLOW_ACCELERATED", None)
+        first, closed = browser_process(start, env, profile, "peer-1")
+
+        def starting():
+            if first.poll() is not None:
+                raise RuntimeError("The browser exited before opening Settings.")
+
+        locate(starting)
+        checked("xdotool", "key", "--clearmodifiers", "ctrl+t")
+        checked("xdotool", "type", "--delay", "18", "> hardware acceleration")
+        checked("xdotool", "key", "--delay", "320", "Return", "Return", "alt+F4")
+        closed(15)
     process, wait_closed = browser_process(start, env, profile, "peer-1")
 
     def alive():
@@ -706,6 +719,7 @@ if __name__ == "__main__":
         help="Run a two-engine test with system Wine and Proton’s DXVK.",
     )
     mode.add_argument("--registration", action="store_true")
+    mode.add_argument("--saved-setting", action="store_true")
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()

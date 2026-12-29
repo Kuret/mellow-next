@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restart on a private Sway seat while its virtual keyboard changes."""
+"""Restart Mellow Next on a private Sway seat while replacing the virtual keyboard."""
 
 import argparse
 import tempfile

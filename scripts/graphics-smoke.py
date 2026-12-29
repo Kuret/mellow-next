@@ -11,8 +11,10 @@ from urllib.parse import urlsplit
 from wayland_test import (
     BIN,
     checked,
+    close_window,
     default_engine,
     gecko_executable,
+    key,
     private_display,
     renderer_children,
     sway,
@@ -92,6 +94,44 @@ def exercise_scale(scale, log, mode, timings):
     wait_for(lambda: matches(pixel(720, 240), (64, None, 191)))
 
 
+def select_acceleration(enabled):
+    key("t", value="> hardware acceleration")
+    move = [] if enabled else ["-k", "Down", "-s", "120"]
+    checked("wtype", "-s", "200", *move, "-k", "Return", "-s", "300")
+
+
+def quit_window(process):
+    close_window(process.pid)
+    if process.wait(timeout=12):
+        raise RuntimeError("The browser exited with an error.")
+    wait_for(lambda: window() is None)
+
+
+def software_session(start, name, args, env, url):
+    process = start(name, *args, env=env)
+    log = Path(env["XDG_RUNTIME_DIR"]) / name
+    try:
+        wait_for(window)
+        checked("wtype", "-s", "300", "-k", "Escape")
+        key("t", value=url)
+        wait_for(lambda: (window() or {}).get("name", "").startswith("WebGL"), seconds=20)
+        checked("wtype", "-s", "900", "-k", "Escape")
+    except Exception:
+        print(name, process.poll(), log.read_text(errors="replace")[-1400:])
+        raise
+    data = inspect(log)
+    for marker in [
+        "Vulkan texture ",
+        "Readback texture ",
+        "Wayland GPU compositor ready",
+    ]:
+        if marker in data:
+            raise RuntimeError(
+                "Page buffers still used the GPU after disabling acceleration."
+            )
+    quit_window(process)
+
+
 def animate(root, options):
     with (
         site() as url,
@@ -112,15 +152,24 @@ def animate(root, options):
         if options.window_icd:
             env.update(VK_DRIVER_FILES=str(options.window_icd.resolve(strict=True)))
         log = root / "peer-1"
-        process = start(
-            "peer-1",
+        args = (
             BIN / "mellow-desktop",
             "--data",
             root / "browser",
             "--profile",
             profiles / "peer-1.mellow.json",
-            env=env,
         )
+        if options.saved_setting:
+            for name in ("MELLOW_ACCELERATED", "MELLOW_GECKO_RENDER_NODE"):
+                env.pop(name, None)
+            setup = start("set-graphics", *args, env=env)
+            wait_for(window)
+            select_acceleration(True)
+            quit_window(setup)
+            software_session(
+                start, "override", args, {**env, "MELLOW_ACCELERATED": "0"}, url
+            )
+        process = start("peer-1", *args, env=env)
         wait_for(window)
         if options.gecko:
             default_engine(True)
@@ -178,6 +227,13 @@ def animate(root, options):
         if process.poll() is not None:
             raise RuntimeError("The browser exited during the scale test.")
         print("Opened and dismissed Finder over the page at each scale.")
+        if options.saved_setting:
+            select_acceleration(False)
+            quit_window(process)
+            software_session(start, "disabled", args, env, url)
+            print(
+                "Checked the saved graphics setting, launch override and return to software rendering after restart."
+            )
     inspect(log)
 
 
@@ -191,10 +247,13 @@ if __name__ == "__main__":
     parser.add_argument("--expect-readback", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--timings", action="store_true")
+    parser.add_argument("--saved-setting", action="store_true")
     engine = parser.add_mutually_exclusive_group()
     engine.add_argument("--ladybird", action="store_true")
     engine.add_argument("--gecko", action="store_true")
     args = parser.parse_args()
+    if args.saved_setting and args.ladybird:
+        parser.error("Choose Chromium or Gecko to check the desktop setting.")
     if not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
     with tempfile.TemporaryDirectory(prefix="mellow-gpu-") as directory:
