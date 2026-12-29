@@ -71,6 +71,13 @@ impl Visits {
 
 pub const WHEEL: &str = include_str!("wheel.html");
 
+// Opaque black 1x1 PNG. The mobile reader turns it into a 24x24 raster.
+pub const SAMPLE_ICON: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4, 0,
+    0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5, 1, 1,
+    39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
 pub struct Probe {
     base: String,
     visits: Visits,
@@ -138,6 +145,7 @@ fn routes(visits: Visits) -> Router {
     Router::new()
         .route("/case/{id}/{space}", get(page))
         .route("/assets/{id}/control.js", get(control))
+        .route("/assets/{id}/sample.png", get(icon))
         .route("/ads/{id}/banner.js", get(direct))
         .route("/via/{id}", get(redirect))
         .route("/ads/{id}/redirected.js", get(redirected))
@@ -154,7 +162,7 @@ fn routes(visits: Visits) -> Router {
 async fn local_only(mut response: axum::response::Response) -> axum::response::Response {
     const POLICY: &str = concat!(
         "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; ",
-        "connect-src 'self'; worker-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; ",
+        "img-src 'self'; connect-src 'self'; worker-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; ",
         "base-uri 'none'; form-action 'none'"
     );
     let headers = response.headers_mut();
@@ -196,6 +204,14 @@ async fn page(
     })?;
     Ok(Html(
         include_str!("probe.html")
+            .replace(
+                "@icon",
+                if space.starts_with("store-") {
+                    r#"<link rel="icon" type="image/png" href="/assets/@id/sample.png">"#
+                } else {
+                    ""
+                },
+            )
             .replace("@id", &id.to_string())
             .replace("@space", &space),
     ))
@@ -215,6 +231,16 @@ fn engine_major(agent: &str) -> Option<u32> {
 fn script(body: &'static str) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/javascript")], body)
 }
+async fn icon(
+    State(v): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !v.marker(id)?.starts_with("store-") {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(([(header::CONTENT_TYPE, "image/png")], SAMPLE_ICON))
+}
+
 async fn control(
     State(v): State<Visits>,
     Path(id): Path<Uuid>,
@@ -380,6 +406,45 @@ mod tests {
             assert_eq!((result.fresh, result.restored), (fresh, restored));
         }
         assert_eq!(run.counters(id).unwrap().reused_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn only_live_storage_checks_nominate_a_local_icon() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.storage(3);
+        let (ordinary, _) = run.open(false);
+        let router = routes(run.visits.clone());
+        let get = |path: String| {
+            router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+        };
+        for (case, name, linked) in [(id, "store-3", true), (ordinary, "ordinary", false)] {
+            let path = format!("/assets/{case}/sample.png");
+            let page = get(format!("/case/{case}/{name}")).await.unwrap();
+            let html = axum::body::to_bytes(page.into_body(), 32 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(std::str::from_utf8(&html).unwrap().contains(&path), linked);
+            let image = get(path).await.unwrap();
+            if linked {
+                assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
+                assert_eq!(
+                    axum::body::to_bytes(image.into_body(), 100).await.unwrap(),
+                    SAMPLE_ICON
+                );
+            } else {
+                assert_eq!(image.status(), StatusCode::NOT_FOUND);
+            }
+        }
+        run.clear();
+        assert_eq!(
+            get(format!("/assets/{id}/sample.png"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
