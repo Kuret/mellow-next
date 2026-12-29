@@ -20,7 +20,7 @@ const LIMIT: u64 = 512;
 #[derive(Default)]
 pub struct SpaceKeys {
     files: BTreeMap<usize, Zeroizing<String>>,
-    number: usize,
+    pub(super) number: usize,
 }
 
 impl SpaceKeys {

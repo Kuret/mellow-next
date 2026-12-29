@@ -75,90 +75,104 @@ impl SpaceKeys {
     }
 }
 
-/// Restore to a new direct TLS identity regardless of the old transport.
-/// Never put the old server seed in the backup or reuse its pin.
-pub fn restore_direct(
-    backup: &Path,
-    output: &Path,
-    authority: &str,
-    recovery_code: &str,
-    password: impl FnMut(Id) -> Result<Zeroizing<String>>,
-) -> Result<Report> {
-    rebuild(backup, output, recovery_code, password, |relay| {
-        mellow_relay::installation::provision_direct(relay, authority)
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordRequest {
+    Existing(Id),
+    /// A valid Space key recovered the original. Ask the owner to choose
+    /// a password for the same numbered Space on the replacement relay.
+    New(usize),
 }
 
-/// Publish once, only after a full readback. The code at the top level
-/// stays on the client. Only the relay/ directory goes to the server.
-pub fn restore(
-    backup: &Path,
-    output: &Path,
-    endpoint: &str,
-    recovery_code: &str,
-    password: impl FnMut(Id) -> Result<Zeroizing<String>>,
-) -> Result<Report> {
-    ensure!(
-        LinkCode::supports(endpoint) && Transport::parse(endpoint) == Some(Transport::Proxy),
-        "Use a secure relay address ending in /v1/live."
-    );
-    rebuild(backup, output, recovery_code, password, |relay| {
-        write_private(&relay.join("endpoint"), endpoint)?;
-        Ok(endpoint.to_owned())
-    })
-}
-
-fn rebuild(
-    backup: &Path,
-    output: &Path,
-    recovery_code: &str,
-    password: impl FnMut(Id) -> Result<Zeroizing<String>>,
-    provision: impl FnOnce(&Path) -> Result<String>,
-) -> Result<Report> {
-    let code =
-        LinkCode::parse_recovery(recovery_code).context("Enter a Mellow Next recovery code.")?;
-    let parent = output.parent().context("Choose a new directory.")?;
-    let parent = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
-    ensure!(
-        output.file_name().is_some() && !output.try_exists()?,
-        "Choose a directory that does not exist."
-    );
-    let mut builder = tempfile::Builder::new();
-    builder
-        .prefix(".mellow-restore-")
-        .permissions(Permissions::from_mode(0o700));
-    let stage = builder.tempdir_in(parent)?;
-    let relay = stage.path().join("relay");
-    fs::DirBuilder::new().mode(0o700).create(&relay)?;
-    let endpoint = provision(&relay)?;
-    let report = Archive::read(backup, code.ticket(), |archive| {
-        let source = Source::open(archive, &code)?;
-        let scratch = builder.tempdir_in(stage.path())?;
-        let dest = Rebuild::create(&scratch.path().join("staging.sqlite"), &endpoint)?;
-        let server = dest.account().server;
-        let new_code = copy::restore(
-            source,
-            dest,
-            &endpoint,
-            &relay.join("relay.sqlite"),
-            password,
-        )?;
-        scratch.close()?;
-        write_private(&stage.path().join("recovery-code.txt"), &new_code)?;
-        Ok(Report {
-            server,
-            streams: archive.snapshot().streams,
-            entries: archive.snapshot().entries,
+impl SpaceKeys {
+    /// Restore to a new direct TLS identity regardless of the old transport.
+    /// Never put the old server seed in the backup or reuse its pin.
+    pub fn restore_direct(
+        self,
+        backup: &Path,
+        output: &Path,
+        authority: &str,
+        recovery_code: &str,
+        password: impl FnMut(PasswordRequest) -> Result<Zeroizing<String>>,
+    ) -> Result<Report> {
+        self.rebuild(backup, output, recovery_code, password, |relay| {
+            mellow_relay::installation::provision_direct(relay, authority)
         })
-    })?;
-    File::open(&relay)?.sync_all()?;
-    File::open(stage.path())?.sync_all()?;
-    renameat_with(CWD, stage.path(), CWD, output, RenameFlags::NOREPLACE)?;
-    let _ = stage.keep();
-    File::open(parent)?.sync_all()?;
-    Ok(report)
+    }
+
+    /// Publish once, only after a full readback. The code at the top level
+    /// stays on the client. Only the relay/ directory goes to the server.
+    pub fn restore(
+        self,
+        backup: &Path,
+        output: &Path,
+        endpoint: &str,
+        recovery_code: &str,
+        password: impl FnMut(PasswordRequest) -> Result<Zeroizing<String>>,
+    ) -> Result<Report> {
+        ensure!(
+            LinkCode::supports(endpoint) && Transport::parse(endpoint) == Some(Transport::Proxy),
+            "Use a secure relay address ending in /v1/live."
+        );
+        self.rebuild(backup, output, recovery_code, password, |relay| {
+            write_private(&relay.join("endpoint"), endpoint)?;
+            Ok(endpoint.to_owned())
+        })
+    }
+
+    fn rebuild(
+        self,
+        backup: &Path,
+        output: &Path,
+        recovery_code: &str,
+        password: impl FnMut(PasswordRequest) -> Result<Zeroizing<String>>,
+        provision: impl FnOnce(&Path) -> Result<String>,
+    ) -> Result<Report> {
+        let code = LinkCode::parse_recovery(recovery_code)
+            .context("Enter a Mellow Next recovery code.")?;
+        let parent = output.parent().context("Choose a new directory.")?;
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        ensure!(
+            output.file_name().is_some() && !output.try_exists()?,
+            "Choose a directory that does not exist."
+        );
+        let mut builder = tempfile::Builder::new();
+        builder
+            .prefix(".mellow-restore-")
+            .permissions(Permissions::from_mode(0o700));
+        let stage = builder.tempdir_in(parent)?;
+        let relay = stage.path().join("relay");
+        fs::DirBuilder::new().mode(0o700).create(&relay)?;
+        let endpoint = provision(&relay)?;
+        let report = Archive::read(backup, code.ticket(), |archive| {
+            let source = Source::open(archive, &code)?;
+            let scratch = builder.tempdir_in(stage.path())?;
+            let dest = Rebuild::create(&scratch.path().join("staging.sqlite"), &endpoint)?;
+            let server = dest.account().server;
+            let new_code = copy::restore(
+                source,
+                dest,
+                &endpoint,
+                &relay.join("relay.sqlite"),
+                self,
+                password,
+            )?;
+            scratch.close()?;
+            write_private(&stage.path().join("recovery-code.txt"), &new_code)?;
+            Ok(Report {
+                server,
+                streams: archive.snapshot().streams,
+                entries: archive.snapshot().entries,
+            })
+        })?;
+        File::open(&relay)?.sync_all()?;
+        File::open(stage.path())?.sync_all()?;
+        renameat_with(CWD, stage.path(), CWD, output, RenameFlags::NOREPLACE)?;
+        let _ = stage.keep();
+        File::open(parent)?.sync_all()?;
+        Ok(report)
+    }
 }

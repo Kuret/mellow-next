@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
-    use mellow_sync::restore::{SpaceKeys, restore, restore_direct};
+    use mellow_sync::restore::{PasswordRequest, SpaceKeys};
     use mellow_wire::link::{LinkCode, Transport};
     use std::{env, path::Path};
     use zeroize::Zeroizing;
@@ -61,10 +61,21 @@ fn main() -> anyhow::Result<()> {
         eprintln!("Restoring offline for {endpoint}");
     }
     let recovery = read_code()?;
+    let request = |req| match req {
+        PasswordRequest::Existing(id) => password(id),
+        PasswordRequest::New(number) => {
+            let first = Zeroizing::new(rpassword::prompt_password(format!(
+                "New password for Protected Space {number}: "
+            ))?);
+            let second = Zeroizing::new(rpassword::prompt_password("Confirm the new password: ")?);
+            ensure!(first == second, "The passwords don’t match.");
+            Ok(first)
+        }
+    };
     let report = if direct {
-        restore_direct(input, output, endpoint, &recovery, password)?
+        SpaceKeys::default().restore_direct(input, output, endpoint, &recovery, request)?
     } else {
-        restore(input, output, endpoint, &recovery, password)?
+        SpaceKeys::default().restore(input, output, endpoint, &recovery, request)?
     };
     println!(
         "Verified {} edits in {} streams.",

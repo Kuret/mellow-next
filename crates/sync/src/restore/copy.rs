@@ -1,7 +1,10 @@
-use super::replay::{Source, State};
+use super::{
+    PasswordRequest, SpaceKeys,
+    replay::{Source, State},
+};
 use crate::{Binding, Key, devices::offline};
 use anyhow::{Context, Result, ensure};
-use mellow_model::{Command, Id, ProtectedSpace};
+use mellow_model::{Command, ProtectedSpace};
 use mellow_relay::{Archive, Rebuild};
 use mellow_wire::{Entry, Envelope, Header, MAX_PAYLOAD, Stream, link::LinkCode};
 use std::path::Path;
@@ -89,18 +92,21 @@ fn renew(
     account: Stream,
     vault: &Key,
     entry: &mut ProtectedSpace,
-    password: &mut impl FnMut(Id) -> Result<Zeroizing<String>>,
+    keys: &mut SpaceKeys,
+    password: &mut impl FnMut(PasswordRequest) -> Result<Zeroizing<String>>,
 ) -> Result<Space> {
     let from = child(source.account, entry);
-    let secret = (entry.format == ProtectedSpace::PASSWORD)
-        .then(|| password(entry.id))
-        .transpose()?;
-    let old_key = if let Some(value) = &secret {
-        Key::open_space(source.account, entry, value)
-            .map_err(|_| anyhow::anyhow!("Check the Space password and the backup."))?
-    } else {
-        source.vault.open_isolated(source.account, entry)?
-    };
+    let (old_key, mut secret) = keys.open(source, entry, &mut |id| {
+        password(PasswordRequest::Existing(id))
+    })?;
+    if entry.format == ProtectedSpace::PASSWORD && secret.is_none() {
+        let new = password(PasswordRequest::New(keys.number))?;
+        ensure!(
+            Key::valid_space_password(&new),
+            "Choose a password of 15 to 256 characters."
+        );
+        secret = Some(new);
+    }
     let (fresh, new_key) =
         vault.renew_space(account, entry, secret.as_ref().map(|value| value.as_str()))?;
     *entry = fresh;
@@ -119,7 +125,8 @@ pub(super) fn restore(
     mut dest: Rebuild,
     endpoint: &str,
     output: &Path,
-    mut password: impl FnMut(Id) -> Result<Zeroizing<String>>,
+    mut keys: SpaceKeys,
+    mut password: impl FnMut(PasswordRequest) -> Result<Zeroizing<String>>,
 ) -> Result<Zeroizing<String>> {
     let owner = Binding {
         device: dest.author(),
@@ -135,11 +142,19 @@ pub(super) fn restore(
     };
     let mut ordinary = source.replay(source.account, &source.vault, |item, mut edit| {
         if let Command::Protect(entry) = &mut edit {
-            spaces.push(renew(&source, account, &vault, entry, &mut password)?);
+            spaces.push(renew(
+                &source,
+                account,
+                &vault,
+                entry,
+                &mut keys,
+                &mut password,
+            )?);
             directory.push(entry.clone());
         }
         queue.push(account, &vault, item, edit)
     })?;
+    keys.finish()?;
     queue.flush()?;
     let info = source.archive.snapshot();
     ensure!(

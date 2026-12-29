@@ -7,7 +7,7 @@ use mellow_relay::{Log, credential_digest};
 use mellow_sync::{
     Client, Key,
     devices::{Backup, DeviceError, Recovering},
-    restore::{SpaceKeys, restore, save_space_key},
+    restore::{PasswordRequest, SpaceKeys, save_space_key},
 };
 use mellow_wire::link::LinkCode;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
@@ -126,11 +126,11 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
             .recognizes_recovery(&LinkCode::parse_recovery(&code).unwrap().ticket().permit)?
     );
     let mut asked = vec![];
-    let result = restore(&backup, &target, &endpoint, &code, |id| {
+    let result = SpaceKeys::default().restore(&backup, &target, &endpoint, &code, |id| {
         asked.push(id);
         Ok(SECRET.to_string().into())
     })?;
-    assert_eq!(asked, [protected.id]);
+    assert_eq!(asked, [PasswordRequest::Existing(protected.id)]);
     assert_eq!((result.entries, result.streams), (76, 3));
     assert_ne!(result.server, old_account.server);
     assert_eq!(fs::read(&backup)?, original);
@@ -263,8 +263,8 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
     let output = tempdir()?;
     let target = output.path().join("restored");
     let run = |code: &str, password: &str| {
-        restore(&snapshot, &target, NEXT, code, |id| {
-            assert_eq!(id, entry.id);
+        SpaceKeys::default().restore(&snapshot, &target, NEXT, code, |id| {
+            assert_eq!(id, PasswordRequest::Existing(entry.id));
             Ok(password.to_owned().into())
         })
     };
@@ -304,17 +304,22 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
     let complete = other.path().join("complete.sqlite");
     Log::open(&other.path().join("relay.sqlite"))?.backup(&complete)?;
     assert!(
-        restore(&complete, &target, NEXT, &code, |_| {
-            fs::create_dir(&target)?;
-            fs::write(target.join("owner"), b"existing")?;
-            Ok(SECRET.to_string().into())
-        })
-        .is_err()
+        SpaceKeys::default()
+            .restore(&complete, &target, NEXT, &code, |_| {
+                fs::create_dir(&target)?;
+                fs::write(target.join("owner"), b"existing")?;
+                Ok(SECRET.to_string().into())
+            })
+            .is_err()
     );
     assert_eq!(fs::read(target.join("owner"))?, b"existing");
     assert_eq!(fs::read_dir(&target)?.count(), 1);
     assert_eq!(fs::read_dir(output.path())?.count(), 1);
-    assert!(restore(&complete, &target, NEXT, &code, |_| unreachable!()).is_err());
+    assert!(
+        SpaceKeys::default()
+            .restore(&complete, &target, NEXT, &code, |_| unreachable!())
+            .is_err()
+    );
     Ok(())
 }
 
@@ -346,7 +351,9 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
         .verify(&file, &code, |_| unreachable!())
         .unwrap_err();
     assert!(checked.to_string().contains("authenticate edit"));
-    let damaged = restore(&file, &target, NEXT, &code, |_| unreachable!()).unwrap_err();
+    let damaged = SpaceKeys::default()
+        .restore(&file, &target, NEXT, &code, |_| unreachable!())
+        .unwrap_err();
     assert!(damaged.to_string().contains("authenticate edit"));
     let dormant = Stream {
         server: relay.server,
@@ -364,14 +371,17 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
             .verify(&extra, &code, |_| unreachable!())
             .is_err()
     );
-    assert!(restore(&extra, &target, NEXT, &code, |_| unreachable!()).is_err());
+    assert!(
+        SpaceKeys::default()
+            .restore(&extra, &target, NEXT, &code, |_| unreachable!())
+            .is_err()
+    );
     assert_eq!(fs::read_dir(output.path())?.count(), 0);
     Ok(())
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn migrate_between_proxy_and_direct_transport_via_a_fresh_relay() -> Result<()> {
     use mellow_relay::{installation::DirectRelay, serve_direct};
-    use mellow_sync::restore::restore_direct;
     use mellow_wire::link::Transport;
 
     let (origin, owner) = setup().await;
@@ -384,10 +394,14 @@ async fn migrate_between_proxy_and_direct_transport_via_a_fresh_relay() -> Resul
     let target = dir.path().join("new");
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let host = listener.local_addr()?.to_string();
-    assert!(restore_direct(&backup, &target, "https://bad", &code, |_| unreachable!()).is_err());
+    assert!(
+        SpaceKeys::default()
+            .restore_direct(&backup, &target, "https://bad", &code, |_| unreachable!())
+            .is_err()
+    );
     assert!(!target.exists());
 
-    restore_direct(&backup, &target, &host, &code, |_| unreachable!())?;
+    SpaceKeys::default().restore_direct(&backup, &target, &host, &code, |_| unreachable!())?;
     let files = target.join("relay");
     private(&files.join("relay.key"), 0o600);
     let next = fs::read_to_string(target.join("recovery-code.txt"))?;
@@ -417,17 +431,18 @@ async fn migrate_between_proxy_and_direct_transport_via_a_fresh_relay() -> Resul
     let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
     let target = dir.path().join("return");
     assert!(
-        restore(
-            &archive,
-            &target,
-            &direct.endpoint,
-            &code,
-            |_| unreachable!()
-        )
-        .is_err()
+        SpaceKeys::default()
+            .restore(
+                &archive,
+                &target,
+                &direct.endpoint,
+                &code,
+                |_| unreachable!()
+            )
+            .is_err()
     );
     assert!(!target.exists());
-    restore(&archive, &target, &endpoint, &code, |_| unreachable!())?;
+    SpaceKeys::default().restore(&archive, &target, &endpoint, &code, |_| unreachable!())?;
     let log = Log::open(&target.join("relay/relay.sqlite"))?;
     assert_eq!(log.transport()?, Transport::Proxy);
     assert!(!target.join("relay/relay.key").exists());
@@ -545,5 +560,69 @@ async fn offline_space_keys_are_separate_from_one_another_and_the_recovery_code(
     )?;
     assert!(SpaceKeys::default().add(&file).is_err());
     assert_eq!(fs::read(&snapshot)?, bytes);
+    Ok(())
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn using_a_space_key_requires_a_password_on_the_new_relay() -> Result<()> {
+    const NEW: &str = "The new gate at the south station";
+    let (source, peer) = setup().await;
+    let code = reserve(&peer).await;
+    let (entry, key) = Key::protect_space(peer.profile.binding.stream, SECRET)?;
+    peer.client.edit(Command::Protect(entry.clone()))?;
+    let room = peer
+        .child(&source, child(&peer, &entry), &key.encode())
+        .await;
+    room.edit(page())?;
+    settle(&room, 1).await;
+    settle(&peer.client, 1).await;
+    let log = Log::open(&source.path().join("relay.sqlite"))?;
+    let root = tempdir()?;
+    let file = root.path().join("key");
+    let snapshot = root.path().join("before.sqlite");
+    log.backup(&snapshot)?;
+    let bytes = fs::read(&snapshot)?;
+    save_space_key(&snapshot, &code, 1, &file, |_| {
+        Ok(SECRET.to_string().into())
+    })?;
+    let read = || -> Result<SpaceKeys> {
+        let mut keys = SpaceKeys::default();
+        keys.add(&file)?;
+        Ok(keys)
+    };
+    let target = root.path().join("restored");
+    let issue = |secret: &str| {
+        read()?.restore(&snapshot, &target, NEXT, &code, |request| {
+            assert_eq!(request, PasswordRequest::New(1));
+            Ok(secret.to_string().into())
+        })
+    };
+    assert!(issue("short").is_err());
+    assert!(!target.exists());
+    let rebuilt = issue(NEW)?;
+    assert_eq!((rebuilt.entries, rebuilt.streams), (2, 2));
+    let new_file = target.join("relay/relay.sqlite");
+    let new_code = fs::read_to_string(target.join("recovery-code.txt"))?;
+    assert!(
+        read()?
+            .verify(&new_file, &new_code, |_| unreachable!())
+            .is_err()
+    );
+    assert!(
+        SpaceKeys::default()
+            .verify(&new_file, &new_code, |_| Ok(SECRET.to_string().into()))
+            .is_err()
+    );
+    let checked = SpaceKeys::default().verify(&new_file, &new_code, |id| {
+        assert_eq!(id, entry.id);
+        Ok(NEW.to_string().into())
+    })?;
+    assert_eq!(checked.server, rebuilt.server);
+    assert_eq!(fs::read(&snapshot)?, bytes);
+    assert_eq!(fs::read_dir(target.join("relay"))?.count(), 2);
+    let sealed = fs::read_to_string(&file)?;
+    let contents = fs::read(&new_file)?;
+    for item in [SECRET, NEW, &key.encode(), sealed.trim()] {
+        assert!(!contents.windows(item.len()).any(|p| p == item.as_bytes()));
+    }
     Ok(())
 }
