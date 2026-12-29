@@ -46,6 +46,7 @@ pub(super) enum Panel {
     Passwords(mellow_desktop::page::LoginTarget),
     Media(capture::PanelState),
     About,
+    EngineChecks,
     Updates,
     ClearHistory,
     Sites,
@@ -67,6 +68,8 @@ pub(super) enum Panel {
 pub(super) enum Op {
     Menu(Panel),
     Update(updates::Action),
+    StartChecks,
+    CancelChecks,
     SignIn(mellow_desktop::page::LoginTarget),
     #[cfg(windows)]
     WindowsLinks(windows_links::Action),
@@ -363,6 +366,9 @@ impl Browser {
                 | Op::RecoveryCode
                 | Op::CopyLocal
                 | Op::ManageDevices(_)
+                | Op::StartChecks
+                | Op::CancelChecks
+                | Op::Menu(Panel::EngineChecks)
                 | Op::ChangeProfile
                 | Op::Protected(_) => return,
                 Op::ImportZen if self.core.is_protected() => return,
@@ -426,6 +432,14 @@ impl Browser {
             Op::Sheet(kind) => self.show_editor(kind, w, cx),
             Op::Menu(panel) => self.popup(panel, at),
             Op::Update(action) => self.update_release(action, at, cx),
+            Op::StartChecks | Op::CancelChecks => {
+                if matches!(op, Op::StartChecks) {
+                    self.checks.start();
+                } else {
+                    self.checks.cancel();
+                }
+                self.popup(Panel::EngineChecks, at);
+            }
             #[cfg(windows)]
             Op::WindowsLinks(action) => self.windows_links(action, at),
             Op::Select(id) => self.select(id, cx),

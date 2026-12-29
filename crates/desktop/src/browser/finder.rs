@@ -96,6 +96,11 @@ impl Browser {
                 .chain(self.saved_menus())
                 .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))
+                .chain(
+                    self.items(&Panel::About)
+                        .into_iter()
+                        .filter(|e| matches!(e.op, Op::Menu(Panel::EngineChecks))),
+                )
                 .chain(self.items(&Panel::Protection).into_iter().filter(|e| {
                     matches!(
                         e.op,

@@ -380,6 +380,7 @@ impl Browser {
                             | Panel::Passwords(_)
                             | Panel::Keep(_)
                             | Panel::Destination(_)
+                            | Panel::EngineChecks
                             | Panel::Updates
                     )
                 {

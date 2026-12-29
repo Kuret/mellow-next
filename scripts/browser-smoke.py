@@ -588,6 +588,86 @@ def confirm_quit(window):
     checked("wtype", "-s", "100", "-k", "Right", "-s", "70", "-k", "Return")
 
 
+def exercise_engine_checks(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        processes = []
+        for i in (1, 2):
+            processes.append(
+                start(
+                    f"peer-{i}",
+                    BIN / "mellow-desktop",
+                    "--data",
+                    root / f"db-{i}",
+                    "--profile",
+                    db / f"peer-{i}.mellow.json",
+                )
+            )
+            wait("window layout", lambda n=i: len(windows(APP_ID)) == n)
+        first, second = processes
+        left, right = map(Window, processes)
+        left.focus()
+        time.sleep(0.3)
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GECKO if mixed else BLUE)
+        cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve()
+        original = renderer_children(first, cef)
+
+        def enter():
+            checked("wtype", "-s", "120", "-k", "Home", "-s", "80", "-k", "Return")
+
+        def offered(label):
+            r = left.get()["rect"]
+            time.sleep(0.4)
+            capture = checked("grim", "-s", "2", "-g", f"{r['x']},0 {WIDTH}x760", "-")
+            text = sp.run(
+                ["tesseract", "stdin", "stdout", "--psm", "11"],
+                input=capture, capture_output=True, timeout=6, check=True,
+            ).stdout.decode()
+            return label in re.sub("[^a-z]", "", text.lower())
+
+        key("l", value="> check engines")
+        enter()
+        wait("disposable profile", lambda: renderer_children(first, cef) - original)
+        enter()
+        wait("cancel diagnostic", lambda: renderer_children(first, cef) == original)
+        wait("retry button", lambda: offered("runagain"))
+        enter()
+        wait("another disposable profile", lambda: renderer_children(first, cef) - original)
+        checked("wtype", "-s", "60", "-k", "Escape")
+        left.pixel(GECKO if mixed else BLUE)
+        key("t", value="> check engines")
+        wait_for(lambda: offered("copyresults"), seconds=125)
+        enter()
+        time.sleep(0.3)
+        report = checked("wl-paste", "--no-newline").decode()
+        assert "Engine checks" in report and "Failed" not in report, report
+        expected = ["Chromium", "Gecko"]
+        if os.getenv("MELLOW_WEBKIT"):
+            expected.append("WebKit")
+        if os.getenv("MELLOW_CEF_UBO"):
+            expected.append("Chromium + uBO")
+        for name in expected:
+            assert re.search(rf"^{re.escape(name)} [\d.]+ · Passed", report, re.MULTILINE), report
+        assert base not in report and str(root) not in report and "Lake" not in report
+        left.pixel(GECKO if mixed else BLUE)
+        left.title("Lake journal · Mellow Next")
+        assert renderer_children(first, cef) == original
+        assert not renderer_children(second, cef)
+        assert visits["/lake"] == 1
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(GECKO if mixed else BLUE)
+        assert visits["/lake"] == 2
+        print(report)
+
+
 def exercise_quit(root, mixed):
     with (
         site() as (base, visits, _),
@@ -5275,6 +5355,9 @@ if __name__ == "__main__":
     )
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument(
+        "--engine-checks", action="store_true", help="cancel and repeat the local engine checks"
+    )
+    mode.add_argument(
         "--quit", action="store_true", help="check unsaved edits on window close"
     )
     mode.add_argument(
@@ -5421,6 +5504,8 @@ if __name__ == "__main__":
         run = (
             exercise_quit
             if args.quit
+            else exercise_engine_checks
+            if args.engine_checks
             else partial(exercise_link, change_server=args.change_server)
             if args.link or args.change_server
             else partial(

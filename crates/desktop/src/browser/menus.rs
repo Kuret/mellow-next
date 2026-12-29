@@ -952,8 +952,32 @@ impl Browser {
                 }
             }
             Updates => v.extend(self.updates.items()),
+            EngineChecks => match self.checks.state() {
+                CheckState::Running => v.push(Item::new("x", "Cancel", Op::CancelChecks)),
+                CheckState::Cancelling => {
+                    v.push(Item::new("loader-circle", "Cancelling…", Op::Disabled))
+                }
+                state => {
+                    if let Some(report) = self.checks.report() {
+                        v.push(Item::new("copy", "Copy results", Op::Copy(report)));
+                    }
+                    let label = if *state == CheckState::Idle {
+                        "Run checks"
+                    } else {
+                        "Run again"
+                    };
+                    v.push(Item::new("refresh-cw", label, Op::StartChecks));
+                }
+            },
             About => {
-                if !self.core.is_isolated() {
+                if !self.core.is_isolated() && self.preview.is_none() {
+                    let check = Item::new("monitor", "Check engines", Menu(EngineChecks));
+                    v.push(match self.checks.state() {
+                        CheckState::Running => check.hint("Running…"),
+                        CheckState::Finished if self.checks.passed() => check.hint("Passed"),
+                        CheckState::Finished => check.hint("Failed"),
+                        _ => check,
+                    });
                     v.extend(self.updates.entry());
                 }
                 v.push(Item::new("settings", "Settings", Menu(Settings)));
@@ -1036,6 +1060,7 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            EngineChecks => return ("Engine checks".into(), self.checks.summary()),
             Updates => return self.updates.header(),
             #[cfg(windows)]
             WebLinks(review) => review.header(),
@@ -1284,6 +1309,7 @@ impl Browser {
             None
         };
         let width = match panel {
+            EngineChecks => 380.,
             History | About | Updates | Interrupted | Downloads | Sites | SiteInterval
             | ConfirmSites(_) | SwitchProfile => 346.,
             Sync if self.sidebar.paired => 346.,

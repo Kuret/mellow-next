@@ -44,6 +44,7 @@ use gpui::{Image, ImageFormat, prelude::*, *};
 use mellow_desktop::{
     document::Change,
     editor::Line,
+    engine_check::{Checks, State as CheckState},
     incoming::Inbox,
     layout::{self, Pos, Rect, rect},
     page::{Adapters, Page, PageLink, Signal},
@@ -96,6 +97,7 @@ pub struct Browser {
     site_days: u16,
     files: downloads::Files,
     updates: updates::Updates,
+    checks: Checks,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
     icon_generation: u64,
     wallpaper: Arc<Image>,
@@ -214,6 +216,7 @@ impl Browser {
             site_days: 0,
             files: Default::default(),
             updates: updates::Updates::new(updates),
+            checks: Checks::default(),
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
             full: false,
@@ -484,6 +487,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.checks.cancel();
         self.cancel_drag |= cx.has_active_drag();
         self.end_comparison(cx);
         self.closing = None;
@@ -541,6 +545,8 @@ impl Browser {
         self.receive_link(cx);
         let mut change = self.reveal_switcher();
         change |= self.presentation.hide_notice();
+        change |= self.checks.poll()
+            && matches!(self.menu, Some((Panel::EngineChecks | Panel::About, _)));
         change |=
             self.updates.poll() && matches!(self.menu, Some((Panel::Updates | Panel::Settings, _)));
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
