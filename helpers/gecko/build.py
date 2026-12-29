@@ -408,6 +408,11 @@ def package_files(platform, stage):
     names = (HERE / f"{platform}.files").read_text().splitlines()
     files = runtime_files(stage, names, prefix)
     verify_stage(stage / "Resources" if mac else stage)
+    files.update(support_files(credits))
+    return files
+
+
+def support_files(credits):
     support = (
         "NOTICE.txt",
         "build.py",
@@ -418,13 +423,15 @@ def package_files(platform, stage):
         *SCRIPTS,
         *ACTORS,
     )
-    for name in support:
-        files[f"{credits}/gecko/{name}"] = HERE / name
-    return files
+    return {f"{credits}/gecko/{name}": HERE / name for name in support}
 
 
 def copy_package(platform, stage, destination):
-    for name, path in package_files(platform, stage).items():
+    copy_files(package_files(platform, stage), destination)
+
+
+def copy_files(files, destination):
+    for name, path in files.items():
         target = destination / name
         target.parent.mkdir(exist_ok=True, parents=True)
         if target.exists() or target.is_symlink():
