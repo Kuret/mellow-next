@@ -42,7 +42,7 @@ class ProbeApp final : public WebView::Application {
     Core::EventLoop& create_platform_event_loop() override { return Core::EventLoop::current(); }
     static bool owns_profile()
     {
-#ifdef MELLOW_LADYBIRD_LINKED
+#if defined(MELLOW_LADYBIRD_LINKED) && !defined(MELLOW_LADYBIRD_GUIDE)
         return Core::Environment::get("MELLOW_MODE"sv) == "ladybird-profile-2"sv
             && Core::Environment::get("MELLOW_SITES"sv).has_value();
 #else

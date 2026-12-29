@@ -1,17 +1,35 @@
 # Keep Ladybird as the top-level project. Only the Linux snapshot lab
 # uses the additional WebContent message applied by ladybird-lab.sh.
-function(mellow_probe_target)
-    # A self-contained target with no command channel or supplied URL.
-    # On macOS find the process bundle the same way upstream test-web does.
-    ladybird_utility(mellow-ladybird-check SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/local.cpp" LIBS
+function(mellow_native_helper name source)
+    ladybird_utility(${name} SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${source}" ${ARGN} LIBS
         LibMain LibGfx LibIPC LibURL LibWebCommon LibWebView)
-    add_dependencies(mellow-ladybird-check ladybird)
+    add_dependencies(${name} ladybird)
     if(APPLE)
-        add_dependencies(mellow-ladybird-check sign_ladybird_bundle)
-        target_compile_definitions(mellow-ladybird-check PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
+        add_dependencies(${name} sign_ladybird_bundle)
+        target_compile_definitions(${name} PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
     elseif(WIN32)
-        target_link_libraries(mellow-ladybird-check PRIVATE LibDevTools)
+        target_link_libraries(${name} PRIVATE LibDevTools)
     endif()
+endfunction()
+
+function(mellow_probe_target)
+    mellow_native_helper(mellow-ladybird-check local.cpp)
+    # This additional target is built explicitly on the newer pin. It
+    # accepts no page content, profile, extension or destination URL.
+    set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    set(target_script "${root}/../../crates/compare/src/target.js")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${target_script}")
+    file(READ "${target_script}" MELLOW_TARGET)
+    configure_file("${root}/target.h.in" "${CMAKE_CURRENT_BINARY_DIR}/mellow_target.h" @ONLY)
+    set(asset "${CMAKE_CURRENT_BINARY_DIR}/mellow_guide.h")
+    add_custom_command(OUTPUT "${asset}"
+        COMMAND "${Python3_EXECUTABLE}" "${root}/guide.py" "${asset}"
+        DEPENDS "${root}/guide.py" "${root}/example.html" "${root}/../../artwork/stillwater.jpg" VERBATIM)
+    mellow_native_helper(mellow-ladybird-guide guide.cpp "${asset}")
+    set_target_properties(mellow-ladybird-guide PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    target_include_directories(mellow-ladybird-guide PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(mellow-ladybird-guide PRIVATE MELLOW_LADYBIRD_LINKED=1 MELLOW_LADYBIRD_GUIDE=1)
+
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT DEFINED MELLOW_LADYBIRD_LINKED)
         return()
     endif()
@@ -21,10 +39,6 @@ function(mellow_probe_target)
     add_dependencies(mellow-ladybird ladybird)
     if(MELLOW_LADYBIRD_LINKED)
         # Only the later pin has a completion callback for js_console_input.
-        set(target_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../crates/compare/src/target.js")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${target_script}")
-        file(READ "${target_script}" MELLOW_TARGET)
-        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/target.h.in" "${CMAKE_CURRENT_BINARY_DIR}/mellow_target.h" @ONLY)
         # A separate build loads the previous XPI. No runtime switch
         # can downgrade the extension in the current helper.
         ladybird_utility(mellow-ladybird-prior SOURCES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/probe.cpp" LIBS

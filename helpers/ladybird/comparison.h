@@ -77,7 +77,14 @@ inline bool inspect(WebView::HeadlessWebView& view, FILE* output, JsonObject con
     // The Rust writer can only serialize a typed query. Quote it as a
     // JSON string literal before parsing it in the loopback test page.
     auto data = JsonValue(query.serialized()).serialized();
+#ifdef MELLOW_LADYBIRD_GUIDE
+    auto port = Core::Environment::get("MELLOW_GUIDE_PORT"sv).value_or(""sv).to_number<u16>();
+    if (!port.value_or(0))
+        return false;
+    auto script = String::formatted("JSON.stringify(({})(document, JSON.parse({}), {}))", target_script, data, *port);
+#else
     auto script = String::formatted("JSON.stringify(({})(document, JSON.parse({})))", target_script, data);
+#endif
     if (script.is_error())
         return false;
     view.js_console_input(script.release_value(), [id, output](ErrorOr<WebView::DebuggerValue> value) {
