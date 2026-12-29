@@ -34,6 +34,7 @@ pub(super) async fn engines(mut send: impl FnMut(Row)) -> State {
                 version: String::new(),
                 stage: "startup",
                 texture: false,
+                renderer: None,
                 result: None,
             },
             send: &mut send,
@@ -128,6 +129,19 @@ impl Check<'_> {
         let mut host = self.open(regular, self.site.wheel())?;
         self.observe(&*host, "Trail", Some([0xd0, 0x70, 0x14, 0xff]), COLD)
             .await?;
+        self.stage("renderer restrictions");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(status) = host.renderer_status() {
+                self.row.renderer = Some(status);
+                break;
+            }
+            if Instant::now() >= deadline {
+                self.row.renderer = Some(mellow_host::RendererStatus::Unavailable);
+                break;
+            }
+            sleep(POLL).await;
+        }
         for (stage, x, dx, dy, title) in [
             ("scroll down", 200., 0., 120., "Down"),
             ("scroll up", 200., 0., -180., "Top"),

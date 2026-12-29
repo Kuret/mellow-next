@@ -988,6 +988,11 @@ impl Browser {
                     let check = Item::new("monitor", "Check engines", Menu(EngineChecks));
                     v.push(match self.checks.state() {
                         CheckState::Running => check.hint("Running…"),
+                        CheckState::Finished
+                            if self.checks.passed() && self.checks.review_renderers() =>
+                        {
+                            check.hint("Review")
+                        }
                         CheckState::Finished if self.checks.passed() => check.hint("Passed"),
                         CheckState::Finished => check.hint("Failed"),
                         _ => check,

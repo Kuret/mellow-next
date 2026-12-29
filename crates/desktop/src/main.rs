@@ -140,12 +140,14 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(windows)]
     mellow_host::texture_probe::install(&["--probe-d3d11"]);
-    if std::env::args_os().skip(1).any(|s| s == "--check-engines") {
-        if !std::env::args_os().skip(1).eq(["--check-engines"]) {
-            eprintln!("Run --check-engines on its own.");
-            return std::process::ExitCode::FAILURE;
+    for flag in ["--check-engines", "--check-renderers"] {
+        if std::env::args_os().skip(1).any(|s| s == flag) {
+            if !std::env::args_os().skip(1).eq([flag]) {
+                eprintln!("Run {flag} on its own.");
+                return std::process::ExitCode::FAILURE;
+            }
+            return mellow_desktop::engine_check::command(flag == "--check-renderers");
         }
-        return mellow_desktop::engine_check::command();
     }
     if let Err(error) = run() {
         let message = format!("Could not open Mellow Next. {error:#}");

@@ -1,6 +1,7 @@
 //! Local diagnostics. The worker takes no account, browsing state, URL or
 //! output path. A cancelled check must release its profiles before a retry.
 mod run;
+use mellow_host::RendererStatus;
 use std::{
     sync::mpsc::{self, TryRecvError},
     time::Duration,
@@ -25,6 +26,7 @@ struct Row {
     engine: &'static str,
     version: String,
     texture: bool,
+    renderer: Option<RendererStatus>,
     stage: &'static str,
     result: Option<Result<(), &'static str>>,
 }
@@ -44,6 +46,46 @@ impl Row {
             Some(Ok(())) => format!("{label} · Passed"),
             Some(Err(reason)) => format!("{label} · Failed at {} ({reason})", self.stage),
         }
+    }
+
+    fn renderer_details(&self) -> Option<String> {
+        let detail = match self.renderer? {
+            RendererStatus::Unsupported => "Unavailable on this platform".to_string(),
+            RendererStatus::Unavailable => "Couldn’t verify the renderer process".to_string(),
+            #[cfg(target_os = "linux")]
+            RendererStatus::Linux {
+                count,
+                no_new_privs,
+                empty_caps,
+                seccomp,
+                added_filter,
+            } => {
+                let extra = match added_filter {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "unknown",
+                };
+                format!(
+                    "processes={count}, NoNewPrivs={no_new_privs}, no effective capabilities={empty_caps}, seccomp filter={seccomp}, extra filter={extra}"
+                )
+            }
+            #[cfg(windows)]
+            RendererStatus::Windows {
+                integrity,
+                restricted,
+                container,
+            } => {
+                let level = match integrity {
+                    0..0x1000 => "untrusted",
+                    0x1000..0x2000 => "low",
+                    _ => "medium or higher",
+                };
+                format!(
+                    "integrity={level} ({integrity}), restricted token={restricted}, AppContainer={container}"
+                )
+            }
+        };
+        Some(format!("{} · {detail}", self.engine))
     }
 
     fn set_version(&mut self, version: String) {
@@ -87,6 +129,28 @@ impl Checks {
             && self.rows.iter().all(|row| row.result == Some(Ok(())))
     }
 
+    /// Functional checks can run on a compatibility layer. Release checks
+    /// additionally require evidence for both primary engines and any extras.
+    fn renderer_baseline(&self) -> bool {
+        self.passed()
+            && ["Chromium", "Gecko"]
+                .iter()
+                .all(|engine| self.rows.iter().any(|row| row.engine == *engine))
+            && self.rows.iter().all(|r| {
+                r.renderer
+                    .is_some_and(RendererStatus::has_baseline_restrictions)
+            })
+    }
+
+    pub fn review_renderers(&self) -> bool {
+        self.state == State::Finished
+            && self.rows.iter().any(|row| {
+                row.renderer.is_some_and(|s| {
+                    s != RendererStatus::Unsupported && !s.has_baseline_restrictions()
+                })
+            })
+    }
+
     pub fn summary(&self) -> String {
         match self.state {
             State::Idle => return "Mellow tests scrolling, typing and saved site data on local pages. It creates temporary profiles on disk. Results stay on this device.".into(),
@@ -98,22 +162,28 @@ impl Checks {
             State::Interrupted => return "Engine checks stopped unexpectedly.".into(),
             State::Running | State::Finished => {}
         }
-        self.rows
-            .iter()
-            .map(Row::describe)
-            .collect::<Vec<_>>()
-            .join("\n")
+        let mut lines: Vec<_> = self.rows.iter().map(Row::describe).collect();
+        if self.review_renderers() {
+            lines.push("Check renderer restrictions. Choose Copy results for details.".into());
+        }
+        lines.join("\n")
     }
 
     pub fn report(&self) -> Option<String> {
         (self.worker.is_none() && !matches!(self.state, State::Idle | State::Cancelled)).then(
             || {
-                format!(
+                let mut report = format!(
                     "Mellow Next · Engine checks · {} {}\n{}",
                     std::env::consts::OS,
                     std::env::consts::ARCH,
                     self.summary()
-                )
+                );
+                let details: Vec<_> = self.rows.iter().filter_map(Row::renderer_details).collect();
+                if !details.is_empty() {
+                    report.push_str("\nRenderer restrictions on the test page\n");
+                    report.push_str(&details.join("\n"));
+                }
+                report
             },
         )
     }
@@ -193,7 +263,7 @@ impl Checks {
     }
 }
 
-pub fn command() -> std::process::ExitCode {
+pub fn command(require_renderers: bool) -> std::process::ExitCode {
     let mut checks = Checks::default();
     checks.start();
     while checks.worker.is_some() {
@@ -203,7 +273,12 @@ pub fn command() -> std::process::ExitCode {
     if let Some(report) = checks.report() {
         println!("{report}");
     }
-    if mellow_host::wait_for_renderers(Duration::from_secs(8)) && checks.passed() {
+    let acceptable = if require_renderers {
+        checks.renderer_baseline()
+    } else {
+        checks.passed()
+    };
+    if mellow_host::wait_for_renderers(Duration::from_secs(8)) && acceptable {
         std::process::ExitCode::SUCCESS
     } else {
         std::process::ExitCode::FAILURE
@@ -234,6 +309,7 @@ mod tests {
             version: String::new(),
             stage: "scroll down",
             texture: false,
+            renderer: None,
             result: None,
         }
     }
@@ -281,6 +357,56 @@ mod tests {
         assert!(stopped.poll());
         assert_eq!(*stopped.state(), State::Interrupted);
         assert!(!stopped.passed());
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn renderer_release_check_requires_both_engines_and_every_enabled_profile() {
+        #[cfg(target_os = "linux")]
+        let baseline = RendererStatus::Linux {
+            count: 2,
+            no_new_privs: true,
+            empty_caps: true,
+            seccomp: true,
+            added_filter: Some(true),
+        };
+        #[cfg(windows)]
+        let baseline = RendererStatus::Windows {
+            integrity: 0x1000,
+            restricted: true,
+            container: false,
+        };
+        let make = |name| {
+            let mut r = row(name);
+            r.renderer = Some(baseline);
+            r.result = Some(Ok(()));
+            r
+        };
+        let mut checks = Checks {
+            state: State::Finished,
+            worker: None,
+            rows: vec![make("Gecko")],
+        };
+        assert!(checks.passed());
+        assert!(!checks.renderer_baseline());
+        checks.rows.push(make("Chromium"));
+        assert!(checks.renderer_baseline());
+        assert!(!checks.review_renderers());
+        let report = checks.report().unwrap();
+        assert!(report.contains("Renderer restrictions"));
+        assert!(!report.to_ascii_lowercase().contains("pid"));
+        assert!(!report.contains("http"));
+        checks.rows.push(make("optional"));
+        checks.rows[2].renderer = Some(RendererStatus::Unavailable);
+        assert!(checks.passed());
+        assert!(!checks.renderer_baseline());
+        assert!(checks.review_renderers());
+        assert!(checks.report().unwrap().contains("verify the renderer"));
+        checks.rows[2].renderer = Some(RendererStatus::Unsupported);
+        assert!(!checks.renderer_baseline());
+        checks.rows[2].renderer = Some(baseline);
+        checks.rows[1].result = Some(Err("stopped"));
+        assert!(!checks.renderer_baseline());
     }
 
     #[test]
