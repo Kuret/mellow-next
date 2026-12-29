@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build the four desktop tools against an older distribution, offline.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+if [[ $# != 1 || $(uname -sm) != 'Linux x86_64' ]]; then
+    echo 'Usage on x64 Linux: scripts/linux-baseline.sh /path/to/debian-12-root' >&2
+    exit 2
+fi
+root=$(realpath -e -- "$1")
+if [[ ! -f $root/etc/debian_version ]] || ! grep -q '^12\.' "$root/etc/debian_version"; then
+    echo 'Choose an unpacked Debian 12 root directory.' >&2
+    exit 1
+fi
+
+obj="$PWD/target/linux-compat"
+rust=$(rustc --print sysroot)
+registry=${CARGO_HOME:-"$HOME/.cargo"}/registry
+mkdir -p "$obj"/{bin,cargo/registry}
+sources=()
+for f in Cargo.toml Cargo.lock crates vendor helpers artwork docs scripts; do
+    sources+=(--ro-bind "$PWD/$f" "/mnt/$f")
+done
+
+# Keep host configuration, build artifacts and local Cargo credentials out.
+# The pinned toolchain and crate archives are the only host build inputs.
+exec bwrap --die-with-parent --clearenv --unshare-all --new-session \
+    --ro-bind "$root" / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
+    --dir /tmp/home --tmpfs /mnt --tmpfs /opt --tmpfs /var/tmp \
+    --ro-bind "$rust" /opt/rust --bind "$obj/cargo" /var/tmp/cargo \
+    --ro-bind "$registry/index" /var/tmp/cargo/registry/index \
+    --ro-bind "$registry/cache" /var/tmp/cargo/registry/cache \
+    "${sources[@]}" --bind "$obj/bin" /mnt/target --chdir /mnt \
+    --setenv CARGO_HOME /var/tmp/cargo --setenv HOME /tmp/home \
+    --setenv PATH /opt/rust/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+    --setenv LANG C.UTF-8 --setenv CARGO_BUILD_JOBS "${CARGO_BUILD_JOBS:-7}" \
+    /bin/bash -es <<'BUILD'
+cargo build --offline --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
+cargo build --offline --locked --release -p mellow-sync --features restore --bin mellow-rescue
+BUILD
