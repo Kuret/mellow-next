@@ -263,7 +263,7 @@ enum Phase {
 
 struct Route {
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-    picker_test: Option<String>,
+    file_fixture: Option<String>,
     open: Option<Opening>,
     state: Arc<State>,
     control: Arc<Pending>,
@@ -274,6 +274,8 @@ pub(super) struct Hub {
     pub(super) capture: capture::Watch,
     can_capture: bool,
     can_transfer_files: bool,
+    #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+    test_files: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
     native: bool,
     #[cfg(target_os = "linux")]
@@ -316,7 +318,7 @@ fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
     match path {
         "editor" | "corner" | "write-state" | "read-state" | "write-saved" | "crash-view"
         | "permissions" | "observe" | "screen" | "ime" | "busy" | "cinema" | "movie"
-        | "lookout" | "preedit" | "animation" | "uploads" => Ok(None),
+        | "lookout" | "preedit" | "animation" | "uploads" | "files" => Ok(None),
         "write-filter" => Ok(Some("install")),
         "read-filter" | "picker" | "dynamic" => Ok(Some("read")),
         _ => bail!("Ladybird requires a local test page."),
@@ -328,16 +330,29 @@ impl Route {
         use mellow_surface::{DownloadCommand, DownloadEvent, UploadEvent, UploadReply};
         match event {
             WebEvent::Download(DownloadEvent::Offer(offer)) => {
+                #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                if let Some(origin) = self
+                    .file_fixture
+                    .as_deref()
+                    .and_then(|url| url.strip_suffix("/files"))
+                    && matches!(
+                        offer.url.strip_prefix(origin),
+                        Some("/file-ticket" | "/long-transfer" | "/download")
+                    )
+                    && offer.bytes.is_some_and(|size| size <= 16 * 1024 * 1024)
+                {
+                    return None;
+                }
                 Some(Control::Download(DownloadCommand::Cancel(offer.id)))
             }
             WebEvent::Upload(UploadEvent::Show(request)) => {
-                // One offline loopback test. Never grant file access to other
-                // views, downloads or media capture, even in this same helper.
+                // Bind file selection to its own offline view. Other tests
+                // can run on the same origin and in the same helper.
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                 if self
-                    .picker_test
+                    .file_fixture
                     .as_ref()
-                    .is_some_and(|url| request.matches(url))
+                    .is_some_and(|url| url.ends_with("/uploads") && request.matches(url))
                 {
                     return None;
                 }
@@ -812,6 +827,8 @@ impl Pool {
         restricted: bool,
     ) -> Result<Self> {
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        let test_files = !restricted && store.is_none() && engine == Engine::LadybirdLab;
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
         let restricted = restricted || engine == Engine::LadybirdLab;
         let saved = store.is_some();
         let store = store.map(|s| (s, engine));
@@ -823,6 +840,8 @@ impl Pool {
             #[cfg(target_os = "linux")]
             seat: (engine == Engine::WebKit).then(Mutex::default),
             can_transfer_files: !restricted,
+            #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+            test_files,
             can_capture: !restricted
                 && engine != Engine::WebKit
                 && cfg!(any(target_os = "linux", target_os = "windows")),
@@ -897,8 +916,9 @@ impl Pool {
             id,
             Route {
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-                picker_test: (self.engine == Engine::LadybirdLab && url.ends_with("/uploads"))
-                    .then(|| url.clone()),
+                file_fixture: (self.hub.test_files
+                    && (url.ends_with("/uploads") || url.ends_with("/files")))
+                .then(|| url.clone()),
                 open: Some(Opening {
                     phase: Phase::Queued,
                     size,
@@ -1090,6 +1110,9 @@ fn supervise(
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .env("MELLOW_MODE", "ladybird-profile-2");
+            if hub.test_files {
+                process.env("MELLOW_DOWNLOAD_FIXTURE", "1");
+            }
             if let Some(action) = filter {
                 process.env("MELLOW_FILTER", action);
             }
@@ -1222,7 +1245,7 @@ mod tests {
             id,
             Route {
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-                picker_test: None,
+                file_fixture: None,
                 open: Some(Opening {
                     phase: Phase::Queued,
                     size: Size::new(410, 290),
@@ -1238,7 +1261,7 @@ mod tests {
 
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     #[test]
-    fn only_the_picker_test_can_make_an_upload_offer_at_its_own_origin() {
+    fn file_tests_only_accept_their_own_operation_at_their_own_origin() {
         use mellow_surface::{
             DownloadCommand, DownloadEvent, DownloadId, DownloadOffer, UploadEvent, UploadId,
             UploadRequest,
@@ -1249,7 +1272,7 @@ mod tests {
         let mut routes = hub.routes.lock().unwrap();
         let route = routes.get_mut(&ViewId::MIN).unwrap();
         let url = "http://127.0.0.1:8080/uploads";
-        route.picker_test = Some(url.into());
+        route.file_fixture = Some(url.into());
         let upload = |origin: &str| {
             WebEvent::Upload(UploadEvent::Show(UploadRequest {
                 id: UploadId::MIN,
@@ -1273,7 +1296,30 @@ mod tests {
             }))),
             Some(Control::Download(DownloadCommand::Cancel(DownloadId::MIN)))
         );
+        let download = |url: &str, bytes| {
+            WebEvent::Download(DownloadEvent::Offer(DownloadOffer {
+                id: DownloadId::MIN,
+                url: url.into(),
+                name: "sample.txt".into(),
+                bytes,
+            }))
+        };
+        let address = "http://127.0.0.1:8080/file-ticket";
+        let ticket = download(address, Some(31));
+        assert!(route.refuse_files(&ticket).is_some());
+        route.file_fixture = Some("http://127.0.0.1:8080/files".into());
+        assert_eq!(route.refuse_files(&ticket), None);
+        for unexpected in [
+            &offer,
+            &download("http://127.0.0.1:8081/file-ticket", Some(31)),
+            &download("http://127.0.0.1:8080/file-ticket?other", Some(31)),
+            &download(address, None),
+            &download(address, Some(16 * 1024 * 1024 + 1)),
+        ] {
+            assert!(route.refuse_files(unexpected).is_some());
+        }
         assert!(routes[&ViewId::MAX].refuse_files(&offer).is_some());
+        assert!(routes[&ViewId::MAX].refuse_files(&ticket).is_some());
     }
 
     #[test]
