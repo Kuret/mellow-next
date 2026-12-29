@@ -369,6 +369,42 @@ def replay(root, command, site):
         assert image.getpixel((1484, 216))[:3] == (255, 162, 66)
     print("The 3,000-pixel marker and the one-level color change both matched.")
 
+    responsive = root / "responsive"
+    responsive.mkdir()
+    (responsive / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Responsive layout</title>
+        <style>
+          html{background:#971f05}
+          button{position:absolute;bottom:40px;right:60px;width:180px;height:120px}
+          @media (max-width:500px){button{display:none}}
+        </style>
+        <button type="button">View ship</button>
+        <script>
+          const initial = innerWidth === 371 && innerHeight === 712
+          let count = 0
+          document.querySelector("button").onclick = e => {
+            const pass = ++count === 1 && e.isTrusted && initial &&
+              innerWidth === 1280 && innerHeight === 800
+            document.documentElement.style.background = pass ? "#086c4e" : "#cc5511"
+          }
+        </script>
+    """)
+    path, _ = run(
+        "responsive", responsive,
+        ["viewport 371 712", "viewport 1280 800", "click 1130 700", "wait 250"], None,
+    )
+    with Image.open(path) as image:
+        for x in (625, 1418):
+            for y in (229, 705):
+                color = image.getpixel((x, y))[:3]
+                assert color == (8, 108, 78), (x, y, color)
+    # The comparison operates on full frames, even in a small preview.
+    _, report = run("full frames", pixels, ["viewport 1280 800", "differences"], None)
+    for engine in ("Chromium", "Gecko", "WebKit"):
+        assert f"{engine} vs Ladybird · 3000 of 1024000 pixels differ" in report, report
+    run("fit panes", site, ["viewport 360 720", "viewport fit"], "0878b3")
+    print("All four engines loaded at 371 × 712 and accepted one click at 1280 × 800.")
+
     press = "click 125 100"
     run("hover", site, ["hover 125 100"], "5544cc")
     run(
