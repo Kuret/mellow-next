@@ -129,6 +129,13 @@ scripts/desktop-lab.sh python3 scripts/graphics-smoke.py --gecko --validate --ti
 unset MELLOW_TEST_RENDER_NODE
 ```
 
+To check the first frame after a monitor change, run the two [canvas tests](../crates/host/tests/web/graphics.rs). Each cycle switches between 150%, 200%, 150% and 100% scale. One test uses a shared Gecko profile. The other uses a disposable process. `MELLOW_TEST_SCALE_CYCLES` accepts 1 to 128 and defaults to 4.
+
+```sh
+MELLOW_GECKO="$PWD/target/gecko-build/linux/dist/firefox/firefox" \
+MELLOW_TEST_SCALE_CYCLES=128 cargo test --locked -p mellow-host --test web -- canvas_scale_changes --ignored --nocapture
+```
+
 ### Test WebRender output from source
 
 The optional [source build](../helpers/gecko/compositor.py) keeps the most recent completed WebRender frame for each headless window. This experiment runs on x86-64 Linux. It keeps the [native patch](../helpers/gecko/compositor/webrender.patch) and its build tree separate from the Gecko binaries in the Windows and Linux packages.
