@@ -4967,6 +4967,136 @@ def exercise_zen_private(root, mixed):
         )
 
 
+def exercise_session_lock(root, mixed):
+    from session_lock_test import login, private_login_bus
+
+    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+        environment = private_login_bus(root, start)
+
+        def launch(i):
+            return start(
+                f"peer-{i}", BIN / "mellow-desktop", "--data", root / f"db-{i}",
+                "--profile", db / f"peer-{i}.mellow.json", env=environment,
+            )
+
+        with login(root) as session:
+            first = launch(1)
+            wait("first window", lambda: len(windows(APP_ID)) == 1)
+            launch(2)
+            wait("peer window", lambda: len(windows(APP_ID)) == 2)
+            left = Window(first)
+            left.focus()
+            key("t", value=base + "/lake")
+            left.title("Lake journal · Mellow Next")
+            left.pixel(BLUE)
+            assert session.resolved.wait(3)
+            binary = helper_binary(mixed)
+            earlier = renderer_children(first, binary)
+
+            def locked():
+                left.title("Lake journal · Mellow Next")
+                left.pixel(BLUE)
+                assert left.get()["focused"]
+                wait(
+                    "protected process exit",
+                    lambda: renderer_children(first, binary) == earlier,
+                )
+                assert visits["/lake"] == 1, visits
+
+            def unlock():
+                key("t", value="> protected space 1")
+                type_password()
+                protected_space(left)
+                key("1")
+                left.pixel(PLUM, x=420)
+
+            start_password_setup()
+            type_password()
+            type_password()
+            protected_space(left)
+            key("t", value=base + "/ridge")
+            left.pixel(PLUM, x=420)
+            if mixed:
+                choose_engine(True)
+                wait("Gecko opened the page", lambda: visits["/ridge"] == 2)
+                left.pixel(PLUM, x=420)
+            session.lock("/org/freedesktop/login1/session/c99")
+            session.changed("Active", True)
+            session.changed("LockedHint", False)
+            session.changed("IdleHint", True)
+            time.sleep(0.35)
+            left.title(PROTECTED_TITLE)
+            left.pixel(PLUM, x=420)
+            # Keep the button down across a real display change. A GPUI
+            # drag preview can outlive the Space which supplied its title.
+            pointer = start(
+                "pointer", ROOT / "target/debug/examples/smoke-pointer", root, stdin=sp.PIPE
+            )
+            wait("pointer seat", has_pointer)
+            bounds = left.get()["rect"]
+
+            def send(command):
+                pointer.stdin.write((command + "\n").encode())
+                pointer.stdin.flush()
+                time.sleep(0.055)
+
+            def move(x, y):
+                send(f"move {bounds['x'] + x} {y} {2 * WIDTH} {bounds['height']}")
+
+            def strip():
+                geometry = f"{bounds['x'] + 429},309 125x22"
+                return checked("grim", "-g", geometry, "-t", "ppm", "-").split(b"\n", 3)[-1]
+
+            before = strip()
+            move(77, 139)
+            send("press")
+            try:
+                for step in range(1, 8):
+                    move(77 + step * 49, 139 + step * 26)
+                wait("floating tab label", lambda: strip() != before)
+                (pid,) = renderer_children(first, binary) - earlier
+                with suspended(first, binary, pid):
+                    session.lock()
+                    locked()
+                    left.pixel(BLUE, x=503, y=320)
+            finally:
+                send("release")
+            print("Locking removed the dragged tab title while its renderer was stalled.")
+
+            unlock()
+            session.changed("LockedHint", True)
+            locked()
+            unlock()
+            session.changed("Active", False)
+            locked()
+            unlock()
+            key("Page_Up", shift=True)
+            left.title("Lake journal · Mellow Next")
+            assert renderer_children(first, binary) - earlier
+            session.sleep(True)
+            locked()
+            key("Page_Down", shift=True)
+            time.sleep(0.25)
+            locked()
+            print("System sleep also closed a protected Space in the background.")
+
+            unlock()
+            session.sleep(False)
+            locked()
+            unlock()
+            session.changed("LockedHint", None)
+            locked()
+            unlock()
+        locked()
+        print("The window stayed focused through lock, resume and login manager exit.")
+        with login(root, display=True) as session:
+            assert session.resolved.wait(8)
+            unlock()
+            session.lock()
+            locked()
+            print("The browser found the new display session after a restart.")
+
+
 def exercise_protected(root, mixed):
     with (
         site() as (base, visits, requests),
@@ -5244,6 +5374,9 @@ if __name__ == "__main__":
         help="check full-screen video inside a split",
     )
     mode.add_argument(
+        "--session-lock", action="store_true", help="simulate Linux screen lock and suspend"
+    )
+    mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"
     )
     mode.add_argument(
@@ -5342,6 +5475,8 @@ if __name__ == "__main__":
             if args.tools
             else exercise_isolated
             if args.isolated
+            else exercise_session_lock
+            if args.session_lock
             else exercise_protected
             if args.protected
             else exercise_large
