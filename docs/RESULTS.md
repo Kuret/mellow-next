@@ -181,6 +181,10 @@ These tests used the host kernel, software rendering and synthetic sign-ins. The
 
 ### Linux graphics
 
+The [saved setting](BUILD.md#test-the-saved-graphics-setting) worked in Chromium and Gecko on a Radeon 610M. A software override disabled imports for one launch. The next launch used the GPU at 100%, 150% and 200% scale. Choosing software rendering in Settings stopped imports after restart. Preview and protected Spaces returned software frames with GPU sharing enabled.
+
+On Sway, replacing a virtual keyboard could deliver modifier state before the next keymap was ready. The previous build crashed on its second launch in the [restart test](../scripts/wayland-keyboard.py). After the fix, F11 entered and left full screen on 100 consecutive launches with software rendering and 24 with the Radeon GPU.
+
 A Chromium WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% scale, then at 100% again, the test sampled 16 distinct frames from the compositor and checked the orientation, device scale and both corners. Finder opened over the animation and closed at each scale. Vulkan validation passed. The same check passed when the desktop window used Lavapipe and read the images back from the GPU.
 
 With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers and laptops on battery still need testing.
@@ -200,6 +204,10 @@ The [optional GPU path](BUILD.md#gecko-graphics-on-linux) passed 51 Gecko tests 
 In the same private Sway WebGL 2 test as Chromium, GPUI imported 58.2, 58.2, 57.9 and 58.5 Gecko textures per second at 100%, 150%, 200% and 100% scale. Vulkan validation passed. With Lavapipe drawing the browser window, reading the frames back from the GPU reduced the rate to 17.8 per second at 200%. After [optimizing that copy](../crates/surface/src/graphics.rs), we measured 58.4, 58.0, 58.0 and 58.4 per second. These rates measure delivery to GPUI. We still need to check energy use, other drivers and GPU reset during playback.
 
 ### Windows graphics on Linux
+
+After enabling hardware acceleration in Settings and restarting, Chromium shared Direct3D textures at 150% in GE-Proton 11 with DXVK. The [graphics test](BUILD.md#test-the-saved-graphics-setting) terminated the helper, reloaded the animation and switched to a still page and back three times. In system Wine, the same saved choice triggered the software fallback. The draft, Preview and close confirmation checks passed there.
+
+Opening a form in GE-Proton 11 triggered an access violation in `uiautomationcore.dll` when the field received focus. The shell received three frames for that tab but stopped displaying updates. [GPUI now defers foreground tasks](../vendor/gpui_platform_windows/src/draw_coordinator.rs) during presentation to avoid a nested application update. The Proton form still stalls. Native Windows testing remains open.
 
 The [Windows interface test](../scripts/windows-ui.py) ran the desktop ZIP under Proton with DXVK on a Radeon 610M. It checked the orientation, colors and motion of a WebGL 2 page at 100%, 125%, 150% and 200% scale. At each scale Finder opened over the animation and closed. Sampling 120 intervals per run gave 40.5 to 60.0 imports per second in GPUI. These figures measure imports into the shell on this Linux host. Native Windows presentation, DirectComposition and mixed-DPI displays still need hardware tests.
 
