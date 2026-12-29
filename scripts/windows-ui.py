@@ -198,6 +198,28 @@ def check_gecko_frames(root, env, executable):
     )
 
 
+def check_engines(root, env):
+    folder = root / "wine/drive_c/Mellow"
+    result = sp.run(
+        ["wine", APP, "--check-engines"],
+        cwd=folder,
+        env=env,
+        stdout=sp.PIPE,
+        timeout=180,
+        check=False,
+    )
+    report = result.stdout.decode().strip()
+    print(report)
+    result.check_returncode()
+    assert "Engine checks" in report and "Failed" not in report
+    for name in ("Chromium", "Gecko"):
+        assert any(
+            row.startswith(name + " ") and "Passed" in row
+            for row in report.splitlines()
+        ), report
+    assert not list((root / "wine/drive_c/users").glob("*/.mellow-next"))
+
+
 def check_registration(root, env, key):
     # All registry queries and the tested app must share this one-use prefix.
     if env.get("WINEPREFIX") != str(root / "wine") or root.is_symlink():
@@ -612,6 +634,7 @@ if __name__ == "__main__":
     mode.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
+    mode.add_argument("--engine-checks", action="store_true")
     mode.add_argument("--login", action="store_true")
     parser.add_argument(
         "--system-wine",
@@ -667,7 +690,10 @@ if __name__ == "__main__":
                     gecko_version(root, env)
                     if measure:
                         check_gecko_frames(root, env, binary)
-                check_window(args, start, env, root)
+                if args.engine_checks:
+                    check_engines(root, env)
+                else:
+                    check_window(args, start, env, root)
                 if args.gecko_textures:
                     data = (root / "peer-1").read_text(errors="replace")
                     if "Direct3D texture " not in data or "Readback texture" in data:
