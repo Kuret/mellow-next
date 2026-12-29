@@ -30,8 +30,7 @@ class BrowserActivityTest {
         }
     }
 
-    @Test
-    fun aReviewShowsBothNamesButNeverReplacesANewerOne() {
+    private fun withReviewPeers(run: (Session, Session) -> Unit) {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as LabApplication
         val temp = java.nio.file.Files.createTempDirectory("review").toFile()
         val profiles = temp.resolve("profiles")
@@ -47,63 +46,73 @@ class BrowserActivityTest {
             app.profiles.release(local)
             Session.open(temp.resolve("peer").path, profiles.resolve("peer-2.mellow.json").path)
                 .use { peer ->
-                    val tab = peer.openUrl("", "https://ferry.test/")
-                    waitForCore { phone.sidebar().rows.singleOrNull()?.id == tab.id }
-                    phone.setOnline(false)
-                    waitForCore { !phone.sidebar().connected }
-                    phone.perform(Action.RENAME, tab.id, "Ferry at dawn")
-                    peer.perform(Action.RENAME, tab.id, "South crossing")
-                    waitForCore { peer.sidebar().pending == 0uL }
-                    phone.setOnline(true)
-                    waitForCore { phone.editReviews("").size == 1 }
-                    val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
-                    try {
-                        val owner = screen.get().owner
-                        waitForCore { owner.partitions != null && !owner.busy }
-                        val state = checkNotNull(owner.partitions).root
-                        fun open(card: Card, name: String) {
-                            compose.runOnIdle {
-                                owner.welcome = false
-                                state.message = null
-                                state.show(card)
-                            }
-                            val button = hasText("Review conflicts") and hasClickAction()
-                            compose.waitUntil(7500) {
-                                compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty()
-                            }
-                            compose.onNode(button).performClick()
-                            val change =
-                                hasText(name) and hasText("Ferry at dawn") and hasClickAction()
-                            compose.waitUntil(7500) {
-                                compose.onAllNodes(change).fetchSemanticsNodes().isNotEmpty()
-                            }
-                            compose.onNode(change).performClick()
-                            compose.onNode(hasText("Current") and hasText(name)).assertIsDisplayed()
-                            compose
-                                .onNode(hasText("My change") and hasText("Ferry at dawn"))
-                                .assertIsDisplayed()
-                        }
-                        open(Card.Sync, "South crossing")
-                        compose.onRoot().saveScreen("name-review")
-                        peer.perform(Action.RENAME, tab.id, "North crossing")
-                        waitForCore { phone.sidebar().rows.single().title == "North crossing" }
-                        compose.onNodeWithText("Use my change").performClick()
-                        waitForCore { state.message != null }
-                        assertEquals("North crossing", phone.editReviews("").single().current)
-                        assertEquals(0uL, phone.sidebar().pending)
-                        open(Card.History, "North crossing")
-                        compose.onNodeWithText("Use my change").performClick()
-                        waitForCore { peer.sidebar().rows.single().title == "Ferry at dawn" }
-                        assertTrue(phone.editReviews("").isEmpty())
-                        assertTrue(state.tabs.isEmpty())
-                    } finally {
-                        screen.pause().stop().destroy()
-                    }
+                    run(phone, peer)
                 }
         } finally {
             relay.destroy()
             if (!relay.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) relay.destroyForcibly()
             temp.deleteRecursively()
+        }
+    }
+
+    private fun reviewScreen(run: (BrowserState) -> Unit) {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val owner = screen.get().owner
+            waitForCore { owner.partitions != null && !owner.busy }
+            val state = checkNotNull(owner.partitions).root
+            compose.runOnIdle { owner.welcome = false }
+            run(state)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun aReviewShowsBothNamesButNeverReplacesANewerOne() = withReviewPeers { phone, peer ->
+        val tab = peer.openUrl("", "https://ferry.test/")
+        waitForCore { phone.sidebar().rows.singleOrNull()?.id == tab.id }
+        phone.setOnline(false)
+        waitForCore { !phone.sidebar().connected }
+        phone.perform(Action.RENAME, tab.id, "Ferry at dawn")
+        peer.perform(Action.RENAME, tab.id, "South crossing")
+        waitForCore { peer.sidebar().pending == 0uL }
+        phone.setOnline(true)
+        waitForCore { phone.editReviews("").size == 1 }
+        reviewScreen { state ->
+            fun open(card: Card, name: String) {
+                compose.runOnIdle {
+                    state.message = null
+                    state.show(card)
+                }
+                val button = hasText("Review conflicts") and hasClickAction()
+                compose.waitUntil(7500) {
+                    compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(button).performClick()
+                val change = hasText(name) and hasText("Ferry at dawn") and hasClickAction()
+                compose.waitUntil(7500) {
+                    compose.onAllNodes(change).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(change).performClick()
+                compose.onNode(hasText("Current") and hasText(name)).assertIsDisplayed()
+                compose
+                    .onNode(hasText("My change") and hasText("Ferry at dawn"))
+                    .assertIsDisplayed()
+            }
+            open(Card.Sync, "South crossing")
+            compose.onRoot().saveScreen("name-review")
+            peer.perform(Action.RENAME, tab.id, "North crossing")
+            waitForCore { phone.sidebar().rows.single().title == "North crossing" }
+            compose.onNodeWithText("Use my change").performClick()
+            waitForCore { state.message != null }
+            assertEquals("North crossing", phone.editReviews("").single().current)
+            assertEquals(0uL, phone.sidebar().pending)
+            open(Card.History, "North crossing")
+            compose.onNodeWithText("Use my change").performClick()
+            waitForCore { peer.sidebar().rows.single().title == "Ferry at dawn" }
+            assertTrue(phone.editReviews("").isEmpty())
+            assertTrue(state.tabs.isEmpty())
         }
     }
 
