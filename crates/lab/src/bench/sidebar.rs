@@ -65,7 +65,10 @@ fn library(tabs: u64) -> impl Iterator<Item = Command> {
 }
 
 async fn seed(client: &Client, tabs: u64) -> Result<u64> {
-    ensure!((2..=10_000).contains(&tabs), "Choose 2 to 10,000 tabs.");
+    ensure!(
+        (2..=10_000).contains(&tabs),
+        "Choose between 2 and 10,000 tabs."
+    );
     ensure!(
         client.snapshot().applied == 0,
         "Expected an empty display trial."
@@ -87,7 +90,7 @@ async fn seed(client: &Client, tabs: u64) -> Result<u64> {
     .await??;
     ensure!(
         state.applied == size && state.pending == 0 && state.conflicts == 0,
-        "Couldn’t load the test folder."
+        "Could not load the test folder."
     );
     Ok(size)
 }

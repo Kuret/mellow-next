@@ -254,7 +254,7 @@ def upload_trials(root, author, templates, rounds, trace, metadata, sample):
         for line in reversed(lines):
             if line.startswith(f"Upload {through} ".encode()):
                 return json.loads(line.split(b" ", 2)[2])
-        raise RuntimeError("The test relay did not report the reconnect time.")
+        raise RuntimeError("The test relay did not report the upload times.")
 
     for i in range(rounds):
         opening = i % 2 == 0
@@ -658,7 +658,7 @@ def observe_failure(loads, path):
                 with path.open("xb") as output:
                     output.write(frame)
             except (OSError, sp.SubprocessError) as capture_error:
-                error.add_note(f"Could not keep the test display capture ({capture_error}).")
+                error.add_note(f"Could not save the test display capture ({capture_error}).")
         raise
 
 
@@ -1003,7 +1003,7 @@ def main():
     parser.add_argument(
         "--folder-tabs",
         type=int,
-        help="Load a folder with 2 to 10,000 tabs in the same Space before timing",
+        help="Load a folder with 2 to 10,000 tabs in the visible Space before timing",
     )
     parser.add_argument(
         "--failure-frame", type=Path,
