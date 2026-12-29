@@ -23,6 +23,8 @@ mod panes;
 mod preedit;
 mod presentation;
 mod preview;
+#[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+pub(super) mod sample;
 mod selection;
 mod sidebar;
 mod site_data;

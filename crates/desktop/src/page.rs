@@ -264,6 +264,20 @@ impl Adapters {
         choices
     }
 
+    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    pub fn fixture_group(self, list: &str) -> Option<(Self, usize)> {
+        let names = list.split(',').collect::<Vec<_>>();
+        if !names.contains(&"Ladybird") {
+            return None;
+        }
+        let group = self.comparisons().into_iter().find(|group| {
+            group.available().count() == names.len()
+                && group.available().all(|n| names.contains(&n))
+        })?;
+        let leader = group.available().position(|n| n == names[0])?;
+        Some((group, leader))
+    }
+
     pub fn resolve(self, requested: &str) -> &'static str {
         self.available()
             .find(|&name| name == requested)
@@ -1092,6 +1106,27 @@ mod tests {
         assert!(!eligible("https://127.0.0.1:7890@host.invalid/field-check"));
         assert!(!eligible("http://127.0.0.1:7890/write-filter"));
         assert!(!eligible("https://127.0.0.1:7890/field-check?save#x"));
+    }
+
+    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[test]
+    fn fixture_groups_require_named_peers_and_resolve_the_first_leader() {
+        let all = Adapters(15);
+        assert_eq!(all.fixture_group("Ladybird,Gecko"), Some((Adapters(10), 1)));
+        assert_eq!(
+            all.fixture_group("WebKit,Chromium,Ladybird"),
+            Some((Adapters(13), 1))
+        );
+        for group in [
+            "",
+            "Ladybird",
+            "Gecko,WebKit",
+            "Chromium,Ladybird,Ladybird",
+            "Unknown,Ladybird",
+        ] {
+            assert_eq!(all.fixture_group(group), None, "{group}");
+        }
+        assert_eq!(Adapters(10).fixture_group("Chromium,Ladybird"), None);
     }
 
     #[test]

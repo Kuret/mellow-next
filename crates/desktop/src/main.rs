@@ -146,6 +146,10 @@ fn start_session(options: &Options) -> Result<Session> {
 }
 
 fn run() -> Result<()> {
+    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    if std::env::args().nth(1).as_deref() == Some("--compare-fixture") {
+        return browser::sample::run(std::env::args().skip(2).collect());
+    }
     let options = options()?;
     let session = match start_session(&options) {
         Ok(session) => Arc::new(session),
