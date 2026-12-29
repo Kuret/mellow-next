@@ -188,7 +188,7 @@ def _start_sway(directory, width, height, start):
 
 
 @contextmanager
-def headless_display(directory, width, height=760, *, keyring=False):
+def window_session(directory, *, keyring=False):
     previous = os.environ.copy()
     children = []
 
@@ -204,6 +204,7 @@ def headless_display(directory, width, height=760, *, keyring=False):
         # Never connect a virtual keyboard or capture tool to a user session.
         for key in (
             "DISPLAY",
+            "XAUTHORITY",
             "WAYLAND_DISPLAY",
             "WAYLAND_SOCKET",
             "SWAYSOCK",
@@ -219,33 +220,16 @@ def headless_display(directory, width, height=760, *, keyring=False):
             XDG_CONFIG_HOME=str(directory / "config"),
             XDG_DATA_HOME=str(directory / "data"),
             XDG_CACHE_HOME=str(directory / "cache"),
-            XDG_SESSION_TYPE="wayland",
-            WLR_HEADLESS_OUTPUTS="1",
-            XDG_CURRENT_DESKTOP="sway",
-            WLR_BACKENDS="headless",
-            WLR_RENDERER="pixman",
-            WLR_LIBINPUT_NO_DEVICES="1",
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(directory / "bus"),
         )
-        if node := os.environ.get("MELLOW_TEST_RENDER_NODE"):
-            if (
-                not re.fullmatch(r"/dev/dri/renderD[0-9]+", node)
-                or not Path(node).is_char_device()
-            ):
-                raise RuntimeError("Choose a DRM render node for the GPU test.")
-            os.environ.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=node)
         if keyring:
             _private_keyring(directory, start)
-        if hyprland_test.requested():
-            if not keyring:
-                _private_bus(directory, start, os.environ.copy())
-            hyprland_test.launch(directory, width, height, start, wait_for)
-        else:
-            _start_sway(directory, width, height, start)
         yield start
     except BaseException:
         for path in (
             directory / "compositor",
+            directory / "xserver",
+            directory / "openbox",
             directory / "hyprland-log",
             directory / "peer-1",
             directory / "peer-restored",
@@ -265,6 +249,33 @@ def headless_display(directory, width, height=760, *, keyring=False):
                 child.wait()
         os.environ.clear()
         os.environ.update(previous)
+
+
+@contextmanager
+def headless_display(directory, width, height=760, *, keyring=False):
+    with window_session(directory, keyring=keyring) as start:
+        os.environ.update(
+            XDG_SESSION_TYPE="wayland",
+            WLR_HEADLESS_OUTPUTS="1",
+            XDG_CURRENT_DESKTOP="sway",
+            WLR_BACKENDS="headless",
+            WLR_RENDERER="pixman",
+            WLR_LIBINPUT_NO_DEVICES="1",
+        )
+        if node := os.environ.get("MELLOW_TEST_RENDER_NODE"):
+            if (
+                not re.fullmatch(r"/dev/dri/renderD[0-9]+", node)
+                or not Path(node).is_char_device()
+            ):
+                raise RuntimeError("Choose a DRM render node for the GPU test.")
+            os.environ.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=node)
+        if hyprland_test.requested():
+            if not keyring:
+                _private_bus(directory, start, os.environ.copy())
+            hyprland_test.launch(directory, width, height, start, wait_for)
+        else:
+            _start_sway(directory, width, height, start)
+        yield start
 
 
 @contextmanager
