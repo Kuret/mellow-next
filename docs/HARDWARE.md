@@ -70,6 +70,15 @@ Finally, the app chooses **Insert “Café 42”**. Both pages must receive one 
 
 The pages and profiles belong to the checks app. **Unavailable** means this version of System WebView lacks separate profiles or isolated scripts. **Copy results** copies the Android API level, the two engine names and the outcome. A failure includes the step and the reason. The report excludes page titles and addresses. Switching back to **Site data** shows its own result.
 
+## Check Android uBlock Origin
+
+1. Open **Mellow Checks → uBlock Origin**. Choose **Install uBlock Origin for this test**. The app downloads [Mozilla’s signed extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) over HTTPS. The extension can read and change ordinary test pages and update its filter lists. It runs in the separate checks app. Your browser keeps its own copy and settings.
+2. Tap **Close Mellow Checks**, open it again from the launcher and tap **Check first page**. The other checks stay unavailable until the test extension is removed. You can choose **Remove test extension** to stop here.
+3. Keep the app open. The first ordinary page and its service worker each try one direct request and one redirect. With the extension running, all four should be blocked. On the isolated tab and the ordinary page after removal, all four should reach the local server. An isolated tab can report that service workers are unavailable.
+4. Choose **Copy results**. A missing control request or an unavailable worker on either ordinary page prevents a pass. The check reports the sample ad result separately. A filter list can block network requests while leaving the sample ad visible.
+
+If the app stops during installation or removal, reopen it and remove the test copy before starting over. Check the popup, picker and site exceptions separately in the [engine lab](#check-blocking-and-storage-in-the-engine-lab).
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.

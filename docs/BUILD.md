@@ -457,6 +457,15 @@ The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/St
 
 The [restart check](HARDWARE.md#check-android-site-data-after-a-restart) runs in Mellow Checks. The second launch binds the original loopback port to keep the same origin. Only a new process can use the saved test, and it can use it once. The [JVM tests](../android/app/src/test/java/app/mellownext/lab/RestartStorageTest.kt) cover cancellation, Chromium missing on the second launch and an Activity that reopens in the same process.
 
+The [uBlock Origin check](HARDWARE.md#check-android-ublock-origin) uses the same [local page](../crates/probe/src/filter.html) as the Linux [engine tests](../crates/host/tests/web/filter_probe.rs). Mellow Next and Mellow Checks wait for GeckoView’s extension startup callback before sending the first request with uBlock Origin enabled. The local server counts the requests that actually arrive. Run the desktop tests from the project root with the three helpers from the extracted Linux package.
+
+```sh
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
+export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
+export MELLOW_CEF_UBO="$MELLOW_BIN/cef-ubo/mellowcef"
+cargo test --locked -p mellow-host --features extension-tests --test web filter_probe:: -- --ignored --nocapture
+```
+
 The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/LinkedInputInstrumentedTest.kt) runs the same [tap and swipe sequence](../android/app/src/deviceCheck/shared/app/mellownext/lab/GestureTrial.kt) as **Mellow Checks**. It needs a WebView with named profiles and [JavaScript injection in a separate world](https://developer.android.com/reference/androidx/webkit/WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD). The [JVM test](../android/app/src/test/java/app/mellownext/lab/GestureTrialTest.kt) uses simulated page responses. The [desktop test](../crates/host/tests/web/comparison.rs) exercises the real page with mouse input in Chromium and Gecko.
 
 ### Apple builds
