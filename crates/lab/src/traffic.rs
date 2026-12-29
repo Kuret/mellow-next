@@ -33,6 +33,13 @@ impl Traffic {
         Metered(listener, self.0.clone())
     }
 
+    pub fn measure(
+        &self,
+        tcp: TcpStream,
+    ) -> impl AsyncRead + AsyncWrite + Unpin + Send + 'static + use<> {
+        Metered::socket(tcp, &self.0)
+    }
+
     // Only attribute a connection time when a single socket was added.
     pub fn accepted_since(&self, start: Instant, count: u64) -> Option<u128> {
         let last = self.0.accepted.lock().unwrap();
@@ -63,6 +70,15 @@ impl Traffic {
 
 struct Metered<T>(T, Arc<Totals>);
 
+impl Metered<TcpStream> {
+    fn socket(tcp: TcpStream, stats: &Arc<Totals>) -> Self {
+        let mut last = stats.accepted.lock().unwrap();
+        *last = Some(Instant::now());
+        stats.connections.fetch_add(1, Relaxed);
+        Metered(tcp, stats.clone())
+    }
+}
+
 impl Listener for Metered<TcpListener> {
     type Io = Metered<TcpStream>;
     type Addr = SocketAddr;
@@ -70,12 +86,7 @@ impl Listener for Metered<TcpListener> {
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         let (tcp, addr) = Listener::accept(&mut self.0).await;
         let _ = tcp.set_nodelay(true);
-        {
-            let mut last = self.1.accepted.lock().unwrap();
-            *last = Some(Instant::now());
-            self.1.connections.fetch_add(1, Relaxed);
-        }
-        (Metered(tcp, self.1.clone()), addr)
+        (Metered::socket(tcp, &self.1), addr)
     }
 
     fn local_addr(&self) -> io::Result<Self::Addr> {

@@ -8,7 +8,7 @@ publish.workspace = true
 anyhow.workspace = true
 axum = "0.8"
 mellow-model.workspace = true
-mellow-relay.workspace = true
+mellow-relay = { workspace = true, features = ["lab"] }
 mellow-sync.workspace = true
 mellow-wire.workspace = true
 serde_json.workspace = true

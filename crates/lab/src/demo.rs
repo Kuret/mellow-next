@@ -1,5 +1,6 @@
 //! One command for a disposable same-machine trial. Bind before writing any
 //! credentials so that another local listener can never take the chosen port.
+mod direct;
 use crate::traffic::Traffic;
 use anyhow::{Context, Result, ensure};
 use axum::serve::ListenerExt;
@@ -10,10 +11,16 @@ use tokio::{net::TcpListener, process::Command, task::JoinSet};
 struct Local {
     listener: TcpListener,
     log: Log,
+    identity: Option<mellow_wire::direct::Identity>,
     _link: Option<super::network::Link>,
 }
 
-async fn prepare(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<Local> {
+async fn prepare(
+    profiles: &Path,
+    count: usize,
+    rtt: Option<u64>,
+    direct_tls: bool,
+) -> Result<Local> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = listener.local_addr()?;
     let link = match rtt {
@@ -21,12 +28,17 @@ async fn prepare(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<Loca
         None => None,
     };
     let address = link.as_ref().map_or(server, |link| link.address);
-    let endpoint = format!("ws://{address}/v1/live");
-    super::setup(profiles, &endpoint, count)?;
+    let identity = if direct_tls {
+        Some(direct::provision(profiles, &listener, address, count).await?)
+    } else {
+        super::setup(profiles, &format!("ws://{address}/v1/live"), count)?;
+        None
+    };
     let log = Log::open(&profiles.join("relay.sqlite"))?;
     Ok(Local {
         listener,
         log,
+        identity,
         _link: link,
     })
 }
@@ -35,12 +47,22 @@ async fn serve(
     Local {
         listener,
         log,
+        identity,
         _link,
     }: Local,
     traffic: Option<Traffic>,
-) -> std::io::Result<()> {
+) -> Result<()> {
+    if let Some(identity) = identity {
+        if let Some(stats) = traffic {
+            return mellow_relay::serve_direct_local(listener, log, identity, move |tcp| {
+                stats.measure(tcp)
+            })
+            .await;
+        }
+        return mellow_relay::serve_direct(listener, log, identity).await;
+    }
     if let Some(stats) = traffic {
-        return axum::serve(stats.listen(listener), router(log)).await;
+        return Ok(axum::serve(stats.listen(listener), router(log)).await?);
     }
     axum::serve(
         listener.tap_io(|tcp| {
@@ -48,16 +70,21 @@ async fn serve(
         }),
         router(log),
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 pub async fn local(
     profiles: &Path,
     count: usize,
     rtt: Option<u64>,
+    direct_tls: bool,
     traffic: Option<Traffic>,
 ) -> Result<()> {
-    let server = serve(prepare(profiles, count, rtt).await?, traffic.clone());
+    let server = serve(
+        prepare(profiles, count, rtt, direct_tls).await?,
+        traffic.clone(),
+    );
     if let Some(stats) = traffic {
         // Only the explicit measurement mode takes control of stdin.
         let relay = tokio::spawn(server);
@@ -78,10 +105,11 @@ pub async fn with_author(
     profiles: &Path,
     count: usize,
     rtt: Option<u64>,
+    direct_tls: bool,
     traffic: Option<Traffic>,
 ) -> Result<()> {
     ensure!(matches!(count, 2 | 5), "Choose two or five test windows.");
-    let server = prepare(profiles, count + 1, rtt).await?;
+    let server = prepare(profiles, count + 1, rtt, direct_tls).await?;
     let profile = serde_json::from_reader(std::fs::File::open(
         profiles.join(format!("peer-{}.mellow.json", count + 1)),
     )?)?;
@@ -102,7 +130,7 @@ pub async fn run(count: usize) -> Result<()> {
     );
     let root = tempfile::Builder::new().prefix("mellow-demo-").tempdir()?;
     let profiles = root.path().join("profiles");
-    let server = serve(prepare(&profiles, count, None).await?, None);
+    let server = serve(prepare(&profiles, count, None, false).await?, None);
     println!("This demo is temporary. Closing all windows deletes the test profiles.");
     let mut windows = JoinSet::new();
     for index in 1..=count {

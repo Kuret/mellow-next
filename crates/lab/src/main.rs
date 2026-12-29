@@ -37,6 +37,12 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
         "Choose between 2 and 32 devices."
     );
     validate_endpoint(endpoint)?;
+    new_directory(dir)?;
+    let mut db = Log::create(&dir.join("relay.sqlite"))?;
+    write_profiles(dir, &profiles(&mut db, endpoint, count)?)
+}
+
+fn new_directory(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -44,8 +50,11 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
     }
     #[cfg(not(unix))]
     DirBuilder::new().create(dir)?;
-    let mut db = Log::create(&dir.join("relay.sqlite"))?;
-    for (i, p) in profiles(&mut db, endpoint, count)?.into_iter().enumerate() {
+    Ok(())
+}
+
+fn write_profiles(dir: &Path, profiles: &[Profile]) -> Result<()> {
+    for (i, p) in profiles.iter().enumerate() {
         let path = dir.join(format!("peer-{}.mellow.json", i + 1));
         let mut options = OpenOptions::new();
         #[cfg(unix)]
@@ -54,9 +63,10 @@ fn setup(dir: &Path, endpoint: &str, count: usize) -> Result<()> {
             options.mode(0o600);
         }
         let file = options.write(true).create_new(true).open(path)?;
-        serde_json::to_writer_pretty(&file, &p)?;
+        serde_json::to_writer_pretty(&file, p)?;
         file.sync_all()?;
     }
+    let count = profiles.len();
     println!("Created {count} private test profiles. Use a different file on each device.");
     Ok(())
 }
@@ -75,15 +85,19 @@ async fn main() -> Result<()> {
                 }
                 _ => (args, None),
             };
+            let (args, direct_tls) = match args {
+                [args @ .., flag] if flag == "--direct-tls" => (args, true),
+                _ => (args, false),
+            };
             ensure!(
                 args.len() <= 1,
-                "Expected an optional round trip in milliseconds and an optional --traffic flag."
+                "Use [RTT_MS] [--direct-tls] [--traffic] after the peer count."
             );
             let rtt = args.first().map(|arg| arg.parse()).transpose()?;
             if cmd == "local" {
-                demo::local(Path::new(dir), count.parse()?, rtt, meter).await
+                demo::local(Path::new(dir), count.parse()?, rtt, direct_tls, meter).await
             } else {
-                demo::with_author(Path::new(dir), count.parse()?, rtt, meter).await
+                demo::with_author(Path::new(dir), count.parse()?, rtt, direct_tls, meter).await
             }
         }
         [cmd, dir, endpoint, count] if cmd == "init" => {
@@ -109,7 +123,7 @@ async fn main() -> Result<()> {
         }
         [cmd, seed, actions] if cmd == "faults" => faults::run(seed.parse()?, actions.parse()?),
         _ => bail!(
-            "Use mellow-lab demo PEERS, local DIRECTORY PEERS [RTT_MS] [--traffic], resume-local DIRECTORY PEERS [RTT_MS] [--traffic], init DIRECTORY ENDPOINT PEERS, {}bench PEERS ACTIONS TRACE.jsonl, burst PEERS TABS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS.",
+            "Use mellow-lab demo PEERS, local DIRECTORY PEERS [RTT_MS] [--direct-tls] [--traffic], resume-local DIRECTORY PEERS [RTT_MS] [--direct-tls] [--traffic], init DIRECTORY ENDPOINT PEERS, {}bench PEERS ACTIONS TRACE.jsonl, burst PEERS TABS TRACE.jsonl, network PEERS ACTIONS RTT_MS TRACE.jsonl, resume PEERS TRIALS TRACE.jsonl or faults SEED ACTIONS.",
             if cfg!(target_os = "linux") {
                 "trial DIRECTORY, "
             } else {
