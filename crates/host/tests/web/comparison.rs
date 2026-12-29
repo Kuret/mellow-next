@@ -409,3 +409,46 @@ fn gecko_reports_whole_css_pixels_for_a_fractional_pane() -> Result<()> {
         if *id == query.id && viewport.width.get() == 278 && viewport.height.get() == 576)
     })
 }
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn comparison_checks_both_fields_before_inserting_a_sample() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/sample", a.origin))?;
+    let submit = |pair: &mut Pair, x, y| {
+        let at = Point::from_ratio(x, y).unwrap();
+        let requests = pair
+            .replay
+            .sample_text(pair.now(), pair.replay.leader(), at);
+        pair.perform(requests)
+    };
+    pair.title("Search")?;
+    // One populated field, then a password field. In both cases not
+    // even a beforeinput event should reach the first, empty control.
+    for (x, expected) in [(0.23, 1), (0.73, 0)] {
+        pair.change_leader(0);
+        submit(&mut pair, x, 0.78)?;
+        assert_eq!(
+            pair.replay.stopped(),
+            Some(Stopped {
+                pane: expected,
+                reason: Reason::Sensitive
+            })
+        );
+    }
+    for (leader, x, y, title) in [(0, 0.23, 0.18, "Sample 1 1"), (1, 0.54, 0.48, "Sample 2 2")] {
+        pair.change_leader(leader);
+        submit(&mut pair, x, y)?;
+        assert_eq!(pair.replay.stopped(), None);
+        assert!(pair.replay.settled());
+        pair.title(title)?;
+        submit(&mut pair, x, y)?;
+        assert_eq!(
+            pair.replay.stopped(),
+            Some(Stopped {
+                pane: leader,
+                reason: Reason::Sensitive
+            })
+        );
+    }
+    Ok(())
+}

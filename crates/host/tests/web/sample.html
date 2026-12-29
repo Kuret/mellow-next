@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Search</title>
+<style>
+  body {margin:0; background:#1470d0}
+  input,textarea {position:absolute; left:12vw; width:24vw; height:12vh; box-sizing:border-box}
+  #note {left:42vw; top:42vh}
+  #query {top:12vh}
+  #saved {top:72vh}
+  #secret {top:72vh;left:62vw}
+  @supports (-moz-appearance:none) { #query {left:62vw} }
+</style>
+<input id=query type=search>
+<textarea id=note></textarea>
+<input id=saved>
+<input id=secret type=password>
+<script>
+  if (CSS.supports("-moz-appearance","none"))
+    document.querySelector("#saved").value = "Local draft";
+  let before = 0, after = 0, invalid = false;
+  function report() {
+    document.title = invalid ? "Unexpected input" : "Sample " + before + " " + after;
+  }
+  for (const name of ["beforeinput","input","click","keydown","submit","focusin"]) {
+    addEventListener(name, e => {
+      if (!["query","note"].includes(e.target.id) ||
+          !["beforeinput","input"].includes(name) ||
+          e.data !== "Café 42" || e.inputType !== "insertText") invalid = true;
+      if (name === "beforeinput") {
+        if (e.target.value !== "" || !e.cancelable) invalid = true;
+        before++;
+      } else {
+        if (e.target.value !== "Café 42") invalid = true;
+        after++;
+        report();
+      }
+    });
+  }
+</script>
