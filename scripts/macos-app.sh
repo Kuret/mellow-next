@@ -22,6 +22,9 @@ cp artwork/lucide/LICENSE "$contents/Resources/Credits/lucide-license.txt"
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$contents/Resources/Credits/"
 cp target/release/mellow-{desktop,lab,relay} "$contents/MacOS/"
 cp artwork/Info.plist "$contents/Info.plist"
+if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 ]]; then
+    plutil -remove NSAppTransportSecurity "$contents/Info.plist"
+fi
 plutil -lint "$contents/Info.plist"
 
 icon=ios/MellowNext/Assets.xcassets/AppIcon.appiconset/Mellow.png

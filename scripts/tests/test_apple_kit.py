@@ -1,3 +1,4 @@
+import plistlib
 import runpy
 import subprocess as sp
 import tempfile
@@ -9,6 +10,19 @@ kit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "apple-kit.py"))
 
 
 class AppleKit(unittest.TestCase):
+    def test_mac_webkit_http_exceptions_cover_only_the_two_loopback_literals(self):
+        manifest = kit["ROOT"] / "artwork" / "Info.plist"
+        policy = plistlib.loads(manifest.read_bytes())["NSAppTransportSecurity"]
+        self.assertEqual(
+            policy,
+            {
+                "NSExceptionDomains": {
+                    host: {"NSExceptionAllowsInsecureHTTPLoads": True}
+                    for host in ("127.0.0.1", "::1")
+                }
+            },
+        )
+
     def test_device_and_simulator_are_different_platforms(self):
         check = kit["check_platform"]
         for target, names in [
