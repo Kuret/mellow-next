@@ -15,7 +15,7 @@ Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Lin
 
 The [Elaris bridge](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/bridge/README.md) keeps Ladybird as the top-level CMake project. It exposes a C interface, maps the browser’s tabs to engine views and decides which sessions can access extensions. It can also keep an optional spare renderer.
 
-Mellow adds a [build target](../helpers/ladybird/project.cmake) to Ladybird’s CMake project. The native check can build from unpatched upstream sources. The Linux snapshot lab applies patches for [text input](../helpers/ladybird/ime-target.patch) and [file selection](../helpers/ladybird/file-target.patch) to its cached Ladybird sources. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Recheck the helper and both patches at every Ladybird upgrade. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
+Mellow adds a [build target](../helpers/ladybird/project.cmake) to Ladybird’s CMake project. The native check can build from unpatched upstream sources. The Linux snapshot lab applies patches for [text input](../helpers/ladybird/ime-target.patch), [file selection](../helpers/ladybird/file-target.patch) and [download approval](../helpers/ladybird/download-target.patch) to its cached Ladybird sources. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Recheck the helper and all three patches at every Ladybird upgrade. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
 
 ## Native check
 
@@ -261,6 +261,12 @@ The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separat
 - **Busy page.** The helper answered while a page was busy. The [renderer check](../helpers/ladybird/comparison.h) waited for the page itself to respond without running JavaScript in the tab.
 - **Stalled helper.** With the profile process suspended, the host discarded its frames and events immediately. A second profile still accepted typing. Reopening the first waited for the old writer to stop and restored the last saved sign-in. The old helper, its observed children and its temporary directory were gone. Three consecutive runs passed.
 
+### Download approval
+
+The [offline download test](../crates/host/tests/web/ladybird_process.rs) opens one page in a temporary profile. Only that page can offer a download. The [snapshot patch](../helpers/ladybird/download-target.patch) lets Mellow hold the original response to a top-level GET while it waits for approval. [Ladybird’s downloader](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/FileDownloader.cpp#L226-L252) then writes the approved response to a numbered temporary file. The suggested name never determines the path. The host can collect the file once. Downloads stay off in the comparison window.
+
+In ten consecutive runs, the test saw no file before approval. Hiding the tab cancelled the offer. A second tab could neither accept the offer nor collect the file. The server saw no second request. The [transfer tests](../crates/host/tests/web/downloads.rs) also checked a redirect that needed the current sign-in cookie, cancellation during a slow transfer, a download link and a refused form submission. The helper accepts only three paths on the same local origin and requires a known size of at most 16 MiB.
+
 ### File selection
 
 Only the [offline file selection test](../crates/host/tests/web/ladybird_profiles.rs) can pass files to Ladybird. It uses a temporary profile and files it creates itself. The comparison window has no file picker.
@@ -285,5 +291,5 @@ The first run failed because the saved site-data path exceeded the [Unix socket 
 
 1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Check frame delivery and power use on real pages.
 2. Check browsing history, extension permissions and filter list updates on real sites. Test hardware keyboard layouts and input methods in extension pages.
-3. Repeat the certificate, permission, external link and file checks in each platform’s native sandbox. Test with a registered app for the external link. Once downloads are available, ask where to save each file before writing it. Confirm that a crashed or stalled renderer leaves Mellow responsive.
+3. Repeat the certificate, permission, external link and file checks in each platform’s native sandbox. Test with a registered app for the external link. For downloads, test a system save dialog, cancellation and cleanup after interruption. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test signed updates to the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.

@@ -19,4 +19,4 @@ The page opens at `/case/compare`. Keep assets in the site directory and use rel
 
 In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders or pause linked input. In the Ladybird pane, use the pointer and navigation keys. Typing is disabled. Press Escape to close.
 
-The `credits` folder contains the pinned versions, the Ladybird patches for text input and file selection, and license notices.
+The `credits` folder contains the pinned versions, the Ladybird patches for text input, file selection and download approval, and license notices.
