@@ -572,6 +572,7 @@ impl WgpuContext {
         }
 
         // Test each adapter by creating a device and configuring the surface
+        let mut skipped_lavapipe = false;
         for adapter in adapters {
             let info = adapter.get_info();
 
@@ -581,6 +582,18 @@ impl WgpuContext {
                     info.name,
                     info.backend
                 );
+                continue;
+            }
+
+            // Debian 12's software Vulkan configures successfully, then presents
+            // black frames under X11. The same driver presents correctly via EGL.
+            if blank_software_surface(
+                info.backend,
+                info.device_type,
+                &info.driver,
+                &info.driver_info,
+            ) {
+                skipped_lavapipe = true;
                 continue;
             }
 
@@ -612,6 +625,11 @@ impl WgpuContext {
             }
         }
 
+        if skipped_lavapipe {
+            anyhow::bail!(
+                "Mesa 22.3 software Vulkan can show a blank window. Install Mesa’s OpenGL and EGL drivers or update Mesa."
+            )
+        }
         anyhow::bail!("No GPU adapter found that can configure the display surface")
     }
 
@@ -802,9 +820,48 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn blank_software_surface(
+    backend: wgpu::Backend,
+    device_type: wgpu::DeviceType,
+    driver: &str,
+    driver_info: &str,
+) -> bool {
+    backend == wgpu::Backend::Vulkan
+        && device_type == wgpu::DeviceType::Cpu
+        && driver == "llvmpipe"
+        && driver_info.starts_with("Mesa 22.3.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DeviceErrorState, parse_pci_id};
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn only_affected_software_vulkan_skips_surface_creation() {
+        use super::blank_software_surface;
+        use wgpu::{
+            Backend::{Gl, Vulkan},
+            DeviceType::{Cpu, IntegratedGpu},
+        };
+        let old = "Mesa 22.3.6 (LLVM 15.0.6)";
+        assert!(blank_software_surface(Vulkan, Cpu, "llvmpipe", old));
+        assert!(!blank_software_surface(Gl, Cpu, "llvmpipe", old));
+        assert!(!blank_software_surface(
+            Vulkan,
+            Cpu,
+            "llvmpipe",
+            "Mesa 26.3.0"
+        ));
+        assert!(!blank_software_surface(
+            Vulkan,
+            IntegratedGpu,
+            "llvmpipe",
+            old
+        ));
+        assert!(!blank_software_surface(Vulkan, Cpu, "other", old));
+    }
 
     #[test]
     fn device_errors_are_observed_independently() {
