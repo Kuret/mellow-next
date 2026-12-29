@@ -16,7 +16,7 @@ impl Page {
         match event {
             UploadEvent::Show(request)
                 if !protected
-                    && self.focused
+                    && self.focused == Some(true)
                     && self.upload.is_none()
                     && self.question.is_none()
                     && self.accepts_page_request()
@@ -52,7 +52,7 @@ impl Page {
 
     pub fn upload_target(&self, ticket: u64) -> Option<UploadTarget> {
         let (live, request) = self.pending_upload()?;
-        if ticket != live || !self.focused {
+        if ticket != live || self.focused != Some(true) {
             return None;
         }
         self.host.as_ref()?.upload_target(request.id)
@@ -62,7 +62,7 @@ impl Page {
         if self.upload.as_ref().is_none_or(|u| u.ticket != ticket) {
             return false;
         }
-        let allow = self.focused && self.pending_upload().is_some();
+        let allow = self.focused == Some(true) && self.pending_upload().is_some();
         let selection = self.upload.take().unwrap();
         let Some(host) = &self.host else {
             return false;

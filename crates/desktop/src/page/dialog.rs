@@ -11,7 +11,7 @@ pub(super) struct Question {
 
 impl Page {
     fn accepts_dialog(&self, request: &PageDialog) -> bool {
-        self.focused
+        self.focused == Some(true)
             && self.upload.is_none()
             && self.accepts_page_request()
             && request.matches(&self.document.url)

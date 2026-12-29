@@ -91,7 +91,9 @@ pub struct Page {
     pub engine: &'static str,
     preview: bool,
     version: String,
-    focused: bool,
+    // Helpers do not agree on an initial keyboard focus. Always send the
+    // first actual state, including for a tab that starts in front.
+    focused: Option<bool>,
     pub char_key: Option<(u16, u32)>,
     size: Size,
     host: Option<Box<dyn Host>>,
@@ -459,7 +461,7 @@ impl Page {
             reader: Default::default(),
             visible: true,
             fullscreen: None,
-            focused: true,
+            focused: None,
             char_key: None,
             size,
             started: Instant::now(),
@@ -539,7 +541,7 @@ impl Page {
 
     pub fn text_focus(&self) -> Option<&TextFocus> {
         (self.visible
-            && self.focused
+            && self.focused == Some(true)
             && self.host.is_some()
             && self.stalled().is_none()
             && self.panel == BlockerPanel::Closed
@@ -652,11 +654,11 @@ impl Page {
             host.freeze(!visible);
             self.visible = visible;
         }
-        if self.focused != focused {
+        if self.focused != Some(focused) {
             self.text_focus.reset();
             self.char_key = None;
             host.web(WebAction::Focus(focused));
-            self.focused = focused;
+            self.focused = Some(focused);
             if focused {
                 self.touched = Instant::now();
             }
