@@ -8,6 +8,8 @@ pub mod graphics;
 mod graphics;
 pub mod incoming;
 pub mod layout;
+#[cfg(target_os = "linux")]
+pub mod linux_links;
 pub mod page;
 pub mod switcher;
 #[cfg(windows)]
