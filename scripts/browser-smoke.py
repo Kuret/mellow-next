@@ -661,6 +661,12 @@ def exercise_engine_checks(root, mixed):
             expected.append("Chromium + uBO")
         for name in expected:
             assert re.search(rf"^{re.escape(name)} [\d.]+ · Passed", report, re.MULTILINE), report
+            assert re.search(
+                rf"^{re.escape(name)} · processes=[1-9]\d*, NoNewPrivs=true, "
+                r"no effective capabilities=true, seccomp filter=true, extra filter=yes$",
+                report,
+                re.MULTILINE,
+            ), report
         assert base not in report and str(root) not in report and "Lake" not in report
         left.pixel(GECKO if mixed else BLUE)
         left.title("Lake journal · Mellow Next")

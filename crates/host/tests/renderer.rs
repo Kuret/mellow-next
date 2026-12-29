@@ -18,7 +18,7 @@ async fn inspect(host: &dyn Host) -> Result<RendererStatus> {
             match event {
                 WebEvent::Title { title, .. } if title == "Trail" => loaded = true,
                 WebEvent::RendererProcess(_) => {
-                    anyhow::bail!("A process ID escaped the supervisor.")
+                    anyhow::bail!("The renderer process ID reached the UI.")
                 }
                 _ => {}
             }

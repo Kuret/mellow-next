@@ -248,6 +248,13 @@ def check_engines(root, env):
             row.startswith(name + " ") and "Passed" in row
             for row in report.splitlines()
         ), report
+        # A working test under Wine is not evidence of a native sandbox.
+        assert re.search(
+            rf"^{name} · integrity=[a-z ]+ \(\d+\), "
+            r"restricted token=(?:true|false), AppContainer=(?:true|false)$",
+            report,
+            re.MULTILINE,
+        ), report
     assert not list((root / "wine/drive_c/users").glob("*/.mellow-next"))
     assert not list((root / "wine/drive_c").rglob("mellow-check-*"))
 
