@@ -126,19 +126,19 @@ private suspend fun exercise(
     val actions = MobileActions(extension = { app.blocker })
     var report = StorageProgress()
     var wrongIcon = false
-    val stores = mutableMapOf<String, MobileSites>()
-    try {
+    val stores = StorageRecords(File(app.noBackupFilesDir, "device-check-sites"))
+    stores.use(app::eraseSites) {
         StorageTrial(
                 origin,
                 engine,
                 app::eraseSites,
+                record = stores::record,
                 onVisit = { step ->
                     check(step.ordinal == report.visit)
                     report = report.copy(step = step)
                     progress(report)
                 },
             ) { tab, probe, restored ->
-                tab.sites?.let { stores[it.key] = it }
                 val driver = actions.factory(tab)
                 tab.driver = driver
                 val view = driver.attach(frame.context)
@@ -159,21 +159,5 @@ private suspend fun exercise(
             .run()
         check(report.visit == visitCount)
         if (wrongIcon) throw StorageFailure(StorageIssue.Icon)
-    } finally {
-        // A provider can defer deleting an open named profile until restart.
-        // Never reuse its ID, even if an earlier run was cancelled.
-        withContext(NonCancellable) {
-            withTimeoutOrNull(12_000) {
-                for (site in stores.values) {
-                    try {
-                        app.eraseSites(site, separate = engine == Engine.Chromium)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // Only the disposable checks package owns these markers.
-                    }
-                }
-            }
-        }
     }
 }

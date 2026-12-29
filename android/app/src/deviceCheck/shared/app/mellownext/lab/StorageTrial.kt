@@ -34,6 +34,7 @@ internal class StorageTrial(
     private val engine: Engine,
     private val erase: suspend (MobileSites, Boolean) -> Boolean,
     private val onVisit: (StorageStep) -> Unit = {},
+    private val record: suspend (MobileSites, Engine) -> Unit = { _, _ -> },
     private val sample: suspend (MobileTab, Page, Boolean) -> Unit,
 ) {
     private val profiles = engine == Engine.Chromium
@@ -57,6 +58,14 @@ internal class StorageTrial(
         val tab = checkNotNull(state.current)
         check(tab.engine == engine && tab.id == id)
         try {
+            // A protected tab deliberately has no public sites handle. The
+            // owning Space knows the profile that was actually assigned.
+            if (profiles || !state.separate) {
+                val sites = checkNotNull(state.sites)
+                if (state.separate) check(tab.partition?.profile == sites.webView)
+                else check(tab.sites === sites)
+                record(sites, engine)
+            }
             sample(tab, probe, restored)
         } finally {
             state.closeTab(id, confirm = false)

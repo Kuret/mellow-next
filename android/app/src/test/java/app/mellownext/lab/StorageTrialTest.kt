@@ -20,10 +20,15 @@ class StorageTrialTest {
             val visits = mutableSetOf<String>()
             val steps = mutableListOf<StorageStep>()
             val retired = mutableSetOf<String>()
+            val cleanup = mutableSetOf<String>()
             StorageTrial(
                     session,
                     engine,
                     onVisit = { steps.add(it) },
+                    record = { sites, owner ->
+                        assertEquals(engine, owner)
+                        cleanup.add(if (owner == Engine.Chromium) sites.webView else sites.gecko)
+                    },
                     erase = { sites, _ ->
                         assertTrue(retired.add(sites.key))
                         true
@@ -57,6 +62,9 @@ class StorageTrialTest {
             assertEquals(16, visits.size)
             assertEquals(StorageStep.entries, steps)
             assertEquals(4, known.values.toSet().size)
+            val persistent = known.keys.filterNot { it.startsWith("isolated-") }.toSet()
+            assertEquals(persistent, cleanup)
+            assertEquals(if (engine == Engine.Gecko) 2 else 7, cleanup.size)
             assertEquals(if (engine == Engine.Gecko) 2 else 3, retired.size)
         }
     }
