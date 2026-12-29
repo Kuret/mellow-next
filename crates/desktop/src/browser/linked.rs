@@ -1,6 +1,7 @@
 //! An opt-in local testing surface. The normal window, tab selection, saved
 //! split and engine profiles remain intact until the comparison is closed.
 use super::*;
+mod inspect;
 use mellow_desktop::page::comparison::{Comparison, Pane};
 use mellow_host::compare::{Key, Reason};
 
@@ -12,6 +13,11 @@ pub(super) enum Control {
     Reset(bool),
     End(bool),
     Scale(i16),
+    Inspect,
+    Originals,
+    Tolerance,
+    Reference(usize),
+    Live,
 }
 
 fn engine_version(pane: &Pane) -> &str {
@@ -124,7 +130,34 @@ impl Browser {
         let Some(scene) = &mut self.linked else {
             return;
         };
+        if scene.inspection().is_some()
+            && !matches!(
+                control,
+                Control::End(_)
+                    | Control::Originals
+                    | Control::Tolerance
+                    | Control::Reference(_)
+                    | Control::Live
+            )
+        {
+            return;
+        }
         match control {
+            Control::Inspect => {
+                scene.inspect();
+            }
+            Control::Originals => scene.toggle_originals(),
+            Control::Reference(i) => {
+                if let Some(view) = scene.inspection() {
+                    scene.select_reference(i, view.exact(), cx);
+                }
+            }
+            Control::Tolerance => {
+                if let Some(view) = scene.inspection() {
+                    scene.select_reference(view.reference(), !view.exact(), cx);
+                }
+            }
+            Control::Live => scene.exit_inspection(cx),
             Control::Pause => scene.separate(),
             Control::Lead(i) => scene.resume(i),
             Control::Resume => scene.resume(scene.leader()),
@@ -324,6 +357,12 @@ impl Browser {
                 Control::Reset(false),
                 cx,
             ));
+        if scene.panes.iter().all(|pane| pane.image.is_some()) {
+            content = content.child(
+                self.comparison_button("layers", "Compare pixels", Control::Inspect, cx)
+                    .when(!scene.can_inspect(), |el| el.opacity(0.5).cursor_default()),
+            );
+        }
         if !short {
             content = content.child(
                 div()
@@ -471,10 +510,31 @@ impl Browser {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Stateful<Div> {
-        let p = self.theme;
         let scene = self.linked.as_mut().unwrap();
         scene.resize(self.content, w.scale_factor());
         let scene = self.linked.as_deref().unwrap();
+        if let Some(view) = scene.inspection() {
+            root = self.inspection_view(root, scene, view, w, cx);
+        } else {
+            root = self.live_comparison(root, scene, w, cx);
+        }
+        if let Some(dialog) = self.close_view(cx) {
+            return root.child(dialog);
+        }
+        if self.menu.is_some() {
+            root = root.child(self.render_menu(w, cx));
+        }
+        root
+    }
+
+    fn live_comparison(
+        &self,
+        mut root: Stateful<Div>,
+        scene: &Comparison,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let p = self.theme;
         for (i, pane) in scene.panes.iter().enumerate() {
             let interactive = scene.interactive(i);
             let radius = px(if self.full { 0. } else { 10. });
@@ -600,14 +660,7 @@ impl Browser {
                 root = root.child(self.comparison_caption(scene, pane, i, bounds, cx));
             }
         }
-        root = root.child(self.comparison_sidebar(scene, w, cx));
-        if let Some(dialog) = self.close_view(cx) {
-            return root.child(dialog);
-        }
-        if self.menu.is_some() {
-            root = root.child(self.render_menu(w, cx));
-        }
-        root
+        root.child(self.comparison_sidebar(scene, w, cx))
     }
 
     pub(super) fn comparison_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
@@ -617,6 +670,38 @@ impl Browser {
         let Some(scene) = self.linked.as_mut() else {
             return;
         };
+        if cmd && name == "d" && !k.modifiers.shift {
+            if !e.is_held {
+                if scene.inspection().is_some() {
+                    scene.exit_inspection(cx);
+                } else {
+                    scene.inspect();
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(view) = scene.inspection() {
+            let action = match name {
+                "escape" => Some(Control::Live),
+                "w" if cmd => Some(Control::End(false)),
+                "space" if !cmd => Some(Control::Originals),
+                "1" | "2" | "3" | "4" if cmd && !k.modifiers.shift => {
+                    let i = usize::from(name.as_bytes()[0] - b'1');
+                    (i < scene.panes.len() && i != view.reference())
+                        .then_some(Control::Reference(i))
+                }
+                _ => None,
+            };
+            if !e.is_held
+                && let Some(control) = action
+            {
+                self.run(Op::Linked(control), w, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if name == "escape" || (cmd && name == "w") {
             if !e.is_held {
                 self.run(Op::Linked(Control::End(false)), w, cx);
