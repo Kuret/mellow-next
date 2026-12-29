@@ -310,19 +310,25 @@ fn a_delayed_focus_change_after_press_never_retargets_or_duplicates_the_gesture(
         );
         let p = inspect(&r.input(10, 0, action(Action::Release)), 0);
         let t = inspect(&r.answer(12, 0, ok(p, HERE)), 1);
-        let again = inspect(&r.answer(14, 1, Reply::stopped(t.id, Reason::Focus)), 0);
+        assert!(
+            r.answer(14, 1, Reply::stopped(t.id, Reason::Focus))
+                .is_empty()
+        );
+        assert!(r.tick(29).is_empty());
+        let again = inspect(&r.tick(30), 0);
+        assert!(r.tick(31).is_empty());
         assert_ne!(again.id, p.id);
         let mut source = ok(again, HERE);
         if changed {
             sample(&mut source).target.node = [0; 2];
         }
-        let commands = r.answer(20, 0, source);
+        let commands = r.answer(32, 0, source);
         if changed {
             assert!(commands.iter().all(|i| i.command == Command::Cancel));
             assert_eq!(r.stopped().unwrap().reason, Reason::Control);
         } else {
             let target = inspect(&commands, 1);
-            assert_eq!(r.answer(22, 1, ok(target, THERE)), sent(Action::Release));
+            assert_eq!(r.answer(34, 1, ok(target, THERE)), sent(Action::Release));
         }
     }
 }
@@ -526,4 +532,87 @@ fn a_late_rejection_during_sample_insertion_blocks_the_next_gesture() {
     assert!(r.needs_decision());
     assert!(r.resume(0));
     assert!(r.settled());
+}
+#[test]
+fn queued_release_gets_a_fresh_focus_check_after_the_press_reaches_all_four_views() {
+    let mut r = Replay::new(4, 0).unwrap();
+    let press = inspect(&r.input(0, 0, action(Action::Press)), 0);
+    assert!(r.input(1, 0, action(Action::Release)).is_empty());
+    let followers = r.answer(110, 0, ok(press, HERE));
+    for pane in 1..=2 {
+        let target = inspect(&followers[pane - 1..pane], pane);
+        assert!(r.answer(151, pane, ok(target, THERE)).is_empty());
+    }
+    let last = inspect(&followers[2..], 3);
+    let out = r.answer(160, 3, ok(last, THERE));
+    assert!(out[..4].iter().all(|i| matches!(
+        i.command,
+        Command::Deliver(Gesture {
+            action: Action::Press,
+            ..
+        })
+    )));
+    let release = inspect(&out[4..], 0);
+    let original = r.answer(168, 0, ok(release, HERE));
+    let stale = inspect(&original[0..1], 1);
+    let late = inspect(&original[1..2], 2);
+    assert!(
+        r.answer(180, 1, Reply::stopped(stale.id, Reason::Focus))
+            .is_empty()
+    );
+    assert!(r.answer(183, 2, ok(late, THERE)).is_empty());
+    assert!(r.stopped().is_none());
+    assert!(!r.settled());
+    let retry = inspect(&r.tick(196), 0);
+    assert_ne!(release.id, retry.id);
+    let fresh = r.answer(213, 0, ok(retry, HERE));
+    assert_eq!(fresh.len(), 3);
+    for pane in 1..=2 {
+        let test = inspect(&fresh[pane - 1..pane], pane);
+        assert!(r.answer(227, pane, ok(test, THERE)).is_empty());
+    }
+    assert!(r.answer(231, 2, ok(late, THERE)).is_empty());
+    let commands = r.answer(232, 3, ok(inspect(&fresh[2..], 3), THERE));
+    assert_eq!(commands.len(), 4);
+    assert!(commands.iter().all(|i| matches!(
+        i.command,
+        Command::Deliver(Gesture {
+            action: Action::Release,
+            ..
+        })
+    )));
+    assert!(r.settled());
+}
+
+#[test]
+fn focus_mismatch_cancels_the_press_on_timeout_or_interruption() {
+    for interrupt in [false, true] {
+        let mut r = Replay::new(2, 0).unwrap();
+        assert_eq!(
+            cycle(&mut r, 0, Action::Press, Purpose::Press),
+            sent(Action::Press)
+        );
+        let drag = inspect(&r.input(103, 0, action(Action::Motion)), 0);
+        let target = inspect(&r.answer(110, 0, ok(drag, HERE)), 1);
+        assert!(
+            r.answer(123, 1, Reply::stopped(target.id, Reason::Focus))
+                .is_empty()
+        );
+        let (commands, reason) = if interrupt {
+            (r.invalidate(1, Reason::Layout), Reason::Layout)
+        } else {
+            let probe = inspect(&r.tick(142), 0);
+            let fresh = inspect(&r.answer(172, 0, ok(probe, HERE)), 1);
+            (
+                r.answer(207, 1, Reply::stopped(fresh.id, Reason::Focus)),
+                Reason::Focus,
+            )
+        };
+        assert_eq!(commands.len(), 2);
+        assert!(commands.iter().all(|i| i.command == Command::Cancel));
+        assert_eq!(r.stopped().unwrap().reason, reason);
+        assert!(r.resume(0));
+        assert!(r.tick(350).is_empty());
+        assert!(r.settled());
+    }
 }

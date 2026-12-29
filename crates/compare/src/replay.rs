@@ -3,6 +3,10 @@ use std::collections::VecDeque;
 
 const LIMIT: usize = 8;
 const MAX_WAIT_MS: u64 = 650;
+// A press reaches each native view separately. Start this window at
+// delivery, even if probing the hover and press took several frames.
+const FOCUS_WINDOW_MS: u64 = 200;
+const FOCUS_RECHECK_MS: u64 = 16;
 const SETTLE_MS: u64 = 240;
 const VERIFY_SCROLL_MS: u64 = 180;
 
@@ -66,11 +70,17 @@ struct Step {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct FocusCheck {
+    target: Target,
+    due: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Waiting {
     step: Step,
     id: NonZeroU32,
     hits: [Option<Sample>; LIMIT],
-    settling: Option<(Target, u8)>,
+    settling: Option<FocusCheck>,
 }
 
 impl Waiting {
@@ -94,7 +104,7 @@ pub struct Replay {
     leader: usize,
     next: u32,
     stopped: Option<Stopped>,
-    down: bool,
+    pressed_at: Option<u64>,
     pending: Option<Waiting>,
     queue: VecDeque<(u64, Gesture)>,
     settle: Option<Step>,
@@ -110,7 +120,7 @@ impl Replay {
             leader,
             next: 0,
             stopped: None,
-            down: false,
+            pressed_at: None,
             pending: None,
             queue: VecDeque::new(),
             settle: None,
@@ -123,7 +133,10 @@ impl Replay {
     /// No gesture, hit test or correction is outstanding. A leader change
     /// here cannot interrupt an in-flight button or a settling scroll.
     pub fn settled(&self) -> bool {
-        !self.down && self.pending.is_none() && self.queue.is_empty() && self.settle.is_none()
+        self.pressed_at.is_none()
+            && self.pending.is_none()
+            && self.queue.is_empty()
+            && self.settle.is_none()
     }
     pub fn stopped(&self) -> Option<Stopped> {
         self.stopped
@@ -140,7 +153,7 @@ impl Replay {
         self.pending = None;
         self.settle = None;
         self.queue.clear();
-        if std::mem::take(&mut self.down) {
+        if self.pressed_at.take().is_some() {
             (0..self.count)
                 .map(|pane| Instruction {
                     pane,
@@ -155,7 +168,7 @@ impl Replay {
     /// Called on navigation, zoom or resize. A stale hit must never
     /// authorize a click in the replacement document or viewport.
     pub fn invalidate(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
-        if self.down
+        if self.pressed_at.is_some()
             || self.pending.is_some_and(|p| {
                 matches!(p.step.purpose, Purpose::SampleField | Purpose::InsertSample)
                     || p.step.gesture.is_some_and(|g| g.action != Action::Motion)
@@ -256,7 +269,7 @@ impl Replay {
     ) -> Vec<Instruction> {
         if self.stopped.is_some()
             || self.leader != pane
-            || self.down
+            || self.pressed_at.is_some()
             || self.pending.is_some()
             || !self.queue.is_empty()
         {
@@ -284,7 +297,7 @@ impl Replay {
         if self.stopped.is_some() {
             return Vec::new();
         }
-        if let Some(wait) = self.pending {
+        if let Some(wait) = self.pending.as_mut() {
             if now.saturating_sub(wait.step.entered) > MAX_WAIT_MS {
                 let pane = if wait.hits[self.leader].is_none() {
                     self.leader
@@ -296,6 +309,12 @@ impl Replay {
                 };
                 return self.stop(pane, Reason::Timeout);
             }
+            if let Some(check) = &mut wait.settling
+                && check.due.is_some_and(|at| now >= at)
+            {
+                check.due = None;
+                return vec![wait.request(self.leader, None)];
+            }
             return Vec::new();
         }
         let step = if let Some((entered, g)) = self.queue.pop_front() {
@@ -303,15 +322,15 @@ impl Replay {
                 return self.stop(self.leader, Reason::Timeout);
             }
             let purpose = match g.action {
-                Action::Motion if self.down => Purpose::Drag,
+                Action::Motion if self.pressed_at.is_some() => Purpose::Drag,
                 Action::Motion => Purpose::Hover,
-                Action::Press if !self.down => Purpose::Press,
-                Action::Release if self.down => Purpose::Release,
+                Action::Press if self.pressed_at.is_none() => Purpose::Press,
+                Action::Release if self.pressed_at.is_some() => Purpose::Release,
                 Action::Wheel { dx, dy } if dx.unsigned_abs() > dy.unsigned_abs() => {
                     Purpose::ScrollX
                 }
                 Action::Wheel { dy, .. } if dy != 0 => Purpose::ScrollY,
-                Action::Navigation(_) if !self.down => Purpose::Keyboard,
+                Action::Navigation(_) if self.pressed_at.is_none() => Purpose::Keyboard,
                 _ => return self.stop(self.leader, Reason::Interrupted),
             };
             if purpose != Purpose::Hover {
@@ -359,7 +378,7 @@ impl Replay {
         })
     }
 
-    fn inspect(&mut self, step: Step, settling: Option<(Target, u8)>) -> Vec<Instruction> {
+    fn inspect(&mut self, step: Step, settling: Option<FocusCheck>) -> Vec<Instruction> {
         let Some(next) = self.next_id() else {
             return self.stop(self.leader, Reason::Interrupted);
         };
@@ -370,6 +389,9 @@ impl Replay {
             settling,
         };
         self.pending = Some(wait);
+        if settling.is_some() {
+            return Vec::new();
+        }
         vec![wait.request(self.leader, None)]
     }
 
@@ -412,6 +434,7 @@ impl Replay {
         };
         if pane >= self.count
             || reply.id() != wait.id
+            || wait.settling.is_some_and(|check| check.due.is_some())
             || wait.hits[pane].is_some()
             || (wait.step.purpose != Purpose::InsertSample
                 && pane != self.leader
@@ -427,16 +450,18 @@ impl Replay {
             // still has its focus change queued. Recheck both documents and
             // the exact hit before moving or releasing. Never repeat a press.
             Err(Reason::Focus)
-                if self.down
+                if self
+                    .pressed_at
+                    .is_some_and(|at| now.saturating_sub(at) < FOCUS_WINDOW_MS)
                     && pane != self.leader
-                    && matches!(wait.step.purpose, Purpose::Drag | Purpose::Release)
-                    && now.saturating_sub(wait.step.entered) < 100
-                    && wait.settling.is_none_or(|(_, n)| n < 4) =>
+                    && matches!(wait.step.purpose, Purpose::Drag | Purpose::Release) =>
             {
                 let step = wait.step;
-                let first = wait.hits[self.leader].unwrap().target;
-                let n = wait.settling.map_or(1, |(_, n)| n + 1);
-                return self.inspect(step, Some((first, n)));
+                let check = FocusCheck {
+                    target: wait.hits[self.leader].unwrap().target,
+                    due: Some(now.saturating_add(FOCUS_RECHECK_MS)),
+                };
+                return self.inspect(step, Some(check));
             }
             Err(why) => return self.stop(pane, why),
             Ok(sample) => sample,
@@ -458,7 +483,7 @@ impl Replay {
             if wait.step.purpose != Purpose::Keyboard && sample.at != wait.step.at {
                 return self.stop(pane, Reason::Layout);
             }
-            if let Some((old, _)) = wait.settling
+            if let Some(FocusCheck { target: old, .. }) = wait.settling
                 && (old.page != sample.target.page || old.node != sample.target.node)
             {
                 return self.stop(pane, Reason::Control);
@@ -490,8 +515,8 @@ impl Replay {
         let mut out = Vec::new();
         if let Some(gesture) = wait.step.gesture {
             match wait.step.purpose {
-                Purpose::Press => self.down = true,
-                Purpose::Release => self.down = false,
+                Purpose::Press => self.pressed_at = Some(now),
+                Purpose::Release => self.pressed_at = None,
                 Purpose::ScrollX | Purpose::ScrollY => {
                     let purpose = if wait.step.purpose == Purpose::ScrollX {
                         Purpose::AlignX
