@@ -79,6 +79,23 @@ fn label(cell: Rect) -> (Rect, Option<Rect>) {
     (page, Some(rect(x, page.bottom().into(), width, h)))
 }
 
+fn next_zoom(value: u16, delta: i16) -> u16 {
+    // Preserve the usual ten-point steps and stop at quarter scales too.
+    const STOPS: &[u16] = &[
+        50, 60, 70, 75, 80, 90, 100, 110, 120, 125, 130, 140, 150, 160, 170, 175, 180, 190, 200,
+    ];
+    match delta.signum() {
+        1 => STOPS.iter().copied().find(|&n| n > value).unwrap_or(200),
+        -1 => STOPS
+            .iter()
+            .copied()
+            .rev()
+            .find(|&n| n < value)
+            .unwrap_or(50),
+        _ => 100,
+    }
+}
+
 impl Pane {
     pub fn css_viewport(&self) -> Option<(u16, u16)> {
         let size = self.measurement.size?;
@@ -173,6 +190,18 @@ impl Pane {
                 host.send(Input::Resize(size));
             }
         }
+    }
+
+    fn zoom(&mut self, percent: u16) {
+        self.port.reset();
+        self.measurement = Measurement::new(Instant::now());
+        // A pending old frame can have exactly the new frame's dimensions.
+        // Leave the displayed surface in place, but do not target it.
+        if let Some(host) = &self.host {
+            drop(host.take_surface());
+        }
+        self.awaiting_frame = true;
+        self.web(Web::Zoom(percent));
     }
 
     fn presented(&self) -> bool {
@@ -375,20 +404,18 @@ impl Comparison {
         }
     }
     pub fn change_zoom(&mut self, delta: i16) {
-        let zoom = if delta == 0 {
-            100
-        } else {
-            (self.zoom as i16 + delta).clamp(50, 200) as u16
-        };
+        self.set_zoom(next_zoom(self.zoom, delta));
+    }
+
+    pub fn set_zoom(&mut self, percent: u16) {
+        let zoom = percent.clamp(50, 200);
         if zoom == self.zoom {
             return;
         }
         self.invalidate(self.leader(), Reason::Layout);
         self.zoom = zoom;
         for pane in &mut self.panes {
-            pane.port.reset();
-            pane.measurement = Measurement::new(Instant::now());
-            pane.web(Web::Zoom(self.zoom));
+            pane.zoom(self.zoom);
         }
     }
 
@@ -652,6 +679,45 @@ mod tests {
         pane.awaiting_frame = false;
         assert!(pane.ready());
         assert_eq!(pane.css_viewport(), None);
+    }
+
+    #[test]
+    fn zoom_holds_input_until_a_new_frame_at_the_same_pixel_size() {
+        let mut pane = Pane::new("Test", "", rect(0., 0., 720., 486.), 1.5);
+        pane.shared = true;
+        pane.loading = false;
+        pane.failed = false;
+        pane.image = image(1, 1, vec![0; 4]);
+        pane.awaiting_frame = false;
+        assert!(pane.ready());
+        let original = pane.size;
+        pane.zoom(125);
+        assert!(pane.image.is_some());
+        assert_eq!(pane.size, original);
+        assert!(!pane.ready());
+        pane.zoom(100);
+        assert!(!pane.ready());
+        pane.awaiting_frame = false;
+        assert!(pane.ready());
+    }
+
+    #[test]
+    fn presets_include_quarter_scales_in_both_directions() {
+        assert_eq!(next_zoom(50, -10), 50);
+        assert_eq!(next_zoom(200, 10), 200);
+        let mut value = 50;
+        let mut stops = vec![value];
+        while value < 200 {
+            let next = next_zoom(value, 10);
+            assert!(next > value);
+            assert_eq!(next_zoom(next, -10), value);
+            assert_eq!(next_zoom(next, 0), 100);
+            stops.push(next);
+            value = next;
+        }
+        for quarter in [75, 100, 125, 150, 175] {
+            assert!(stops.contains(&quarter));
+        }
     }
 
     #[test]

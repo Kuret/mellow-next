@@ -318,6 +318,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                   signal("ready");
                   let wide=false;
                   addEventListener("resize", () => {
+                    signal("viewport/"+innerWidth+"/"+innerHeight);
                     if (innerWidth > 750) {
                       wide = true;
                       signal("wide");
@@ -1789,6 +1790,29 @@ def exercise_groups(left, right, send, base, visits, mixed):
     )
 
 
+def zoom_comparison(visits, panes, width, height, capture):
+    # The layout viewport can differ by a CSS pixel between engines.
+    # Require each page to observe 125%, including the one with focus.
+    for _ in range(3):
+        key("equal")
+    target = round(((width - 239 - 6 * (panes - 1)) // panes) / 1.25)
+    tall = round((height - 40) / 1.25)
+
+    def resized():
+        sizes = {}
+        for path in visits.copy():
+            match = re.fullmatch(r"/observe/(\d+)/viewport/(\d+)/(\d+)", path)
+            if match:
+                lane, w, h = map(int, match.groups())
+                if abs(w - target) <= 1 and abs(h - tall) <= 1:
+                    sizes[lane] = (w, h)
+        return len(sizes) == panes
+
+    wait("125% zoom in every pane", resized)
+    time.sleep(0.3)
+    capture("zoomed")
+
+
 def check_nested_scroll(visits, panes=(0, 1)):
     # The lists have different content heights. Compare the final scroll
     # fractions after both engines have processed the wheel gesture.
@@ -1874,6 +1898,8 @@ def exercise_linked(left, right, send, base, visits, mixed):
         wait("comparison width", lambda: left.get()["rect"]["width"] == WIDTH)
         time.sleep(0.25)
         assert visits["/compare"] == 3, visits
+        if mixed:
+            zoom_comparison(visits, 2, WIDTH, height, capture)
         button = 805 if mixed else 299
         x = 590 if mixed else 232
         move(button, 117)
@@ -2045,6 +2071,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         )
         time.sleep(0.55)
         capture("together")
+        zoom_comparison(visits, len(lanes), width, height, capture)
         assert visits[route] == 2 + len(lanes), visits
         # The Ladybird snapshot also supports -moz-appearance and puts
         # the same button on the right, like Gecko.
