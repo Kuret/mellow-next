@@ -173,16 +173,16 @@ pub(super) fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(Edit
     let blocked = if large {
         Some("This split has too many panes to review here. Adjust it in the sidebar.")
     } else if multiple {
-        Some("These tabs now belong to different splits. Choose the tabs again in the sidebar.")
+        Some("These tabs now belong to different splits. Set up the split again in the sidebar.")
     } else if labels.len() != all.len() {
-        Some("A tab has closed or moved out of this Space. Choose the tabs again in the sidebar.")
+        Some("A tab has closed or moved out of this Space. Set up the split again in the sidebar.")
     } else if tree.is_some() && !kept.is_subset(&requested) {
-        Some("The current split includes other tabs. Choose the tabs again in the sidebar.")
+        Some("The current split includes other tabs. Set up the split again in the sidebar.")
     } else if tree
         .as_ref()
         .is_some_and(|desired| model.check_grid(active, space, desired).is_err())
     {
-        Some("These tabs can no longer form this split. Choose the tabs again in the sidebar.")
+        Some("These tabs can no longer form this split. Set up the split again in the sidebar.")
     } else {
         None
     };
@@ -194,7 +194,7 @@ pub(super) fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(Edit
         keep_slots(original, next);
     }
     let current = if multiple {
-        "Multiple splits".into()
+        "Tabs in different splits".into()
     } else {
         caption(current, kept.len(), &labels)
     };

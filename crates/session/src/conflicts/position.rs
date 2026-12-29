@@ -55,7 +55,7 @@ fn position(
     let after = index.checked_sub(1).and_then(|i| others.nth(i));
     let before = others.next();
     let route = path(model, parent, stamp)?;
-    let mut label = format!("{} · {route} · #{}", model.label(id)?, index + 1);
+    let mut label = format!("{} · {route} · position {}", model.label(id)?, index + 1);
     if let Some(next) = before {
         let _ = write!(label, " before {}", model.label(next)?);
     } else if let Some(last) = after {
@@ -111,7 +111,7 @@ pub(super) fn review(
                 });
             let reason = if preview.separates_split {
                 Some(
-                    "This move would break up a split. Move the item in the sidebar to confirm the new layout.",
+                    "This move would break up a split. Move the item in the sidebar if you still want that change.",
                 )
             } else if missing_anchor {
                 Some(

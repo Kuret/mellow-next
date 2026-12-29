@@ -139,7 +139,7 @@ internal fun EditReviewOptions(state: BrowserState, list: Boolean = false) {
         if (entries != null && list) {
             Note(
                 if (entries.isEmpty()) "No changes to review."
-                else "Choose an item to see what changed on each device."
+                else "Choose an item to compare the current version with your change."
             )
             for (choice in entries) {
                 key(choice.token) {

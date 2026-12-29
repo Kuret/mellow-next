@@ -1300,7 +1300,7 @@ impl Browser {
             History => ("Recent pages", ""),
             ReviewEdits(_) => (
                 "Review conflicts",
-                "Choose an item to see what changed on each device.",
+                "Choose an item to compare the current version with your change.",
             ),
             ChooseEdit(choice) => {
                 return (

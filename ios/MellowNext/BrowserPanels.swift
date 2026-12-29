@@ -492,7 +492,7 @@ private struct EditReviewLink: View {
                 }
               }
             } footer: {
-              Text("Choose an item to see what changed on each device.")
+              Text("Choose an item to compare the current version with your change.")
             }
           }
           .navigationTitle("Review conflicts")
