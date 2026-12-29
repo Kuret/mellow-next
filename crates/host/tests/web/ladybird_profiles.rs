@@ -211,6 +211,48 @@ fn ladybird_ime() -> Result<()> {
     })
 }
 
+// Run the same conversion with and without a long list below the form.
+// Time a burst through the page's compositionend, including the IPC queue.
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_ime_long_document() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let mut tab = history_page(&mut profile, &format!("{}/ime", site.origin))?;
+    tab.title("Preedit")?;
+    tab.painted([208, 112, 20, 255])?;
+    for (index, rows) in [(1, 0), (2, 4000)] {
+        if rows != 0 {
+            tab.click(145.);
+            tab.title("Rows ready")?;
+        }
+        tab.click(25.);
+        tab.title("First field")?;
+        let started = Instant::now();
+        for n in 1..=24 {
+            let text = "に".repeat(n);
+            tab.host.web(A::Compose {
+                text,
+                start: n as u32,
+                end: n as u32,
+                initial: n == 1,
+            });
+        }
+        tab.host.web(A::CommitComposition("日本".into()));
+        tab.title(&format!("{index}/{index}:日本/"))?;
+        let elapsed = started.elapsed();
+        ensure!(!tab.seen.contains(&E::InputInterrupted));
+        for n in 1..=24 {
+            tab.title(&format!("{index}/{}:{}/", index - 1, "に".repeat(n)))?;
+        }
+        eprintln!(
+            "Ladybird IME 24 updates, {rows} rows, {:.2} ms",
+            elapsed.as_secs_f64() * 1000.
+        );
+    }
+    Ok(())
+}
+
 fn history_page(profile: &mut SiteData, url: &str) -> Result<Tab> {
     Ok(Tab {
         host: launch(profile, url.to_owned(), Size::new(720, 460))?,

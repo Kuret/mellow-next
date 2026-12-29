@@ -5,8 +5,21 @@ use super::*;
 pub const EDITOR: &[u8] = br#"<!doctype html><meta charset=utf-8><title>Preedit</title>
 <style>body{margin:0;background:#1470d0}input{display:block;width:360px;height:48px}</style>
 <input autofocus id=note><input id=second>
+<button id=grow style="position:absolute;top:125px;width:200px;height:40px">More rows</button>
+<ol id=rows style="position:absolute;top:600px"></ol>
 <script>
 let starts=0, ends=0;
+grow.onclick = () => {
+    const fragment = document.createDocumentFragment();
+    for (let i=0; i<4000; ++i) {
+        const row = document.createElement("li");
+        row.textContent = "Local document, row " + i;
+        fragment.appendChild(row);
+    }
+    rows.replaceChildren(fragment);
+    note.value = "";
+    requestAnimationFrame(() => requestAnimationFrame(() => document.title = "Rows ready"));
+};
 note.onclick = () => document.title = "First field";
 second.onclick = () => document.title = "Second field";
 let moved = false;
