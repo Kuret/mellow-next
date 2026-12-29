@@ -668,8 +668,13 @@ wrap_life_span_handler! {
     }
 }
 
-fn pulse(frame: &Frame, id: std::num::NonZeroU32) {
-    if let Some(mut message) = process_message_create(Some(&CefString::from(edits::PULSE)))
+fn pulse(frame: &Frame, id: std::num::NonZeroU32, renderer: bool) {
+    let name = if renderer {
+        edits::RENDERER
+    } else {
+        edits::PULSE
+    };
+    if let Some(mut message) = process_message_create(Some(&CefString::from(name)))
         && let Some(args) = message.argument_list()
         && args.set_int(0, id.get() as i32) == 1
     {
@@ -699,6 +704,13 @@ wrap_client! {
                 && let Some(reply) = message.as_deref().and_then(compare::receive)
             {
                 self.state.emit(WebEvent::Compared(reply));
+                return 1;
+            }
+            if source == ProcessId::RENDERER && self.state.tools.is_none()
+                && _frame.as_deref().is_some_and(|frame|frame.is_main()==1)
+                && let Some(pid) = message.as_deref().and_then(edits::renderer)
+            {
+                self.state.emit(WebEvent::RendererProcess(pid));
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()

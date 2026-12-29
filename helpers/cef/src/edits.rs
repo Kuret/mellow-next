@@ -8,6 +8,30 @@ mod secondary;
 // An echo on the renderer's main thread includes a blocked document in
 // the health check. It has no JavaScript endpoint or connection to the UI.
 pub const PULSE: &str = "MellowPulse";
+pub const RENDERER: &str = "MellowRendererProcess";
+
+// Only a native request on the current main frame can produce this reply.
+// A process ID is meaningful inside its namespace, not across the whole host.
+fn identify(frame: &Frame, message: &ProcessMessage) -> bool {
+    if CefString::from(&message.name()).to_string() != RENDERER {
+        return false;
+    }
+    if let Some(mut response) = process_message_create(Some(&CefString::from(RENDERER)))
+        && let Some(args) = response.argument_list()
+        && args.set_int(0, std::process::id() as i32) == 1
+    {
+        frame.send_process_message(ProcessId::BROWSER, Some(&mut response));
+    }
+    true
+}
+
+pub fn renderer(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
+    if CefString::from(&message.name()).to_string() != RENDERER {
+        return None;
+    }
+    let args = message.argument_list()?;
+    (args.size() == 1).then(|| std::num::NonZeroU32::new(args.int(0) as u32))?
+}
 
 pub fn reply(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
     if CefString::from(&message.name()).to_string() != PULSE {
@@ -104,7 +128,7 @@ wrap_render_process_handler! {
         ) -> i32 {
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
-                && frame.is_main()==1 && super::compare::inspect(frame, message)
+                && frame.is_main()==1 && (super::compare::inspect(frame, message) || identify(frame, message))
             {
                 return 1;
             }
