@@ -1,12 +1,16 @@
-//! Single-purpose OS handoff. A second launcher can offer one web URL to the
-//! running profile. No HTTP listener, command interpreter or disk queue.
+//! A second launcher can activate the running window or offer one web
+//! URL. No HTTP listener, command interpreter or disk queue.
 use anyhow::{Context, Result, ensure};
 use mellow_address::{Destination, MAX_ADDRESS, page};
 use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
     time::Duration,
 };
 #[cfg_attr(unix, path = "incoming/socket.rs")]
@@ -17,12 +21,27 @@ use transport::Server;
 const TIMEOUT: Duration = Duration::from_secs(2);
 const CAPACITY: usize = 8;
 
+// The control frame is not an address. Only the local IPC transports
+// recognize it. A URL from the OS always goes through page().
+const ACTIVATE: &[u8] = b"\0activate";
+
 #[derive(Clone)]
-pub struct Sender(SyncSender<Destination>);
+pub struct Sender {
+    pages: SyncSender<Destination>,
+    activate: Arc<AtomicBool>,
+}
 
 impl Sender {
     pub fn offer(&self, raw: &str) -> bool {
-        page(raw).is_some_and(|dest| self.0.try_send(dest).is_ok())
+        page(raw).is_some_and(|dest| self.pages.try_send(dest).is_ok())
+    }
+
+    fn accept_frame(&self, bytes: &[u8]) -> bool {
+        if bytes == ACTIVATE {
+            self.activate.store(true, Ordering::Relaxed);
+            return true;
+        }
+        std::str::from_utf8(bytes).is_ok_and(|s| self.offer(s))
     }
 }
 
@@ -38,7 +57,10 @@ impl Default for Inbox {
     fn default() -> Self {
         let (sender, receiver) = mpsc::sync_channel(CAPACITY);
         Self {
-            sender: Sender(sender),
+            sender: Sender {
+                pages: sender,
+                activate: Arc::default(),
+            },
             receiver,
             server: None,
             #[cfg(any(windows, target_os = "linux"))]
@@ -56,6 +78,10 @@ impl Inbox {
     pub fn sender(&self) -> Sender {
         self.sender.clone()
     }
+    pub fn take_activation(&self) -> bool {
+        self.sender.activate.swap(false, Ordering::Relaxed)
+    }
+
     pub fn receive(&self) -> Option<Destination> {
         self.receiver.try_recv().ok()
     }
@@ -106,6 +132,15 @@ fn endpoint(data: &Path, profile: Option<&Path>) -> Result<PathBuf> {
 
 /// Never retry after writing. A lost acknowledgment could otherwise open
 /// the same incoming page twice.
+pub fn activate(data: &Path) -> Result<()> {
+    let path = endpoint(data, None)?;
+    ensure!(
+        transport::send(&path, ACTIVATE)? == 1,
+        "Couldn’t activate the open window."
+    );
+    Ok(())
+}
+
 pub fn forward(data: &Path, profile: Option<&Path>, raw: &str) -> Result<()> {
     let dest = page(raw).context("Preview needs an HTTP or HTTPS address.")?;
     let path = endpoint(data, profile)?;
@@ -137,6 +172,29 @@ mod tests {
         assert!(path.symlink_metadata().is_err());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 0);
     }
+    #[test]
+    fn activation_is_coalesced_without_taking_a_preview_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut inbox = Inbox::default();
+        inbox.listen(root, None).unwrap();
+        let control = std::str::from_utf8(ACTIVATE).unwrap();
+        assert!(!inbox.sender().offer(control));
+        assert!(forward(root, None, control).is_err());
+        assert!(!inbox.take_activation());
+        for _ in 0..CAPACITY {
+            forward(root, None, URL).unwrap();
+        }
+        activate(root).unwrap();
+        activate(root).unwrap();
+        assert!(inbox.take_activation());
+        assert!(!inbox.take_activation());
+        for _ in 0..CAPACITY {
+            assert_eq!(inbox.receive().unwrap().url, URL);
+        }
+        assert!(inbox.receive().is_none());
+    }
+
     #[test]
     fn both_ends_validate_without_falling_back_to_search() {
         let dir = tempfile::tempdir().unwrap();

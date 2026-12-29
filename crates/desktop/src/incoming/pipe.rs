@@ -127,7 +127,7 @@ async fn receive(mut stream: NamedPipeServer, sender: &Sender) -> Result<()> {
     let ok = if (1..=MAX_ADDRESS).contains(&len) {
         let mut bytes = vec![0; len];
         stream.read_exact(&mut bytes).await?;
-        std::str::from_utf8(&bytes).is_ok_and(|s| sender.offer(s))
+        sender.accept_frame(&bytes)
     } else {
         false
     };

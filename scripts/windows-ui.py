@@ -597,6 +597,9 @@ def check_window(options, start, env, root):
             time.sleep(0.25)
             checked("xdotool", "type", "--delay", "24", "Marble Ridge")
             wait_for(lambda: matches(center(snapshot()), (61, 130, 92)))
+            if options.registration:
+                sp.run(["wine", APP], env=env, cwd=root, check=True, timeout=12)
+                assert matches(center(snapshot()), (61, 130, 92))
             sp.run(
                 ["wine", APP, *profile, "--preview", link],
                 env=env,

@@ -194,17 +194,16 @@ fn run() -> Result<()> {
     let session = match start_session(&options) {
         Ok(session) => Arc::new(session),
         Err(error)
-            if options.preview.is_some()
+            if (options.preview.is_some() || std::env::args_os().len() == 1)
                 && matches!(
                     error.downcast_ref::<std::fs::TryLockError>(),
                     Some(std::fs::TryLockError::WouldBlock)
                 ) =>
         {
-            return incoming::forward(
-                &options.directory,
-                options.profile.as_deref(),
-                options.preview.as_deref().unwrap(),
-            );
+            return match &options.preview {
+                Some(url) => incoming::forward(&options.directory, options.profile.as_deref(), url),
+                None => incoming::activate(&options.directory),
+            };
         }
         Err(error) => return Err(error),
     };

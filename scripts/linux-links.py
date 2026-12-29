@@ -100,6 +100,20 @@ def check(root, start, x11):
         )
     send("Escape")
 
+    # A launcher click with no URL should activate the original window,
+    # including after it has stopped painting while minimized on X11.
+    if x11:
+        checked("xdotool", "windowminimize", "--sync", window)
+    checked(BIN / "Mellow-Next", "--desktop-link")
+    if x11:
+        wait_for(
+            lambda: checked("xprop", "-root", "_NET_ACTIVE_WINDOW")
+            .decode()
+            .strip()
+            .endswith(hex(int(window)))
+        )
+    title("Mellow Next")
+
     visits = []
     path = "/walk/a%20b?x=3&y=%2B"
 
@@ -133,6 +147,9 @@ def check(root, start, x11):
                 )
                 title("Preview · Mellow Next")
                 wait_for(lambda count=count: len(visits) == count, 15)
+                if count == 1:
+                    checked(BIN / "Mellow-Next")
+                    title("Preview · Mellow Next")
                 time.sleep(0.3)
                 send("Escape")
                 title("Mellow Next")

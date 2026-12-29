@@ -166,15 +166,20 @@ impl Browser {
             ImageFormat::Jpeg,
             include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
         ));
-        cx.spawn(async move |entity, cx| {
+        cx.spawn_in(window, async move |entity, cx| {
             let mut interval = 12;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(interval))
                     .await;
-                let Ok(next) = entity.update(cx, |this, cx| this.tick(cx)) else {
+                let Ok((next, wake)) =
+                    entity.update(cx, |this, cx| (this.tick(cx), this.inbox.take_activation()))
+                else {
                     break;
                 };
+                if wake {
+                    let _ = cx.update(|window, _| window.activate_window());
+                }
                 interval = next;
             }
         })

@@ -87,7 +87,7 @@ fn receive(mut socket: UnixStream, sender: &Sender) -> io::Result<()> {
     }
     let mut bytes = vec![0; len];
     socket.read_exact(&mut bytes)?;
-    let ok = std::str::from_utf8(&bytes).is_ok_and(|s| sender.offer(s));
+    let ok = sender.accept_frame(&bytes);
     socket.write_all(&[u8::from(ok)])
 }
 
