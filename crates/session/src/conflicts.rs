@@ -1,6 +1,7 @@
 //! Recover explicit edits that lost their revision race on this device.
 //! The relay history is immutable. A decision is local unless the user
 //! chooses to send a new edit against the version they just reviewed.
+mod layout;
 mod position;
 
 use crate::{LabError, Session, navigation::space_id};
@@ -29,6 +30,7 @@ enum Field {
     Name(Id),
     SpaceName(Id),
     Position(Id),
+    Layout(Id),
 }
 
 // Bound each category independently, before filtering by Space or decision.
@@ -37,6 +39,7 @@ fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
     let mut seen = BTreeSet::new();
     let mut names = LIMIT;
     let mut moves = LIMIT;
+    let mut layouts = LIMIT;
     lost.iter().rev().filter(move |entry| {
         let (key, remaining) = match entry.command {
             Command::Rename { id, .. } if entry.reason == Conflict::Stale => {
@@ -46,6 +49,7 @@ fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
                 (Field::SpaceName(id), &mut names)
             }
             Command::Move { id, .. } => (Field::Position(id), &mut moves),
+            Command::Grid { id, .. } => (Field::Layout(id), &mut layouts),
             _ => return false,
         };
         if *remaining == 0 {
@@ -60,6 +64,7 @@ fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
 fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Command)> {
     let (kind, current, mine, revision, command) = match &entry.command {
         Command::Move { id, at, .. } => return position::review(model, space, entry.op, *id, *at),
+        Command::Grid { .. } => return layout::review(model, space, entry),
         Command::Rename { id, title, .. } => {
             let item = model.nodes.get(id)?;
             if item.parent.value != Parent::Essentials && model.space_of(*id) != Some(space) {
@@ -162,7 +167,19 @@ impl Session {
                     .collect::<BTreeSet<_>>();
                 done.retain(|op| recent.contains(op));
                 done.insert(token);
-                Ok(use_mine.then_some(command))
+                if !use_mine {
+                    return Ok(None);
+                }
+                // Restoring a split that has already been dissolved creates
+                // a fresh grid. The deleted grid ID must never return.
+                let mut command = command;
+                if let Command::Grid {
+                    id, prior: None, ..
+                } = &mut command
+                {
+                    *id = Id::new_v4();
+                }
+                Ok(Some(command))
             })
             .map_err(|error| error.downcast().unwrap_or(LabError::Save))
     }

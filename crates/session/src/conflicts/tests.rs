@@ -367,3 +367,138 @@ fn a_new_split_blocks_replay_of_a_move_to_essentials() {
     assert_eq!(b.sidebar().pending, 0);
     task.abort();
 }
+fn resize(s: &Session, tab: &str, percent: u8, stacked: bool) {
+    let l = s.layout(tab.into()).unwrap();
+    s.set_divider(
+        l.grid_id,
+        l.revision,
+        l.dividers[0].id.clone(),
+        percent,
+        stacked,
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_selected_layout_keeps_nested_panes_and_rejects_an_old_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let first = tab(&a, "First");
+    let other = tab(&a, "Second");
+    let last = tab(&a, "Third");
+    a.split_tabs(first.clone(), other.clone(), false).unwrap();
+    a.split_tabs(other.clone(), last, true).unwrap();
+    let initial = a.layout(first.clone()).unwrap();
+    separate(&a, &b);
+    resize(&b, &first, 63, true);
+    resize(&a, &first, 35, false);
+    let stale = rejoin(&a, &b);
+    assert_eq!(stale.kind, "Split layout");
+    assert_eq!(stale.blocked, None);
+    assert!(stale.current.contains("Left 35% · First"));
+    assert!(stale.mine.contains("Top 63% · First"));
+    assert!(stale.mine.contains("  Bottom 50% · Third"));
+    resize(&a, &first, 55, false);
+    wait_for("the second layout", || {
+        b.layout(first.clone()).unwrap().dividers[0].first_percent == 55
+    });
+    assert!(matches!(
+        b.resolve_edit(stale, true),
+        Err(LabError::Changed)
+    ));
+    b.resolve_edit(b.edit_reviews(String::new()).remove(0), true)
+        .unwrap();
+    wait_for("restored position", || {
+        a.layout(first.clone()).unwrap().dividers[0].first_percent == 63
+    });
+    for peer in [&a, &b] {
+        let layout = peer.layout(first.clone()).unwrap();
+        assert_eq!(layout.grid_id, initial.grid_id);
+        assert!(layout.dividers[0].vertical);
+        assert_eq!(layout.panes.len(), 3);
+        for (now, before) in layout.panes.iter().zip(&initial.panes) {
+            assert_eq!(now.tab, before.tab);
+            assert_eq!(now.id, before.id);
+        }
+        assert!(peer.edit_reviews(String::new()).is_empty());
+    }
+    task.abort();
+}
+
+#[test]
+fn apply_a_split_to_the_same_two_tabs_without_creating_a_second_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let x = tab(&a, "Forecast");
+    let y = tab(&a, "Forecast");
+    separate(&a, &b);
+    b.split_tabs(x.clone(), y.clone(), true).unwrap();
+    a.split_tabs(x.clone(), y.clone(), false).unwrap();
+    let choice = rejoin(&a, &b);
+    let first = a.layout(x.clone()).unwrap();
+    assert!(choice.mine.contains("Forecast (1)"));
+    assert!(choice.mine.contains("Forecast (2)"));
+    b.resolve_edit(choice, true).unwrap();
+    wait_for("accepted layout", || {
+        a.layout(x.clone()).unwrap().dividers[0].vertical
+    });
+    let active = a.layout(y).unwrap();
+    assert_eq!(active.grid_id, first.grid_id);
+    assert_eq!(active.dividers[0].id, first.dividers[0].id);
+    assert_eq!(active.panes[0].id, first.panes[0].id);
+    assert_eq!(active.panes[1].id, first.panes[1].id);
+    assert!(b.edit_reviews(String::new()).is_empty());
+    task.abort();
+}
+
+#[test]
+fn a_dissolved_split_gets_a_new_id_only_after_an_explicit_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let x = tab(&a, "Map");
+    let y = tab(&a, "Table");
+    a.split_tabs(x.clone(), y.clone(), false).unwrap();
+    let original = a.layout(x.clone()).unwrap().grid_id;
+    separate(&a, &b);
+    resize(&b, &x, 30, true);
+    a.perform(Action::Split, x.clone(), String::new()).unwrap();
+    let choice = rejoin(&a, &b);
+    assert_eq!(choice.current, "Separate tabs");
+    assert!(a.layout(y.clone()).is_none());
+    assert!(b.layout(x.clone()).is_none());
+    b.resolve_edit(choice, true).unwrap();
+    wait_for("new split", || a.layout(y.clone()).is_some());
+    let new = a.layout(y).unwrap();
+    assert_ne!(new.grid_id, original);
+    assert_eq!(new.grid_id, b.layout(x).unwrap().grid_id);
+    assert_eq!(new.dividers[0].first_percent, 30);
+    task.abort();
+}
+
+#[test]
+fn a_split_choice_never_displaces_another_tab_or_reveals_a_closed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let x = tab(&a, "Map");
+    let y = tab(&a, "Weather");
+    let z = tab(&a, "Table");
+    separate(&a, &b);
+    b.split_tabs(x.clone(), y.clone(), false).unwrap();
+    a.split_tabs(x.clone(), z.clone(), true).unwrap();
+    let choice = rejoin(&a, &b);
+    assert!(choice.blocked.as_deref().unwrap().contains("other tabs"));
+    assert!(matches!(
+        b.resolve_edit(choice, true),
+        Err(LabError::Changed)
+    ));
+    a.close_tab(y.clone()).unwrap();
+    wait_for("removal", || b.current_visit(y.clone()).is_none());
+    let blocked = b.edit_reviews(String::new()).remove(0);
+    assert!(!blocked.mine.contains("Weather"));
+    assert!(blocked.blocked.is_some());
+    b.resolve_edit(blocked, false).unwrap();
+    assert!(b.edit_reviews(String::new()).is_empty());
+    assert_eq!(b.layout(x).unwrap().grid_id, a.layout(z).unwrap().grid_id);
+    assert_eq!(b.sidebar().pending, 0);
+    task.abort();
+}
