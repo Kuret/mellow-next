@@ -108,9 +108,31 @@ The [offline build](../scripts/linux-baseline.sh) mounts the Debian root, Rust t
 
 The remaining engine helpers build on the host. Before packaging, the [runtime check](../scripts/linux-runtime.py) scans every ELF file for glibc, libstdc++, C++ ABI and GCC symbol versions beyond the Debian 12 limits. It cannot verify that a machine has the required shared libraries or graphics drivers. Run the [X11 checks](#run-on-x11) on the target distribution too. Optional WebKit still needs WebKitGTK 6.0 version 2.54.6 or later.
 
+### Test the saved graphics setting
+
+Use the [desktop setting](BROWSER.md#hardware-acceleration) in an ordinary Space. A launch override takes precedence over the saved setting. For a recovery launch, quit all windows and run the command for your system in the extracted folder.
+
+```sh
+# Linux
+MELLOW_ACCELERATED=0 ./Mellow-Next
+```
+
+```powershell
+# Windows personal build
+$env:MELLOW_ACCELERATED = "0"
+Start-Process .\mellow-desktop.exe
+Remove-Item Env:MELLOW_ACCELERATED
+```
+
+In the two-device Windows package, use `Mellow-Next.exe`. To keep software rendering for the next launch, choose it in Settings. Closing the window alone leaves the previous setting in place.
+
+On Linux, use the [graphics test](#chromium-graphics-on-linux) with `--saved-setting --validate` and repeat with `--gecko`. The test changes the setting through Finder, restarts with a software override, then restarts without the override. It checks GPU imports, animated pixels and Finder at three scales. It also checks that choosing software rendering stops the imports on the next launch. Run the Gecko test on a system with exactly one accessible DRM render node. On a system with several GPUs, [choose a node explicitly](#gecko-graphics-on-linux) for a separate test.
+
+For Windows, add `--saved-setting` to the [Windows window test](../scripts/windows-ui.py). Run it with Proton and DXVK for Direct3D imports and again with plain Wine for the fallback. Each test uses a fresh profile.
+
 ### Chromium graphics on Linux
 
-The browser uses software rendering for Chromium pages by default. On Wayland, set `MELLOW_ACCELERATED=1` to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. That mode still sends pixels to the desktop window. Set `MELLOW_ACCELERATED=shared` to try sharing GPU buffers. Preview and protected Spaces keep using software rendering. Quit all windows and unset the variable to return to the default.
+The browser uses software rendering for Chromium pages by default. On Wayland, set `MELLOW_ACCELERATED=1` to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. That mode still sends pixels to the desktop window. Set `MELLOW_ACCELERATED=shared` to try sharing GPU buffers. Preview and protected Spaces keep using software rendering. Quit all windows and unset the variable to use the saved setting.
 
 The helper copies CEF’s borrowed image into a separate linear DMA-BUF while the paint callback is running. GPUI imports that copy as a Vulkan texture. If the window driver cannot import the buffer, the shell reads the same frame into memory. The [vendored GPUI renderer](../vendor/gpui_renderer_wgpu/Cargo.toml) comes from gpui_renderer_wgpu 0.3.0 at revision `531fd5d`. The local changes add external images, enable an optional Vulkan device extension and fix shader validation for SPIR-V 1.6.
 
@@ -320,7 +342,7 @@ MELLOW_TEST_REOPEN=1 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --
 
 Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. A launch that is still loading at eight seconds counts as a failure. The test keeps collecting results for up to 30 seconds. The test never reloads a stalled page.
 
-**Windows graphics** · Set `$env:MELLOW_ACCELERATED = "1"` in PowerShell before starting Mellow Next to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. Set it to `"shared"` to try Direct3D 11 texture sharing as well. Leave it unset for the default software renderer. Preview and protected Spaces keep software rendering. The shell still uses Direct3D for its own window.
+**Windows graphics** · Set `$env:MELLOW_ACCELERATED = "1"` in PowerShell before starting Mellow Next to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. Set it to `"shared"` to try Direct3D 11 texture sharing as well. Unset it to use the saved setting. Set it to `"0"` to force software rendering. Preview and protected Spaces keep using software rendering. The shell still uses Direct3D for its own window.
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). Before either engine uses shared textures, a [disposable process](../crates/host/src/pipe/texture_probe.rs) sends a test pattern between two Direct3D devices and checks the pixels. If the process crashes, returns a failure or takes more than four seconds, both engines use the ordinary pixel path for the rest of the session. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
 
@@ -564,6 +586,10 @@ The [Windows check](../scripts/windows-ui.py) uses the same full-screen test und
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --fullscreen Chromium --scale 1.5
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --fullscreen Gecko --scale 1.5
 ```
+
+### Restart while the keyboard changes
+
+On the same private Sway setup as the [graphics test](#chromium-graphics-on-linux), run `python3 scripts/wayland-keyboard.py --launches 24`. Each launch uses a new virtual keyboard to enter and leave full screen with **F11**. The second launch used to crash when Sway sent modifier state before a usable keymap arrived. The [Linux platform backend](../vendor/gpui_platform_linux) comes from GPUI 0.3.0 at revision `531fd5d`.
 
 ### Resize a floating window
 

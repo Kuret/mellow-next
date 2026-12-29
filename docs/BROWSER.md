@@ -117,6 +117,14 @@ Android installs the pinned extension on request and manages it in GeckoView. Ch
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
+### Hardware acceleration
+
+On Windows or Linux, open **Settings → Hardware acceleration** in an ordinary Space, or type `> hardware acceleration` in Finder. Choose **Use hardware acceleration** and restart Mellow Next. The choice stays with this profile on this device. Choose **Use software rendering** and restart to return to the default.
+
+This lets Chromium try the GPU on Windows and on Linux with Wayland. On Linux, Gecko also tries the GPU if it finds exactly one graphics device it can use. Your driver and the page determine whether the browser can use it. Preview and protected Spaces keep using software rendering for pages. The setting does not affect the sidebar.
+
+If pages go blank, quit Mellow Next. Use the [recovery command for your system](BUILD.md#test-the-saved-graphics-setting) to start it with `MELLOW_ACCELERATED=0`. Choose **Use software rendering**, then quit and restart without the override.
+
 ### Check desktop engines
 
 In an ordinary Space, open **Settings → About Mellow Next → Check engines** or type `> check engines` in Finder. Choose **Run checks**. You can close the menu and open it again while the checks run. **Cancel** closes the test pages.
