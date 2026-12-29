@@ -53,11 +53,14 @@ elif [[ ${1:-} == --timing ]]; then
         if [[ -f $stage/trace.jsonl ]]; then
             ln -T -- "$stage/trace.jsonl" "$trace" || return 1
         fi
+        if [[ -f $stage/failure.png ]]; then
+            ln -T -- "$stage/failure.png" "$trace.failed.png" || return 1
+        fi
         rm -rf -- "$stage"
     }
     trap preserve_trace EXIT
     runtime+=(--bind "$stage" /results)
-    test_case=(scripts/browser-timing.py --trace /results/trace.jsonl)
+    test_case=(scripts/browser-timing.py --trace /results/trace.jsonl --failure-frame /results/failure.png)
 fi
 "${launcher[@]}" --clearenv \
     --setenv LANG C.UTF-8 --setenv TMPDIR /tmp --setenv XDG_RUNTIME_DIR /tmp \

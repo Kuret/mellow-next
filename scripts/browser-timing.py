@@ -644,9 +644,27 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
     )
 
 
+@contextmanager
+def observe_failure(loads, path):
+    # This scope is inside the disposable Wayland session. Never call
+    # a display capture tool during setup or after restoring the desktop.
+    try:
+        yield
+    except Exception as error:
+        error.add_note(f"Test page requests: {len(loads)}. Latest: {loads[-5:]}")
+        if path is not None:
+            try:
+                frame = checked("grim", "-t", "png", "-")
+                with path.open("xb") as output:
+                    output.write(frame)
+            except (OSError, sp.SubprocessError) as capture_error:
+                error.add_note(f"Could not keep the test display capture ({capture_error}).")
+        raise
+
+
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
-    stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False,
+    stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
@@ -669,6 +687,7 @@ def trial(
             traffic=traffic is not None,
             direct_tls=direct_tls,
         ) as (start, profiles, relay),
+        observe_failure(loads, failure_frame),
         ExitStack() as observations,
     ):
         pointer = start("pointer", pointer_binary, root, stdin=sp.PIPE)
@@ -986,6 +1005,10 @@ def main():
         type=int,
         help="Load a folder with 2 to 10,000 tabs in the same Space before timing",
     )
+    parser.add_argument(
+        "--failure-frame", type=Path,
+        help="Save a PNG of the private test display if the trial fails",
+    )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
     if args.folder_tabs is not None and not 2 <= args.folder_tabs <= 10_000:
@@ -1035,6 +1058,7 @@ def main():
             args.folder_tabs,
             args.upload,
             args.direct_tls,
+            args.failure_frame,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {

@@ -3,6 +3,7 @@ import json
 import os
 import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -17,6 +18,25 @@ class TestBrowserTiming(unittest.TestCase):
         self.label = set(range(120))
         self.empty = (self.label, set())
         self.inserted = (set(range(100, 220)), self.label)
+
+    def test_preserve_first_failed_frame_only_inside_a_failing_trial(self):
+        observe = timing["observe_failure"]
+        calls = Mock(return_value=b"first")
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(observe.__wrapped__.__globals__, checked=calls),
+        ):
+            frame = Path(root) / "failure.png"
+            with observe([], frame):
+                pass
+            calls.assert_not_called()
+            for data in (b"first", b"second"):
+                calls.return_value = data
+                with self.assertRaises(TimeoutError) as failure, observe([(3, "Gecko")], frame):
+                    raise TimeoutError("page")
+                self.assertIn("Gecko", failure.exception.__notes__[0])
+                self.assertEqual(frame.read_bytes(), b"first")
+            calls.assert_called_with("grim", "-t", "png", "-")
 
     def test_renderer_stats_exclude_unblocked_edits_and_local_input(self):
         rows = [
