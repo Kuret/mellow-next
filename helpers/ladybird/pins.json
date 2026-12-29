@@ -3,9 +3,13 @@
     "revision": "20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649",
     "sha256": "bba7488378bbe55eee407add5de47d7d3901cc4ed72ceee2f67b32456515d31c"
   },
-  "snapshot": {
+  "previous": {
     "revision": "2be9ce865c9f1355aa58823c8edc3bc177519b55",
     "sha256": "effa260e569ceae35d195eda898acb065c06dee7c9e77438dd69dd95b6bc67d7"
+  },
+  "snapshot": {
+    "revision": "ebac2eb1103983c7835847bcf6be3c62067b50bb",
+    "sha256": "83b3f0c693ddd73fc87e7f6daf477f07697cb3a583edf00656712e7dadb41b22"
   },
   "prior_ublock": {
     "url": "https://addons.mozilla.org/firefox/downloads/file/5440433/ublock_origin-1.78.0.xpi",

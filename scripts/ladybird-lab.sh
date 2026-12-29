@@ -19,17 +19,21 @@ case "$#:$*" in
         linked=OFF
         pin=alpha
         ;;
+    1:--previous)
+        linked=ON
+        pin=previous
+        ;;
     1:--snapshot)
         linked=ON
         pin=snapshot
         ;;
     *)
-        echo 'Usage: scripts/ladybird-lab.sh [--snapshot]' >&2
+        echo 'Usage: scripts/ladybird-lab.sh [--snapshot|--previous]' >&2
         exit 2
         ;;
 esac
 if [[ ${MELLOW_LADYBIRD_VALIDATE:-} == 1 && ( $linked != ON || -z ${MELLOW_TEST_RENDER_NODE:-} ) ]]; then
-    echo 'Vulkan validation needs --snapshot and MELLOW_TEST_RENDER_NODE.' >&2
+    echo 'Vulkan validation needs --snapshot or --previous with MELLOW_TEST_RENDER_NODE.' >&2
     exit 2
 fi
 pins=helpers/ladybird/pins.json
@@ -45,7 +49,9 @@ trap 'rm -rf -- "$stage"' EXIT
 fetch() {
     local name=$1 digest=$2 url=$3
     if [[ ! -f $root/$name ]]; then
-        if [[ -n ${MELLOW_DOWNLOAD_CACHE:-} && -f $MELLOW_DOWNLOAD_CACHE/$name ]]; then
+        if [[ -n ${MELLOW_DOWNLOAD_CACHE:-} && -f $MELLOW_DOWNLOAD_CACHE/$revision/$name ]]; then
+            cp "$MELLOW_DOWNLOAD_CACHE/$revision/$name" "$stage/$name"
+        elif [[ -n ${MELLOW_DOWNLOAD_CACHE:-} && -f $MELLOW_DOWNLOAD_CACHE/$name ]]; then
             cp "$MELLOW_DOWNLOAD_CACHE/$name" "$stage/$name"
         else
             curl --fail --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
