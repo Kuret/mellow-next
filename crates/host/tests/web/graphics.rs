@@ -1,6 +1,8 @@
 //! Local frame delivery check. Read the changing pixels at the host boundary.
 //! requestAnimationFrame alone cannot tell whether an image was delivered.
 use super::*;
+#[cfg(target_os = "linux")]
+use anyhow::Context;
 
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[path = "process_cost.rs"]
@@ -135,6 +137,8 @@ fn measure_animation(
         let mut last = None;
         let mut count = 0;
         let mut textures = 0;
+        #[cfg(target_os = "linux")]
+        let mut held = None;
         while start.elapsed() < Duration::from_secs(3) {
             if let Some(reason) = host.error() {
                 bail!("{reason}")
@@ -144,7 +148,21 @@ fn measure_animation(
                 if matches!(surface, mellow_host::Surface::Texture(_)) {
                     textures += 1;
                 }
-                let f = surface.into_frame()?;
+                let f = match surface {
+                    #[cfg(target_os = "linux")]
+                    mellow_host::Surface::Texture(texture) => {
+                        let frame = texture.readback()?;
+                        if held.is_none()
+                            && size.accepts(frame.size)
+                            && frame.pixels[0].abs_diff(191) <= 1
+                            && frame.pixels[2].abs_diff(64) <= 1
+                        {
+                            held = Some((texture, frame.pixels.clone()));
+                        }
+                        frame
+                    }
+                    other => other.into_frame()?,
+                };
                 let sample = &f.pixels[..4];
                 if !size.accepts(f.size) {
                     continue;
@@ -175,6 +193,13 @@ fn measure_animation(
         let shared = env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared");
         let require_textures = if chromium {
             shared
+        } else if cfg!(all(target_os = "linux", feature = "ladybird-profiles"))
+            && env::var_os("MELLOW_LADYBIRD").is_some()
+        {
+            let required = env::var("MELLOW_LADYBIRD_TEXTURES").as_deref() == Ok("1")
+                && env::var_os("MELLOW_TEST_RENDER_NODE").is_some();
+            ensure!(required || textures == 0, "Unexpected texture at {scale}x");
+            required
         } else {
             cfg!(windows)
                 && env::var("MELLOW_GECKO_COMPOSITOR").as_deref() == Ok("1")
@@ -182,6 +207,16 @@ fn measure_animation(
         };
         if require_textures {
             ensure!(textures >= 10, "No hardware buffers at {scale}x");
+            #[cfg(target_os = "linux")]
+            {
+                // A renderer often recycles two or three buffers. The shell
+                // can retain an earlier image across hundreds of repaints.
+                let (texture, pixels) = held.context("No complete hardware frame")?;
+                ensure!(
+                    texture.readback()?.pixels == pixels,
+                    "The helper reused a visible texture at {scale}x"
+                );
+            }
         }
         let mut gaps = distinct.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
         gaps.sort_unstable();

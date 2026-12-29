@@ -98,9 +98,12 @@ run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
     local -a options=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
-    if [[ ${3:-} == frames ]]; then
+    if [[ ${3:-} == frames || ${3:-} == textures ]]; then
         # The CPU and memory samples must only include this helper tree.
         tests=(--exact graphics::ladybird_animation)
+        if [[ $3 == textures ]]; then
+            options+=(--setenv MELLOW_LADYBIRD_TEXTURES 1)
+        fi
         if [[ -n ${MELLOW_TEST_RENDER_NODE:-} ]]; then
             # shellcheck source=scripts/tests/render-node.sh
             source scripts/tests/render-node.sh
@@ -143,6 +146,8 @@ if [[ $linked == ON ]]; then
     run_checks ladybird-profiles web
     run_checks ladybird-profiles web frames
     grep -Fq 'CPU ms/frame' "$stage/runtime.log"
+    # Without a render node the same request must fall back to bitmaps.
+    run_checks ladybird-profiles web textures
     mkdir "$stage/upgrade"
     run_checks ladybird-profiles web prior
     grep -Fq 'uBlock0@raymondhill.net 1.78.0 (MV2)' "$stage/runtime.log"
