@@ -33,3 +33,5 @@ Use `demo 5` for five windows. The demo starts a local relay with separate profi
 5. Try a [sample Zen import](docs/BROWSER.md#review-a-zen-snapshot) or create a protected Space with a disposable password. Check what the other device can see before you unlock the protected Space.
 
 The browser uses its own data directory and relay. Existing Mellow and Zen profiles remain separate. Use matching builds on a new stream when testing new commands.
+
+On Linux, the [Ladybird lab](docs/LADYBIRD.md#compare-your-own-static-site) can open your static site in up to four engines. Over SSH, save the comparison as a PNG.

@@ -63,6 +63,26 @@ The second command tests [Space locks](#space-locks-in-the-browser). It starts a
 
 The third command plays a video on `/lookout` next to a Chromium pane. The fourth checks Japanese composition with a Wayland input method on `/preedit`. Each run gives Ladybird access only to its own test page.
 
+## Compare your own static site
+
+Use this Linux lab for an app or component you can run entirely offline. Build a test copy in a directory such as `dist` with `index.html` at the top level. Remove API keys, personal data and build metadata. Use only sites you trust.
+
+Follow [Run the experiment](#run-the-experiment) and use the snapshot build. Install Sway, swaymsg, grim and a software Vulkan driver such as Mesa Lavapipe. Keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory. The interactive command runs inside a Wayland session. The last two commands work over SSH with no display.
+
+```sh
+scripts/ladybird-window.sh --site ./dist
+scripts/ladybird-window.sh --site ./dist --save ./engines.png
+scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --save ./pair.png
+```
+
+By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close. In Ladybird, you can use the pointer and navigation keys. Typing is disabled.
+
+With `--save`, the launcher waits for all engines to display the same address before saving the whole window. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960. The labels under the panes show each engine’s viewport.
+
+The [launcher](../scripts/ladybird_site.py) copies the site into memory. It accepts HTML, CSS, JavaScript, WebAssembly, JSON, web manifests, images and fonts. The limits are 16 MiB per file, 64 MiB total and 2,048 files and folders. Hidden files, symbolic links, hard links and special files stop the run. The site opens at `/case/compare`. Use relative or root-relative asset URLs and fragment links. Leaving that page stops Ladybird. Remote services, frames and form submissions are unavailable.
+
+The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks a two-engine PNG and a four-engine hover and click on a second private display.
+
 ## What passed
 
 On both revisions, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
