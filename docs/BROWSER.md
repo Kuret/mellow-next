@@ -25,7 +25,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+H | Open recent history on this device |
 | Ctrl+J | Review a pending download or see this session’s files |
 | Ctrl+M | Mute or unmute this tab |
-| Ctrl+Shift+M | Review camera and microphone access on Windows and Linux |
+| Ctrl+Shift+M | Review camera and microphone access on Windows and Linux. In a desktop comparison, change the viewport size. |
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+Page Up or Ctrl+Shift+Page Down | Switch between open Spaces |
 | Ctrl+Shift+L | Lock an isolated Space, with or without a password |
@@ -156,6 +156,14 @@ A match can’t predict what a site’s code will do. Mellow pauses at known sen
 On a [Mac build that includes WebKit](APPLE.md#compare-webkit-with-chromium-or-gecko), use an ordinary Space and an HTTPS test page. For local HTTP, use `127.0.0.1` or `[::1]`. WebKit limits navigation to GET requests on the original scheme, host and port. It blocks form submissions, file pickers, downloads and new windows. Scripts can still send requests or change data. The WebKit pane supports pointer input and navigation keys. Typing is disabled in the WebKit pane. Scrolling uses JavaScript to move the target region without generating a wheel event.
 
 Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
+
+### Compare page sizes
+
+In a desktop comparison, use the arrows under **Viewport** or press **Ctrl+Shift+M** (**⌘⇧M** on Mac). Click **Fit pane** to start at 390 × 844. The other sizes are 844 × 390, 768 × 1024, 1280 × 800 and 1440 × 900. Click the current size to return to **Fit pane**. Changing the size leaves the current page open. **Restart comparison** opens the starting address in fresh profiles at the selected size. Mac comparisons with WebKit use **Fit pane** only.
+
+At 100% page zoom a fixed viewport uses one image pixel per CSS pixel. Resize the window and the previews move or shrink to fit. The page size stays the same. Page zoom can still change the CSS size each page reports. Check each label for the size the page reported. To compare every pixel at the original resolution, choose **Compare pixels**.
+
+These sizes test responsive layouts. Each engine still identifies itself as a desktop browser and handles desktop input.
 
 ### Compare pixels
 

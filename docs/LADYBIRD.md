@@ -173,11 +173,15 @@ Count CSS pixels from the top left of the page in the leading pane. Leave out th
 | `drag X Y END_X END_Y` | Press, move to the second point and release. |
 | `scroll X Y DY` | Scroll at this point. Use 1 to 720 to go down or −1 to −720 to go up. |
 | `lead Gecko` | Make one of the selected engines lead the remaining steps. |
+| `viewport 390 844` | Give every engine a fixed page size. Put this first to set the size before the page loads. |
+| `viewport fit` | Fit pages to their panes again. |
 | `zoom 125` | Change page zoom in all panes. Use 50% to 200%. |
 | `key Tab` | Send a navigation key. Other choices are `BackTab`, `Left`, `Right`, `Up`, `Down`, `Home` and `End`. |
 | `wait 400` | Wait at least this many milliseconds. Use 1 to 5000 per step and up to 15 seconds in total. |
 | `differences` | Capture the frames and highlight differences from the leader. Use this as the final step. |
 | `differences exact` | Count every pixel difference, including alpha. |
+
+Use widths from 160 to 1920 and heights from 120 to 1920, up to 2,304,000 pixels per page. A fixed size changes the page layout. `--width` and `--height` still set the window size, including for the saved PNG. The [live comparison](BROWSER.md#compare-page-sizes) also offers five presets.
 
 Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. Linked input pauses if the engines disagree on a control, a point falls outside the page or a field needs independent input. The launcher saves the paused view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
 

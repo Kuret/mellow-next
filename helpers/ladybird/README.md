@@ -20,6 +20,17 @@ Add `--step differences` as the last step to highlight pixels that differ from t
 
 The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. You can follow links to other pages in that directory. For a single-page app, add `--spa` to start at `/` and load `index.html` for routes such as `/walks/ridge`. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
 
+## Compare page sizes
+
+Start with a narrow layout, switch to a wide one and compare the results.
+
+```sh
+./Mellow-Ladybird --site ./example --step viewport 390 844 \
+  --step viewport 1280 800 --step differences --save ./wide.png
+```
+
+Put `viewport` first to set the size before the page loads. Use widths from 160 to 1920 and heights from 120 to 1920, up to 2,304,000 pixels per page. The previews shrink to fit the window. Pixel counts use the original frames. Use `--step viewport fit` to fit each page to its pane again. In a live comparison, press **Ctrl+Shift+M** to try five presets.
+
 ## Test an app that calls an API
 
 For a page that calls `fetch('/api/stops?walk=ridge')`, save the following as `responses.json` next to `dist`. Use made-up data. Any page in the comparison can request these responses.

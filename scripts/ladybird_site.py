@@ -647,8 +647,8 @@ Use CSS pixels from the top left of the page in the leading pane.
   key NAME        Tab, BackTab, Left, Right, Up, Down, Home or End
   lead ENGINE     Choose one of the selected engines.
   zoom PERCENT    50 to 200
-  viewport W H    Set a page size. Use this first to set it before loading.
-  viewport fit    Match each page to its pane again.
+  viewport W H    Give every engine a fixed size. Put this first to set it before the page loads.
+  viewport fit    Fit pages to their panes again.
   wait MS         1 to 5000 milliseconds, up to 15 seconds in total
   differences     Highlight differences from the leader. Use this last.
   differences exact   Count every pixel difference, including alpha.""",

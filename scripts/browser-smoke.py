@@ -1989,7 +1989,7 @@ def exercise_linked(left, right, send, base, visits, mixed):
             left.pixel("1470d0", x=840, y=50)
             time.sleep(0.35)
             assert visits["/compare"] == 3, visits
-            print("Both pages followed five viewport sizes. The margins ignored clicks.")
+            print("Both pages followed five viewport sizes. Clicks in the margins sent no input.")
         # A pane caption can switch the leader without sending a page click.
         if mixed:
             click(72, 110)
