@@ -204,3 +204,31 @@ fn unsafe_or_mismatched_target_stops_both_panes() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/compare#coast", site.origin))?;
+    pair.change_leader(1);
+    pair.apply(0.5, 0.65, Action::Motion)?;
+    thread::sleep(Duration::from_millis(80));
+    pair.apply(0.5, 0.65, Action::Wheel { dx: 0, dy: 80 })?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(740) {
+        let actions = pair.replay.tick(pair.now());
+        pair.perform(actions)?;
+        thread::sleep(Duration::from_millis(8));
+    }
+    ensure!(
+        pair.replay.stopped().is_none(),
+        "{:?}",
+        pair.replay.stopped()
+    );
+    let [a, b] = pair.offsets()?;
+    ensure!(
+        b.abs_diff(13107) < 70 && a.abs_diff(b) < 70,
+        "Final offsets {a} {b}"
+    );
+    pair.title("Wheel 1")?;
+    Ok(())
+}

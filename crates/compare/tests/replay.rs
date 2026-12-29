@@ -223,7 +223,15 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     let next = inspect(&r.answer(260, 0, ok(p, HERE)), 1);
     assert_eq!(next.expected, Some(MARK));
     assert!(r.answer(270, 1, ok(next, THERE)).is_empty());
-    assert!(r.tick(640).is_empty());
+    assert!(r.tick(420).is_empty());
+    let last = inspect(&r.tick(460), 0);
+    assert_eq!(last.purpose, Purpose::AlignY);
+    let mut changed = ok(last, HERE);
+    changed.result.as_mut().unwrap().target.offset = 11800;
+    let check = inspect(&r.answer(470, 0, changed), 1);
+    assert_eq!(check.expected.unwrap().offset, 11800);
+    assert!(r.answer(480, 1, ok(check, THERE)).is_empty());
+    assert!(r.tick(678).is_empty());
     assert_eq!(r.stopped(), None);
     let horizontal = Action::Wheel { dx: -90, dy: 0 };
     assert_eq!(
@@ -348,4 +356,44 @@ fn inertial_scroll_waits_for_release_and_uses_the_leading_pane() {
     let next = inspect(&r.answer(812, 0, ok(p, HERE)), 1);
     assert_eq!(next.expected, Some(MARK));
     assert!(r.answer(829, 1, ok(next, THERE)).is_empty());
+    let last = inspect(&r.tick(1010), 0);
+    assert_eq!(last.purpose, Purpose::AlignX);
+    let next = inspect(&r.answer(1020, 0, ok(last, HERE)), 1);
+    assert!(r.answer(1025, 1, ok(next, THERE)).is_empty());
+    assert!(r.tick(1300).is_empty());
+}
+#[test]
+fn a_scroll_recheck_can_never_target_a_different_control_or_obstruct_a_press() {
+    for cancel in ["press", "navigation", "control", "pause", "stale"] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let wheel = Action::Wheel { dx: -25, dy: 0 };
+        cycle(&mut r, 0, wheel, Purpose::ScrollX);
+        let p = inspect(&r.tick(260), 0);
+        let next = inspect(&r.answer(270, 0, ok(p, HERE)), 1);
+        assert!(r.answer(280, 1, ok(next, THERE)).is_empty());
+        match cancel {
+            "press" => {
+                let click = cycle(&mut r, 325, Action::Press, Purpose::Press);
+                assert_eq!(click, sent(Action::Press));
+            }
+            "navigation" => assert!(r.invalidate(0, Reason::Page).is_empty()),
+            "control" => {
+                let p = inspect(&r.tick(472), 0);
+                let mut elsewhere = ok(p, HERE);
+                elsewhere.result.as_mut().unwrap().target.node = [2, 3];
+                assert!(r.answer(476, 0, elsewhere).is_empty());
+            }
+            "pause" => {
+                assert!(r.stop(0, Reason::Paused).is_empty());
+                assert!(r.resume(1));
+            }
+            "stale" => assert!(r.tick(1500).is_empty()),
+            _ => unreachable!(),
+        }
+        assert!(
+            r.tick(if cancel == "stale" { 1550 } else { 720 })
+                .is_empty()
+        );
+        assert_eq!(r.stopped(), None);
+    }
 }

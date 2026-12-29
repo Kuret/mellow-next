@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 const LIMIT: usize = 8;
 const MAX_WAIT_MS: u64 = 650;
 const SETTLE_MS: u64 = 240;
+const VERIFY_SCROLL_MS: u64 = 180;
 
 /// No general-purpose keystrokes, characters, shortcuts or clipboard actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +62,7 @@ struct Step {
     gesture: Option<Gesture>,
     // Align only if the pointer still lies over the same scroller.
     previous: Option<Target>,
+    recheck_scroll: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -243,6 +245,7 @@ impl Replay {
                 },
                 previous: None,
                 gesture: None,
+                recheck_scroll: true,
             },
             None,
         )
@@ -291,6 +294,7 @@ impl Replay {
                 purpose,
                 gesture: Some(g),
                 previous: None,
+                recheck_scroll: false,
             }
         } else if let Some(step) = self.settle
             && now >= step.entered
@@ -407,6 +411,7 @@ impl Replay {
                         purpose,
                         gesture: None,
                         previous: Some(source),
+                        recheck_scroll: true,
                     });
                 }
                 _ => {}
@@ -418,6 +423,16 @@ impl Replay {
                     command: Command::Deliver(Gesture { at, ..gesture }),
                 });
             }
+        } else if wait.step.recheck_scroll {
+            // A native animation can finish after the first correction, or
+            // coast through it in a follower. Sample the same scroller once
+            // more. Never dispatch another wheel or keep chasing page code.
+            self.settle = Some(Step {
+                entered: now.saturating_add(VERIFY_SCROLL_MS),
+                previous: Some(source),
+                recheck_scroll: false,
+                ..wait.step
+            });
         }
         out.extend(self.tick(now));
         out

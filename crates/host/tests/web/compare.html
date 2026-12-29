@@ -44,6 +44,20 @@
   document.getElementById("list").onscroll=e=>{
     document.title=e.target.scrollTop>0?"Nested":"Top";
   };
+  if (location.hash === "#coast") {
+    const list = document.getElementById("list");
+    let wheels = 0;
+    list.onscroll = null;
+    list.addEventListener("wheel", event => {
+      event.preventDefault();
+      document.title = "Wheel " + (++wheels);
+      const extent = list.scrollHeight - list.clientHeight;
+      list.scrollTop = extent / 10;
+      // Model a late frame of momentum scrolling in just the leader.
+      if (CSS.supports("-moz-appearance","none"))
+        setTimeout(() => list.scrollTop = extent * 0.4, 340);
+    }, { passive: false });
+  }
   document.getElementById("other").onclick=()=>document.title="Wrong control";
   document.forms[0].onsubmit=e=>{e.preventDefault();document.title="Submitted";};
   window.onresize=()=>document.title="Resized";
