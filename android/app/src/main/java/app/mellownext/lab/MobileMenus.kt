@@ -1062,6 +1062,8 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             }
         Divider()
     }
+    if (state.row != null)
+        Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
     TabSound(state, state.selected)
     if (state.protectedSpace) {
         Note("Android Autofill and extensions are off in this Space. Locking closes all pages.")
@@ -1071,8 +1073,6 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             else
                 "GeckoView tabs share temporary site data in this Space and use tracking protection."
         )
-        if (state.row != null)
-            Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
         return
     }
     if (state.partition != null) {
@@ -1083,19 +1083,16 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             Note(
                 "Chromium keeps this Space’s site data in a separate WebView profile and filters requests with EasyList, EasyPrivacy and AdAway."
             )
-        if (state.row != null)
-            Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
         return
     }
     if (tab?.engine == Engine.Chromium) {
         Note(
             "Chromium blocks ad and tracker requests using EasyList, EasyPrivacy and AdAway. uBlock Origin is available on Gecko tabs."
         )
-        Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
     } else {
         val blocker = remember { actions.extension() }
         if (blocker == null) {
-            Note("Gecko is unavailable.")
+            Note("uBlock Origin controls are unavailable.")
             return
         }
         var consent by remember { mutableStateOf(false) }

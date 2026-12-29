@@ -679,6 +679,8 @@ class MobileWindowTest {
             compose.onNodeWithText("Using $label\nRequested engine · WebKit").assertIsDisplayed()
             compose.runOnIdle { show(Card.Shield) }
             compose.onNodeWithText(label).assertIsDisplayed()
+            compose.onNodeWithText("Tab engine").performClick()
+            compose.onNodeWithText("Using $label\nRequested engine · WebKit").assertIsDisplayed()
             compose.runOnIdle {
                 assertSame(live, current)
                 assertEquals(Engine.Gecko, live.engine)
