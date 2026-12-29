@@ -309,3 +309,94 @@ fn ladybird_filter_stall() -> Result<()> {
 fn ladybird_filter_pending() -> Result<()> {
     interrupt_blocker(Interruption::CrashWhileStalled)
 }
+fn incoming(origin: &mut test_origin::Origin, path: &str) -> Result<test_origin::Request> {
+    let start = Instant::now();
+    loop {
+        if let Some(request) = origin.poll()? {
+            if request.path == "/favicon.ico" {
+                request.serve(
+                    "image/svg+xml",
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#,
+                )?;
+                continue;
+            }
+            ensure!(
+                request.path == path,
+                "Unexpected test request {}",
+                request.path
+            );
+            return Ok(request);
+        }
+        ensure!(start.elapsed() < Duration::from_secs(8), "Missing {path}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+// Use the observed renderer's own home. Saved and temporary profiles use
+// different download code paths in LibWebView. A page must never choose
+// a path just because the shell did not present a native save dialog.
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_file_requests() -> Result<()> {
+    const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Actions</title>
+      <style>body{margin:0;background:#1470d0}a,input,button{box-sizing:border-box;display:block;width:240px;height:50px}</style>
+      <a href="/export" download="lake.txt">Export</a>
+      <a href="/attachment">Attachment</a>
+      <input type=file oncancel="document.title='Cancelled '+this.files.length"
+                       onchange="document.title='Selected'">
+      <a href="mellow-fixture:open" onclick="document.title='External link'">External link</a>
+      <button onclick="document.title='Still here'">Check</button>"#;
+    ensure!(std::process::id() == 2);
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    for mut profile in [SiteData::default(), SiteData::restricted(Some(store))] {
+        let mut origin = test_origin::Origin::new()?;
+        let url = format!("http://127.0.0.1:{}/observe", origin.port()?);
+        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+        let mut tab = Tab { host, seen: vec![] };
+        incoming(&mut origin, "/observe")?.serve("text/html", PAGE)?;
+        tab.title("Actions")?;
+        tab.address(&url, true)?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        let observed = observe("profile-observer")?;
+        let files = observed.home.join("Downloads");
+        tab.click(25.);
+        incoming(&mut origin, "/export")?.serve("application/octet-stream", "lake")?;
+        tab.click(75.);
+        incoming(&mut origin, "/attachment")?.serve(
+            "text/plain\r\nContent-Disposition: attachment; filename=\"shore.txt\"",
+            "shore",
+        )?;
+        tab.click(125.);
+        tab.title("Cancelled 0")?;
+        tab.click(175.);
+        tab.title("External link")?;
+        tab.click(225.);
+        tab.title("Still here")?;
+        // Keep the profile alive for at least one helper heartbeat after
+        // both responses. Inspect before cleanup removes the temporary home.
+        thread::sleep(Duration::from_millis(1100));
+        ensure!(observed.home.join("profile-observer").is_file());
+        tab.seen.extend(tab.host.events());
+        ensure!(tab.host.error().is_none());
+        assert!(
+            !tab.seen.iter().any(|e| matches!(
+                e,
+                E::Open { .. }
+                    | E::Address { .. }
+                    | E::Download(_)
+                    | E::Upload(_)
+                    | E::Failure { .. }
+            )),
+            "{:?}",
+            tab.seen
+        );
+        if files.try_exists()? {
+            let names = fs::read_dir(files)?
+                .map(|e| e.map(|e| e.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            assert!(names.is_empty(), "{names:?}");
+        }
+    }
+    Ok(())
+}

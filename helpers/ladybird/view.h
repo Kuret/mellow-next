@@ -8,6 +8,7 @@
 #include <LibGfx/SharedImageBuffer.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/HeadlessWebView.h>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #ifdef MELLOW_LADYBIRD_LINKED
@@ -49,6 +50,21 @@ class ProbeApp final : public WebView::Application {
 #endif
     }
     bool should_coordinate_browser_process() const override { return owns_profile(); }
+
+    // LibWebView can choose a destination without ever prompting. Neither
+    // helper implements Mellow's download approval and transfer protocol.
+#ifdef MELLOW_LADYBIRD_LINKED
+    ErrorOr<ByteString> default_download_directory() const override { return Error::from_errno(ECANCELED); }
+#elif defined(MELLOW_LADYBIRD_ALPHA)
+    ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const&) const override { return Error::from_errno(ECANCELED); }
+#endif
+    void resolve_external_url_handler(URL::URL const&, WebView::ExternalURLHandlerCallback callback) const override { callback(nullptr); }
+    // A headless diagnostic can include the entire external address.
+    void display_error_dialog(StringView) const override
+    {
+        warnln("Ladybird reported an error. Details were hidden because they may include a URL.");
+    }
+
 #ifdef MELLOW_LADYBIRD_LINKED
 #    ifdef USE_VULKAN_DMABUF_IMAGES
     Vector<u64> platform_presentation_drm_format_modifiers() const override

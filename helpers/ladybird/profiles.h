@@ -180,6 +180,8 @@ struct ProfileTest {
         page.set_presents_from_cpu_memory(!frames.uses_textures());
         page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
+        page.on_request_file_picker = nullptr;
+        page.on_request_external_url_confirmation = nullptr;
         // The default headless callbacks invent their own screen size.
         // Keep Mellow's viewport until the shell supplies its new bounds.
         using Fullscreen = Web::ViewportIsFullscreen;
@@ -206,13 +208,18 @@ struct ProfileTest {
             if (!frames.present(page, stream, id))
                 loop.quit(4);
         };
-        page.on_load_finish = [this, id, &page, expected = *url](auto const& loaded) {
+        page.on_load_finish = [this, id, &page, expected = *url, observed = false](auto const& loaded) mutable {
             if (loaded != expected)
                 return;
             // Report the renderer that actually painted this page. The
             // zygote has the same executable name, so matching by name
             // alone would check the wrong process.
             if (expected.serialize_path() == "/observe"sv) {
+                // An attachment can finish a load on the original page.
+                // It did not commit a second document or renderer.
+                if (observed)
+                    return;
+                observed = true;
                 auto fd = ::open("profile-observer", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
                 if (fd < 0 || dprintf(fd, "%d %d", getpid(), page.web_content_pid()) < 0 || ::close(fd) != 0) {
                     loop.quit(4);
