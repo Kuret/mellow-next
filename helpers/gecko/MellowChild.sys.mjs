@@ -182,7 +182,7 @@ export function keyboard(window, actor) {
 // immediately after switching panes can arrive before keyboard.enter.
 // Wait briefly for this exact document and focused element. Never retarget
 // pending input after a navigation, focus change, timeout or actor shutdown.
-async function deliverKey(actor, data) {
+async function deliverKey(actor, data, field = null) {
   const doc = actor.document;
   if (!doc || !actor.manager.isCurrentGlobal) return false;
   if (data === "CancelComposition") {
@@ -209,6 +209,11 @@ async function deliverKey(actor, data) {
     } while (!doc.hasFocus());
     actor.pending = null;
   }
+  // Recheck after the focus wait, including a blur and refocus of
+  // the same element. Never deliver to another field on this document.
+  if (field !== null && !actor.acceptsField(field)) {
+    return data.Key?.down === false;
+  }
   actor.keys ??= keyboard(actor.contentWindow, actor);
   actor.keys(data);
   return true;
@@ -217,6 +222,39 @@ async function deliverKey(actor, data) {
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
+  // Retain a weak identity inside this document only. The parent learns
+  // solely that a top-level login field has gained or lost focus.
+  eligibleField(element) {
+    return (
+      !!element &&
+      !this.browsingContext.parent &&
+      element === this.document.activeElement &&
+      element.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+      element.localName === "input" &&
+      ["text", "email", "tel", "number", "password"].includes(element.type) &&
+      !element.readOnly &&
+      !element.disabled
+    );
+  }
+
+  focusField(element) {
+    this.field = null;
+    if (this.eligibleField(element)) {
+      this.fieldSerial = (this.fieldSerial ?? 0) + 1;
+      this.field = new WeakRef(element);
+    }
+    this.sendAsyncMessage("SignInField", this.field ? this.fieldSerial : null);
+  }
+
+  acceptsField(field) {
+    return (
+      Number.isSafeInteger(field) &&
+      field > 0 &&
+      field === this.fieldSerial &&
+      this.eligibleField(this.field?.deref())
+    );
+  }
+
   selection() {
     const field = this.document.activeElement;
     if (field?.localName === "input" || field?.localName === "textarea") {
@@ -241,6 +279,11 @@ export class MellowChild extends JSWindowActorChild {
       return;
     }
     const element = event.composedTarget;
+    if (event.type === "focusout") {
+      this.focusField(null);
+      return;
+    }
+    if (event.type === "focusin") this.focusField(element);
     const anchor = element?.closest?.("a[href],area[href]");
     const url = typeof anchor?.href === "string" ? anchor.href : "";
     switch (event.type) {
@@ -308,6 +351,11 @@ export class MellowChild extends JSWindowActorChild {
   receiveMessage({ name, data }) {
     if (name === "CancelKeyboard") this.pending = null;
     if (name === "Keyboard") return deliverKey(this, data);
+    if (name === "SignIn") {
+      if (!data.field || !this.acceptsField(data.field))
+        return data.action?.Key?.down === false;
+      return deliverKey(this, data.action, data.field);
+    }
     if (name === "AccessibleFocus") {
       // If accessibility started after autofocus, the parent can miss the
       // initial event. Return just Gecko's internal accessible identifier

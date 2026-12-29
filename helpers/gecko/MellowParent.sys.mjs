@@ -10,7 +10,7 @@ export class MellowParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
     if (!this.manager.isCurrentGlobal) return;
     const host = this.browsingContext.top.embedderElement;
-    receivers.get(host)?.(host, name, data);
+    receivers.get(host)?.(host, name, data, this.manager);
   }
 }
 // Only the top-level, registered popup has a receiver. The browser chrome

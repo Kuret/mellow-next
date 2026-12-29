@@ -440,3 +440,71 @@ test("Gecko confirms only the new viewport's own paint", async () => {
     assert.equal(wake, undefined);
   }
 });
+test("sign-in sends only a focus generation for eligible top-level fields", async () => {
+  const Actor = vm.runInNewContext(
+    source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
+    { JSWindowActorChild: class {} },
+  );
+  const field = {
+    localName: "input",
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    type: "password",
+    get value() {
+      throw new Error("Read a password field");
+    },
+  };
+  const events = [];
+  const delivered = [];
+  const actor = new Actor();
+  actor.browsingContext = { parent: null };
+  actor.manager = { isCurrentGlobal: true };
+  let focused = true;
+  actor.document = { activeElement: field, hasFocus: () => focused };
+  actor.keys = (event) => delivered.push(event);
+  actor.sendAsyncMessage = (name, data) => {
+    if (name === "SignInField") events.push(data);
+  };
+  function signal(type, trusted = true) {
+    actor.handleEvent({ type, isTrusted: trusted, composedTarget: field });
+  }
+  function type(id) {
+    return actor.receiveMessage({
+      name: "SignIn",
+      data: { field: id, action: { Text: "x" } },
+    });
+  }
+  signal("focusin", false);
+  assert.deepEqual(events, []);
+  signal("focusin");
+  assert.deepEqual(events, [1]);
+  assert.equal(await type(1), true);
+  field.disabled = true;
+  assert.equal(await type(1), false);
+  field.disabled = false;
+  actor.document.activeElement = { type: "password" };
+  assert.equal(await type(1), false);
+  actor.document.activeElement = field;
+  // A blur and refocus of the same element while the actor waits for
+  // keyboard.enter must invalidate the earlier guarded input.
+  focused = false;
+  let wake;
+  actor.contentWindow = { setTimeout: (fn) => (wake = fn) };
+  const pending = type(1);
+  signal("focusout");
+  signal("focusin");
+  focused = true;
+  wake();
+  assert.equal(await pending, false);
+  assert.deepEqual(events, [1, null, 2]);
+  assert.equal(await type(1), false);
+  assert.equal(await type(2), true);
+  actor.browsingContext.parent = {};
+  assert.equal(await type(2), false);
+  signal("focusin");
+  assert.equal(events.at(-1), null);
+  actor.browsingContext.parent = null;
+  field.type = "file";
+  signal("focusin");
+  assert.equal(events.at(-1), null);
+  assert.deepEqual(delivered, [{ Text: "x" }, { Text: "x" }]);
+});

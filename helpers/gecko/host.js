@@ -148,6 +148,7 @@ async function runBrowser() {
         ...(!nativeWayland ? { MozAfterPaint: { capture: true } } : {}),
         select: { capture: true },
         focusin: { capture: true },
+        focusout: { capture: true },
         input: { capture: true },
         selectionchange: { capture: true },
       },
@@ -495,6 +496,12 @@ function startView({ extension, action }, owners) {
         exitFullscreen();
       }
       applySound();
+    } else if (data.SignIn) {
+      if (hidden) emit("InputInterrupted");
+      else {
+        view.wake();
+        input.web({ SignIn: data.SignIn });
+      }
     } else if (data.Web) {
       let action = data.Web;
       if (Number.isInteger(action.Accessibility)) {

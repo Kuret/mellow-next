@@ -10,10 +10,23 @@ function makeInput(view, protection, tools, beforeDispatch) {
   let cursor = "Default";
   let composing = null;
   let delivery = null;
-  async function deliver(actor, action, endingComposition = false) {
+  let field = null;
+  let nextField = 0;
+  function clearField() {
+    if (field) emit({ SignInField: null });
+    field = null;
+  }
+  async function deliver(
+    actor,
+    action,
+    endingComposition = false,
+    guarded = null,
+  ) {
     const request = (delivery = { actor });
     try {
-      const accepted = await actor.sendQuery("Keyboard", action);
+      const accepted = guarded
+        ? await actor.sendQuery("SignIn", { field: guarded.local, action })
+        : await actor.sendQuery("Keyboard", action);
       // A pending commit still needs cancellation if focus moves. A
       // reply after cancellation must never clear a newer preedit.
       if (accepted && delivery === request && endingComposition)
@@ -31,7 +44,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
         .getActor("Mellow")
         .sendAsyncMessage("Keyboard", "CancelComposition");
   }
-  function composition(action) {
+  function composition(action, guarded) {
     const root = browser.browsingContext;
     const focused = Services.focus.focusedContentBrowsingContext;
     const target = (focused?.top === root ? focused : root)
@@ -53,14 +66,24 @@ function makeInput(view, protection, tools, beforeDispatch) {
       view.active !== browser
     )
       return cancelComposition();
-    return deliver(target.getActor("Mellow"), action, !action.Compose);
+    return deliver(target.getActor("Mellow"), action, !action.Compose, guarded);
   }
   const { listenToPage } = ChromeUtils.importESModule(
     "chrome://browser/content/MellowParent.sys.mjs",
   );
-  listenToPage(browser, (host, name, data) => {
+  listenToPage(browser, (host, name, data, source) => {
     if (closed || host !== browser || host !== gBrowser.selectedBrowser) return;
-    if (name === "Paint") {
+    if (name === "SignInField") {
+      if (
+        source === browser.browsingContext.currentWindowGlobal &&
+        Number.isSafeInteger(data) &&
+        data > 0 &&
+        nextField < 0xffffffff
+      ) {
+        field = { owner: source, local: data, id: ++nextField };
+        emit({ SignInField: field.id });
+      } else clearField();
+    } else if (name === "Paint") {
       view.invalidate();
     } else if (name === "Open" && performance.now() < permittedUntil) {
       permittedUntil = 0;
@@ -165,13 +188,41 @@ function makeInput(view, protection, tools, beforeDispatch) {
       view.wake();
     },
     web(action) {
+      let guarded = null;
+      if (action.SignIn) {
+        const request = action.SignIn;
+        const root = browser.browsingContext;
+        const focused = Services.focus.focusedContentBrowsingContext;
+        if (
+          !field ||
+          field.id !== request.field ||
+          field.owner !== root.currentWindowGlobal ||
+          (focused?.top === root && focused !== root) ||
+          tools.focused ||
+          view.active !== browser
+        )
+          return Promise.resolve(request.action.Key?.down === false);
+        guarded = field;
+        action = request.action;
+        if (typeof action.Paste === "string") action = { Text: action.Paste };
+        if (
+          !action.Key &&
+          typeof action.Text !== "string" &&
+          !action.Edit &&
+          !action.Compose &&
+          !action.CommitComposition &&
+          action !== "FinishComposition"
+        )
+          return Promise.resolve(false);
+        beforeDispatch(action);
+      }
       if (
         action.Compose ||
         action.CommitComposition ||
         action === "FinishComposition" ||
         action === "CancelComposition"
       )
-        return composition(action);
+        return composition(action, guarded);
       if (
         action.Focus === false ||
         action.Click?.down ||
@@ -216,6 +267,8 @@ function makeInput(view, protection, tools, beforeDispatch) {
               addon ? "MellowAddon" : "Mellow",
             ),
             action,
+            false,
+            guarded,
           );
         }
       } else if (action.Click) {
@@ -301,6 +354,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
     },
     reset() {
       cancel();
+      clearField();
       view.menu.hide();
       selection = hover = "";
       cursor = "Default";
