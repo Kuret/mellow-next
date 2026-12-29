@@ -1,5 +1,6 @@
 //! Device-local undo uses the last visible address in this encrypted stream.
 //! Only this device keeps the undo stack and the addresses it lost during replay.
+pub mod reviews;
 use crate::records::LocalRecords;
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Engine, Id, Model, Pane, Placement};

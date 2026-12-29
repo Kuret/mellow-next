@@ -5,13 +5,11 @@ mod layout;
 mod position;
 
 use crate::{LabError, Session, navigation::space_id};
-use mellow_model::{Command, Conflict, Id, Model, Parent};
-use mellow_sync::LostEdit;
-use std::collections::BTreeSet;
-
-const DECISIONS: u32 = 45;
-const LIMIT: usize = 100;
-type Decisions = BTreeSet<Id>;
+use mellow_model::{Command, Id, Model, Parent};
+use mellow_sync::{
+    LostEdit,
+    recovery::reviews::{DECISIONS, Decisions, candidates},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct EditReview {
@@ -23,42 +21,6 @@ pub struct EditReview {
     pub mine: String,
     /// Some conflicts are informational. Only the current state can be kept.
     pub blocked: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Field {
-    Name(Id),
-    SpaceName(Id),
-    Position(Id),
-    Layout(Id),
-}
-
-// Bound each category independently, before filtering by Space or decision.
-// A burst of moves should never push a name out of the review list.
-fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
-    let mut seen = BTreeSet::new();
-    let mut names = LIMIT;
-    let mut moves = LIMIT;
-    let mut layouts = LIMIT;
-    lost.iter().rev().filter(move |entry| {
-        let (key, remaining) = match entry.command {
-            Command::Rename { id, .. } if entry.reason == Conflict::Stale => {
-                (Field::Name(id), &mut names)
-            }
-            Command::RenameSpace { id, .. } if entry.reason == Conflict::Stale => {
-                (Field::SpaceName(id), &mut names)
-            }
-            Command::Move { id, .. } => (Field::Position(id), &mut moves),
-            Command::Grid { id, .. } => (Field::Layout(id), &mut layouts),
-            _ => return false,
-        };
-        if *remaining == 0 {
-            return false;
-        }
-        *remaining -= 1;
-        // Only offer the final edit to this field, even after it is dismissed.
-        seen.insert(key)
-    })
 }
 
 fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Command)> {
@@ -162,11 +124,7 @@ impl Session {
                 if current != choice || (use_mine && current.blocked.is_some()) {
                     return Err(LabError::Changed.into());
                 }
-                let recent = candidates(lost)
-                    .map(|entry| entry.op)
-                    .collect::<BTreeSet<_>>();
-                done.retain(|op| recent.contains(op));
-                done.insert(token);
+                done.record(lost, token);
                 if !use_mine {
                     return Ok(None);
                 }
