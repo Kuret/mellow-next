@@ -25,7 +25,7 @@ internal class GestureChecks {
         get() =
             when (status) {
                 CheckStatus.Passed ->
-                    "Both engines registered two taps, scrolled both ways and paused at the text field."
+                    "Both engines reported two taps, scrolled both ways and paused at the text field."
                 CheckStatus.Stopped -> "The check stopped before it finished."
                 CheckStatus.Idle -> "Each engine takes a turn leading the comparison."
                 CheckStatus.Unavailable -> GestureIssue.Unavailable.explanation

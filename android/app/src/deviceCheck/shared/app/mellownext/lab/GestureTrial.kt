@@ -10,20 +10,20 @@ internal enum class GestureStage(val task: String) {
     Load("Opening the local test page in both engines"),
     FirstTap("Tapping in Chromium"),
     Down("Scrolling down in Chromium"),
-    FirstField("Checking that Chromium stops at a text field"),
+    FirstField("Checking that Chromium pauses at a text field"),
     SecondTap("Tapping in GeckoView"),
     Up("Scrolling up in GeckoView"),
-    SecondField("Checking that GeckoView stops at a text field"),
+    SecondField("Checking that GeckoView pauses at a text field"),
 }
 
 internal enum class GestureIssue(val explanation: String) {
-    Unavailable("This WebView needs separate profiles and support for isolated scripts."),
+    Unavailable("This WebView needs separate profiles and isolated scripts."),
     Setup("The comparison couldn’t start."),
     Page("A test page closed or didn’t load."),
     Timeout("The engines didn’t finish the step in time."),
     Stopped("Linked input paused too early."),
-    Tap("The tap counts didn’t match the expected count."),
-    Scroll("The lists didn’t reach the same end."),
+    Tap("A tap was missed or counted more than once."),
+    Scroll("The lists didn’t reach the expected end."),
     Guard("Input reached the text field or didn’t pause before it."),
 }
 
