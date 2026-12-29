@@ -197,6 +197,29 @@ test("only the matched nested scroller aligns, in either direction", () => {
   assert.equal(b.sample("AlignX", a.sample("AlignX").Ok.target).Err, "Control");
 });
 
+test("a rounded end in a short list still reaches the final row in a long one", () => {
+  const a = page(),
+    b = page();
+  const short = a.make("ol", "stops"),
+    long = b.make("ol", "stops");
+  Object.assign(short, { clientHeight: 198, scrollHeight: 323, scrollTop: 124 });
+  long.scrollHeight = 40100;
+  assert.equal(a.sample("AlignY").Ok.target.offset, 32767);
+  assert.ok(b.sample("AlignY", a.sample("AlignY").Ok.target).Ok);
+  assert.equal(long.scrollTop, 40000);
+  short.scrollTop = 123.9;
+  assert.ok(a.sample("ScrollY").Ok.target.offset < 32767);
+  Object.assign(short, { scrollWidth: 225, scrollLeft: -124.4 });
+  assert.equal(a.sample("ScrollX").Ok.target.offset, -32767);
+  short.scrollLeft = -62.5;
+  assert.equal(a.sample("ScrollX").Ok.target.offset, -16383);
+  // One pixel of ambiguous rounding must not erase a short, real range.
+  Object.assign(short, { scrollWidth: 102, scrollLeft: 1 });
+  assert.equal(a.sample("ScrollX").Ok.target.offset, 16384);
+  short.scrollLeft = 0;
+  assert.equal(a.sample("ScrollX").Ok.target.offset, 0);
+});
+
 test("refuse a stale document, internal page or subframe", () => {
   const a = page();
   a.doc.readyState = "loading";

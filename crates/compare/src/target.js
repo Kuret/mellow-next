@@ -282,9 +282,15 @@ function mellowTarget(doc, query, guidePort) {
           });
         }
       }
-      offset = length
-        ? Math.round(32767 * Math.min(1, Math.max(-1, element[pos] / length)))
-        : 0;
+      // scrollHeight and clientHeight are rounded independently. WebKit at
+      // 125% scale can stop at 124 in a nominal 125px range. Sending that
+      // fraction would leave a 40,000px peer 320px short of the end. Limit
+      // the tolerance on tiny ranges and keep the sign for RTL and reverse.
+      if (length) {
+        const actual = element[pos];
+        const atEnd = length - Math.abs(actual) <= Math.min(1, length / 100);
+        offset = Math.round(32767 * (atEnd ? Math.sign(actual) : actual / length));
+      }
     }
     const within = keyboard
       ? { x: 0, y: 0 }

@@ -765,6 +765,10 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
             if (!drive(800) || list.scrollTop <= 0 ||
                 Math.abs(list.scrollTop + list.clientHeight - list.scrollHeight) > 1 || scrollY)
                 return document.title = 'List did not scroll down'
+            const query = { id: 1, purpose: 'AlignY', at: {x, y}, expected: null }
+            const result = mellowTarget(document, query)
+            if (result?.result?.Ok?.target?.offset !== 32767)
+                return document.title = 'List end did not match'
             if (!drive(-800) || list.scrollTop || scrollY)
                 return document.title = 'List did not scroll up'
             if (!guideScroll(document, 60, 60, 0, 100) || !scrollY || list.scrollTop)
@@ -772,9 +776,10 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
             document.title = 'Guide scroll passed'
         })
     "#;
+    let target = mellow_host::compare::TARGET_SCRIPT;
     html.replace(
         "</html>",
-        &format!("<script>{scroll}\n{script}</script></html>"),
+        &format!("<script>{scroll}\n{target}\n{script}</script></html>"),
     )
     .into_bytes()
 }
