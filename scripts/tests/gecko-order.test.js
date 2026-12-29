@@ -104,6 +104,46 @@ test("a timed out press cannot release text into a different field", async () =>
   assert.deepEqual(h.sent, [down, down, key]);
 });
 
+test("a site dialog drops buffered typing without timing out the page", async () => {
+  const h = harness();
+  h.push(key);
+  h.push(down);
+  h.setDialog(true);
+  h.push(move);
+  h.push(up);
+  h.push(key);
+  h.tick(90000);
+  assert.equal(h.timers(), 0);
+  assert.equal(h.interrupts(), 0);
+  assert.deepEqual(h.sent, [key]);
+  h.setDialog(false);
+  h.push(key);
+  await h.ack(false); // The key which opened the dialog.
+  assert.equal(h.timers(), 1);
+  await h.ack();
+  assert.equal(h.timers(), 0);
+  assert.equal(h.interrupts(), 0);
+  assert.deepEqual(h.sent, [key, key]);
+});
+
+test("showing a dialog after a stalled key still requires a new click", async () => {
+  const h = harness();
+  h.push(key);
+  h.tick(1000);
+  h.setDialog(true);
+  h.push(down);
+  h.setDialog(false);
+  h.push(key);
+  await h.ack();
+  assert.equal(h.interrupts(), 1);
+  assert.deepEqual(h.sent, [key]);
+  h.push(down);
+  h.push(key);
+  await h.ack();
+  assert.deepEqual(h.sent, [key, down, key]);
+  await h.ack();
+});
+
 test("late replies cannot clear a new page's queue", async () => {
   for (const discard of ["clear", "replace"]) {
     const h = harness();

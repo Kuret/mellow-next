@@ -190,7 +190,9 @@ function startView({ extension, action }, owners) {
   const find = findInPage(view);
   const protection = controls(extension, action, view);
   const files = attached ? downloadController(attached.transfers) : null;
-  const dialogs = attached ? pageDialogs(view) : null;
+  const dialogs = attached
+    ? pageDialogs(view, (open) => input.setDialog(open))
+    : null;
   const uploads = attached
     ? fileChooser(view, attached.transfers.directory)
     : null;

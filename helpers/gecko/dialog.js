@@ -45,7 +45,7 @@ function installPageDialogs(owners) {
   };
 }
 
-function pageDialogs(view) {
+function pageDialogs(view, setDialog) {
   let next = 0,
     budget = 0,
     hidden = false,
@@ -86,6 +86,7 @@ function pageDialogs(view) {
     )
       return;
     const id = ++next;
+    setDialog(true);
     budget++;
     return new Promise((resolve) => {
       active = {
@@ -102,6 +103,7 @@ function pageDialogs(view) {
     if (!active) return;
     const { id, document, resolve, timer } = active;
     active = null;
+    setDialog(false);
     clearTimeout(timer);
     const ok =
       typeof value === "string" &&

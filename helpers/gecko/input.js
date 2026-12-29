@@ -289,6 +289,10 @@ function makeInput(view, protection, tools, beforeDispatch) {
   );
   return {
     cancel,
+    setDialog(open) {
+      order.setDialog(open);
+      if (open) resetInput();
+    },
     loadStarted() {
       // A refused download can report STATE_START after the next click.
       // Revoke link privileges immediately. The queue is already bound to

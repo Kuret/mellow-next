@@ -5,15 +5,28 @@ function orderedInput(target, send, interrupt) {
   const backlog = [];
   let active = null;
   let needsClick = false;
+  let dialog = false;
   const now = () => performance.now();
   const limit = 700;
   const maxAge = 2000;
 
-  function clear() {
+  function discard() {
     if (active) window.clearTimeout(active.timer);
     active = null;
     backlog.length = 0;
+  }
+
+  function clear() {
+    discard();
     needsClick = false;
+  }
+
+  function setDialog(open) {
+    // prompt() holds the key or mouse callback until the user answers.
+    // Drop that transaction and queued input, keeping the guard from any
+    // earlier real stall. No input captured by the prompt may leak through.
+    dialog = open;
+    if (open) discard();
   }
 
   function stop() {
@@ -67,6 +80,7 @@ function orderedInput(target, send, interrupt) {
   }
 
   function push(action) {
+    if (dialog) return;
     const owner = target();
     if (!owner) return clear();
     if (active && active.owner !== owner) clear();
@@ -83,5 +97,5 @@ function orderedInput(target, send, interrupt) {
     backlog.push({ owner, action, start: now() });
     pump();
   }
-  return { push, clear };
+  return { push, clear, setDialog };
 }

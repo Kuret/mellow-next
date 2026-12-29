@@ -12,11 +12,22 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Promp
 <button onclick="alert('x'.repeat(5000));document.title='Too long'">Oversized</button>
 <button onclick="document.title='Ready'">Independent</button>
 <button onclick="alert('bad\u202eabc');document.title='Filtered'">Direction</button>
+<script>
+  let typed = '';
+  onkeydown = e => {
+    if (e.key === 'p') document.title = prompt('Name this place') ?? 'Dismissed';
+    if (e.key === 's' || e.key === 't') document.title = 'Typed ' + (typed += e.key);
+  };
+</script>
 "#;
 
 #[track_caller]
 fn ask(page: &mut Tab, at: f64, kind: DialogKind, source: &str) -> Result<PageDialog> {
     page.click(at);
+    question(page, kind, source)
+}
+
+fn question(page: &mut Tab, kind: DialogKind, source: &str) -> Result<PageDialog> {
     let next = std::cell::RefCell::new(None);
     page.wait(|event| match event {
         E::Dialog(Event::Show(dialog)) => {
@@ -149,4 +160,35 @@ fn gecko_dialogs() -> Result<()> {
         |profile, url, size| profile.gecko(binary.clone().into(), url, size),
         Tab::gecko,
     )
+}
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_keyboard_after_dialog() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = SiteData::default();
+    let path = env::var("MELLOW_GECKO")?;
+    let url = format!("{}/dialogs", site.origin);
+    let mut page = Tab {
+        host: profile.gecko(path.into(), url, Size::new(720, 460))?,
+        seen: vec![],
+    };
+    page.title("Prompts")?;
+    page.painted([0xd0, 0x70, 0x14, 0xff])?;
+    page.host.web(A::Focus(true));
+    for (response, title, expected) in [
+        (Some("Trail"), "Trail", "Typed s"),
+        (None, "Dismissed", "Typed ss"),
+    ] {
+        page.type_key(80, 0, "p");
+        let prompt = question(&mut page, DialogKind::Prompt, &site.origin)?;
+        // A synchronous prompt can easily outlive the 700 ms input watchdog.
+        // Never replay keys typed into the dialog on the underlying page.
+        page.type_key(84, 0, "t");
+        thread::sleep(Duration::from_millis(1000));
+        answer(&mut page, &prompt, response, title)?;
+        assert!(!page.seen.iter().any(|e| matches!(e, E::InputInterrupted)));
+        page.type_key(83, 0, "s");
+        page.title(expected)?;
+    }
+    Ok(())
 }
