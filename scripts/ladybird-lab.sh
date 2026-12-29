@@ -97,8 +97,11 @@ done
 run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
-    local -a upgrade=() tests=(ladybird_ --skip ::ladybird_extension_upgrade)
-    if [[ -n ${3:-} ]]; then
+    local -a upgrade=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
+    if [[ ${3:-} == frames ]]; then
+        # The CPU and memory samples must only include this helper tree.
+        tests=(--exact graphics::ladybird_animation)
+    elif [[ -n ${3:-} ]]; then
         # The registry associates an add-on ID with its first path. Mount
         # just one verified XPI at that path in each private namespace.
         upgrade+=(--bind "$stage/upgrade" /tmp/extension-upgrade --setenv MELLOW_EXTENSION_UPGRADE "$3")
@@ -131,6 +134,8 @@ run_checks ladybird-tests engines
 if [[ $linked == ON ]]; then
     run_checks ladybird-comparison web
     run_checks ladybird-profiles web
+    run_checks ladybird-profiles web frames
+    grep -Fq 'CPU ms/frame' "$stage/runtime.log"
     mkdir "$stage/upgrade"
     run_checks ladybird-profiles web prior
     grep -Fq 'uBlock0@raymondhill.net 1.78.0 (MV2)' "$stage/runtime.log"

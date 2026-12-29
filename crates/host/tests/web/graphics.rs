@@ -2,6 +2,10 @@
 //! requestAnimationFrame alone cannot tell whether an image was delivered.
 use super::*;
 
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+#[path = "process_cost.rs"]
+mod process_cost;
+
 pub(super) const ANIMATION: &[u8] = br#"<!doctype html>
 <style>*{margin:0}canvas{display:block;width:100vw;height:100vh}</style>
 <canvas id=surface></canvas>
@@ -120,6 +124,10 @@ fn measure_animation(
     for scale in [1.0, 1.5, 2.0] {
         size = size.scaled(scale);
         host.send(Input::Resize(size));
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        let before = env::var_os("MELLOW_LADYBIRD")
+            .map(|_| process_cost::Processes::snapshot())
+            .transpose()?;
         let start = Instant::now();
         let mut distinct = Vec::new();
         let mut last = None;
@@ -183,6 +191,10 @@ fn measure_animation(
             gaps.len() as f64 / elapsed,
             gaps[95 * gaps.len() / 100]
         );
+        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+        if let Some(before) = before {
+            before.report(distinct.len())?;
+        }
     }
     Ok(())
 }
