@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod grips;
+
 // Tiling compositors own window placement. Leave the utility row to navigation.
 pub(super) fn captions(w: &Window) -> bool {
     if !cfg!(target_os = "linux") {
@@ -224,6 +227,15 @@ impl Browser {
 
 impl Render for Browser {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let root = self.render_browser(w, cx);
+        #[cfg(target_os = "linux")]
+        let root = self.window_grips(root, w, cx);
+        root
+    }
+}
+
+impl Browser {
+    fn render_browser(&mut self, w: &mut Window, cx: &mut Cx) -> Stateful<Div> {
         if let Some(preview) = &mut self.preview
             && std::mem::take(&mut preview.activate)
         {
