@@ -66,7 +66,7 @@ async fn exercise(
     let size = Size::new(480, 760);
     let mut regular = SiteData::default();
     let mut private = SiteData::default();
-    let (a, url) = site.open(false);
+    let (a, url) = site.storage(0);
     let first = launch(&mut regular, url, size)?;
     let count = || site.counters(a).unwrap();
     read(&*first, count, 1, 0, 0).await?;
@@ -74,14 +74,22 @@ async fn exercise(
     read(&*first, count, 1, 1, 1).await?;
     drop(first);
 
-    let (b, url) = site.open(true);
+    let (b, url) = site.storage(1);
     let isolated = launch(&mut private, url, size)?;
     read(&*isolated, || site.counters(b).unwrap(), 1, 0, 0).await?;
 
-    let (c, url) = site.open(false);
+    let mut second = SiteData::default();
+    let (other, url) = site.storage(2);
+    let separate = launch(&mut second, url, size)?;
+    read(&*separate, || site.counters(other).unwrap(), 1, 0, 0).await?;
+
+    let (c, url) = site.storage(0);
     let next = launch(&mut regular, url, size)?;
     read(&*next, || site.counters(c).unwrap(), 0, 1, 0).await?;
-    let (d, url) = site.open(true);
+    let (d, url) = site.storage(1);
     let sibling = launch(&mut private, url, size)?;
-    read(&*sibling, || site.counters(d).unwrap(), 0, 1, 0).await
+    read(&*sibling, || site.counters(d).unwrap(), 0, 1, 0).await?;
+    let (again, url) = site.storage(2);
+    let reloaded = launch(&mut second, url, size)?;
+    read(&*reloaded, || site.counters(again).unwrap(), 0, 1, 0).await
 }
