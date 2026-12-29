@@ -674,6 +674,22 @@ With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP pa
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 
+### Trace an edit through sync
+
+To see where an edit spent its time, build `mellow-lab` and `mellow-desktop` with `mellow-wire/local-stages` on Linux. Use a separate target directory to keep the test code out of release packages. Run the sidebar test above first to build the pointer helper.
+
+```sh
+out=$(mktemp -d)
+cargo build --locked --release --target-dir target/timing -p mellow-wire -p mellow-lab -p mellow-desktop --features mellow-wire/local-stages
+MELLOW_BIN="$PWD/target/timing/release" scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --mix 4 --stages --rtt-ms 150 --direct-tls --trace "$out/stages.jsonl"
+```
+
+Use `--stages` with `--pairs` or `--mix`. For Hyprland, replace `mellow-lab` and `mellow-desktop` in a disposable copy of the extracted package with these test binaries. Put `--netem` immediately after the trace path if you want to simulate packet loss.
+
+All processes use the same monotonic clock. For each edit, `saved_us`, `relay_us` and `applied_us` measure time from the gesture to each database commit in microseconds. `applied_us` follows the windows from left to right. The sender has a local save and a null entry in `applied_us`. `last_apply_us` is the time from the gesture to the last receiver commit. `max_paint_delay_us` is the longest wait from a receiver commit to the first capture showing that edit on the same window. It includes capture time.
+
+The [test driver](../scripts/browser_stages.py) matches commits with a tag unique to that edit in that run. The trace keeps the timings and leaves out tags, URLs and page titles. Missing, ambiguous or out-of-order events stop the run and leave a diagnostic in the trace. An ordinary build has no timing probes. Use it for the main latency test.
+
 ### Time a network switch
 
 Run this on Linux with `ip`, `ss`, `nft` and unprivileged user and network namespaces available. Put `--handoff` immediately after the trace path. The test creates a private network namespace with only a loopback interface. It runs the browsers without network administration privileges.

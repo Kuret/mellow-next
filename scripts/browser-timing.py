@@ -1159,7 +1159,7 @@ def main():
     )
     parser.add_argument(
         "--stages", action="store_true",
-        help="Measure the local save, relay commit and each peer's apply time on one Linux clock",
+        help="Time the local save, relay commit and each receiver commit on one Linux clock",
     )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
@@ -1167,7 +1167,7 @@ def main():
     if args.stages and (handoff or any(
         v is not None for v in (args.hidden, args.resume, args.upload)
     )):
-        parser.error("Use --stages with --pairs or --mix on a continuous link.")
+        parser.error("Use --stages with --pairs or --mix. Omit --handoff.")
     if handoff and any(v is not None for v in (
         args.hidden, args.mix, args.resume, args.upload, args.folder_tabs,
     )):

@@ -363,6 +363,10 @@ In a [five-window test](BUILD.md#time-sync-while-a-page-helper-is-suspended), th
 
 A longer run used five Chromium windows on Hyprland with [simulated delay and packet loss](#mixed-edits-with-packet-loss) over direct TLS. In each round, the window that opened the tabs had its page helper suspended for six edits. Two windows took turns making edits. The helper resumed after both tabs closed. All 10,000 edits appeared on every other window within one second. The p95 was 192.94 ms, the p99 was 445.45 ms and the slowest took 770.82 ms. The 6,000 edits made during suspension had a p95 of 192.46 ms. No connection dropped.
 
+#### From a gesture to a visible edit
+
+In a [local timing build](BUILD.md#trace-an-edit-through-sync), five Gecko windows on Linux connected over direct TLS to the test relay with a simulated 100–150 ms round trip. Over 40 mixed edits, the p95 times from the gesture were 6.95 ms for the local save, 79.26 ms for the relay commit, 150.66 ms for the last receiver commit and 215.07 ms for the last visible sidebar change. Each percentile covers a different set of timings, so subtracting them would give a misleading breakdown for any one edit.
+
 ### Camera tool check
 
 The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals and a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.

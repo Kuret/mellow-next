@@ -1,4 +1,4 @@
-"""Correlate one visible edit across local test processes on the same Linux clock."""
+"""Match one visible edit across local test processes on the same Linux clock."""
 
 import os
 import re
@@ -73,7 +73,6 @@ class StageCapture:
         frames = record["presented_us"]
         logs = [list(marks(stream, start, end)) for stream in self.clients]
         relay = list(marks(self.relay, start, end))
-        # Open may also trigger a title change after the first frame.
         # Fail on ambiguous edits rather than picking the fastest one.
         op, saved = once(
             [
@@ -81,8 +80,8 @@ class StageCapture:
                 for event, tag, at in logs[sender]
                 if event == b"saved" and (at - start) // 1000 <= frames[sender]
             ],
-            "Expected one local save before the sender's first frame. "
-            "Build both test binaries with mellow-wire/local-stages.",
+            "Expected one local save before the first capture showing the edit. "
+            "Build mellow-lab and mellow-desktop with mellow-wire/local-stages.",
         )
         record["saved_us"] = (saved - start) // 1000
         committed = once(
@@ -90,7 +89,7 @@ class StageCapture:
             "Expected one relay commit for the saved edit.",
         )
         if committed < saved:
-            raise ValueError("The relay timestamp precedes the local save.")
+            raise ValueError("The relay commit is earlier than the local save.")
         record["relay_us"] = (committed - start) // 1000
         record["save_to_relay_us"] = (committed - saved) // 1000
         apply = [None] * len(logs)
