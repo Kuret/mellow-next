@@ -238,6 +238,141 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
     assert!(client.health().busy_for.is_none());
     emulator.abort();
 }
+// The first socket loses contact in the middle of a full upload. The
+// server committed more than it echoed, and received more than it saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn interrupted_upload_replays_only_uncommitted_edits_after_restart() {
+    use futures_util::{SinkExt, StreamExt};
+    use mellow_wire::{Entry, Reply, Request, Stream};
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    const TOTAL: u64 = 360;
+    const SENT: u64 = 200;
+    const COMMITTED: u64 = 170;
+    const ECHOED: u64 = 123;
+    let root = tempdir().unwrap();
+    let path = root.path().join("peer.sqlite");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream = Stream {
+        server: Id::new_v4(),
+        epoch: Id::new_v4(),
+        scope: Id::new_v4(),
+    };
+    let profile = Profile {
+        endpoint: format!("ws://{}/v1/live", listener.local_addr().unwrap()),
+        token: Key::generate().encode(),
+        key: Key::generate().encode(),
+        binding: Binding {
+            device: Id::new_v4(),
+            stream,
+        },
+    };
+    let client = Client::start_borrowed(&path, &profile, false).unwrap();
+    client
+        .edit_batch(|_, push| {
+            for _ in 0..TOTAL {
+                push(page());
+            }
+            Ok(())
+        })
+        .unwrap();
+    let expected = client.snapshot().model.clone();
+    let reply = |msg: Reply| Message::Text(serde_json::to_string(&msg).unwrap().into());
+    let watermark = |head| {
+        reply(Reply::Watermark {
+            stream,
+            head,
+            checkpoint: None,
+        })
+    };
+    let request = |msg: Message| serde_json::from_str::<Request>(msg.to_text().unwrap()).unwrap();
+    timeout(Duration::from_secs(12), async {
+        client.set_online(true);
+        let mut first = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        assert!(matches!(
+            request(first.next().await.unwrap().unwrap()),
+            Request::Follow { cursor: 0, .. }
+        ));
+        first.send(watermark(0)).await.unwrap();
+        let mut sent = Vec::new();
+        // Wait for the whole queue of 200 small edits without issuing a
+        // receipt. This would stall with the old 32-message window.
+        for seq in 1..=SENT {
+            let frame = first.next().await.unwrap().unwrap();
+            let Request::Push(envelope) = request(frame.clone()) else {
+                panic!("Expected an edit.")
+            };
+            assert_eq!(envelope.header.counter, seq);
+            sent.push((frame, Entry { seq, envelope }));
+        }
+        for (_, entry) in sent.iter().take(COMMITTED as usize) {
+            let message = if entry.seq <= ECHOED {
+                Reply::Entry(entry.clone())
+            } else {
+                Reply::Receipt {
+                    op: entry.envelope.header.op,
+                    seq: entry.seq,
+                }
+            };
+            first.send(reply(message)).await.unwrap();
+        }
+        until(&client, |s| s.applied == ECHOED).await;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        loop {
+            let highest: u64 = db
+                .query_row("SELECT COALESCE(MAX(receipt), 0) FROM journal", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            if highest == COMMITTED {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(db);
+        assert_eq!(client.snapshot().pending as u64, TOTAL - ECHOED);
+        drop(client);
+        drop(first);
+
+        let next = Client::start_borrowed(&path, &profile, true).unwrap();
+        let mut second = accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let Request::Follow { cursor, .. } = request(second.next().await.unwrap().unwrap()) else {
+            panic!("Expected a replay request.")
+        };
+        assert_eq!(cursor, ECHOED - 1);
+        for (_, entry) in &sent[cursor as usize..COMMITTED as usize] {
+            second
+                .send(reply(Reply::Entry(entry.clone())))
+                .await
+                .unwrap();
+        }
+        second.send(watermark(COMMITTED)).await.unwrap();
+        for seq in COMMITTED + 1..=TOTAL {
+            let frame = second.next().await.unwrap().unwrap();
+            if seq <= SENT {
+                assert_eq!(frame, sent[seq as usize - 1].0);
+            }
+            let Request::Push(envelope) = request(frame) else {
+                panic!("Expected an edit.")
+            };
+            assert_eq!(envelope.header.counter, seq);
+            second
+                .send(reply(Reply::Entry(Entry { seq, envelope })))
+                .await
+                .unwrap();
+        }
+        until(&next, |s| s.applied == TOTAL && s.pending == 0).await;
+        assert_eq!(next.snapshot().conflicts, 0);
+        assert_eq!(next.snapshot().model, expected);
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_restored_relay_that_has_caught_up_to_a_different_tip_pauses_before_upload() {
     use mellow_relay::Commit;
