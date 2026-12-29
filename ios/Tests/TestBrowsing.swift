@@ -250,6 +250,7 @@ func exerciseBrowser() async throws {
   try await exerciseFollowPeer()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
+  try await exerciseSiteIcons()
   try await exercisePageLinks()
   try await exerciseSiteQuestions()
   try await exerciseCapturePermissions()
@@ -369,6 +370,72 @@ private func exercisePageLinks() async throws {
   precondition(browser.copyAddress(changed) == nil && offer() == nil)
   browser.refresh()
   precondition(browser.side.rows.count == 3)
+}
+
+@MainActor
+private func exerciseSiteIcons() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  let url = "https://icons.test/lake"
+  let pixels = Data(repeating: 100, count: 24 * 24 * 4)
+  let encoded = pixels.base64EncodedString()
+  browser.submit(url)
+  await browser.drain()
+  let page = browser.active!
+  let icons = browser.icons
+  precondition(icons.request(for: page, in: browser) == nil)
+  browser.commit(page, url: url, share: false)
+  browser.finished(page, title: "Posted", success: true)
+  precondition(icons.request(for: page, in: browser) == nil)
+  browser.commit(page, url: url, share: true)
+  browser.finished(page, title: "Lake", success: true)
+  let old = icons.request(for: page, in: browser)!
+  browser.commit(page, url: url, share: true)
+  browser.finished(page, title: "Lake", success: true)
+  let next = icons.request(for: page, in: browser)!
+  precondition(old != next)
+  icons.receive(encoded, request: old, in: browser)
+  icons.receive(String(encoded.dropLast()), request: next, in: browser)
+  icons.receive(String(repeating: "$", count: 3072), request: next, in: browser)
+  await browser.drain()
+  precondition(session.savedIcons().isEmpty)
+  icons.receive(encoded, request: next, in: browser)
+  await browser.drain()
+  let row = browser.row!
+  precondition(icons.lookup(row)?.bgra == pixels && session.savedIcons().count == 1)
+  browser.incoming("https://incoming.test/")
+  let link = browser.preview!
+  browser.commit(link, url: link.url, share: true)
+  browser.finished(link, title: "Preview", success: true)
+  precondition(icons.request(for: link, in: browser) == nil)
+  browser.dismissPreview()
+  browser.dispose()
+  precondition(icons.lookup(row) == nil)
+  let restored = Browsing(session: session)
+  defer { restored.dispose() }
+  await restored.icons.drain()
+  precondition(restored.icons.lookup(row)?.bgra == pixels && restored.pages.isEmpty)
+  restored.select(row.id)
+  let live = restored.active!
+  restored.commit(live, url: url, share: true)
+  restored.finished(live, title: "Lake", success: true)
+  let delayed = restored.icons.request(for: live, in: restored)!
+  restored.clearHistory()
+  restored.icons.receive(encoded, request: delayed, in: restored)
+  await restored.drain()
+  precondition(session.savedIcons().isEmpty && restored.icons.lookup(row) == nil)
+  restored.settings { $0.rememberHistory = false }
+  precondition(restored.icons.request(for: live, in: restored) == nil)
+  restored.settings { $0.rememberHistory = true }
+  await restored.drain()
+  let active = restored.icons.request(for: live, in: restored)!
+  let current = session.currentVisit(tab: row.id)!
+  _ = try session.navigate(tab: row.id, expected: current.navigationId, url: "https://ridge.test/")
+  restored.icons.receive(encoded, request: active, in: restored)
+  await restored.drain()
+  precondition(session.savedIcons().isEmpty && restored.icons.lookup(restored.row!) == nil)
 }
 
 @MainActor

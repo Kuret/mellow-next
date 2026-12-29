@@ -356,7 +356,7 @@ private struct PreferencesView: View {
             "Clear visits, recently closed tabs and offline addresses on this device?",
             isPresented: $question
           ) {
-            Button("Clear history", role: .destructive) { browser.write { try $0.clearHistory() } }
+            Button("Clear history", role: .destructive) { browser.clearHistory() }
           }
       }
       Section {

@@ -37,6 +37,7 @@
 		8E0979B43C384FC90391C456 /* TabPositionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A4648D1A53FF6470F53769E /* TabPositionView.swift */; };
 		955B69538BB56F02E2EA43CA /* FileDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE196C2C9FC55C53FAA6991F /* FileDownload.swift */; };
 		9685A7F264C782A2E0DD03A5 /* PasswordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E968E31E1C87A716085E1B0 /* PasswordView.swift */; };
+		99662CA273BFA6BBA9E6AD1F /* SiteIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2204CA0C6C1A43D7C9749A /* SiteIcons.swift */; };
 		9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */; };
 		9E1BC4111B2643BC7E76E039 /* MellowCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D48A2F022326BAFE785118AC /* MellowCore.swift */; };
 		A1E9EA0CE3C5F7D9243356D6 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
@@ -102,6 +103,7 @@
 		E6E69FCF705B36BAF357E719 /* SiteUpload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteUpload.swift; sourceTree = "<group>"; };
 		E785B2066A9DD76E9207A0A6 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		EB9AD5B6D5EBCEE463598F9C /* DeviceSetup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceSetup.swift; sourceTree = "<group>"; };
+		ED2204CA0C6C1A43D7C9749A /* SiteIcons.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteIcons.swift; sourceTree = "<group>"; };
 		F600BF657134669335E3A392 /* SiteQuestion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestion.swift; sourceTree = "<group>"; };
 		FA6F1209074308187210A50C /* AppleBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleBrowser.swift; sourceTree = "<group>"; };
 		FE6E47C133173A16746BC263 /* SiteDataCheck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteDataCheck.swift; sourceTree = "<group>"; };
@@ -203,6 +205,7 @@
 				361C140EF0BCD3D59BFD7326 /* CaptureView.swift */,
 				FE6E47C133173A16746BC263 /* SiteDataCheck.swift */,
 				CCC13AA51B39BADD1A9ED820 /* site-icon.js */,
+				ED2204CA0C6C1A43D7C9749A /* SiteIcons.swift */,
 			);
 			name = MellowNext;
 			path = MellowNext;
@@ -345,6 +348,7 @@
 				3794D6E226FE0A759DF31248 /* WebCapture.swift in Sources */,
 				A78EEC92C9ABD9BE2274EBEB /* CaptureView.swift in Sources */,
 				1706C6A11DDF20B547FC2D7C /* SiteDataCheck.swift in Sources */,
+				99662CA273BFA6BBA9E6AD1F /* SiteIcons.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

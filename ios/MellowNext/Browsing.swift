@@ -224,6 +224,7 @@ final class Browsing {
   var zenSource: URL?
   @ObservationIgnored weak var offeredLink: PageLink?
   let capture = SiteCapture()
+  let icons = SiteIcons()
   var question: SiteQuestion? { didSet { if question != nil { offeredLink = nil } } }
   var upload: SiteUpload? { didSet { if upload != nil { offeredLink = nil } } }
   var download: FileDownload? { didSet { if download != nil { offeredLink = nil } } }
@@ -271,6 +272,7 @@ final class Browsing {
     layout = session.layout(tab: selected)
     access?.primary = self
     linkAccess = access
+    icons.restore(in: self)
     if sites == nil {
       message = "Couldn’t open saved site data. This session is temporary. Reopen the app to retry."
     } else if sites?.cleared == true {
@@ -387,6 +389,7 @@ final class Browsing {
     if side.locked {
       clear()
     } else {
+      if locked { icons.restore(in: self) }
       for key in panes where follow.contains(key) { stage(key, following: true) }
       if !protectedSpace && (locked || !pendingMoves.isEmpty) {
         pendingMoves = session.pendingAddressMoves()
@@ -413,8 +416,16 @@ final class Browsing {
   }
 
   func settings(_ change: (inout Preferences) -> Void) {
+    let history = prefs.rememberHistory
     change(&prefs)
+    if !prefs.rememberHistory { icons.clear() }
     persist()
+    if !history && prefs.rememberHistory { icons.restore(in: self, after: previous) }
+  }
+
+  func clearHistory() {
+    icons.clear()
+    write { try $0.clearHistory() }
   }
 
   func home() {
@@ -803,6 +814,7 @@ final class Browsing {
   #endif
 
   private func clear() {
+    icons.clear()
     resetSelection()
     cancelRequests()
     dismissDownload()
