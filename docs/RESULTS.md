@@ -116,7 +116,7 @@ A Chromium WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% a
 
 With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers and laptops on battery still need testing.
 
-In the [Ladybird lab](LADYBIRD.md#linux-gpu-frames), a Radeon 610M delivered 60 frames per second to the Rust host at 2560 × 1440. Passing a separate GPU image to the shell reduced median CPU time in the six helper processes from 7.81 to 1.00 ms per frame. The first frame took longer. We measured 564 ms with DMA-BUF and 510 ms through the pipe. Both window tests passed, including the fallback when the shell could not import the image.
+In the [Ladybird lab](LADYBIRD.md#linux-gpu-frames), a Radeon 610M delivered 60 frames per second to the Rust host at 2560 × 1440. Passing a separate GPU image to the shell reduced median CPU time in the six helper processes from 7.81 to 1.00 ms per frame. The first frame took longer. We measured 564 ms with DMA-BUF and 510 ms through the pipe. Both window tests passed, including the fallback when the shell could not import the image. Vulkan validation passed on both paths after a [one-line change to Skia](../helpers/ladybird/skia-host-stage.patch) in the GPU lab.
 
 #### Gecko on Wayland
 
