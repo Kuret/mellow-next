@@ -22,6 +22,34 @@ class BrowserStateTest {
     }
 
     @Test
+    fun aChangeInTheMiddleKeepsUnchangedRowsOnThePhone() = runBrowser {
+        val ids = (1..9).map { core.openUrl(side.spaceId, "https://example.test/$it").id }
+        observe()
+        val initial = side
+        core.perform(Action.RENAME, ids[4], "Middle")
+        observe()
+        assertSame(initial.rows.first(), side.rows.first())
+        assertSame(initial.rows.last(), side.rows.last())
+        assertNotSame(initial.rows[4], side.rows[4])
+        assertEquals("Middle", side.rows[4].title)
+        assertEquals(core.workspace(side.spaceId).rows, side.rows)
+        core.relocate(ids[2], DropTarget.AFTER, ids[7])
+        core.closeTab(ids[0])
+        core.relocate(ids[4], DropTarget.ESSENTIALS, "")
+        observe()
+        val current = core.workspace(side.spaceId)
+        assertEquals(current.rows, side.rows)
+        assertSame(initial.rows[1], side.rows.first())
+        assertEquals(current.essentials, side.essentials)
+        assertTrue(tabs.isEmpty())
+        // Skip a response. The next update must contain a complete list.
+        core.workspacePatch(side.spaceId, side.cursor)
+        core.closeTab(ids[6])
+        observe()
+        assertEquals(core.workspace(side.spaceId).rows, side.rows)
+    }
+
+    @Test
     fun newSubfolderExpandsItsAncestorsWithoutOpeningPages() = runBrowser {
         val root = core.perform(Action.NEW_FOLDER, "", "Trip")
         observe()

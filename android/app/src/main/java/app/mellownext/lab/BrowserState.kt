@@ -152,7 +152,7 @@ internal class BrowserState(
         private set
 
     private var revision = core.revision()
-    var side by mutableStateOf(core.workspace(initial.spaceId))
+    var side by mutableStateOf(core.readSidebar(initial.spaceId))
         private set
 
     var selected by mutableStateOf(initial.selectedTab.takeIf { side.item(it) != null }.orEmpty())
@@ -424,7 +424,7 @@ internal class BrowserState(
     }
 
     private fun update() {
-        side = core.workspace(side.spaceId)
+        side = core.readSidebar(side.spaceId, side)
         selection.prune(side, folded)
         if (selected !in recovered && row == null) selected = ""
         layout = core.layout(selected)
@@ -842,7 +842,7 @@ internal class BrowserState(
         dismiss()
         selection.clear()
         choices[side.spaceId] = selected
-        side = core.workspace(id)
+        side = core.readSidebar(id)
         selected =
             choices[side.spaceId]?.takeIf { side.item(it) != null || it in recovered }.orEmpty()
         layout = core.layout(selected)
