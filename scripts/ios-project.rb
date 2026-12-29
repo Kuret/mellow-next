@@ -49,3 +49,20 @@ copy.files.each do |file|
   path = file.real_path
   abort "Missing or external file #{file.path}." unless path.exist? && path.realpath.to_s.start_with?(output.realpath.to_s + "/")
 end
+# The test scheme must never replace a browser installation or include
+# the device checks in a regular build of the exported Xcode project.
+app = copy.targets.first
+checks = app.build_configurations.find { |c| c.name == "SiteCheck" }
+abort "Missing WebKit test configuration." unless checks
+app.build_configurations.each do |config|
+  settings = config.build_settings
+  separate = settings.fetch("PRODUCT_BUNDLE_IDENTIFIER").end_with?(".checks")
+  enabled = settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].to_s.split.include?("MELLOW_SITE_CHECK")
+  expected = config.equal?(checks)
+  abort "Unexpected site data settings for #{config.name}." unless separate == expected && enabled == expected
+end
+{"MellowNext" => "Debug", "MellowSiteChecks" => "SiteCheck"}.each do |scheme, config|
+  path = output + name + "xcshareddata/xcschemes/#{scheme}.xcscheme"
+  launch = Xcodeproj::XCScheme.new(path).launch_action
+  abort "Unexpected launch configuration for #{scheme}." unless launch.build_configuration == config
+end
