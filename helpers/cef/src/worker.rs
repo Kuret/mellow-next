@@ -54,6 +54,8 @@ mod output;
 mod popup;
 #[path = "profile.rs"]
 mod profile;
+#[path = "sign_in.rs"]
+mod sign_in;
 #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
 #[path = "ubo/mod.rs"]
 mod ubo;
@@ -76,6 +78,7 @@ struct State {
     layer: ubo::Layer,
     web: bool,
     ime: Mutex<composition::Ime>,
+    field: Mutex<sign_in::Field>,
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -101,6 +104,7 @@ impl State {
             output,
             web,
             ime: Mutex::default(),
+            field: Mutex::default(),
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
@@ -576,6 +580,7 @@ wrap_load_handler! {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 self.state.cancel_capture();
                 self.state.ime.lock().unwrap().abandon();
+                self.state.focus_field(false);
                 self.state.navigation.lock().unwrap().load_start();
             }
         }
@@ -697,6 +702,10 @@ wrap_client! {
             #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
             if source == ProcessId::RENDERER &&
                 ubo::links::receive(&self.state, _frame.as_deref(), message.as_deref()) {
+                return 1;
+            }
+            if source == ProcessId::RENDERER &&
+                message.as_deref().is_some_and(|m| self.state.field_message(_frame.as_deref(), m)) {
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()

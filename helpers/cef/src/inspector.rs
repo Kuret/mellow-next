@@ -121,6 +121,10 @@ pub(super) struct Dock {
 }
 
 impl Dock {
+    pub fn active(&self) -> bool {
+        self.pending.is_some() || self.live.is_some()
+    }
+
     pub fn freeze(&mut self, frozen: bool, owner: &BrowserHost, page: &State) {
         self.frozen = frozen;
         if frozen {

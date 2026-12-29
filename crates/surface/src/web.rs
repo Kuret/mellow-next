@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v21";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v22";
 
 /// Keep GTK input, profile, inspector and screen reader support in sync
 /// with the optional WebKit helper.

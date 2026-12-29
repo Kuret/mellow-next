@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct Ime {
     active: bool,
     waiting: Option<Instant>,
-    queue: std::collections::VecDeque<WebAction>,
+    queue: std::collections::VecDeque<Control>,
 }
 
 impl Ime {
@@ -37,25 +37,19 @@ impl Ime {
     // Only keyboard input depends on a pending preedit. A focus change,
     // a navigation, a hidden view or an explicit cancel must cut ahead.
     pub(super) fn defer(&mut self, command: &Control) -> bool {
-        use WebAction::*;
         if self.waiting.is_some()
-            && let Control::Web(
-                action @ (Compose { .. }
-                | CommitComposition(_)
-                | FinishComposition
-                | Text(_)
-                | Edit(_)
-                | Paste(_)
-                | Key { .. }),
-            ) = command
+            && matches!(command,
+                Control::Web(action) | Control::SignIn { action, .. }
+                    if action.keyboard_input())
         {
-            self.queue.push_back(action.clone());
+            // Keep the focus generation until the deferred action is released.
+            self.queue.push_back(command.clone());
             return true;
         }
         false
     }
 
-    pub(super) fn next(&mut self) -> Result<Option<WebAction>, ()> {
+    pub(super) fn next(&mut self) -> Result<Option<Control>, ()> {
         if let Some(sent) = self.waiting {
             if self.queue.len() >= 64 || sent.elapsed() >= Duration::from_secs(2) {
                 self.abandon();
@@ -72,7 +66,7 @@ impl State {
         self.ime.lock().unwrap().end()
     }
 
-    fn cancel_composition(&self, host: &BrowserHost) {
+    pub(super) fn cancel_composition(&self, host: &BrowserHost) {
         let mut ime = self.ime.lock().unwrap();
         if ime.active {
             ime.abandon();
@@ -193,15 +187,29 @@ mod tests {
         assert!(!ime.defer(&Control::Web(WebAction::CancelComposition)));
         assert!(ime.next().unwrap().is_none());
         ime.ready();
-        assert_eq!(ime.next().unwrap(), Some(commit.clone()));
+        assert_eq!(ime.next().unwrap(), Some(Control::Web(commit.clone())));
         assert!(ime.end());
-        assert_eq!(ime.next().unwrap(), Some(next));
+        assert_eq!(ime.next().unwrap(), Some(Control::Web(next)));
         assert!(ime.begin(true));
         assert!(ime.defer(&Control::Web(commit)));
         ime.abandon();
         ime.ready();
         assert!(ime.next().unwrap().is_none());
         assert!(!ime.end());
+    }
+
+    #[test]
+    fn a_deferred_sign_in_keeps_the_original_field() {
+        let mut ime = Ime::default();
+        assert!(ime.begin(true));
+        let input = Control::SignIn {
+            field: std::num::NonZeroU32::new(8).unwrap(),
+            action: WebAction::CommitComposition("日本".into()),
+        };
+        assert!(ime.defer(&input));
+        assert!(ime.next().unwrap().is_none());
+        ime.ready();
+        assert_eq!(ime.next().unwrap(), Some(input));
     }
 
     #[test]

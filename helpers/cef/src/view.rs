@@ -167,7 +167,7 @@ impl View {
             let next = self.state.ime.lock().unwrap().next();
             match next {
                 Ok(None) => break,
-                Ok(Some(action)) => self.apply(Control::Web(action)),
+                Ok(Some(command)) => self.apply(command),
                 Err(()) => {
                     self.host.ime_cancel_composition();
                     self.state.emit(WebEvent::InputInterrupted);
@@ -203,6 +203,20 @@ impl View {
             inspectable,
             ..
         } = *self;
+        let command = match command {
+            Control::SignIn { field, action } => {
+                if self.hidden || tools.active() || !state.accepts_field(field, browser) {
+                    // A normal Tab press can change focus before its key-up.
+                    if !matches!(action, WebAction::Key { down: false, .. }) {
+                        state.cancel_composition(host);
+                        state.emit(WebEvent::InputInterrupted);
+                    }
+                    return;
+                }
+                Control::Web(action)
+            }
+            command => command,
+        };
         if let Control::Web(WebAction::Accessibility(generation)) = &command {
             if state.web && !self.hidden {
                 state.accessibility(host, *generation);

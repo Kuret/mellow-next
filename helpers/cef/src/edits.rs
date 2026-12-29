@@ -119,6 +119,17 @@ wrap_v8_handler! {
 wrap_render_process_handler! {
     struct Observe;
     impl RenderProcessHandler {
+        fn on_focused_node_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            node: Option<&mut Domnode>,
+        ) {
+            if let Some(frame) = frame {
+                super::sign_in::focused(frame, node.as_deref());
+            }
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
