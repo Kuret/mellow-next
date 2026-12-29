@@ -42,6 +42,7 @@ def windows(app_id):
     focused = _info("activewindow").get("address")
     return [
         {
+            "id": item["address"],
             "pid": item["pid"],
             "name": item["title"],
             "focused": item["address"] == focused,
