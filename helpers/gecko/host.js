@@ -307,15 +307,8 @@ function startView({ extension, action }, owners) {
   // to the actual page, never the active tab or synthetic tab-switch events.
   const progress = {
     async onLocationChange(target, prog, request, uri, flags) {
-      if (target !== browser || !prog?.isTopLevel || !web(uri?.spec)) return;
-      media?.cancel();
-      const observed = ++navigation;
-      if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
-        emit({ Failure: { url: uri.spec, code: -2 } });
-        return;
-      }
-      let method;
-      const source = browser.browsingContext.currentWindowGlobal;
+      if (target !== browser || !prog?.isTopLevel) return;
+      const source = browser.browsingContext?.currentWindowGlobal;
       // An inline replaceState can win the race with the first method query.
       // Resolve the channel again unless this exact document already committed.
       const sameDocument = !!(
@@ -324,6 +317,16 @@ function startView({ extension, action }, owners) {
         committedGlobal === source &&
         current
       );
+      // Cancel the old document's input before awaiting the channel check.
+      if (!sameDocument || flags & wp.LOCATION_CHANGE_ERROR_PAGE) input.cancel();
+      if (!web(uri?.spec)) return;
+      media?.cancel();
+      const observed = ++navigation;
+      if (flags & wp.LOCATION_CHANGE_ERROR_PAGE) {
+        emit({ Failure: { url: uri.spec, code: -2 } });
+        return;
+      }
+      let method;
       if (sameDocument) {
         if (share) method = "GET";
       } else {
@@ -357,7 +360,7 @@ function startView({ extension, action }, owners) {
         return;
       if (flags & wp.STATE_START) {
         media?.cancel();
-        input.cancel();
+        input.loadStarted();
         dialogs?.navigate();
         uploads?.cancel();
         loading = true;

@@ -11,6 +11,18 @@ pub(super) const LAGGED_FIELDS: &str = r#"<!doctype html><meta charset=utf-8><ti
     if (location.pathname === '/lagged-fields') onmousemove = () => busy(85);
     if (location.pathname === '/key-fields') onkeydown = () => busy(85);
     if (location.pathname === '/slow-keys') addEventListener("keydown", () => busy(1050), {once:true});
+    if (location.pathname === '/file-fields') {
+        const link = document.createElement('a');
+        link.href = '/download';
+        link.download = 'sample';
+        link.style.cssText = "display:block;height:50px;width:200px";
+        link.textContent = 'Save file';
+        disabled.replaceWith(link);
+        // Keep the new click outstanding while the old request reports
+        // network progress to the parent process.
+        link.onclick = () => setTimeout(() => busy(150), 0);
+        two.onpointerdown = () => busy(80);
+    }
     if (location.pathname === '/busy-fields') {
         one.focus();
         two.onpointerdown = () => {
@@ -114,5 +126,31 @@ fn gecko_late_key_requires_a_fresh_click() -> Result<()> {
     tab.click(75.);
     tab.host.web(A::Text("safe".into()));
     tab.title("a/safe")?;
+    Ok(())
+}
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_keeps_edits_on_the_current_page_after_a_refused_download() -> Result<()> {
+    let (site, mut tab) = gecko("file-fields")?;
+    tab.click(25.);
+    tab.host.web(A::Text("first".into()));
+    tab.title("first/")?;
+    tab.click(125.);
+    tab.wait(|e| matches!(e, E::Refused))?;
+    tab.click(75.);
+    tab.host.web(A::Text("second".into()));
+    tab.title("first/second")?;
+
+    // A real navigation still clears outstanding edits. The destination
+    // has an autofocus field that must receive only the new keystrokes.
+    tab.click(75.);
+    tab.host.web(A::Text("old".into()));
+    let next = format!("{}/", site.origin);
+    tab.host.web(A::Load(next.clone()));
+    tab.address(&next, true)?;
+    tab.title("Seabirds")?;
+    tab.click(25.);
+    tab.host.web(A::Text("fresh".into()));
+    tab.title("Typed fresh")?;
     Ok(())
 }

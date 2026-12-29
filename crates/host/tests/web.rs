@@ -149,7 +149,7 @@ impl Site {
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/case/guide" => webkit::guide_scroll_check(),
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
-                        "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
+                        "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" | "/file-fields" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
                             <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
                             <input id=one><input id=two>

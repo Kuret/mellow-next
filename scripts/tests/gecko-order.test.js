@@ -254,3 +254,95 @@ test("a finished composition ignores a later end or cancel for that field", asyn
     ["Keyboard", "CancelComposition"],
   ]);
 });
+test("late network progress revokes link grants but keeps input with its document", async () => {
+  const events = [];
+  const replies = [];
+  const edits = [];
+  const link = { url: "https://example.test/next" };
+  let report;
+  const actor = {
+    async sendQuery(_, action) {
+      edits.push(action.Text);
+      return true;
+    },
+  };
+  const page = {
+    documentURI: { spec: "https://example.test/" },
+    getActor: () => actor,
+  };
+  const root = { currentWindowGlobal: page };
+  root.top = root;
+  const browser = {
+    browsingContext: root,
+    getBoundingClientRect: () => ({ top: 0, left: 0 }),
+    focus() {},
+  };
+  const make = vm.runInNewContext(
+    source("order.js") + "\n" + source("input.js") + "\nmakeInput",
+    {
+      attached: null,
+      browser,
+      gBrowser: { selectedBrowser: browser },
+      ChromeUtils: {
+        importESModule: () => ({
+          listenToPage(_, listener) {
+            report = listener;
+          },
+        }),
+      },
+      Services: { focus: {} },
+      MouseEvent: { MOZ_SOURCE_MOUSE: 1 },
+      window: {
+        setTimeout,
+        clearTimeout,
+        synthesizeMouseEvent(_type, _x, _y, _mods, _flags, done) {
+          if (done) replies.push(done);
+        },
+      },
+      emit: (event) => events.push(event),
+      performance,
+      closed: false,
+      web: () => true,
+    },
+  );
+  const input = make(
+    { active: browser, menu: { control: () => false } },
+    {},
+    { click: () => false, keys: () => false },
+    () => {},
+  );
+  const click = (button) => {
+    for (const down of [true, false])
+      input.web({ Click: { button, down, count: 1, modifiers: 0 } });
+  };
+  const release = async () => {
+    for (const done of replies.splice(0)) done();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  click("Left");
+  report(browser, "Open", link);
+  await release();
+  assert.equal(events.at(-1).Open.url, link.url);
+  click("Right");
+  report(browser, "Context", link);
+  await release();
+  assert.equal(events.at(-1).Context.link, link.url);
+
+  click("Right");
+  click("Left");
+  input.web({ Text: "after the download" });
+  input.loadStarted();
+  report(browser, "Open", link);
+  report(browser, "Context", link);
+  assert.equal(events.length, 2);
+  assert.deepEqual(edits, []);
+  await release();
+  assert.deepEqual(edits, ["after the download"]);
+
+  click("Left");
+  input.web({ Text: "previous page" });
+  input.loadStarted();
+  root.currentWindowGlobal = { ...page };
+  await release();
+  assert.deepEqual(edits, ["after the download"]);
+});

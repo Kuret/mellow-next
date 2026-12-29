@@ -289,6 +289,12 @@ function makeInput(view, protection, tools, beforeDispatch) {
   );
   return {
     cancel,
+    loadStarted() {
+      // A refused download can report STATE_START after the next click.
+      // Revoke link privileges immediately. The queue is already bound to
+      // the document, and a real navigation cancels it at location change.
+      permittedUntil = contextUntil = 0;
+    },
     reset() {
       cancel();
       view.menu.hide();
