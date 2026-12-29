@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import release_gecko
 import release_ladybird
 from release_android import version_code
 
@@ -73,11 +74,17 @@ def check_contents(path, product, build):
         with tarfile.open(path, "r|gz") as archive:
             files = set()
             contents = {}
+            gecko = {}
             for item in archive:
                 if item.isdir():
                     continue
                 if not item.isfile() or item.name in files:
                     raise ValueError(f"Unsupported archive entry in {path.name}.")
+                name = item.name.removeprefix("Mellow-Next/")
+                if product == "linux-x64" and item.name != name and name in release_gecko.INPUTS:
+                    gecko[name] = hashlib.file_digest(
+                        archive.extractfile(item), "sha256"
+                    ).hexdigest()
                 if item.name.startswith(BLOCKER):
                     if item.mode & 0o022 or item.size > 2_500_000 or len(contents) >= 669:
                         raise ValueError("Unexpected uBlock Origin file.")
@@ -86,6 +93,7 @@ def check_contents(path, product, build):
                     ).digest()
                 files.add(item.name)
         if product == "linux-x64":
+            release_gecko.check_audio(gecko)
             check_optional_chromium(files, contents)
         if product.startswith("relay-docker-"):
             required = {"oci-layout", "index.json", "manifest.json"}

@@ -15,7 +15,7 @@ lab = signing["release_ladybird"]
 
 
 class BrowserArchive(unittest.TestCase):
-    def examine(self, additional=()):
+    def examine(self, additional=(), content=None):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "Mellow-Next-Linux-x64.tar.gz"
             with tarfile.open(package, "w:gz") as archive:
@@ -27,12 +27,35 @@ class BrowserArchive(unittest.TestCase):
                     *additional,
                 ):
                     item = tarfile.TarInfo(f"Mellow-Next/{name}")
-                    item.size = 1
-                    archive.addfile(item, io.BytesIO(b"x"))
+                    data = (content or {}).get(name, b"x")
+                    item.size = len(data)
+                    archive.addfile(item, io.BytesIO(data))
             check(package, "linux-x64", 1)
 
     def test_plain_package(self):
         self.examine()
+
+    def test_gecko_audio_requires_matching_credits_and_binary(self):
+        gecko = signing["release_gecko"]
+        library = b"Linux Gecko build"
+        bundle = {
+            gecko.LIBRARY: library,
+            gecko.STAMP: f"{hashlib.sha256(library).hexdigest()}\n".encode(),
+            gecko.PATCH: gecko.SOURCE.read_bytes(),
+            gecko.LICENSE: b"cubeb license",
+        }
+        self.examine(bundle, bundle)
+        self.examine([gecko.LIBRARY])
+        for item in bundle:
+            with (
+                self.subTest(missing=item),
+                self.assertRaisesRegex(ValueError, "Gecko"),
+            ):
+                self.examine(bundle.keys() - {item}, bundle)
+            with self.subTest(empty=item), self.assertRaisesRegex(ValueError, "Gecko"):
+                self.examine(bundle, bundle | {item: b""})
+        with self.assertRaisesRegex(ValueError, "Gecko"):
+            self.examine(bundle, bundle | {gecko.LIBRARY: b"prior build"})
 
     def test_partial_blocker(self):
         with self.assertRaises(ValueError):
