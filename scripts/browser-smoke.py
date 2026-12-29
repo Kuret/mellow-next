@@ -152,6 +152,9 @@ MOVIE = """<!doctype html><title>Lookout</title>
 const source = document.createElement('canvas');
 source.width = 320; source.height = 192;
 const paint = source.getContext('2d');
+movie.onplaying = () => {
+    if (window !== parent) parent.postMessage("playing", "*");
+};
 movie.srcObject = source.captureStream(12);
 movie.onclick = event => {
     event.preventDefault();
@@ -209,7 +212,17 @@ def site_icon():
 
 
 @contextmanager
-def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
+def movie_site(*, leave_page=None, webkit=False):
+    # Reload the same URL with the player on a second origin, as an
+    # embedded video would be on a news site. Keep the two counts separate.
+    with site() as (media, loads, _):
+        with site(leave_page=leave_page, webkit=webkit, player=media) as main:
+            yield main
+        assert loads == {"/lookout": 1}, loads
+
+
+@contextmanager
+def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, player=None):
     visits = Counter()
     requests = Counter()
 
@@ -501,6 +514,22 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                 "/ridge": RIDGE,
                 "/lookout": MOVIE,
             }.get(self.path)
+            if self.path == "/lookout" and player and visits[self.path]:
+                body = f"""<!doctype html><title>Player</title>
+                  <script>
+                  onmessage = event => {{
+                    if (event.origin === "{player}" && event.source === frames[0] &&
+                        event.data === "playing" && !document.fullscreenElement)
+                      document.title = "Balcony";
+                  }};
+                  </script>
+                  <iframe allowfullscreen allow="fullscreen; autoplay"
+                    style="position:fixed;inset:0;width:95%;height:90%;border:none"
+                    src="{player}/lookout"></iframe>
+                  <script>
+                  document.onfullscreenchange = () => document.title =
+                    document.fullscreenElement ? 'At the cinema' : 'Balcony';
+                  </script>"""
             if not body:
                 self.send_error(404)
                 return
@@ -1605,8 +1634,8 @@ def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
         left.pixel("12d4e5", x=2 * WIDTH - 90, tolerance=7)
         left.pixel("12d4e5", x=630, y=left.get()["rect"]["height"] - 84, tolerance=7)
 
-    def split():
-        left.title("Lookout · Mellow Next")
+    def split(title="Lookout"):
+        left.title(title + " · Mellow Next")
         left.pixel("12d4e5", x=390, tolerance=7)
         left.pixel(PLUM, x=795)
 
@@ -1665,6 +1694,15 @@ def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
     print(
         "An existing F11 session stayed full screen. Neither pane reloaded. The peer stayed on its start page."
     )
+    key("r")
+    split("Balcony")
+    tap(390)
+    verify()
+    checked("wtype", "-k", "Escape")
+    native(False)
+    split("Balcony")
+    right.title(EMPTY)
+    assert visits == {"/lookout": 2, "/ridge": 1}, visits
 
 
 def exercise_groups(left, right, send, base, visits, mixed):
@@ -2279,8 +2317,9 @@ def exercise_pointer(
             "Build the pointer with cargo build -p mellow-wayland --example smoke-pointer."
         )
     change = Event()
+    server = movie_site if fullscreen else site
     with (
-        site(leave_page=change, webkit=webkit) as (base, visits, _),
+        server(leave_page=change, webkit=webkit) as (base, visits, _),
         private_display(root, 2, width) as (start, db),
     ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)

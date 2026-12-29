@@ -235,7 +235,7 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
 
             wait_for(both_edges, 15)
 
-    with checks["site"]() as (base, visits, _):
+    with checks["movie_site"]() as (base, visits, _):
         if engine == "Gecko":
             enter("ctrl+t", "> default engine")
             key("Down")
@@ -278,6 +278,14 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
         key("F11")
         restored()
         assert visits == {"/lookout": 1, "/ridge": 1}, visits
+        key("ctrl+r")
+        wait_for(lambda: b"Balcony" in checked("xdotool", "getwindowname", window), 20)
+        restored()
+        click(left + 390 * scale, top + height / 3)
+        movie()
+        key("Escape")
+        restored()
+        assert visits == {"/lookout": 2, "/ridge": 1}, visits
         print(
             f"{engine} video filled the display. Escape and the page control restored the split. With F11 already on, the window stayed full screen."
         )
