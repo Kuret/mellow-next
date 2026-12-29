@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import re
 import runpy
 import shutil
 import subprocess as sp
@@ -153,49 +154,79 @@ def prepare(files, archive, root, scale, system_wine=False, compositor=False):
             run("wineserver", "-w")
 
 
-def gecko_version(root, env):
-    # Report the first launch separately. Proton can stop here before
-    # Firefox reaches its main function in a newly created Wine prefix.
-    result = sp.run(
-        [
-            "wine",
-            r"C:\Mellow\gecko\firefox.exe",
-            "--no-remote",
-            "--headless",
-            "--profile",
-            r"C:\Mellow\version",
-            "--version",
-        ],
-        cwd=root / "wine/drive_c/Mellow",
-        env={**env, "MOZ_CRASHREPORTER_DISABLE": "1"},
-        timeout=20,
-        check=False,
-    )
-    if result.returncode:
-        print(
-            f"First Gecko version check failed (exit {result.returncode}). "
-            "Testing texture transfers on subsequent launches only.",
-            flush=True,
-        )
-
-
-def check_gecko_frames(root, env, executable):
+def check_frames(root, env, executable, options):
     folder = root / "wine/drive_c/Mellow"
     shutil.copyfile(executable, folder / "test.exe")
-    sp.run(
-        [
-            "wine",
-            r"C:\Mellow\test.exe",
-            "graphics::gecko_animation",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ],
-        cwd=folder,
-        env={**env, "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe"},
-        check=True,
-        timeout=120,
-    )
+    engines = {
+        **env,
+        "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
+        "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
+    }
+
+    def run(case, **overrides):
+        result = sp.run(
+            [
+                "wine",
+                r"C:\Mellow\test.exe",
+                case,
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ],
+            cwd=folder,
+            env={**engines, **overrides},
+            stdout=sp.PIPE,
+            stderr=sp.STDOUT,
+            timeout=120,
+            check=False,
+        )
+        output = result.stdout.decode(errors="replace")
+        print(output, flush=True)
+        if result.returncode:
+            if (
+                options.allow_warm_start
+                and case == "gecko_wheel"
+                and result.returncode == 101
+                and "Error: Gecko stopped (exit code: 0xc0000005)." in output
+            ):
+                print("First Gecko launch failed. Testing subsequent launches only.")
+                return
+            result.check_returncode()
+        if "test result: ok. 1 passed;" not in output:
+            raise RuntimeError(f"The test binary did not run {case}.")
+        if (
+            options.expect_pixels
+            and case.endswith("_animation")
+            and (not fallback_once(output) or output.count(" | 0 textures | ") != 3)
+        ):
+            raise RuntimeError(f"{case} did not fall back to pixel frames.")
+
+    # A --version query can fail even when a real browser launch would
+    # succeed. Exercise the normal host protocol before measuring textures.
+    run("gecko_wheel", MELLOW_ACCELERATED="", MELLOW_GECKO_D3D11="")
+    if options.wheel:
+        run("graphics::gecko_animation")
+        run("graphics::gecko_animation_sibling")
+        if options.expect_pixels:
+            run("graphics::browser_animation")
+            run("graphics::browser_animation_sibling")
+
+
+def fallback_once(log):
+    return log.count("Direct3D texture sharing unavailable.") == 1
+
+
+def check_imports(log, expect_pixels):
+    direct = re.search(r"Direct3D texture \d+ \d+x\d+", log)
+    if expect_pixels:
+        if direct or "Readback texture" in log or not fallback_once(log):
+            raise RuntimeError("The window did not use the pixel fallback.")
+        print("Both engines used pixels after one failed texture check.")
+    else:
+        if not direct or "Readback texture" in log:
+            raise RuntimeError("Gecko did not use direct texture imports.")
+        print("Confirmed direct Gecko texture imports in the GPUI window.")
 
 
 def check_engines(root, env):
@@ -629,6 +660,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Require Direct3D imports from the local Gecko compositor.",
     )
+    parser.add_argument(
+        "--allow-warm-start",
+        action="store_true",
+        help="Continue the texture test after Proton’s first Gecko launch fails with 0xc0000005.",
+    )
+    parser.add_argument(
+        "--expect-pixels",
+        action="store_true",
+        help="Request texture sharing in both engines and check for the pixel fallback.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
     mode.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
@@ -661,12 +702,20 @@ if __name__ == "__main__":
             "Use --gecko-textures with --gecko-compositor and --proton, "
             "plus --wheel, --login or --device-sites Gecko."
         )
+    if args.allow_warm_start and not args.gecko_textures:
+        parser.error("Use --allow-warm-start with --gecko-textures.")
+    if args.expect_pixels and not (
+        args.system_wine and args.gecko_compositor and args.wheel
+    ):
+        parser.error(
+            "Use --expect-pixels with --system-wine, --gecko-compositor and --wheel."
+        )
     if args.proton and not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
     if args.proton:
         args.proton = args.proton.resolve(strict=True)
     args.archive = args.archive.resolve(strict=True)
-    measure = args.gecko_textures and args.wheel
+    measure = args.gecko_textures or args.expect_pixels
     if measure:
         binary = runpy.run_path(ROOT / "scripts/windows-smoke.py")["test_binary"]()
     w, h = round(1440 * args.scale), round(918 * args.scale)
@@ -687,15 +736,18 @@ if __name__ == "__main__":
                     # Leave Chromium on CPU frames. Every recorded
                     # texture must have come from Gecko.
                     env.update(MELLOW_ACCELERATED="", MELLOW_GECKO_D3D11="1")
-                    gecko_version(root, env)
-                    if measure:
-                        check_gecko_frames(root, env, binary)
+                elif args.expect_pixels:
+                    env.update(
+                        MELLOW_ACCELERATED="shared", MELLOW_TEST_EXPECT_PIXELS="1"
+                    )
+                if measure:
+                    check_frames(root, env, binary, args)
                 if args.engine_checks:
                     check_engines(root, env)
                 else:
                     check_window(args, start, env, root)
-                if args.gecko_textures:
-                    data = (root / "peer-1").read_text(errors="replace")
-                    if "Direct3D texture " not in data or "Readback texture" in data:
-                        raise RuntimeError("Gecko did not use direct texture imports.")
-                    print("Confirmed direct Gecko texture imports in the GPUI window.")
+                if measure:
+                    check_imports(
+                        (root / "peer-1").read_text(errors="replace"),
+                        args.expect_pixels,
+                    )
