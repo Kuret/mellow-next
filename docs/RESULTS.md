@@ -104,11 +104,17 @@ On a Radeon 610M under GE-Proton 11 with DXVK, the Rust host received 177, 177 a
 
 ### Linux graphics
 
-A WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% scale, then at 100% again, the test sampled 16 distinct frames from the compositor and checked the orientation, device scale and both corners. Finder opened over the animation and closed at each scale. Vulkan validation passed. The same check passed when the desktop window used Lavapipe and read the images back from the GPU.
+A Chromium WebGL 2 page ran on a Radeon 610M under private Sway. At 100%, 150% and 200% scale, then at 100% again, the test sampled 16 distinct frames from the compositor and checked the orientation, device scale and both corners. Finder opened over the animation and closed at each scale. Vulkan validation passed. The same check passed when the desktop window used Lavapipe and read the images back from the GPU.
 
 With shared buffers, GPUI imported 60.0, 58.3, 60.2 and 60.0 textures per second in four consecutive samples of 120 import intervals. The longest interval was 83 ms. These measurements cover the path to the window’s texture atlas. They do not measure display latency or guarantee a physical refresh rate. Other drivers and laptops on battery still need testing.
 
 In the [Ladybird lab](LADYBIRD.md#linux-gpu-frames), a Radeon 610M delivered 60 frames per second to the Rust host at 2560 × 1440. Passing a separate GPU image to the shell reduced median CPU time in the six helper processes from 7.81 to 1.00 ms per frame. The first frame took longer. We measured 564 ms with DMA-BUF and 510 ms through the pipe. Both window tests passed, including the fallback when the shell could not import the image.
+
+#### Gecko on Wayland
+
+The [optional GPU path](BUILD.md#gecko-graphics-on-linux) passed 51 Gecko tests on Linux. The restricted profile used for protected Spaces and Preview kept using shared memory even with GPU sharing enabled. With an invalid render node, Gecko still animated, resized and switched tabs. On Hyprland, a mixed Chromium and Gecko split passed checks for full-screen video, Japanese text input, linked scrolling and separate sign-ins.
+
+In the same private Sway WebGL 2 test as Chromium, GPUI imported 58.2, 58.2, 57.9 and 58.5 Gecko textures per second at 100%, 150%, 200% and 100% scale. Vulkan validation passed. With Lavapipe drawing the browser window, reading the frames back from the GPU reduced the rate to 17.8 per second at 200%. After [optimizing that copy](../crates/surface/src/graphics.rs), we measured 58.4, 58.0, 58.0 and 58.4 per second. These rates measure delivery to GPUI. We still need to check energy use, other drivers and GPU reset during playback.
 
 ### Windows graphics on Linux
 

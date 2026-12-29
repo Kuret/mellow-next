@@ -113,7 +113,21 @@ python3 helpers/gecko/build.py --refresh linux windows macos
 
 Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper connects back once to the local shell. It follows the [site data setting](BROWSER.md#site-data-on-this-device) for that profile or isolated Space. A regular Firefox executable has no Mellow integration.
 
-On Linux each Gecko profile connects to a private Wayland compositor. Each page presents shared-memory buffers in its own window. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
+On Linux each Gecko profile connects to a private Wayland compositor. Each page uses shared memory by default. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
+
+### Gecko graphics on Linux
+
+With [the Linux Gecko helper](#desktop-gecko) installed, set `MELLOW_ACCELERATED=shared` and `MELLOW_GECKO_RENDER_NODE=/dev/dri/renderD129` before launching Mellow Next. Use the render node for your GPU. Mellow Next tries to share GPU buffers for ordinary and passwordless isolated Spaces. Preview and protected Spaces keep using shared memory. Unset `MELLOW_GECKO_RENDER_NODE` and restart to turn off the Gecko experiment.
+
+The [private compositor](../crates/wayland/src/display/graphics.rs) draws a test image on the GPU and reads it back before offering DMA-BUF to Gecko. If that check fails, it keeps using shared memory. To confirm a DMA-BUF import, set `MELLOW_GRAPHICS_TRACE=1` and look for `Wayland client DMA-BUF imported`.
+
+Run the [graphics test](#chromium-graphics-on-linux) with `--gecko`. The test sets `MELLOW_ACCELERATED=shared` and copies `MELLOW_TEST_RENDER_NODE` to `MELLOW_GECKO_RENDER_NODE`.
+
+```sh
+export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
+scripts/desktop-lab.sh python3 scripts/graphics-smoke.py --gecko --validate --timings
+unset MELLOW_TEST_RENDER_NODE
+```
 
 ### Test WebRender output from source
 
