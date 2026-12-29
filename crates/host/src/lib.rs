@@ -4,6 +4,8 @@ pub mod acceleration;
 mod comparison;
 #[cfg(feature = "ladybird-guide")]
 pub mod guide;
+#[cfg(target_os = "linux")]
+pub mod optional;
 mod pipe;
 pub use comparison::ComparisonPort;
 
@@ -293,7 +295,7 @@ pub fn webkit_helper() -> Option<PathBuf> {
         static PROBED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
         PROBED
             .get_or_init(|| {
-                let path = PathBuf::from(std::env::var_os("MELLOW_WEBKIT")?);
+                let path = optional::Helper::WebKit.requested()?;
                 probe_webkit(&path).then_some(path)
             })
             .clone()
@@ -382,10 +384,10 @@ fn webkit_requires_the_exact_helper_protocol() {
 
 /// Experimental build for ordinary tabs and disposable local comparisons.
 pub fn ubo_helper() -> Option<PathBuf> {
-    cfg!(target_os = "linux")
-        .then(|| std::env::var_os("MELLOW_CEF_UBO"))
-        .flatten()
-        .map(PathBuf::from)
+    #[cfg(target_os = "linux")]
+    return optional::Helper::ChromiumUbo.requested();
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// A fresh browser with the same blocker as the ordinary Chromium path.
