@@ -1,3 +1,4 @@
+mod resize;
 use crate::{Conflict, Id, Model, Parent, Revision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
