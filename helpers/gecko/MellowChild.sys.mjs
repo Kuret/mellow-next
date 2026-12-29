@@ -301,6 +301,7 @@ export class MellowChild extends JSWindowActorChild {
   }
 
   didDestroy() {
+    this.cancelPaint?.();
     this.pending = null;
   }
 
@@ -334,6 +335,48 @@ export class MellowChild extends JSWindowActorChild {
         "resource://gre/modules/ContentDOMReference.sys.mjs",
       );
       return ContentDOMReference.get(element);
+    }
+    if (name === "Painted") {
+      this.cancelPaint?.();
+      if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
+        return false;
+      const win = this.contentWindow;
+      return new Promise((resolve) => {
+        let target;
+        const root = win.windowRoot;
+        const complete = (ok) => {
+          if (this.cancelPaint !== cancel) return;
+          this.cancelPaint = null;
+          try {
+            root.removeEventListener("MozAfterPaint", painted, true);
+            win.clearTimeout(timer);
+            win.cancelAnimationFrame(frame);
+          } catch {
+            // The old window can disappear during actor shutdown.
+            ok = false;
+          }
+          resolve(ok);
+        };
+        const painted = (event) => {
+          if (
+            event.isTrusted &&
+            event.target === win &&
+            event.transactionId >= target
+          )
+            complete(true);
+        };
+        const cancel = () => complete(false);
+        this.cancelPaint = cancel;
+        const timer = win.setTimeout(cancel, 800);
+        const frame = win.requestAnimationFrame(() => {
+          if (this.cancelPaint !== cancel) return;
+          const utils = win.windowUtils;
+          utils.updateLayerTree();
+          if (!utils.isMozAfterPaintPending) return complete(true);
+          target = utils.lastTransactionId;
+          root.addEventListener("MozAfterPaint", painted, true);
+        });
+      });
     }
     if (name === "Viewport") {
       const { innerWidth, innerHeight, devicePixelRatio } = this.contentWindow;
@@ -378,6 +421,7 @@ export class MellowAddonChild extends JSWindowActorChild {
   }
 
   didDestroy() {
+    this.cancelPaint?.();
     this.pending = null;
   }
 

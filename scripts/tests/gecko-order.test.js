@@ -386,3 +386,57 @@ test("late network progress revokes link grants but keeps input with its documen
   await release();
   assert.deepEqual(edits, ["after the download"]);
 });
+test("Gecko confirms only the new viewport's own paint", async () => {
+  const Actor = vm.runInNewContext(
+    source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
+    { JSWindowActorChild: class {} },
+  );
+  for (const reason of ["ready", "static", "replaced", "destroyed", "timeout"]) {
+    const actor = new Actor();
+    actor.manager = { isCurrentGlobal: true };
+    actor.browsingContext = {};
+    let wake;
+    let render;
+    let paint;
+    const win = {
+      setTimeout: (callback) => (wake = callback),
+      clearTimeout: () => (wake = undefined),
+      requestAnimationFrame: (callback) => (render = callback),
+      cancelAnimationFrame: () => (render = undefined),
+      windowRoot: {
+        addEventListener: (_, callback) => (paint = callback),
+        removeEventListener: () => (paint = undefined),
+      },
+      windowUtils: {
+        updateLayerTree() {},
+        isMozAfterPaintPending: reason !== "static",
+        lastTransactionId: 7,
+      },
+    };
+    actor.contentWindow = win;
+    const request = () => actor.receiveMessage({ name: "Painted" });
+    const first = request();
+    render();
+    if (reason !== "static") {
+      const current = { target: win, isTrusted: true, transactionId: 7 };
+      paint({ ...current, target: {} });
+      paint({ ...current, isTrusted: false });
+      paint({ ...current, transactionId: 6 });
+      if (reason === "destroyed") actor.didDestroy();
+      if (reason === "timeout") wake();
+      if (reason === "ready") paint(current);
+      if (reason === "replaced") {
+        const previous = paint;
+        const second = request();
+        render();
+        previous(current);
+        paint(current);
+        assert.equal(await second, true);
+      }
+    }
+    assert.equal(await first, reason === "ready" || reason === "static");
+    assert.equal(paint, undefined);
+    assert.equal(render, undefined);
+    assert.equal(wake, undefined);
+  }
+});

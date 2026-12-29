@@ -128,6 +128,35 @@ function makeSurface() {
       Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom)
     );
   }
+  // GTK resizes the window independently of the content process. A
+  // correctly sized Wayland buffer can still contain the previous layout.
+  // Never wait on the input channel, or trust a page to supply the ticket.
+  async function reportPaint(ticket, revision) {
+    for (let attempt = 0; attempt < 40; ++attempt) {
+      if (closed || frozen || generation !== revision) return;
+      const source = active.browsingContext?.currentWindowGlobal;
+      if (source && active === browser && web(active.currentURI?.spec)) {
+        if (await ready(source)) {
+          if (closed || frozen || generation !== revision) return;
+          const painted = await source.getActor("Mellow").sendQuery("Painted");
+          if (
+            painted &&
+            !closed &&
+            !frozen &&
+            generation === revision &&
+            source === active.browsingContext?.currentWindowGlobal
+          ) {
+            const packet = new DataView(new ArrayBuffer(8));
+            packet.setUint32(0, 0x4d4c5231); // MLR1
+            packet.setUint32(4, ticket, true);
+            transmit(packet.buffer);
+          }
+          return;
+        }
+      }
+      await pause(16);
+    }
+  }
   function schedule(ms) {
     if (nativeWayland || busy || frozen || !width || closed) return;
     const deadline = Date.now() + ms;
@@ -419,6 +448,8 @@ function makeSurface() {
         }
       }
       setSize();
+      if (nativeWayland && size.resizeTicket)
+        reportPaint(size.resizeTicket, generation).catch(logFailure);
       wake();
     },
     suspend(value) {
