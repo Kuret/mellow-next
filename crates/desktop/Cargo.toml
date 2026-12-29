@@ -25,6 +25,7 @@ mac-webkit = [
 ]
 ladybird-site = ["mellow-host/ladybird-comparison"]
 ladybird-lab = ["ladybird-site", "mellow-host/ladybird-profiles"]
+ladybird-audio-test = ["ladybird-lab", "mellow-host/audio-tests"]
 
 [dependencies]
 anyhow.workspace = true

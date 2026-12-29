@@ -13,7 +13,7 @@ if [[ ${1:-} == --windows ]]; then
     fi
 else
     features=audio-tests
-    if [[ ${1:-} == --ladybird ]]; then
+    if [[ ${1:-} == --ladybird || ( ${1:-} == --window && ${2:-} == ladybird ) ]]; then
         test -x "$bin/bin/mellow-ladybird"
         features+=,ladybird-profiles
         mounts=(--setenv MELLOW_LADYBIRD "$bin/bin/mellow-ladybird"
@@ -24,6 +24,13 @@ else
         for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
             mounts+=(--ro-bind "$bin/$sub" "$bin/$sub")
         done
+        if [[ ${1:-} == --window ]]; then
+            cargo build --locked --release -p mellow-desktop -p mellow-lab \
+                --features mellow-desktop/ladybird-audio-test --target-dir target/ladybird/desktop
+            for app in mellow-desktop mellow-lab; do
+                mounts+=(--ro-bind "$PWD/target/ladybird/desktop/release/$app" "/kit/$app")
+            done
+        fi
     else
         test -x "$bin/cef/mellowcef"
         test -x "$bin/gecko/firefox"

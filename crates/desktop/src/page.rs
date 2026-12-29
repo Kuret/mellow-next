@@ -320,6 +320,9 @@ impl Adapters {
 // Keep this independent of saved, synced and Preview engine choices.
 #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
 fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
+    if cfg!(feature = "ladybird-audio-test") {
+        return url == format!("http://127.0.0.1:{port}/tone-a");
+    }
     matches!(
         url.strip_prefix(&format!("https://127.0.0.1:{port}")),
         Some("/field-check" | "/field-check?save")
@@ -1134,6 +1137,14 @@ mod tests {
     #[test]
     fn only_the_offline_drivers_can_route_their_pages_to_ladybird() {
         let eligible = |url| ladybird_site(url, std::num::NonZeroU16::new(7890).unwrap());
+        if cfg!(feature = "ladybird-audio-test") {
+            assert!(eligible("http://127.0.0.1:7890/tone-a"));
+            assert!(!eligible("http://127.0.0.1:7891/tone-a"));
+            assert!(!eligible("http://127.0.0.1:7890/tone-a?other"));
+            assert!(!eligible("http://127.0.0.1:7890/lookout"));
+            return;
+        }
+        assert!(!eligible("http://127.0.0.1:7890/tone-a"));
         assert!(eligible("https://127.0.0.1:7890/field-check"));
         assert!(!eligible("http://127.0.0.1:7890/field-check"));
         assert!(!eligible("https://127.0.0.1:7890/lookout"));

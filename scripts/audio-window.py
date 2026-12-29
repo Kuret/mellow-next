@@ -84,8 +84,14 @@ def page():
         film.onclick=()=>{film.play();film.requestFullscreen()}
         </script>
     """)
-    serve = partial(SimpleHTTPRequestHandler, directory=folder)
 
+    class Clip(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/tone-a":
+                self.path = "/index.html"
+            super().do_GET()
+
+    serve = partial(Clip, directory=folder)
     return ThreadingHTTPServer(("127.0.0.1", 0), serve)
 
 
@@ -140,7 +146,7 @@ def wine_sound(engine, key, window, left, top, width, height, snapshot):
 
 
 def run(engine):
-    assert engine in ("chromium", "gecko", "webkit")
+    assert engine in ("chromium", "gecko", "webkit", "ladybird")
     root = Path("/run/sound")
     assert os.environ["MELLOW_NULL_SINK"] == "check"
     assert Path(os.environ["XDG_RUNTIME_DIR"]) == root
@@ -161,6 +167,12 @@ def run(engine):
         )
         wait_for(has_pointer)
 
+        if engine == "ladybird":
+            # The helper permits only disposable homes under the private /tmp.
+            os.environ.update(
+                MELLOW_LADYBIRD_SITE_PORT=str(pages.server_port), TMPDIR="/tmp"
+            )
+
         def launch(i):
             client = start(
                 f"peer-{i}",
@@ -179,20 +191,22 @@ def run(engine):
         right = smoke["Window"](other)
         left.focus()
         time.sleep(0.35)
-        if engine != "chromium":
+        if engine in ("gecko", "webkit"):
             default_engine(engine == "gecko", webkit=engine == "webkit")
         smoke["start_password_setup"]()
         smoke["type_password"]()
         smoke["type_password"]()
         smoke["protected_space"](left)
-        key("t", value=f"http://127.0.0.1:{pages.server_port}/")
+        path = "tone-a" if engine == "ladybird" else ""
+        key("t", value=f"http://127.0.0.1:{pages.server_port}/{path}")
         left.pixel("808080", x=512, y=225, tolerance=7)
         left.title(smoke["PROTECTED_TITLE"])
-        binary = (
-            BIN / "webkit/mellow-webkit"
-            if engine == "webkit"
-            else smoke["helper_binary"](engine == "gecko")
-        )
+        if engine == "ladybird":
+            binary = Path(os.environ["MELLOW_LADYBIRD"]).resolve()
+        elif engine == "webkit":
+            binary = BIN / "webkit/mellow-webkit"
+        else:
+            binary = smoke["helper_binary"](engine == "gecko")
         (pid,) = renderer_children(process, binary)
         bounds = left.get()["rect"]
         for command in [
