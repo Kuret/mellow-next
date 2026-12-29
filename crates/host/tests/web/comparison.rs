@@ -174,13 +174,23 @@ async fn mobile_linked_input() -> Result<()> {
             })
         );
     }
+    for leader in 0..2 {
+        pair.change_leader(leader);
+        pair.send(Point::from_ratio(0.25, 0.2).unwrap(), Action::Press)?;
+        assert_eq!(
+            pair.replay.stopped(),
+            Some(Stopped {
+                pane: 1 - leader,
+                reason: Reason::Control
+            })
+        );
+    }
+    thread::sleep(Duration::from_millis(180));
     for tab in &mut pair.tabs {
         tab.seen.extend(tab.host.events());
-        assert!(
-            !tab.seen
-                .iter()
-                .any(|e| matches!(e, E::Title { title, .. } if title == "Field touched"))
-        );
+        assert!(!tab.seen.iter().any(|e| {
+            matches!(e, E::Title { title, .. } if title == "Field touched" || title == "Button touched")
+        }));
     }
     Ok(())
 }

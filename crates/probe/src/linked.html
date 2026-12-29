@@ -32,19 +32,28 @@ span:last-child{background:#f7e6c6;color:#604016}
 const list = document.getElementById("list")
 const field = document.getElementById("field")
 const count = document.getElementById("count")
-let taps = 0, touched = false
+const tap = document.getElementById("tap")
+let taps = 0, touched = ""
 function report() {
   const max = list.scrollHeight - list.clientHeight
   const edge = max < 3 ? "empty" : list.scrollTop <= 1 ? "top"
     : list.scrollTop >= max - 1 ? "bottom" : "moving"
-  document.title = touched ? "Field touched" : "Linked " + taps + " " + edge
+  document.title = touched || ("Linked " + taps + " " + edge)
 }
-document.getElementById("tap").onclick = () => {
+tap.onclick = () => {
   count.textContent = String(++taps)
+  // After both leaders have tapped once, keep the same target and label
+  // but make one button pressed. A third press must stop in both panes.
+  if (taps === 2) {
+    tap.setAttribute("aria-pressed", String(CSS.supports("-moz-appearance", "none")))
+    for (const name of ["pointerdown", "touchstart", "click"]) {
+      tap.addEventListener(name, () => { touched = "Button touched"; report() })
+    }
+  }
   report()
 }
 for (const name of ["pointerdown", "touchstart", "focus", "click"]) {
-  field.addEventListener(name, () => { touched = true; report() })
+  field.addEventListener(name, () => { touched = "Field touched"; report() })
 }
 list.onscroll = report
 window.onresize = report
