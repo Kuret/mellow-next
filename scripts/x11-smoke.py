@@ -3,12 +3,14 @@
 
 import argparse
 import os
+import runpy
+import subprocess as sp
 import tempfile
 import time
 from pathlib import Path
 
 from PIL import ImageGrab
-from wayland_test import BIN, checked, wait_for, window_session
+from wayland_test import BIN, ROOT, checked, wait_for, window_session
 from webgl_test import matches
 from x11_test import (
     check_fullscreen,
@@ -23,6 +25,98 @@ from x11_test import (
 def key(combo):
     checked("xdotool", "key", "--clearmodifiers", combo)
     time.sleep(0.25)
+
+
+def demo(start):
+    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+
+    def find():
+        result = sp.run(
+            ["xdotool", "search", "--onlyvisible", "--class", r"^app\.mellownext$"],
+            check=False,
+            capture_output=True,
+            timeout=3,
+        )
+        ids = result.stdout.decode().split()
+        return ids if len(ids) == 2 else None
+
+    def title(window, name):
+        wait_for(
+            lambda: (
+                checked("xdotool", "getwindowname", window).decode().strip() == name
+            ),
+            20,
+        )
+
+    def focus(window):
+        checked("xdotool", "windowactivate", "--sync", window)
+        wait_for(
+            lambda: checked("xdotool", "getactivewindow").decode().strip() == window
+        )
+        time.sleep(0.15)
+
+    def shown(window, color):
+        focus(window)
+        box = dict(
+            line.split("=", 1)
+            for line in checked("xdotool", "getwindowgeometry", "--shell", window)
+            .decode()
+            .splitlines()
+        )
+        center = tuple(
+            int(box[p]) + int(box[span]) // 2
+            for p, span in [("X", "WIDTH"), ("Y", "HEIGHT")]
+        )
+        wait_for(
+            lambda: matches(
+                ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel(center),
+                bytes.fromhex(checks[color]),
+            ),
+            20,
+        )
+
+    def enter(shortcut, value):
+        key(shortcut)
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    with checks["site"]() as (base, visits, _):
+        proc = start("peer-1", BIN / "mellow-lab", "demo", "2")
+        a, b = wait_for(find, 30)
+        title(a, checks["EMPTY"])
+        title(b, checks["EMPTY"])
+        focus(a)
+        enter("ctrl+t", base + "/ridge")
+        title(a, "Marble Ridge · Mellow Next")
+        shown(a, "PLUM")
+        title(b, checks["EMPTY"])
+        assert visits == {"/ridge": 1}, visits
+        focus(b)
+        key("ctrl+1")
+        shown(b, "PLUM")
+        enter("ctrl+l", base + "/lake")
+        shown(b, "BLUE")
+        title(a, "Lake journal · Mellow Next")
+        shown(a, "BLUE")
+        assert visits == {"/ridge": 2, "/lake": 2}, visits
+        checked("xdotool", "type", "--delay", "24", checks["DRAFT"])
+        shown(a, "GREEN")
+        focus(b)
+        key("ctrl+w")
+        title(b, checks["EMPTY"])
+        title(a, checks["EMPTY"])
+        shown(a, "GREEN")
+        assert visits == {"/ridge": 2, "/lake": 2}, visits
+        key("alt+F4")
+        title(a, checks["QUIT_TITLE"])
+        key("Right")
+        key("Return")
+        focus(b)
+        key("alt+F4")
+        assert proc.wait(timeout=18) == 0
+        print(
+            "Two X11 windows followed a live address change and recovered a draft after a remote close."
+        )
 
 
 def test(root, start, options):
@@ -99,6 +193,7 @@ def main():
     parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 2), default=1)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
+    group.add_argument("--demo", action="store_true")
     group.add_argument("--linked", action="store_true")
     group.add_argument("--device-sites", choices=("Chromium", "Gecko"))
     args = parser.parse_args()
@@ -113,7 +208,10 @@ def main():
             start_x(
                 root, start, False, round(1440 * args.scale), round(918 * args.scale)
             )
-            test(root, start, args)
+            if args.demo:
+                demo(start)
+            else:
+                test(root, start, args)
 
 
 if __name__ == "__main__":
