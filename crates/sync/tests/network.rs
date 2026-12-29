@@ -33,6 +33,48 @@ fn page() -> Command {
     }
 }
 
+#[tokio::test]
+async fn resolving_a_rejected_edit_saves_the_decision_only_if_the_new_command_commits() {
+    let dir = tempdir().unwrap();
+    let client = Client::start_with_network(
+        &dir.path().join("offline.sqlite"),
+        Profile {
+            endpoint: "ws://127.0.0.1:8080/v1/live".into(),
+            token: Key::generate().encode(),
+            key: Key::generate().encode(),
+            binding: Binding {
+                device: Id::new_v4(),
+                stream: mellow_wire::Stream {
+                    server: Id::new_v4(),
+                    epoch: Id::new_v4(),
+                    scope: Id::new_v4(),
+                },
+            },
+        },
+        false,
+    )
+    .unwrap();
+    let decide = |next: Option<Command>| {
+        client.resolve_lost(200, |_, _, record: &mut u32| {
+            *record += 1;
+            Ok(next)
+        })
+    };
+    let read = || client.review_lost(200, |_, _, record: &u32| *record);
+    let insert = page();
+    decide(Some(insert.clone())).unwrap();
+    assert_eq!(read().unwrap(), 1);
+    assert_eq!(client.snapshot().pending, 1);
+    assert!(decide(Some(insert)).is_err());
+    assert_eq!(read().unwrap(), 1);
+    decide(None).unwrap();
+    assert_eq!(read().unwrap(), 2);
+    assert_eq!(client.snapshot().pending, 1);
+    client.lock().unwrap();
+    assert!(read().is_err());
+    assert!(decide(None).is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn five_live_clients_replay_concurrent_offline_edits_before_resending() {
     let root = tempdir().unwrap();

@@ -460,6 +460,52 @@ impl Client {
             .read_local(slot)
     }
 
+    /// Review this device's rejected commands against the same snapshot
+    /// as the local resolution record. Never expose the raw log to a UI.
+    pub fn review_lost<T: serde::de::DeserializeOwned + Default, R>(
+        &self,
+        slot: u32,
+        review: impl FnOnce(&Model, &[crate::LostEdit], &T) -> R,
+    ) -> Result<R> {
+        let db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let view = db.view().context("Locked.")?;
+        let lost = db.lost().context("Locked.")?;
+        Ok(review(view, lost, &db.read_local(slot)?))
+    }
+
+    /// Recheck a choice with the writer lock held. Keeping the current
+    /// value only saves a local decision. Reapplying an edit commits the
+    /// new command and the decision in one transaction.
+    pub fn resolve_lost<T: serde::de::DeserializeOwned + Default + Serialize>(
+        &self,
+        slot: u32,
+        resolve: impl FnOnce(&Model, &[crate::LostEdit], &mut T) -> Result<Option<Command>>,
+    ) -> Result<()> {
+        let mut db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let mut record = db.read_local(slot)?;
+        let command = resolve(
+            db.view().context("Locked.")?,
+            db.lost().context("Locked.")?,
+            &mut record,
+        )?;
+        if let Some(command) = command {
+            self.commit_locked(&mut db, |db| {
+                db.local_group_with(slot, |_| Ok((vec![command], record)))
+            })?;
+        } else {
+            db.write_local(slot, &record)?;
+        }
+        Ok(())
+    }
+
     /// Replace a complete device-only record without cloning its secrets.
     /// Callers that merge existing values must use update_local instead.
     pub fn replace_local(&self, slot: u32, value: &impl Serialize) -> Result<()> {
