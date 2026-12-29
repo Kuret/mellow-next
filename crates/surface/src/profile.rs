@@ -69,7 +69,7 @@ impl ProfileCommand {
             "Expected a resize command."
         );
         let mut message = serde_json::to_value(self)?;
-        message["Send"]["resizeTicket"] = ticket.get().into();
+        message["Send"]["command"]["Input"]["Resize"]["resizeTicket"] = ticket.get().into();
         write_command(&message, out)
     }
 
@@ -139,7 +139,15 @@ mod tests {
         };
         let mut bytes = vec![];
         let ticket = NonZeroU32::MAX;
+        let standalone = Control::Input(super::super::Input::Resize(size));
+        standalone.write_gecko_resize(ticket, &mut bytes)?;
+        assert_eq!(Control::read(&mut bytes.as_slice())?, standalone);
+        let wire: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(wire["Input"]["Resize"]["resizeTicket"], ticket.get());
+        bytes.clear();
         request.write_gecko_resize(ticket, &mut bytes)?;
+        let routed: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(routed["Send"]["command"], wire);
         assert_eq!(ProfileCommand::read(&mut bytes.as_slice())?, request);
         assert!(std::str::from_utf8(&bytes)?.contains(r#""resizeTicket":4294967295"#));
         bytes.clear();

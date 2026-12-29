@@ -203,6 +203,22 @@ fn read_command<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Res
 }
 
 impl Control {
+    #[cfg(target_os = "linux")]
+    pub fn write_gecko_resize(
+        &self,
+        ticket: std::num::NonZeroU32,
+        out: &mut impl Write,
+    ) -> Result<()> {
+        self.validate()?;
+        ensure!(
+            matches!(self, Self::Input(Input::Resize(_))),
+            "Expected a resize command."
+        );
+        let mut message = serde_json::to_value(self)?;
+        message["Input"]["Resize"]["resizeTicket"] = ticket.get().into();
+        write_command(&message, out)
+    }
+
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         write_command(self, out)
     }
