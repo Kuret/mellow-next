@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -232,6 +233,18 @@ private fun ComparisonPane(
 ) {
     val p = LocalShades.current
     val page = pair.pages[i]
+    val channel = requireNotNull(page.comparison)
+    val measuring = working && channel.ready && page.activeOrigin != null
+    LaunchedEffect(channel, measuring, channel.revision) {
+        if (!measuring) return@LaunchedEffect
+        // Let the new Android view settle before asking the document.
+        delay(90)
+        repeat(3) {
+            channel.measure()
+            delay(260)
+            if (channel.viewport != null) return@LaunchedEffect
+        }
+    }
     val lead = pair.leader == i
     val driving = lead && pair.reason == null
     val version =
@@ -303,14 +316,35 @@ private fun ComparisonPane(
                     )
             }
             if (driving) Text("Lead", fontSize = 12.sp, color = accent)
-            Text(
-                page.host,
-                Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 12.sp,
-                color = p.quiet,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    page.host,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = p.quiet,
+                )
+                if (measuring)
+                    channel.viewport?.let { size ->
+                        val label = "${size.width} × ${size.height}"
+                        Text(
+                            label,
+                            modifier =
+                                Modifier.clearAndSetSemantics {
+                                    text =
+                                        AnnotatedString(
+                                            "${size.width} by ${size.height} CSS pixels"
+                                        )
+                                },
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = p.sub,
+                        )
+                    }
+            }
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             val driver = page.driver

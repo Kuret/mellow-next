@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import app.mellownext.core.*
 import kotlinx.coroutines.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +55,19 @@ class ComparisonScreenTest {
                             page.started()
                             page.committed(page.url, true)
                             page.finished(true)
-                            page.comparison?.connect(page) {}
+                            page.comparison?.let { channel ->
+                                channel.connect(page) { raw ->
+                                    val query = JSONObject(raw)
+                                    if (query.optString("purpose") == "Viewport") {
+                                        val id = query.getString("id")
+                                        val width = if (page.engine == Engine.Chromium) 390 else 980
+                                        channel.receive(
+                                            page,
+                                            """{"id":"$id","viewport":{"width":$width,"height":436}}""",
+                                        )
+                                    }
+                                }
+                            }
                             TestComparisonEngine(page.engine == Engine.Gecko).also {
                                 mounts[page] = it
                             }
@@ -78,6 +91,13 @@ class ComparisonScreenTest {
                 assertEquals(3, mounts.size)
                 assertTrue(pair.pages.all { it.sites?.testing == true && it.muted })
                 assertSame(original, state.current)
+                compose.mainClock.advanceTimeBy(400)
+                compose
+                    .onNode(hasText("Chromium") and hasText("390 by 436 CSS pixels"))
+                    .assertIsDisplayed()
+                compose
+                    .onNode(hasText("Gecko") and hasText("980 by 436 CSS pixels"))
+                    .assertIsDisplayed()
                 compose.onRoot().saveScreen(screen)
                 activity.windowFocusChanged(true)
                 compose
