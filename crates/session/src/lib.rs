@@ -174,6 +174,15 @@ pub struct Page {
     pub url: String,
 }
 
+impl From<(Id, String)> for Page {
+    fn from((id, url): (Id, String)) -> Self {
+        Self {
+            id: id.to_string(),
+            url,
+        }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct Evidence {
     pub controls: u32,
@@ -265,7 +274,7 @@ impl Session {
     }
 
     fn test_server(&self) -> Result<&Probe, LabError> {
-        if self.is_isolated() {
+        if self.is_isolated() || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         self.probe
@@ -372,25 +381,15 @@ impl Session {
     }
 
     pub fn page(&self, isolated: bool) -> Result<Page, LabError> {
-        if self.client.snapshot().model.is_none() {
-            return Err(LabError::Locked);
-        }
-        let (id, url) = self.test_server()?.open(isolated);
-        Ok(Page {
-            id: id.to_string(),
-            url,
-        })
+        Ok(self.test_server()?.open(isolated).into())
+    }
+
+    pub fn storage_page(&self, slot: u8) -> Result<Page, LabError> {
+        Ok(self.test_server()?.storage(slot).into())
     }
 
     pub fn ubo_check(&self) -> Result<Page, LabError> {
-        if self.client.snapshot().model.is_none() {
-            return Err(LabError::Locked);
-        }
-        let (id, url) = self.test_server()?.guarded();
-        Ok(Page {
-            id: id.to_string(),
-            url,
-        })
+        Ok(self.test_server()?.guarded().into())
     }
 
     pub fn evidence(&self, id: String) -> Option<Evidence> {
@@ -538,12 +537,16 @@ mod tests {
         let page = s.page(false).unwrap();
         assert!(s.probe.get().is_some());
         assert!(s.evidence(page.id.clone()).is_some());
+        let sample = s.storage_page(2).unwrap();
+        assert_ne!(sample.id, page.id);
+        assert!(sample.url.ends_with("/store-2"));
         let edit = s.sidebar().trace;
         assert_eq!(edit.len(), 6);
         s.lock().unwrap();
         assert!(s.sidebar().trace.is_empty());
         assert!(s.sidebar().rows.is_empty());
         assert!(s.page(false).is_err());
+        assert!(s.storage_page(2).is_err());
         assert!(s.pane_ids(tab).is_err());
         assert!(s.ubo_check().is_err());
         assert!(
