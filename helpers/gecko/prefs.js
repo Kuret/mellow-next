@@ -5,6 +5,12 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.page", 0);
 user_pref("browser.newtabpage.enabled", false);
+// Mellow supplies the new tab page. Firefox's built-in content feeds can
+// still make requests at startup even when no new tab page is shown.
+user_pref("browser.newtabpage.activity-stream.feeds.topsites", false);
+user_pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+user_pref("browser.newtabpage.activity-stream.showSponsored", false);
+user_pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.sessionstore.resume_session_once", false);
@@ -15,6 +21,10 @@ user_pref("places.history.enabled", false);
 user_pref("browser.urlbar.quicksuggest.enabled", false);
 user_pref("browser.urlbar.speculativeConnect.enabled", false);
 user_pref("browser.search.suggest.enabled", false);
+// The region service runs independently of site geolocation permissions.
+user_pref("browser.region.network.url", "");
+user_pref("browser.region.network.scan", false);
+user_pref("browser.region.update.enabled", false);
 user_pref("browser.pagethumbnails.capturing_disabled", true);
 user_pref("browser.translations.automaticallyPopup", false);
 user_pref("browser.download.always_ask_before_handling_new_types", true);
@@ -24,6 +34,9 @@ user_pref("signon.rememberSignons", false);
 user_pref("extensions.formautofill.addresses.enabled", false);
 user_pref("extensions.formautofill.creditCards.enabled", false);
 user_pref("extensions.update.enabled", false);
+// Avoid a catalog lookup for the bundled add-on. Keep signature and
+// blocklist checks, Remote Settings and uBO's filter updates intact.
+user_pref("extensions.getAddons.cache.enabled", false);
 user_pref("xpinstall.signatures.required", true);
 user_pref("dom.disable_open_during_load", true);
 user_pref("dom.popup_allowed_events", "");
