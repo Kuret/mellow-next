@@ -18,16 +18,19 @@ class StorageTrialTest {
         Session.open(folder.newFolder().path, null).use { session ->
             val known = mutableMapOf<String, String>()
             val visits = mutableSetOf<String>()
+            val steps = mutableListOf<StorageStep>()
             val retired = mutableSetOf<String>()
             StorageTrial(
                     session,
                     engine,
+                    onVisit = { steps.add(it) },
                     erase = { sites, _ ->
                         assertTrue(retired.add(sites.key))
                         true
                     },
                 ) { tab, page, restored ->
                     assertTrue(visits.add(page.id))
+                    assertEquals(visits.size, steps.size)
                     assertEquals(page.url, tab.url)
                     val sites = tab.sites
                     val partition = tab.partition
@@ -52,6 +55,7 @@ class StorageTrialTest {
                 }
                 .run()
             assertEquals(16, visits.size)
+            assertEquals(StorageStep.entries, steps)
             assertEquals(4, known.values.toSet().size)
             assertEquals(if (engine == Engine.Gecko) 2 else 3, retired.size)
         }

@@ -6,6 +6,25 @@ import app.mellownext.core.Session
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal enum class StorageStep(val slot: UByte, val description: String) {
+    First(0u, "First ordinary Space"),
+    Another(0u, "Another ordinary Space"),
+    Separate(1u, "First isolated Space"),
+    Same(1u, "Another tab in the first isolated Space"),
+    Second(2u, "Second isolated Space"),
+    Return(1u, "Back in the first isolated Space"),
+    Unlocked(1u, "First isolated Space after unlocking"),
+    Clear(1u, "First isolated Space after clearing site data"),
+    Other(2u, "Second isolated Space after clearing the first"),
+    Password(3u, "Password-protected Space"),
+    PasswordTab(3u, "Another tab in the password-protected Space"),
+    PasswordUnlocked(3u, "Password-protected Space after unlocking"),
+    PasswordClear(3u, "Password-protected Space after clearing site data"),
+    Ordinary(0u, "Back in the ordinary Space"),
+    OrdinaryClear(0u, "Ordinary Space after clearing site data"),
+    Last(2u, "Second isolated Space after clearing ordinary site data"),
+}
+
 /**
  * Use one origin for every Space. The JVM checks the actual profile choices. On a device the site
  * also checks cookies, local storage and IndexedDB through each real renderer.
@@ -14,15 +33,17 @@ internal class StorageTrial(
     private val session: Session,
     private val engine: Engine,
     private val erase: suspend (MobileSites, Boolean) -> Boolean,
+    private val onVisit: (StorageStep) -> Unit = {},
     private val sample: suspend (MobileTab, Page, Boolean) -> Unit,
 ) {
     private val profiles = engine == Engine.Chromium
     private val root = BrowserState(session, profiles = profiles)
     private val spaces = BrowserPartitions(root)
 
-    private suspend fun visit(slot: UByte, restored: Boolean) {
+    private suspend fun visit(step: StorageStep, restored: Boolean) {
+        onVisit(step)
         val state = spaces.current
-        val probe = session.storagePage(slot)
+        val probe = session.storagePage(step.slot)
         val space = state.side.spaceId
         val id =
             withContext(Dispatchers.IO) {
@@ -77,51 +98,51 @@ internal class StorageTrial(
         return checkNotNull(state.sitePartition).id
     }
 
-    private suspend fun clear(slot: UByte) {
+    private suspend fun clear(step: StorageStep) {
         val state = spaces.current
         state.clearSites()
         state.drain()
         state.removeRetiredSites(erase)
-        visit(slot, restored = false)
+        visit(step, restored = false)
     }
 
     suspend fun run() {
         try {
-            visit(0u, restored = false)
+            visit(StorageStep.First, restored = false)
             val second = withContext(Dispatchers.IO) { session.createSpace("Plans") }
             root.changeSpace(second)
             check(root.side.spaceId == second)
-            visit(0u, restored = true)
+            visit(StorageStep.Another, restored = true)
 
             val a = isolated()
-            visit(1u, restored = false)
-            visit(1u, restored = true)
+            visit(StorageStep.Separate, restored = false)
+            visit(StorageStep.Same, restored = true)
             val b = isolated()
             check(b != a)
-            visit(2u, restored = false)
+            visit(StorageStep.Second, restored = false)
             isolated(a)
-            visit(1u, restored = true)
+            visit(StorageStep.Return, restored = true)
             spaces.lock(spaces.current)
             isolated(a)
             // Only named WebView profiles should survive an explicit lock.
-            visit(1u, restored = profiles)
-            clear(1u)
+            visit(StorageStep.Unlocked, restored = profiles)
+            clear(StorageStep.Clear)
             isolated(b)
-            visit(2u, restored = true)
+            visit(StorageStep.Other, restored = true)
 
             val secret = protected()
-            visit(3u, restored = false)
-            visit(3u, restored = true)
+            visit(StorageStep.Password, restored = false)
+            visit(StorageStep.PasswordTab, restored = true)
             spaces.lock(spaces.current)
             check(protected(secret) == secret)
-            visit(3u, restored = profiles)
-            clear(3u)
+            visit(StorageStep.PasswordUnlocked, restored = profiles)
+            clear(StorageStep.PasswordClear)
 
             spaces.main()
-            visit(0u, restored = true)
-            clear(0u)
+            visit(StorageStep.Ordinary, restored = true)
+            clear(StorageStep.OrdinaryClear)
             isolated(b)
-            visit(2u, restored = true)
+            visit(StorageStep.Last, restored = true)
         } finally {
             spaces.close()
         }

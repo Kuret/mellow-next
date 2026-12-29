@@ -10,7 +10,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
 
-internal const val STORAGE_VISITS = 16
+internal val visitCount = StorageStep.entries.size
 
 internal enum class StorageIssue(val explanation: String) {
     Crossed("A page found data from another Space."),
@@ -43,7 +43,10 @@ internal fun Evidence.problem(requests: UInt, restoredAtOpen: Boolean): StorageI
     }
 }
 
-internal data class StorageProgress(val visit: Int = 0, val major: UInt = 0u)
+internal data class StorageProgress(val step: StorageStep? = null, val major: UInt = 0u) {
+    val visit
+        get() = (step?.ordinal ?: -1) + 1
+}
 
 // The local page links one black pixel. Only regular Gecko tabs run
 // the navigation extension, which renders a 24x24 copy in the page.
@@ -118,9 +121,16 @@ private suspend fun exercise(
     var wrongIcon = false
     val stores = mutableMapOf<String, MobileSites>()
     try {
-        StorageTrial(origin, engine, app::eraseSites) { tab, probe, restored ->
-                report = report.copy(visit = report.visit + 1)
-                progress(report)
+        StorageTrial(
+                origin,
+                engine,
+                app::eraseSites,
+                onVisit = { step ->
+                    check(step.ordinal == report.visit)
+                    report = report.copy(step = step)
+                    progress(report)
+                },
+            ) { tab, probe, restored ->
                 tab.sites?.let { stores[it.key] = it }
                 val driver = actions.factory(tab)
                 tab.driver = driver
@@ -140,7 +150,7 @@ private suspend fun exercise(
                 }
             }
             .run()
-        check(report.visit == STORAGE_VISITS)
+        check(report.visit == visitCount)
         if (wrongIcon) throw StorageFailure(StorageIssue.Icon)
     } finally {
         // A provider can defer deleting an open named profile until restart.
