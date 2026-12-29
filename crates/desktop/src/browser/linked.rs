@@ -334,7 +334,13 @@ impl Browser {
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .child(
-                        if scene.panes.iter().any(|pane| pane.engine == "Ladybird") {
+                        if scene.site_input && scene.waiting() {
+                            "Choose Use separately, then click a field in one pane. Use test data only."
+                        } else if scene.site_input && paused {
+                            "Click a text field to type in just that pane. Use test data only."
+                        } else if scene.site_input {
+                            "Pause linked input to type in one pane. Use test data only."
+                        } else if scene.panes.iter().any(|pane| pane.engine == "Ladybird") {
                             "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
                         } else if paused {
                             "Choose an engine to lead once all addresses match."

@@ -330,6 +330,7 @@ pub struct Comparison {
     pub zoom: u16,
     pub char_key: Option<(u16, u32)>,
     pub edited: bool,
+    pub site_input: bool,
     original: String,
     start: Instant,
     mismatch: Option<Instant>,
@@ -353,9 +354,15 @@ impl Comparison {
             .enumerate()
             .map(|(index, engine)| Pane::new(engine, &url, split(bounds, index, count), scale))
             .collect();
+        #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+        let site_input =
+            engines.supports("Ladybird") && mellow_host::standalone_ladybird_site(&url);
+        #[cfg(not(all(target_os = "linux", feature = "ladybird-site")))]
+        let site_input = false;
         Some(Self {
             engines,
             panes,
+            site_input,
             original: url,
             start: Instant::now(),
             focus: leader,
@@ -640,8 +647,12 @@ impl Comparison {
 
     pub fn text_focus(&self) -> Option<&TextFocus> {
         let pane = &self.panes[self.focus];
-        (!self.linked() && !self.waiting() && !pane.failed && !pane.stalled())
-            .then_some(&pane.text_focus)
+        (!self.linked()
+            && !self.waiting()
+            && (pane.engine != "Ladybird" || self.site_input)
+            && !pane.failed
+            && !pane.stalled())
+        .then_some(&pane.text_focus)
     }
 
     pub fn cancel_composition(&self, session: &std::sync::Weak<()>) {
@@ -653,9 +664,23 @@ impl Comparison {
     }
 
     pub fn independent(&self, action: Web) {
-        if !self.linked() && !self.waiting() {
-            self.panes[self.focus].web(action);
+        if self.linked() || self.waiting() {
+            return;
         }
+        let pane = &self.panes[self.focus];
+        if pane.engine == "Ladybird"
+            && !self.site_input
+            && !matches!(
+                action,
+                Web::Key {
+                    code: 9 | 35..=40,
+                    ..
+                }
+            )
+        {
+            return;
+        }
+        pane.web(action);
     }
 
     pub fn motion(&mut self, pos: Pos) {

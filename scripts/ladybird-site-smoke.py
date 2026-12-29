@@ -140,7 +140,74 @@ def guide(send, check):
     check(lambda image: not any(last_stop(image, left) for left in edges))
 
 
-def interactive(work, exercise, *command):
+def local_keys(root, command):
+    # A real linked click must stop before any field is focused. After
+    # separation only the selected site pane can accept ordinary keys.
+    site = root / "fields"
+    site.mkdir()
+    (site / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Find a trail</title>
+        <style>
+          body { background:#183460 }
+          input { position:absolute; inset:50px 50px auto; height:130px }
+          input[type=password] { top:230px }
+        </style>
+        <input aria-label="Trail">
+        <input type="password" aria-label="Test password">
+        <script>
+          const [trail, secret] = document.querySelectorAll('input')
+          const show = value => document.body.style.background = value
+          trail.oninput = () => show(trail.value === 'rock' ? '#098755' : '#c02c2c')
+          secret.onfocus = () => show('#87571a')
+          secret.oninput = () => show('#ef002a')
+          document.onkeydown = e => {
+            if (e.key.length === 1 && e.target !== trail) show('#ef002a')
+          }
+        </script>
+    """)
+    work = root / "keys"
+    work.mkdir()
+
+    def exercise(send, check):
+        def tap(x, y):
+            send(f"move {x} {y} {WIDTH} {HEIGHT}")
+            send("press")
+            send("release")
+            time.sleep(0.35)
+
+        def type_word():
+            checked(ROOT / "target/debug/examples/smoke-keys", work)
+            time.sleep(0.25)
+
+        def verify(color):
+            check(
+                lambda im: matches(im, "183460", [350, 765, 1150])
+                and matches(im, color, [1590])
+            )
+
+        verify("183460")
+        time.sleep(0.6)
+        tap(1602, 128)
+        # GPUI dims the panes while waiting for an explicit decision.
+        check(lambda im: matches(im, "18315b", [350, 765, 1150, 1590]))
+        type_word()
+        tap(85, 494)  # Use separately
+        verify("183460")
+        tap(1602, 128)
+        type_word()
+        verify("098755")
+        tap(1602, 288)
+        verify("87571a")
+        type_word()
+        verify("87571a")
+        send(f"move 401 123 {WIDTH} {HEIGHT}")
+        checked("wtype", "-s", "450", "-k", "Escape", "-s", "400")
+        tap(480, 256)  # Discard test data
+
+    interactive(work, exercise, command, "--site", site, edited=True)
+
+
+def interactive(work, exercise, *command, edited=False):
     with headless_display(work, WIDTH, HEIGHT) as start:
         pointer = start("pointer", POINTER, work, stdin=sp.PIPE)
         wait_for(has_pointer)
@@ -163,7 +230,8 @@ def interactive(work, exercise, *command):
         exercise(send, check)
         # The outer compositor and its nested Wayland client both have
         # to bind the new keyboard before the keystroke.
-        checked("wtype", "-s", "450", "-k", "Escape", "-s", "300")
+        if not edited:
+            checked("wtype", "-s", "450", "-k", "Escape", "-s", "300")
         if browser.wait(timeout=15):
             raise RuntimeError("The comparison did not close cleanly.")
 
@@ -233,6 +301,8 @@ def main():
             "mellow-wayland",
             "--example",
             "smoke-pointer",
+            "--example",
+            "smoke-keys",
         ],
         cwd=ROOT,
         check=True,
@@ -244,6 +314,7 @@ def main():
         capture(root, site, command, 100, "0878b3")
         capture(root, site, command, 125, "4b3573")
         interactive(root, controls, command, "--site", site)
+        local_keys(root, command)
         route_test = root / "router"
         route_test.mkdir()
         interactive(route_test, routes, command, "--site", site, "--spa")
