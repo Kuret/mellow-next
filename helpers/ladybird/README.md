@@ -55,6 +55,8 @@ The default status is 200. You can also use 201, 202, 204 or a status from 400 t
 
 In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders. Press Escape to close.
 
+To try the same text in all panes, choose **Insert “Café 42”**, then click an empty text field outside a form in the leading pane. Press **Escape** to cancel. Over SSH, use `--step sample X Y` with the field’s coordinates. Each engine inserts the same sample text. The page can reject the edit. If input pauses, check which panes accepted it before resuming.
+
 Choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type.
 
 The `credits` folder contains the pinned versions, the Ladybird patches for text input, file selection and download approval, and license notices.

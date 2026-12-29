@@ -122,6 +122,8 @@ scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 -
 
 By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close.
 
+To try the same text in every engine, choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text) and click an empty text field outside a form in the leading pane. Each engine supplies the sample text locally. Press **Escape** to cancel.
+
 To test a form, choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
 
 With `--save`, the launcher waits for all engines to display the same address and report their viewport sizes. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960.
@@ -170,6 +172,7 @@ Count CSS pixels from the top left of the page in the leading pane. Leave out th
 | Step | What it does |
 |---|---|
 | `hover X Y` or `click X Y` | Move to a point or click it once. |
+| `sample X Y` | Insert “Café 42” in the same empty field in every pane. No other text is accepted. |
 | `drag X Y END_X END_Y` | Press, move to the second point and release. |
 | `scroll X Y DY` | Scroll at this point. Use 1 to 720 to go down or −1 to −720 to go up. |
 | `lead Gecko` | Make one of the selected engines lead the remaining steps. |

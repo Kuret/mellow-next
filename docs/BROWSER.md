@@ -157,6 +157,14 @@ On a [Mac build that includes WebKit](APPLE.md#compare-webkit-with-chromium-or-g
 
 Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
 
+### Try the same sample text
+
+On desktop, choose **Insert “Café 42”** or press **Ctrl+Shift+Y** (**⌘⇧Y** on Mac). Click an empty text field in the leading pane. Press **Escape** to cancel before you click a field. On Lake trail in the [two-device test](TWO-DEVICE.md#try-linked-input), try **Trail note**.
+
+Mellow checks that the same field is empty in every pane before inserting the sample. Use a plain text field, search box or textarea outside a form. Password fields, masked fields and fields that already contain text are skipped. Mellow never sends your typing or clipboard contents to the other panes.
+
+The page receives a [`beforeinput` event](https://developer.mozilla.org/en-US/docs/Web/API/Element/beforeinput_event) and can cancel the edit. The engine [inserts the fixed text](https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/setRangeText) and sends an `input` event. Both events are synthetic. Sites that require real keystrokes may ignore them. If a field changes or a page refuses the edit, input pauses. Check every pane before you resume. Another pane may already have accepted the sample.
+
 ### Compare page sizes
 
 In a desktop comparison, use the arrows under **Viewport** or press **Ctrl+Shift+M** (**⌘⇧M** on Mac). Click **Fit pane** to start at 390 × 844. The other sizes are 844 × 390, 768 × 1024, 1280 × 800 and 1440 × 900. Click the current size to return to **Fit pane**. Changing the size leaves the current page open. **Restart comparison** opens the starting address in fresh profiles at the selected size. Mac comparisons with WebKit use **Fit pane** only.
