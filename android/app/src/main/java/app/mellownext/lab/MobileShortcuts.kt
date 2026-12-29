@@ -3,7 +3,15 @@ package app.mellownext.lab
 import android.view.KeyEvent
 
 internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
-    if (separate || confirming || !event.hasModifiers(KeyEvent.META_CTRL_ON)) return false
+    if (separate || confirming) return false
+    if (
+        event.keyCode == KeyEvent.KEYCODE_Y &&
+            event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+    ) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) toggleField()
+        return true
+    }
+    if (!event.hasModifiers(KeyEvent.META_CTRL_ON)) return false
     if (event.keyCode == KeyEvent.KEYCODE_D) {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) inspect()
         return true

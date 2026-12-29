@@ -25,6 +25,7 @@ internal class ComparisonView(
     private var startY = 0f
     private var moved = false
     private var touching = false
+    private var picking: Any? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val blocked
         get() = pair.closed || pair.confirming || pair.inspection != null
@@ -42,7 +43,7 @@ internal class ComparisonView(
     }
 
     override val pressing
-        get() = touching || start != null
+        get() = touching || picking != null || start != null
 
     private val leading
         get() = pair.leader == pane && pair.reason == null
@@ -75,8 +76,50 @@ internal class ComparisonView(
         pair.gesture(pane, act, x.toDouble() / width, y.toDouble() / height, dx, dy)
     }
 
+    // Consume this entire tap, including an aborted drag or multi-touch
+    // gesture. Never turn its release into a regular press on the page.
+    private fun choosing(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            picking = if (leading && !blocked) pair.fieldChoice else null
+            if (picking == null) return false
+            startX = event.x
+            startY = event.y
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        val ticket = picking ?: return false
+        val valid =
+            ticket === pair.fieldChoice &&
+                leading &&
+                !blocked &&
+                event.pointerCount == 1 &&
+                event.flags and
+                    (MotionEvent.FLAG_WINDOW_IS_OBSCURED or
+                        MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) == 0 &&
+                event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() == 0 &&
+                action != MotionEvent.ACTION_CANCEL &&
+                event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() &&
+                startX >= 0f &&
+                startX < width &&
+                startY >= 0f &&
+                startY < height &&
+                hypot(event.x - startX, event.y - startY) <= slop &&
+                (0 until event.historySize).none {
+                    hypot(event.getHistoricalX(it) - startX, event.getHistoricalY(it) - startY) >
+                        slop
+                }
+        if (!valid && ticket === pair.fieldChoice) pair.toggleField()
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            picking = null
+            parent?.requestDisallowInterceptTouchEvent(false)
+            if (valid)
+                pair.sample(pane, ticket, startX.toDouble() / width, startY.toDouble() / height)
+        }
+        return true
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (blocked) return true
+        if (choosing(event) || blocked || pair.fieldChoice != null) return true
         if (pair.separate) return super.dispatchTouchEvent(event)
         if (!leading) return true
         if (
@@ -109,7 +152,7 @@ internal class ComparisonView(
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (blocked) return true
+        if (blocked || pair.fieldChoice != null) return true
         if (pair.separate) return super.dispatchGenericMotionEvent(event)
         if (!leading) return true
         when (event.actionMasked) {
@@ -131,7 +174,8 @@ internal class ComparisonView(
         if (pair.separate) return super.dispatchKeyEvent(event)
         // AndroidView can receive hardware keys before the Activity shortcut handler.
         if (pair.leaderShortcut(event) || KeyEvent.isModifierKey(event.keyCode)) return true
-        if (!leading || event.action != KeyEvent.ACTION_DOWN) return true
+        if (pair.fieldChoice != null || !leading || event.action != KeyEvent.ACTION_DOWN)
+            return true
         val action =
             when {
                 event.keyCode == KeyEvent.KEYCODE_TAB &&
@@ -146,7 +190,8 @@ internal class ComparisonView(
     }
 
     override fun cancel() {
-        if (touching) parent?.requestDisallowInterceptTouchEvent(false)
+        if (touching || picking != null) parent?.requestDisallowInterceptTouchEvent(false)
+        picking = null
         touching = false
         if (start != null) {
             touch(MotionEvent.ACTION_CANCEL, startX, startY)

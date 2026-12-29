@@ -54,6 +54,11 @@ internal class MobileComparison(
     var inspection by mutableStateOf<FrameRequest?>(null)
         private set
 
+    // The view retains this token only during the gesture that chooses
+    // a field. A late release after Back or a layout change cannot edit.
+    var fieldChoice by mutableStateOf<Any?>(null)
+        private set
+
     private var until = 0L
     var ticking by mutableStateOf(false)
         private set
@@ -91,17 +96,33 @@ internal class MobileComparison(
                 } &&
                 pages.first().url == pages.last().url
 
-    // Never capture an independent pane or a pending local form. A
-    // request belongs to these views and this layout only.
-    val canInspect
+    private val idle
         get() =
             ready &&
                 !confirming &&
-                !separate &&
                 !ticking &&
-                pages.none { it.edited } &&
                 outputs.all { it != null && !it.pressing } &&
                 input.settled()
+
+    // Never capture an independent pane or a pending local form. A
+    // request belongs to these views and this layout only.
+    val canInspect
+        get() = idle && !separate && fieldChoice == null && pages.none { it.edited }
+
+    val canChooseField
+        get() = idle && reason == null && inspection == null
+
+    fun toggleField() {
+        if (fieldChoice != null) fieldChoice = null else if (canChooseField) fieldChoice = Any()
+    }
+
+    fun sample(i: Int, choice: Any, x: Double, y: Double) {
+        if (fieldChoice !== choice || i != leader) return
+        fieldChoice = null
+        if (!canChooseField) return
+        pulse()
+        apply(input.sampleText(i, x, y))
+    }
 
     fun inspect() {
         if (inspection == null && canInspect) inspection = FrameRequest(leader)
@@ -192,6 +213,7 @@ internal class MobileComparison(
     }
 
     private fun reset() {
+        fieldChoice = null
         generation++
         align = null
         ticking = false
@@ -211,6 +233,7 @@ internal class MobileComparison(
                 confirming ||
                 inspection != null ||
                 i != leader ||
+                fieldChoice != null ||
                 reason != null ||
                 !ready ||
                 outputs.any { it == null }
@@ -296,6 +319,10 @@ internal class MobileComparison(
     }
 
     fun requestClose(): Boolean {
+        if (fieldChoice != null) {
+            fieldChoice = null
+            return false
+        }
         if (inspection != null) {
             stopInspection()
             return false

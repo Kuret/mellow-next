@@ -126,6 +126,101 @@ class MobileComparisonTest {
         KeyEvent(1L, 3L, KeyEvent.ACTION_DOWN, code, repeat, modifiers)
 
     @Test
+    fun sampleTapOnlyAsksForTheConstantAfterCheckingBothPanes() = exercise { pair ->
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val native = TestComparisonEngine()
+        val view =
+            ComparisonView(context, pair, 1, native).apply {
+                val size = MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY)
+                measure(size, size)
+                layout(0, 0, 200, 200)
+            }
+        fun tap(action: Int, x: Float = 100f, at: Long = 5L) {
+            val event = MotionEvent.obtain(1L, at, action, x, 44f, 0)
+            try {
+                assertTrue(view.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        fun start() {
+            view.dispatchKeyEvent(
+                key(KeyEvent.KEYCODE_Y, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+            )
+            assertNotNull(pair.fieldChoice)
+            tap(MotionEvent.ACTION_DOWN)
+        }
+        start()
+        tap(MotionEvent.ACTION_MOVE, 160f)
+        tap(MotionEvent.ACTION_UP)
+        assertNull(pair.fieldChoice)
+        start()
+        tap(MotionEvent.ACTION_UP, at = 3000L)
+        start()
+        tap(MotionEvent.ACTION_CANCEL)
+        start()
+        assertFalse(pair.requestClose())
+        tap(MotionEvent.ACTION_UP)
+        assertTrue(receivers.all { it.queries.isEmpty() })
+        start()
+        tap(MotionEvent.ACTION_UP)
+        assertNull(pair.fieldChoice)
+        assertTrue(receivers[0].queries.isEmpty())
+        fun checkQuery(i: Int, purpose: String) {
+            val q = receivers[i].queries.single()
+            assertEquals(purpose, q.getString("purpose"))
+            assertFalse(q.toString().contains("Café"))
+            pair.reply(i)
+        }
+        checkQuery(1, "SampleField")
+        checkQuery(0, "SampleField")
+        checkQuery(0, "InsertSample")
+        checkQuery(1, "InsertSample")
+        assertNull(pair.reason)
+        assertFalse(pair.canChooseField)
+        now += 1200
+        pair.tick()
+        assertTrue(pair.canChooseField)
+        assertTrue(receivers.all { it.queries.isEmpty() && it.actions.isEmpty() })
+        assertTrue(native.keys.isEmpty() && native.touches.isEmpty() && native.generic.isEmpty())
+        view.release()
+    }
+
+    @Test
+    fun sampleConsentEndsOnBackResizePauseOrAMismatch() = exercise { pair ->
+        pair.toggleField()
+        val old = requireNotNull(pair.fieldChoice)
+        assertFalse(pair.requestClose())
+        pair.toggleField()
+        pair.sample(1, old, .4, .6)
+        pair.inspect()
+        assertNull(pair.inspection)
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.invalidate(0, true)
+        assertNull(pair.fieldChoice)
+        pair.toggleField()
+        pair.chooseLeader(0)
+        assertNull(pair.fieldChoice)
+        pair.toggleField()
+        pair.useSeparately()
+        assertNull(pair.fieldChoice)
+        pair.toggleField()
+        assertNull(pair.fieldChoice)
+        assertTrue(receivers.all { it.queries.isEmpty() })
+        pair.link(1)
+        pair.toggleField()
+        val choice = requireNotNull(pair.fieldChoice)
+        pair.sample(0, choice, .4, .6)
+        assertTrue(receivers.all { it.queries.isEmpty() })
+        pair.sample(1, choice, .4, .6)
+        pair.reply(1)
+        pair.reply(0, "Sensitive")
+        assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+        assertTrue(receivers.all { it.queries.isEmpty() && it.actions.isEmpty() })
+        assertFalse(pair.canChooseField)
+    }
+
+    @Test
     fun leaderShortcutsOnlyWorkWhileLinked() = exercise { pair ->
         assertFalse(pair.leaderShortcut(key(KeyEvent.KEYCODE_1, 0)))
         assertFalse(
