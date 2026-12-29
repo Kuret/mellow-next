@@ -5,7 +5,7 @@ mod idle;
 mod isolated;
 mod transfer;
 pub use isolated::{SpaceChoice, SpaceKind};
-pub use transfer::{AddressMove, AddressTarget};
+pub use transfer::AddressMove;
 #[cfg(test)]
 mod tests;
 use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};

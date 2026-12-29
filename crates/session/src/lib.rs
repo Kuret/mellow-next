@@ -25,9 +25,7 @@ mod upload;
 use profile::private_directory;
 #[cfg(test)]
 use profile::read_profile;
-pub use protected::{
-    AddressMove, AddressTarget, IsolatedEntry, ProtectedEntry, SpaceChoice, SpaceKind,
-};
+pub use protected::{AddressMove, IsolatedEntry, ProtectedEntry, SpaceChoice, SpaceKind};
 pub use storage::DeviceStorage;
 pub use upload::{UploadPolicy, upload_policy, valid_upload_name};
 mod close_selection;

@@ -634,7 +634,7 @@ struct BrowserPanels: View {
             ) {
               ForEach(targets, id: \.id) { target in
                 Button(
-                  target.label, systemImage: target.isolated ? "shippingbox" : "square.stack.3d.up"
+                  target.label, systemImage: target.kind == .isolated ? "shippingbox" : "square.stack.3d.up"
                 ) {
                   browser.reviewAddress(source, to: target.id)
                 }
@@ -647,7 +647,7 @@ struct BrowserPanels: View {
   }
 
   private func review(_ request: AddressMove) -> some View {
-    let kind = request.target.isolated ? "isolated" : "ordinary"
+    let kind = request.target.kind == .isolated ? "isolated" : "ordinary"
     return Form {
       Section {
         Text(

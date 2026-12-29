@@ -1,7 +1,7 @@
 //! A move across a privacy boundary creates a fresh destination tab. Only
 //! the reviewed address crosses. Neither a shared parent ID nor a foreign
 //! session handle appears in either stream's command log.
-use super::{Access, Session};
+use super::{Access, Session, SpaceChoice, SpaceKind};
 use crate::{LabError, Visit};
 use mellow_address::page;
 use mellow_model::{Command, HOME, Id, Placement};
@@ -24,18 +24,11 @@ struct Intent {
 type Intents = BTreeMap<Id, Intent>;
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct AddressTarget {
-    pub id: String,
-    pub label: String,
-    pub isolated: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AddressMove {
     pub tab: String,
     pub revision: String,
     pub url: String,
-    pub target: AddressTarget,
+    pub target: SpaceChoice,
     pub receipt: Option<String>,
 }
 
@@ -168,7 +161,7 @@ impl Session {
 #[uniffi::export]
 impl Session {
     /// Ordinary moves use relocate(). This list only crosses stream boundaries.
-    pub fn address_targets(&self) -> Vec<AddressTarget> {
+    pub fn address_targets(&self) -> Vec<SpaceChoice> {
         if self.client.snapshot().model.is_none() {
             return vec![];
         }
@@ -176,10 +169,10 @@ impl Session {
             Access::Ordinary(_) => self
                 .isolated_spaces()
                 .into_iter()
-                .map(|s| AddressTarget {
+                .map(|s| SpaceChoice {
                     id: s.id,
                     label: s.label,
-                    isolated: true,
+                    kind: SpaceKind::Isolated,
                 })
                 .collect(),
             Access::Isolated => {
@@ -192,10 +185,10 @@ impl Session {
                 };
                 std::iter::once(&HOME)
                     .chain(model.space_order.iter())
-                    .map(|id| AddressTarget {
+                    .map(|id| SpaceChoice {
                         id: id.to_string(),
                         label: model.spaces[id].name.value.clone(),
-                        isolated: false,
+                        kind: SpaceKind::Ordinary,
                     })
                     .collect()
             }

@@ -57,7 +57,7 @@ class MobileTransfersTest {
                 assertNotEquals(original.id, copy.id)
                 assertTrue(travel.tabs.isEmpty())
                 val back = travel.review(copy.id, root.side.spaceId)
-                assertFalse(back.target.isolated)
+                assertEquals(SpaceKind.ORDINARY, back.target.kind)
                 travel.transfers.confirm(back)
                 travel.drain()
                 assertTrue(travel.side.rows.isEmpty())

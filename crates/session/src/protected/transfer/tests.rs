@@ -32,7 +32,7 @@ fn the_only_field_shared_across_the_boundary_is_the_approved_address() {
     let b = a.create_isolated("Office".into()).unwrap();
     let check = review(&a, &b);
     assert_eq!(check.target.label, "Office");
-    assert!(check.target.isolated && check.receipt.is_none());
+    assert!(check.target.kind == SpaceKind::Isolated && check.receipt.is_none());
     assert!(b.sidebar().rows.is_empty());
     let mut stale = check.clone();
     stale.url.push_str("#different");
@@ -54,7 +54,7 @@ fn the_only_field_shared_across_the_boundary_is_the_approved_address() {
 
     let target = a.create_space("Interviews".into()).unwrap();
     let check = b.review_address_move(moved.id, target.clone()).unwrap();
-    assert!(!check.target.isolated);
+    assert_eq!(check.target.kind, SpaceKind::Ordinary);
     a.rename_space(target.clone(), "Travel".into()).unwrap();
     assert!(b.confirm_address_move(check.clone()).is_err());
     assert_eq!(b.sidebar().rows.len(), 1);

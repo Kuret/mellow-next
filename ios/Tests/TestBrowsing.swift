@@ -1076,7 +1076,7 @@ private func exerciseAddressMoves() async throws {
   isolated.reviewAddress(copy.id, to: ordinary.side.spaceId)
   await isolated.drain()
   guard case .confirmMove(let back) = isolated.sheet else { fatalError("Missing return review") }
-  precondition(!back.target.isolated)
+  precondition(back.target.kind == .ordinary)
   isolated.confirmAddress(back)
   await isolated.drain()
   ordinary.refresh()

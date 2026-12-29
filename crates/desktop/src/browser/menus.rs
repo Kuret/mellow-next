@@ -505,15 +505,21 @@ impl Browser {
                     for target in self.core.address_targets() {
                         v.push(
                             Item::new(
-                                if target.isolated { "box" } else { "layers" },
+                                if target.kind == SpaceKind::Isolated {
+                                    "box"
+                                } else {
+                                    "layers"
+                                },
                                 target.label,
                                 Op::ReviewMove(id.clone(), target.id),
                             )
-                            .hint(if target.isolated {
-                                "Isolated…"
-                            } else {
-                                "Ordinary…"
-                            }),
+                            .hint(
+                                if target.kind == SpaceKind::Isolated {
+                                    "Isolated…"
+                                } else {
+                                    "Ordinary…"
+                                },
+                            ),
                         );
                     }
                 }
@@ -1211,7 +1217,7 @@ impl Browser {
                 "Choose an address to finish or stop its move.",
             ),
             ConfirmMove(m) => {
-                let destination = if m.target.isolated {
+                let destination = if m.target.kind == SpaceKind::Isolated {
                     "isolated"
                 } else {
                     "ordinary"

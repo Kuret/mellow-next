@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
 import app.mellownext.core.LinkStep
+import app.mellownext.core.SpaceKind
 import app.mellownext.core.searchEngines
 import app.mellownext.core.webAddress
 
@@ -487,7 +488,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             )
                             for (target in targets) {
                                 Option(
-                                    if (target.isolated) R.drawable.ic_box
+                                    if (target.kind == SpaceKind.ISOLATED) R.drawable.ic_box
                                     else R.drawable.ic_layers,
                                     target.label,
                                 ) {
@@ -510,7 +511,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.ConfirmMove ->
                     sheet.move?.let { request ->
-                        val kind = if (request.target.isolated) "isolated" else "ordinary"
+                        val kind = if (request.target.kind == SpaceKind.ISOLATED) "isolated" else "ordinary"
                         Note(
                             "A new tab in the $kind Space “${request.target.label}” will save the full address, including any query or fragment."
                         )
