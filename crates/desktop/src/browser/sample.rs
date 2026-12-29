@@ -33,12 +33,12 @@ fn check_status(scene: &Comparison) -> &'static str {
 
 pub(crate) fn run(args: Vec<String>) -> Result<()> {
     let [port, names] = args.as_slice() else {
-        anyhow::bail!("Start the comparison with scripts/ladybird-window.sh --site.");
+        anyhow::bail!("Start the comparison with scripts/ladybird-window.sh --site DIR.");
     };
     let port = port.parse::<NonZeroU16>()?;
     ensure!(
         local_only(&std::fs::read_to_string("/proc/net/dev")?),
-        "The comparison needs an isolated network with only loopback."
+        "The comparison needs an isolated network with only the loopback interface."
     );
     let url = format!("http://127.0.0.1:{port}/case/compare");
     let (engines, leader) = Adapters::installed()

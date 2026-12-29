@@ -201,7 +201,7 @@ def parent_socket():
             path = Path(os.environ.get("XDG_RUNTIME_DIR", "")) / path
         if path.is_absolute() and path.is_socket():
             return path
-    raise ValueError("Start this from Wayland or use --save to run without a display.")
+    raise ValueError("Run this in a Wayland session, or use --save with no display.")
 
 
 def sway(env, *args):
@@ -250,7 +250,7 @@ def display(headless, width, height):
             env.update(WAYLAND_DISPLAY=str(socket), SWAYSOCK=str(ipc))
             outputs = sway(env, "-t", "get_outputs")
             if len(outputs) != 1 or (headless and outputs[0]["name"] != "HEADLESS-1"):
-                raise RuntimeError("Expected one private output.")
+                raise RuntimeError("Expected one private Sway output.")
             yield env, compositor
 
 
@@ -346,7 +346,7 @@ def main(argv):
         nargs="+",
         choices=ENGINES,
         default=ENGINES,
-        help="include Ladybird and at least one peer. The first engine leads.",
+        help="Ladybird and at least one other engine. The first engine leads.",
     )
     parser.add_argument(
         "--save", type=Path, help="save a PNG on a private headless display"
@@ -357,7 +357,7 @@ def main(argv):
     parser.add_argument("--width", type=int, default=1820)
     parser.add_argument("--height", type=int, default=960)
     parser.add_argument(
-        "--delay", type=float, default=0.75, help="seconds after all panes load"
+        "--delay", type=float, default=0.75, help="seconds to wait after all panes load"
     )
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])

@@ -335,7 +335,7 @@ impl Browser {
                     .line_height(px(17.))
                     .child(
                         if scene.panes.iter().any(|pane| pane.engine == "Ladybird") {
-                            "Use the pointer or navigation keys. Typing is disabled in Ladybird."
+                            "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
                         } else if paused {
                             "Choose an engine to lead once all addresses match."
                         } else {
