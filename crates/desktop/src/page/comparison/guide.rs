@@ -2,7 +2,7 @@
 //! generates platform input, reads a normal page or takes a script argument.
 use super::{Comparison, Pane};
 use crate::layout::Pos;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{point, px};
 use std::time::{Duration, Instant};
 
@@ -68,10 +68,29 @@ impl Report {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
     Load,
+    Capture,
+    Return,
+    HoverAfterCapture,
     Hover,
     Click,
     Down,
     Up,
+}
+
+fn marked_frame(frame: mellow_host::compare::Pixels<'_>) -> bool {
+    if frame.width < 12 || frame.height < 12 {
+        return false;
+    }
+    let sample = |y: u32, color: [u8; 4]| {
+        let start = (y as usize * frame.width as usize + 4) * 4;
+        frame.bgra.get(start..start + 4).is_some_and(|pixel| {
+            pixel
+                .iter()
+                .zip(color)
+                .all(|(&actual, expected)| actual.abs_diff(expected) <= 5)
+        })
+    };
+    sample(4, [0xd0, 0x70, 0x14, 255]) && sample(frame.height - 5, [0x2d, 0x50, 0xbe, 255])
 }
 
 pub struct GuideCheck {
@@ -96,7 +115,7 @@ impl GuideCheck {
         })
     }
 
-    pub fn advance(&mut self, scene: &mut Comparison) -> Result<bool> {
+    pub fn advance(&mut self, scene: &mut Comparison, cx: &mut gpui::App) -> Result<bool> {
         ensure!(mellow_host::guide::port(&scene.original).is_some());
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         for pane in &mut scene.panes {
@@ -150,7 +169,45 @@ impl GuideCheck {
         let progress = source.progress;
         let aligned = || all(&|r| r.clicked(clicks) && r.progress.abs_diff(progress) <= 10);
         let next = match self.step {
-            Step::Load if all(&|r| r.clicked(clicks) && r.progress <= 10) => {
+            Step::Load if clicks == 0 && all(&|r| r.clicked(0) && r.progress <= 10) => {
+                if !scene.can_inspect() {
+                    return Ok(false);
+                }
+                ensure!(scene.inspect(true), "Couldn’t start a guide frame capture.");
+                Step::Capture
+            }
+            Step::Capture => {
+                ensure!(
+                    !scene.capture_failed(),
+                    "Couldn’t capture all the guide frames."
+                );
+                let Some(review) = scene.inspection() else {
+                    return Ok(false);
+                };
+                for (i, pane) in scene.panes.iter().enumerate() {
+                    let frame = review
+                        .captured(i)
+                        .context("A frame is missing from the guide check.")?;
+                    ensure!(
+                        pane.size
+                            .accepts(mellow_host::Size::new(frame.width, frame.height))
+                            && marked_frame(frame),
+                        "{} didn’t show both color markers at the expected scale ({} × {}).",
+                        pane.engine,
+                        frame.width,
+                        frame.height
+                    );
+                }
+                println!("Every captured frame showed both colors at the expected scale.");
+                Step::Return
+            }
+            Step::Return => {
+                scene.exit_inspection(cx);
+                Step::HoverAfterCapture
+            }
+            Step::Load | Step::HoverAfterCapture
+                if all(&|r| r.clicked(clicks) && r.progress <= 10) =>
+            {
                 scene.motion(source.at(pane, button));
                 Step::Hover
             }

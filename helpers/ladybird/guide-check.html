@@ -1,6 +1,13 @@
 <!-- Compiled into the native window test only. Keep both walks and a
      scrollable list in view in a quarter-window at high display scale. -->
 <style>
+  /* Two corner samples detect blank, flipped or red/blue-swapped frames. */
+  body::before, body::after {
+    content: ""; position: fixed; left: 0; width: 18px; height: 18px;
+    pointer-events: none; z-index: 20;
+  }
+  body::before { top: 0; background: #1470d0 }
+  body::after { bottom: 0; background: #be502d }
   @media (max-height: 610px) {
     main { padding: 8px }
     header { height: 24vh; min-height: 24px }

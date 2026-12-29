@@ -192,6 +192,11 @@ impl Inspection {
         Some(())
     }
 
+    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
+    pub(super) fn captured(&self, index: usize) -> Option<Pixels<'_>> {
+        pixels(&self.stills.get(index)?.frame)
+    }
+
     pub fn reference(&self) -> usize {
         self.reference
     }

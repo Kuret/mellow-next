@@ -169,7 +169,7 @@ fn show(
                                 }
                                 #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                                 if let Some(check) = verify.as_mut() {
-                                    match check.advance(scene) {
+                                    match check.advance(scene, cx) {
                                         Ok(false) => cx.notify(),
                                         finished => {
                                             *checked.borrow_mut() = finished.err();
