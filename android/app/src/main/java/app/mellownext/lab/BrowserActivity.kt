@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -46,6 +47,7 @@ class BrowserActivity : ComponentActivity() {
     private val model: BrowserState?
         get() = partitions?.current
 
+    private val network = SyncNetwork { partitions?.root?.core?.networkChanged() }
     internal val access = ProtectedAccess(this)
     internal var awake by mutableStateOf(false)
         private set
@@ -383,8 +385,19 @@ class BrowserActivity : ComponentActivity() {
         partitions?.expireProtected(force = true)
     }
 
+    override fun onStart() {
+        super.onStart()
+        network.start(getSystemService(ConnectivityManager::class.java))
+    }
+
+    override fun onStop() {
+        network.stop()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        partitions?.root?.core?.resumeSync()
         awake = true
         model?.foreground = true
     }
