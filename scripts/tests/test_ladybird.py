@@ -2,13 +2,16 @@ import hashlib
 import io
 import json
 import os
+import platform
 import runpy
 import subprocess as sp
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 driver = runpy.run_path(str(Path(__file__).resolve().parents[1] / "ladybird-local.py"))
 toolchain = driver["toolchain"]
@@ -82,6 +85,99 @@ class LadybirdNative(unittest.TestCase):
                 else:
                     self.assertNotIn("-DVCPKG_MANIFEST_INSTALL=OFF", configure)
                     self.assertFalse(any("deps" in cmd for cmd in commands))
+
+    def test_guide_rejects_paths_and_unsupported_combinations_before_build(self):
+        for args in [
+            ["--alpha", "--guide"],
+            ["--alpha", "--check-guide"],
+            ["--zoom", "120"],
+            ["--check-guide", "--engines", "Gecko"],
+            ["--guide", "--zoom", "0"],
+            ["--guide", "--zoom", "250"],
+            ["--guide", "--engines", "Chromium", "Gecko"],
+            ["--guide", "--engines", "Ladybird", "Ladybird"],
+            ["--guide", "--engines", "Ladybird", "https://invalid.test"],
+            ["--guide", "--engines", "Ladybird", "WebKit"],
+            ["--guide", "--profile", "other"],
+        ]:
+            with (
+                self.subTest(args=args),
+                patch.object(sys, "argv", ["ladybird-local.py", *args]),
+                patch.object(sys, "stderr", io.StringIO()),
+                patch.object(platform, "system", return_value="Darwin"),
+                patch.object(platform, "machine", return_value="arm64"),
+                patch.object(sp, "run") as run,
+                self.assertRaises(SystemExit) as result,
+            ):
+                driver["main"]()
+            self.assertEqual(result.exception.code, 2)
+            run.assert_not_called()
+
+    def test_comparison_only_launches_after_the_native_test(self):
+        for system in ["Windows", "Darwin", "Linux"]:
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as work:
+                root = Path(work) / "build with spaces"
+                binary = (
+                    root
+                    / "bin"
+                    / (driver["GUIDE"] + (".exe" if system == "Windows" else ""))
+                )
+                binary.parent.mkdir(parents=True)
+                binary.touch()
+                compare = driver["compare"]
+                with patch.object(sp, "run") as run:
+                    compare(root, system, 2, ["Gecko,Ladybird", "125"])
+                check, launch = run.call_args_list
+                self.assertIn(
+                    "ladybird_guide::compiled_page_needs_no_origin", check.args[0]
+                )
+                self.assertEqual(
+                    launch.args[0][-3:], ["--compare-guide", "Gecko,Ladybird", "125"]
+                )
+                for step in (check, launch):
+                    self.assertTrue(step.kwargs["check"])
+                    self.assertEqual(
+                        step.kwargs["env"]["MELLOW_LADYBIRD_GUIDE"], str(binary)
+                    )
+                    self.assertIn("--target-dir", step.args[0])
+                    self.assertNotIn("--profile", step.args[0])
+                with patch.object(sp, "run") as run:
+                    compare(root, system, 2, None)
+                    self.assertEqual(run.call_count, 1)
+                with patch.object(
+                    sp, "run", side_effect=sp.CalledProcessError(1, ["cargo"])
+                ) as run:
+                    with self.assertRaises(sp.CalledProcessError):
+                        compare(root, system, 2, ["Ladybird,Chromium", "100"])
+                    self.assertEqual(run.call_count, 1)
+
+    def test_guide_selection_preserves_the_leader(self):
+        options = driver["guide_options"]
+        parser = Mock()
+        defaults = SimpleNamespace(
+            guide=True, check_guide=False, alpha=False, engines=None, zoom=None
+        )
+        self.assertEqual(
+            options(parser, defaults, "Windows"), ["Ladybird,Chromium", "100"]
+        )
+        defaults.engines = ["Gecko", "Ladybird", "WebKit"]
+        defaults.zoom = 125
+        self.assertEqual(
+            options(parser, defaults, "Linux"), ["Gecko,Ladybird,WebKit", "125"]
+        )
+        parser.error.assert_not_called()
+
+    def test_guide_is_a_compiled_document_with_no_external_resources(self):
+        assets = runpy.run_path(str(driver["HELPER"] / "guide.py"))
+        html = assets["document"](driver["HELPER"])
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("img-src data:", html)
+        self.assertIn("connect-src 'none'", html)
+        self.assertNotIn("/stillwater.jpg", html)
+        self.assertEqual(html.count("data:image/jpeg;base64,"), 1)
+        self.assertGreater(len(list(assets["generate"](html))), 4)
+        with self.assertRaises(ValueError):
+            list(assets["generate"](')MLB_GUIDE"'))
 
     def test_no_mobile_fallback(self):
         for system in ("Android", "iOS"):

@@ -16,6 +16,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 HELPER = REPO / "helpers" / "ladybird"
 TARGET = "mellow-ladybird-check"
+GUIDE = "mellow-ladybird-guide"
 TIMES = {
     "paint_ms",
     "click_ms",
@@ -104,7 +105,7 @@ def toolchain(system, machine):
     raise ValueError(f"No Ladybird test build for {system} {machine}.")
 
 
-def build(source, tools, jobs):
+def build(source, tools, jobs, *, guide=False):
     cc, cxx, triplet = tools
     directory = source / "Build" / "release"
     vcpkg = directory.with_name("vcpkg-release")
@@ -188,7 +189,8 @@ def build(source, tools, jobs):
             f"-DCMAKE_PROJECT_ladybird_INCLUDE={include}",
             *options,
         )
-    run("cmake", "--build", directory, "--target", TARGET, "-j", jobs)
+    targets = [TARGET, GUIDE] if guide else [TARGET]
+    run("cmake", "--build", directory, "--target", *targets, "-j", jobs)
     return directory
 
 
@@ -297,8 +299,99 @@ def check(directory, system):
         return parse_result(result.stdout)
 
 
+def guide_options(parser, args, system):
+    enabled = args.guide or args.check_guide
+    if not args.guide and (args.engines or args.zoom is not None):
+        parser.error("Use --guide to select the engines or change the zoom.")
+    if enabled and args.alpha:
+        parser.error("The interactive guide needs the newer Ladybird snapshot.")
+    if not args.guide:
+        return None
+    names = args.engines or ["Ladybird", "Chromium"]
+    if len(set(names)) != len(names) or len(names) < 2 or "Ladybird" not in names:
+        parser.error(
+            "Choose Ladybird and at least one other engine. List each engine once."
+        )
+    if system != "Linux" and "WebKit" in names:
+        parser.error("This guide can compare WebKit only on Linux.")
+    zoom = args.zoom if args.zoom is not None else 100
+    if not 50 <= zoom <= 200:
+        parser.error("Choose a zoom level from 50% to 200%.")
+    return [",".join(names), str(zoom)]
+
+
+def compare(directory, system, jobs, options):
+    binary = directory / "bin" / (GUIDE + (".exe" if system == "Windows" else ""))
+    if not binary.is_file():
+        raise FileNotFoundError(binary)
+    env = dict(os.environ, MELLOW_LADYBIRD_GUIDE=str(binary))
+    # Keep both the comparison app and its tests out of the packaging tree.
+    flags = [
+        "--release",
+        "--locked",
+        "--jobs",
+        str(jobs),
+        "--target-dir",
+        REPO / "target" / "ladybird" / "desktop",
+        "--features",
+        "ladybird-guide",
+    ]
+    sp.run(
+        [
+            "cargo",
+            "test",
+            "-p",
+            "mellow-host",
+            *flags,
+            "--test",
+            "web",
+            "--",
+            "ladybird_guide::compiled_page_needs_no_origin",
+            "--ignored",
+            "--exact",
+        ],
+        cwd=REPO,
+        env=env,
+        check=True,
+    )
+    if options:
+        sp.run(
+            [
+                "cargo",
+                "run",
+                "-p",
+                "mellow-desktop",
+                *flags,
+                "--",
+                "--compare-guide",
+                *options,
+            ],
+            cwd=REPO,
+            env=env,
+            check=True,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--check-guide",
+        action="store_true",
+        help="test the guide helper without opening a window",
+    )
+    mode.add_argument(
+        "--guide",
+        action="store_true",
+        help="compare the built-in trail guide in a temporary window",
+    )
+    parser.add_argument(
+        "--engines",
+        nargs="+",
+        choices=["Ladybird", "Gecko", "Chromium", "WebKit"],
+        help="choose the leading engine first",
+    )
+    parser.add_argument("--zoom", type=int, help="page zoom percentage for the guide")
     parser.add_argument("--root", type=Path, default=REPO / "target" / "ladybird")
     parser.add_argument(
         "--alpha", action="store_true", help="use the revision pinned by Elaris"
@@ -308,6 +401,8 @@ def main():
     args = parser.parse_args()
     system, machine = platform.system(), platform.machine()
     tools = toolchain(system, machine)
+    options = guide_options(parser, args, system)
+    guide = args.guide or args.check_guide
     if system == "Windows" and not os.getenv("VCINSTALLDIR"):
         parser.error("Use a Visual Studio developer shell with Clang-CL.")
     if system == "Linux" and not shutil.which("bwrap"):
@@ -322,7 +417,7 @@ def main():
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (root / ".build.lock").open("a+b") as handle:
         lock(handle)
-        directory = build(prepare(root, pin), tools, str(args.jobs))
+        directory = build(prepare(root, pin), tools, str(args.jobs), guide=guide)
         for _ in range(args.repeat):
             print(
                 json.dumps(
@@ -335,6 +430,8 @@ def main():
                 ),
                 flush=True,
             )
+        if guide:
+            compare(directory, system, args.jobs, options)
 
 
 if __name__ == "__main__":
