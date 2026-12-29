@@ -8,7 +8,9 @@ import json
 import math
 import re
 import subprocess as sp
+import sys
 from collections import Counter
+from contextlib import closing
 from fractions import Fraction
 from pathlib import Path
 
@@ -56,13 +58,13 @@ def timestamps(recording):
     return [(t - pts[0]) * tick for t in pts]
 
 
-def view(recording, first):
+def view(recording, first, overlay=""):
     # Number each decoded frame before it reaches the player. A player-side
     # counter can reset on seek. The pipe can't seek or write a numbered copy.
     if not 0 <= first < len(timestamps(recording)):
         raise ValueError("Choose a starting frame in the recording.")
     filters = (
-        f"trim=start_frame={first},"
+        f"trim=start_frame={first},{overlay}"
         f"drawtext=start_number={first}:text='%{{n}}':fontsize=40:x=14:y=14:"
         "fontcolor=white:box=1:boxcolor=black,settb=1/8,setpts=N"
     )
@@ -120,17 +122,22 @@ def view(recording, first):
                 decoder.kill()
 
 
-def bracket(mark, times):
+def bounds(mark, length):
     # A single frame means the change was absent in the preceding frame.
     # An explicit range covers glare, blur and partial scanout.
     if not re.fullmatch(r"[0-9]+(:[0-9]+)?", mark):
         raise ValueError("Enter a frame number or a range such as 100:102.")
     first, *rest = map(int, mark.split(":"))
     a, b = (first, rest[0]) if rest else (first - 1, first)
-    if not 0 <= a < b < len(times):
+    if not 0 <= a < b < length:
         raise ValueError(
             "Include a frame before the change and a frame after it, both in this clip."
         )
+    return a, b
+
+
+def bracket(mark, times):
+    a, b = bounds(mark, len(times))
     return times[a], times[b]
 
 
@@ -254,6 +261,29 @@ def score(clips, expected, margin, include_events):
     }
 
 
+def suggest(args):
+    import camera_marks
+
+    areas = args.area
+    camera_marks.check_areas(areas)
+    length = len(timestamps(args.movie))
+    with args.gestures.open(encoding="utf-8-sig", newline="") as stream:
+        notes = camera_marks.script(stream, len(areas), length, bounds)
+    with closing(camera_marks.patches(camera_file(args.movie), areas)) as samples:
+        rows = camera_marks.suggest(notes, len(areas), samples, length)
+    with args.out.open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["edit", "sender", "gesture", *range(1, len(areas) + 1)])
+        writer.writerows(rows)
+    unknown = sum(row.count("unclear") for row in rows)
+    print(
+        f"Suggested marks for {len(rows)} edits. {unknown} observations need manual marks. "
+        "Review all suggestions against the recording before scoring.",
+        file=sys.stderr,
+    )
+    return int(unknown != 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(required=True, dest="command")
@@ -265,6 +295,26 @@ def main():
         default=0,
         help="start at this zero-based frame number",
     )
+    find = modes.add_parser(
+        "suggest", help="find likely sidebar changes in a fixed camera shot"
+    )
+    find.add_argument("movie", type=Path)
+    find.add_argument(
+        "gestures", type=Path, help="CSV with gesture marks and reference frames"
+    )
+    find.add_argument(
+        "--out", type=Path, required=True, help="path for the new review CSV"
+    )
+    for mode in (player, find):
+        mode.add_argument(
+            "--area",
+            action="append",
+            type=int,
+            nargs=4,
+            metavar=("X", "Y", "WIDTH", "HEIGHT"),
+            required=mode is find,
+            help="one fixed area per device, in device order",
+        )
     timing = modes.add_parser(
         "score", help="check the marks against the recorded frame times"
     )
@@ -291,8 +341,12 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "view":
-            view(args.movie, args.first_frame)
+            from camera_marks import overlays
+
+            view(args.movie, args.first_frame, overlays(args.area) if args.area else "")
             return 0
+        if args.command == "suggest":
+            return suggest(args)
         if args.edits < 1 or args.margin_us < 0:
             parser.error("Use a positive edit count and a nonnegative margin.")
         result = score(args.clip, args.edits, args.margin_us, args.events)
@@ -300,7 +354,7 @@ def main():
         return int(result["incomplete_edits"] != 0)
     except sp.CalledProcessError:
         parser.error("FFmpeg could not read or play the recording.")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, csv.Error) as error:
         parser.error(str(error))
 
 
