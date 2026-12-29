@@ -4,6 +4,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import app.mellownext.core.Action
+import app.mellownext.core.DropTarget
 import app.mellownext.core.LinkCommand
 import app.mellownext.core.LinkStep
 import app.mellownext.core.Session
@@ -113,6 +114,43 @@ class BrowserActivityTest {
             waitForCore { peer.sidebar().rows.single().title == "Ferry at dawn" }
             assertTrue(phone.editReviews("").isEmpty())
             assertTrue(state.tabs.isEmpty())
+        }
+    }
+
+    @Test
+    fun aReviewCannotMoveAFolderInsideItself() = withReviewPeers { phone, peer ->
+        val outer = peer.perform(Action.NEW_FOLDER, "", "Summer")
+        val inner = peer.perform(Action.NEW_FOLDER, "", "Ferries")
+        waitForCore { phone.sidebar().rows.size == 2 }
+        phone.setOnline(false)
+        waitForCore { !phone.sidebar().connected }
+        phone.relocate(outer, DropTarget.INSIDE, inner)
+        peer.relocate(inner, DropTarget.INSIDE, outer)
+        waitForCore { peer.sidebar().pending == 0uL }
+        phone.setOnline(true)
+        waitForCore { phone.editReviews("").size == 1 }
+        val invalid = phone.editReviews("").single()
+        val reason = checkNotNull(invalid.blocked)
+        reviewScreen { state ->
+            compose.runOnIdle { state.show(Card.Sync) }
+            val review = hasText("Review conflicts") and hasClickAction()
+            compose.waitUntil(7500) {
+                compose.onAllNodes(review).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(review).performClick()
+            val change = hasText(invalid.current) and hasText(invalid.mine) and hasClickAction()
+            compose.waitUntil(7500) {
+                compose.onAllNodes(change).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(change).performClick()
+            compose.onNodeWithText(reason).assertIsDisplayed()
+            compose.onNodeWithText("Use my change").assertDoesNotExist()
+            compose.onRoot().saveScreen("folder-conflict")
+            compose.onNodeWithText("Keep current").performClick()
+            waitForCore { phone.editReviews("").isEmpty() }
+            assertEquals(0uL, phone.sidebar().pending)
+            assertEquals(outer, phone.sidebar().item(inner)?.parentId)
+            assertEquals(peer.sidebar().rows, phone.sidebar().rows)
         }
     }
 
