@@ -18,6 +18,7 @@ struct BindingSmoke {
       fatalError("Timed out waiting for shared edit \(sequence).")
     }
     let merged = state(through: 10)
+    peer.resumeSync()
     precondition(peer.syncDetails().contains("Server responded"))
     precondition(!peer.syncDetails().contains("upload"))
     precondition(merged.rows.count == 3 && merged.rows[0].folder)
@@ -28,6 +29,7 @@ struct BindingSmoke {
     precondition(merged.globalEngine == "Chromium")
     let ids = try peer.paneIds(selected: first.id)
     precondition(ids == [first.id, second.id])
+    peer.networkChanged()
     _ = try peer.perform(action: .swap, selected: first.id, value: "")
     let finished = state(through: 12)
     precondition(peer.syncDetails().contains("Last upload"))

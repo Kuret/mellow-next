@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 
 @MainActor @Observable
@@ -106,6 +107,28 @@ struct AppleBrowser: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var phase
 
+  @MainActor private func followNetwork() async {
+    let monitor = NWPathMonitor()
+    let paths = AsyncStream<NWPath> { stream in
+      monitor.pathUpdateHandler = { path in stream.yield(path) }
+    }
+    monitor.start(queue: .main)
+    defer {
+      monitor.pathUpdateHandler = nil
+      monitor.cancel()
+    }
+    var previous: NWPath?
+    for await path in paths {
+      guard !Task.isCancelled else { break }
+      defer { previous = path }
+      // The first callback describes the current path. A transition from
+      // unavailable back to the same interface still needs a fresh socket.
+      if let previous, previous != path, path.status == .satisfied {
+        profile.browser?.session.networkChanged()
+      }
+    }
+  }
+
   private func keyboard(_ browser: Browsing) -> some View {
     Group {
       Button("Address") { browser.sheet = browser.row == nil ? .newTab : .location }
@@ -212,6 +235,7 @@ struct AppleBrowser: View {
         browser.offered = nil
         if state == .background { browser.dismissPreview() }
       } else {
+        root.session.resumeSync()
         browser.refresh()
       }
       browser.preview?.driver?.active(state == .active)
@@ -220,6 +244,7 @@ struct AppleBrowser: View {
       }
     }
     .task { profile.load() }
+    .task { await followNetwork() }
     .task(id: phase) {
       guard phase == .active else { return }
       while !Task.isCancelled {
