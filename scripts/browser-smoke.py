@@ -2895,10 +2895,10 @@ def exercise_uploads(root, mixed, *, webkit=False):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
-def exercise_reader(root, mixed, *, ladybird=False):
+def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader
 
-    with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+    with site(webkit=webkit) as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
         reader = ScreenReader(start, root)
         shell = shell_environment(base, ladybird)
         clients = []
@@ -2921,6 +2921,8 @@ def exercise_reader(root, mixed, *, ladybird=False):
         type_password()
         type_password()
         child = protected_space(left)
+        if webkit:
+            default_engine(False, webkit=True)
         key("t", value=base + "/reader")
         child.pixel(BLUE, x=600)
         if mixed:
@@ -5637,10 +5639,10 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.webkit and (
         args.mixed or not any(
-            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools)
+            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools, args.reader)
         )
     ):
-        cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads, --tools or --device-sites.")
+        cli.error("Use --webkit with --preedit, --reader, --fullscreen, --downloads, --uploads, --tools or --device-sites.")
     if args.ladybird and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/ladybird-window.sh --sites to test Secure cookies over HTTPS.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
@@ -5698,7 +5700,7 @@ if __name__ == "__main__":
             if args.stall
             else partial(exercise_uploads, webkit=args.webkit)
             if args.uploads
-            else partial(exercise_reader, ladybird=args.ladybird)
+            else partial(exercise_reader, webkit=args.webkit, ladybird=args.ladybird)
             if args.reader
             else partial(exercise_preedit, webkit=args.webkit, ladybird=args.ladybird)
             if args.preedit
