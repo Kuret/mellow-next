@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Test only the extracted browser, on a private GPU-backed Wayland display.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+ulimit -c 0
+bin=${MELLOW_BIN:?Set MELLOW_BIN to the extracted Linux Mellow-Next directory.}
+for file in mellow-lab mellow-desktop cef/mellowcef gecko/firefox; do
+    if [[ ! -x "$bin/$file" ]]; then
+        printf 'Missing test component: %s\n' "$file" >&2
+        exit 1
+    fi
+done
+cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
+# shellcheck source=scripts/tests/hyprland.sh
+source scripts/tests/hyprland.sh
+runtime=()
+bind_test_hyprland runtime
+if [[ -x "$bin/webkit/mellow-webkit" ]]; then
+    runtime+=(--setenv MELLOW_WEBKIT /app/webkit/mellow-webkit)
+fi
+test_case=(scripts/browser-smoke.py)
+if [[ ${1:-} == --timing ]]; then
+    shift
+    trace=${1:?Choose a new JSONL file for the timing trace.}
+    shift
+    if [[ -e "$trace" || -L "$trace" ]]; then
+        printf 'Choose a new file for the timing trace.\n' >&2
+        exit 2
+    fi
+    stage=$(mktemp -d -- "$(dirname -- "$trace")/.mellow-timing.XXXXXXXX")
+    # Keep partial traces on failure. Never overwrite another run.
+    preserve_trace() {
+        if [[ -f $stage/trace.jsonl ]]; then
+            ln -T -- "$stage/trace.jsonl" "$trace" || return 1
+        fi
+        rm -rf -- "$stage"
+    }
+    trap preserve_trace EXIT
+    runtime+=(--bind "$stage" /results)
+    test_case=(scripts/browser-timing.py --trace /results/trace.jsonl)
+fi
+bwrap --die-with-parent --new-session --unshare-all --clearenv \
+    --setenv LANG C.UTF-8 --setenv TMPDIR /tmp --setenv XDG_RUNTIME_DIR /tmp \
+    --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1 \
+    --setenv MELLOW_BIN /app --setenv MELLOW_CEF_OSR /app/cef/mellowcef \
+    --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+    --ro-bind /etc/fonts /etc/fonts --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+    --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
+    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
+    --ro-bind "$bin" /app --ro-bind "$PWD/scripts" /work/scripts --ro-bind "$PWD/artwork" /work/artwork \
+    --ro-bind "$PWD/crates/lab/src/trial" /work/crates/lab/src/trial \
+    --ro-bind "$PWD/crates/host/tests/web" /work/crates/host/tests/web \
+    --ro-bind "$PWD/target/debug/examples/smoke-pointer" /work/target/debug/examples/smoke-pointer \
+    --ro-bind "$PWD/target/debug/examples/smoke-ime" /work/target/debug/examples/smoke-ime \
+    "${runtime[@]}" --chdir /work -- python3 "${test_case[@]}" "$@"

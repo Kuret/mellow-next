@@ -14,7 +14,18 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from wayland_test import BIN, ROOT, browser_display, checked, sway, wait_for, windows
+from wayland_test import (
+    BIN,
+    ROOT,
+    arrange_row,
+    browser_display,
+    checked,
+    focus_window,
+    has_pointer,
+    test_directory_prefix,
+    wait_for,
+    windows,
+)
 
 APP = "app.mellownext"
 WIDTH = 940
@@ -248,7 +259,7 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
         ) as (start, profiles, relay),
     ):
         pointer = start("pointer", pointer_binary, root, stdin=sp.PIPE)
-        wait_for(lambda: any(s["capabilities"] & 1 for s in sway("-t", "get_seats")))
+        wait_for(has_pointer)
         for i in range(1, count + 1):
             start(
                 f"peer-{i}",
@@ -259,6 +270,7 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
                 profiles / f"peer-{i}.mellow.json",
             )
             wait_for(lambda expected=i: len(windows(APP)) == expected, seconds=15)
+        arrange_row(APP, count, WIDTH, HEIGHT)
         peers = sorted(windows(APP), key=lambda p: p["rect"]["x"])
         for i, window in enumerate(peers):
             rect = window["rect"]
@@ -271,8 +283,7 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
                 raise RuntimeError("Unexpected sidebar geometry.")
 
         def focus(n):
-            if not sway(f"[pid={peers[n]['pid']}] focus")[0]["success"]:
-                raise RuntimeError("Could not focus a browser window.")
+            focus_window(peers[n]["pid"])
 
         def title(n, text):
             return any(
@@ -436,7 +447,7 @@ def main():
     start = time.monotonic()
     with (
         args.trace.open("x") as trace,
-        tempfile.TemporaryDirectory(prefix="mellow-pixels-") as directory,
+        tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-pixels-")) as directory,
     ):
         rows = trial(
             Path(directory),

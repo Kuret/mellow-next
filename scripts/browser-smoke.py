@@ -30,9 +30,12 @@ from wayland_test import (
     BIN,
     ROOT,
     checked,
+    close_window,
+    focus_window,
+    has_pointer,
     headless_display,
     private_display,
-    sway,
+    test_directory_prefix,
     wait_for,
     windows,
 )
@@ -551,8 +554,7 @@ class Window:
         return next((w for w in windows(APP_ID) if w["pid"] == self.pid), None)
 
     def focus(self):
-        if not sway(f"[pid={self.pid}] focus")[0]["success"]:
-            raise RuntimeError("Could not focus a browser window")
+        focus_window(self.pid)
         wait("window focus", lambda: self.get()["focused"])
 
     def title(self, expected):
@@ -646,7 +648,7 @@ def exercise_quit(root, mixed):
         )
         space = "Workshop · Isolated Space · Mellow Next"
         left.title(space)
-        assert sway(f"[pid={left.pid}] kill")[0]["success"]
+        close_window(left.pid)
         left.title(QUIT_TITLE)
         checked("wtype", "-s", "120", "-k", "Escape")
         left.title(space)
@@ -2095,10 +2097,7 @@ def exercise_pointer(
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
         wait(
             "pointer seat",
-            lambda: (
-                pointer.poll() is not None
-                or any(seat["capabilities"] & 1 for seat in sway("-t", "get_seats"))
-            ),
+            lambda: pointer.poll() is not None or has_pointer(),
         )
         assert pointer.poll() is None
 
@@ -5313,7 +5312,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, interrupt)
     if not os.environ.get("MELLOW_CEF_OSR"):
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
-    with tempfile.TemporaryDirectory(prefix="mellow-browser-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-browser-")) as tmp:
         run = (
             exercise_quit
             if args.quit

@@ -1,4 +1,4 @@
-"""Run the browser checks on their own Sway display and disposable relay."""
+"""Run the browser checks on a private display with a disposable relay."""
 
 import json
 import os
@@ -8,6 +8,8 @@ import subprocess as sp
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+import hyprland_test
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(os.environ.get("MELLOW_BIN", ROOT / "target/release")).resolve()
@@ -31,7 +33,40 @@ def sway(*args):
     return json.loads(checked("swaymsg", "-r", *args))
 
 
+def test_directory_prefix(name):
+    # hyprctl's control socket includes a full revision plus a nonce.
+    return "h" if hyprland_test.requested() else name
+
+
+def focus_window(pid):
+    if hyprland_test.requested():
+        hyprland_test.focus(pid)
+    elif not sway(f"[pid={pid}] focus")[0]["success"]:
+        raise RuntimeError("Could not focus a browser window.")
+
+
+def close_window(pid):
+    if hyprland_test.requested():
+        hyprland_test.close(pid)
+    elif not sway(f"[pid={pid}] kill")[0]["success"]:
+        raise RuntimeError("Could not close the browser window.")
+
+
+def has_pointer():
+    if hyprland_test.requested():
+        return hyprland_test.has_pointer()
+    return any(s["capabilities"] & 1 for s in sway("-t", "get_seats"))
+
+
+def arrange_row(app_id, count, width, height):
+    if count > 2 and hyprland_test.requested():
+        hyprland_test.arrange(windows(app_id), width, height)
+
+
 def windows(app_id="app.mellownext.lab"):
+    if hyprland_test.requested():
+        return hyprland_test.windows(app_id)
+
     def visit(node):
         if node.get("app_id") == app_id:
             yield node
@@ -39,6 +74,19 @@ def windows(app_id="app.mellownext.lab"):
             yield from visit(child)
 
     return list(visit(sway("-t", "get_tree")))
+
+
+def _private_bus(directory, start, env):
+    start(
+        "bus-log",
+        "dbus-daemon",
+        "--session",
+        "--nofork",
+        "--nopidfile",
+        "--address=" + env["DBUS_SESSION_BUS_ADDRESS"],
+        env=env,
+    )
+    wait_for(lambda: (directory / "bus").is_socket())
 
 
 def _private_keyring(directory, start):
@@ -57,16 +105,7 @@ def _private_keyring(directory, start):
         )
     }
     env.update(HOME=str(home), PATH="/usr/bin:/bin", LANG="C.UTF-8")
-    start(
-        "bus-log",
-        "dbus-daemon",
-        "--session",
-        "--nofork",
-        "--nopidfile",
-        "--address=" + env["DBUS_SESSION_BUS_ADDRESS"],
-        env=env,
-    )
-    wait_for(lambda: (directory / "bus").is_socket())
+    _private_bus(directory, start, env)
     # Only the daemon sees the throwaway login input.
     daemon = start(
         "keyring-log",
@@ -97,6 +136,24 @@ def _private_keyring(directory, start):
         )
 
     wait_for(ready)
+
+
+def _start_sway(directory, width, height, start):
+    config = directory / "sway.conf"
+    config.write_text(
+        f"output * mode {width}x{height}\ndefault_border none\n"
+        "xwayland disable\nfocus_follows_mouse no\n"
+    )
+    start("compositor", "sway", "-c", config)
+    ipc = wait_for(lambda: next(directory.glob("sway-ipc*.sock"), None))
+    wayland = wait_for(
+        lambda: next(
+            (p for p in directory.glob("wayland-*") if p.is_socket()), None
+        )
+    )
+    os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
+    if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
+        raise RuntimeError("The test display must have one headless output.")
 
 
 @contextmanager
@@ -148,25 +205,17 @@ def headless_display(directory, width, height=760, *, keyring=False):
             os.environ.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=node)
         if keyring:
             _private_keyring(directory, start)
-        config = directory / "sway.conf"
-        config.write_text(
-            f"output * mode {width}x{height}\ndefault_border none\n"
-            "xwayland disable\nfocus_follows_mouse no\n"
-        )
-        start("compositor", "sway", "-c", config)
-        ipc = wait_for(lambda: next(directory.glob("sway-ipc*.sock"), None))
-        wayland = wait_for(
-            lambda: next(
-                (p for p in directory.glob("wayland-*") if p.is_socket()), None
-            )
-        )
-        os.environ.update(SWAYSOCK=str(ipc), WAYLAND_DISPLAY=wayland.name)
-        if [o["name"] for o in sway("-t", "get_outputs")] != ["HEADLESS-1"]:
-            raise RuntimeError("The test display must have one headless output.")
+        if hyprland_test.requested():
+            if not keyring:
+                _private_bus(directory, start, os.environ.copy())
+            hyprland_test.launch(directory, width, height, start, wait_for)
+        else:
+            _start_sway(directory, width, height, start)
         yield start
     except BaseException:
         for path in (
             directory / "compositor",
+            directory / "hyprland-log",
             directory / "peer-1",
             directory / "peer-restored",
             directory / "relay",
