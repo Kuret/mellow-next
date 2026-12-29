@@ -351,6 +351,8 @@ fn webkit_requires_the_exact_helper_protocol() {
     };
     install(&format!("{}-webkit", mellow_surface::WEB_PROTOCOL));
     assert!(!probe_webkit(&path));
+    install(&format!("{}-webkit-v5", mellow_surface::WEB_PROTOCOL));
+    assert!(!probe_webkit(&path));
     install(&mellow_surface::webkit_protocol());
     assert!(probe_webkit(&path));
 }

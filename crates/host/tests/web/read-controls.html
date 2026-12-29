@@ -1,0 +1,44 @@
+<!doctype html><meta charset=utf-8><title>Loading</title>
+<style>input, label { display: block } .gone{display:none}</style>
+<main>
+<h2><span>Walking trails</span></h2>
+<p id=label>Route name</p>
+<button autofocus onclick="document.title='Saved'">Keep route</button>
+<label>Trail notes<textarea>DoNotReadThis</textarea></label>
+<input aria-labelledby=label value=DoNotReadThis>
+<input type=password role=button aria-label=Passphrase value=DoNotReadThis>
+<div contenteditable aria-label=Draft><span id=note>DoNotReadThis</span></div>
+<div role=textbox aria-label=Marker><span>DoNotReadThis</span></div>
+<input aria-labelledby="note private preferences" aria-label="Safe label">
+<div class=gone id=private>DoNotReadThis</div>
+<select id=preferences aria-label=Options><option>DoNotReadThis</option></select>
+<p aria-hidden=true>DoNotReadThis</p><p inert>DoNotReadThis</p>
+<button disabled>Clear</button>
+<details><summary>More routes</summary>DoNotReadThis<p id=closed>DoNotReadThis</p></details>
+<input aria-labelledby=closed aria-label="Closed label">
+<iframe srcdoc="<button>DoNotReadThis</button>"></iframe>
+</main>
+<script>
+  const hidden = !window.webkit?.messageHandlers?.reader && !window.webkit?.messageHandlers?.reading;
+  document.title = hidden ? "Routes" : "Unexpected access";
+  addEventListener("keydown", event => {
+    event.preventDefault();
+    let target = document.querySelector("button");
+    if (event.key === "a") {
+      target.textContent = "Discard route";
+      document.title = "Renamed";
+    } else if (event.key === "b") {
+      const replacement = target.cloneNode(true);
+      target.replaceWith(replacement);
+      replacement.focus();
+      document.title = "Replaced";
+    } else if (event.key === "c") {
+      target.disabled = true;
+      document.title = "Disabled";
+    } else if (event.key === "d") {
+      document.title = "Clicks " + count;
+    }
+  });
+  let count = 0;
+  addEventListener("click", () => { count++; });
+</script>

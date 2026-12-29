@@ -8,6 +8,7 @@ mod input_order;
 mod inspector;
 mod page;
 mod policy;
+mod reader;
 mod session;
 mod upload;
 

@@ -131,6 +131,7 @@ pub struct Page {
     picker: Rc<crate::upload::Picker>,
     manager: UserContentManager,
     filter: UserContentFilter,
+    reader: crate::reader::Reader,
     shield: Rc<Cell<bool>>,
     navigation: Rc<std::cell::RefCell<policy::Navigation>>,
     scale: Rc<Cell<f64>>,
@@ -262,6 +263,7 @@ impl Page {
             inspector,
             window,
             transfers: crate::download::Transfers::new(&web, out, files),
+            reader: crate::reader::Reader::install(&web, &manager, out)?,
             picker: crate::upload::Picker::install(&web, &manager, navigation.clone(), out, files),
             web,
             manager,
@@ -389,6 +391,7 @@ impl Page {
                 self.picker.hide(hidden);
                 self.apply_sound();
                 if hidden {
+                    self.reader.request(0);
                     self.close_tools();
                     self.ime.end(None, true);
                     self.dropdown.dismiss();
@@ -444,6 +447,21 @@ impl Page {
         let web = &self.web;
         let out = self.out;
         match command {
+            Action::Accessibility(generation) => {
+                self.reader
+                    .request(if self.frozen { 0 } else { generation });
+            }
+            Action::Assist {
+                generation,
+                id,
+                activate,
+            } if !self.frozen
+                && !self.tools_focused()
+                && !self.dropdown.visible()
+                && !web.is_loading() =>
+            {
+                self.reader.assist(generation, id, activate);
+            }
             Action::Load(url) => self.load(&url),
             Action::Stop if self.dropdown.visible() => self.dropdown.dismiss(),
             Action::Stop => web.stop_loading(),

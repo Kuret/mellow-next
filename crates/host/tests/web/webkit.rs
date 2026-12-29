@@ -158,6 +158,124 @@ fn private(url: &str) -> Result<Tab> {
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_accessibility() -> Result<()> {
+    accessibility::check(private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_accessibility_preserves_the_held_click() -> Result<()> {
+    for restore in [false, true] {
+        held_click("watch-click", restore, |tab| {
+            tab.host.web(A::Accessibility(101));
+            tab.wait(|e| {
+                matches!(e, E::Accessibility(doc) if doc.generation==101 &&
+                doc.nodes.iter().any(|n| n.label=="Full screen"))
+            })?;
+            tab.host.web(A::Accessibility(0));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_accessibility_ignores_retired_controls() -> Result<()> {
+    use mellow_surface::{PageNode as N, PageRole as R};
+    let site = Site::new(String::new())?;
+    let address = format!("{}/read-controls", site.origin);
+    let mut tab = private(&address)?;
+    tab.title("Routes")?;
+    tab.host.web(A::Focus(true));
+    tab.host.web(A::Accessibility(52));
+
+    let target = |tab: &mut Tab, label: &str, old: u32| -> Result<u32> {
+        let first = std::cell::Cell::new(0);
+        tab.wait(|e| {
+            let E::Accessibility(tree) = e else {
+                return false;
+            };
+            if tree.nodes.is_empty() {
+                return false;
+            }
+            assert!(
+                tree.nodes
+                    .iter()
+                    .all(|n| !n.label.contains("DoNotReadThis")),
+                "{tree:?}"
+            );
+            let has =
+                |role: R, name: &str| tree.nodes.iter().any(|n| n.role == role && n.label == name);
+            assert!(has(R::Heading, "Walking trails"), "{tree:?}");
+            assert!(has(R::TextField, "Route name"));
+            assert!(has(R::Password, "Passphrase"));
+            assert!(has(R::TextField, "Safe label"));
+            assert!(has(R::TextField, "Closed label"));
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|n| n.label == "More routes" && n.flags & N::COLLAPSED != 0)
+            );
+            assert!(has(R::Multiline, "Trail notes"));
+            assert!(has(R::Multiline, "Draft"));
+            assert!(has(R::ComboBox, "Options"));
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|n| n.label == "Clear" && n.flags & N::DISABLED != 0 && !n.can_focus())
+            );
+            if let Some(node) = tree
+                .nodes
+                .iter()
+                .find(|n| n.label == label && n.id != old && n.can_activate())
+            {
+                first.set(node.id);
+                return true;
+            }
+            false
+        })?;
+        Ok(first.get())
+    };
+    let click = |id| A::Assist {
+        generation: 52,
+        id,
+        activate: true,
+    };
+    let first = target(&mut tab, "Keep route", 0)?;
+    tab.key(65);
+    tab.title("Renamed")?;
+    tab.host.web(click(first));
+    let second = target(&mut tab, "Discard route", first)?;
+    tab.key(66);
+    tab.title("Replaced")?;
+    tab.host.web(click(second));
+    let third = target(&mut tab, "Discard route", second)?;
+    tab.key(67);
+    tab.title("Disabled")?;
+    tab.host.web(click(third));
+    tab.key(68);
+    tab.title("Clicks 0")?;
+
+    tab.host.web(A::Load(format!("{}/corner", site.origin)));
+    tab.title("Corner")?;
+    tab.seen.clear();
+    tab.host.web(A::Back);
+    tab.address(&address, true)?;
+    tab.host.web(A::Reload { fresh: true });
+    tab.title("Routes")?;
+    let active = target(&mut tab, "Keep route", first)?;
+    tab.host.web(click(first));
+    tab.key(68);
+    tab.title("Clicks 0")?;
+    tab.host.web(click(active));
+    tab.title("Saved")?;
+    tab.key(68);
+    tab.title("Clicks 1")
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_preview() -> Result<()> {
     let a = Site::new(String::new())?;
     let read = format!("{}/read-state", a.origin);
