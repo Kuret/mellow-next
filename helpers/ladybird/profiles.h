@@ -33,7 +33,7 @@ bool profile_fixture(URL::URL const& url)
     return path == "/editor"sv || path == "/corner"sv
         || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/dynamic"sv || path == "/picker"sv || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
-        || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv
+        || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv || path == "/animation"sv
         || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv;
 }
 

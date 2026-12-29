@@ -299,7 +299,7 @@ fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
     match path {
         "editor" | "corner" | "write-state" | "read-state" | "write-saved" | "crash-view"
         | "permissions" | "observe" | "screen" | "ime" | "busy" | "cinema" | "movie"
-        | "lookout" | "preedit" => Ok(None),
+        | "lookout" | "preedit" | "animation" => Ok(None),
         "write-filter" => Ok(Some("install")),
         "read-filter" | "picker" | "dynamic" => Ok(Some("read")),
         _ => bail!("Ladybird requires a local test page."),

@@ -42,6 +42,7 @@ fn browser_animation() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(1280, 720);
+    let launch = Instant::now();
     let host = profile.chromium(
         env::var("MELLOW_CEF_OSR")?.into(),
         format!("{}/animation", site.origin),
@@ -49,7 +50,7 @@ fn browser_animation() -> Result<()> {
         true,
     )?;
     ensure!(host.can_inspect(), "The helper started without a display.");
-    measure_animation(host, size, true)
+    measure_animation(host, size, true, launch)
 }
 
 #[test]
@@ -58,15 +59,37 @@ fn gecko_animation() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(1280, 720);
+    let launch = Instant::now();
     let host = profile.gecko(
         env::var("MELLOW_GECKO")?.into(),
         format!("{}/animation", site.origin),
         size,
     )?;
-    measure_animation(host, size, false)
+    measure_animation(host, size, false, launch)
 }
 
-fn measure_animation(mut host: Box<dyn Host>, mut size: Size, chromium: bool) -> Result<()> {
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+#[test]
+#[ignore = "Requires the isolated Ladybird profile lab"]
+fn ladybird_animation() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let size = Size::new(1280, 720);
+    let start = Instant::now();
+    let host = profile.ladybird_probe(
+        env::var("MELLOW_LADYBIRD")?.into(),
+        format!("{}/animation", site.origin),
+        size,
+    )?;
+    measure_animation(host, size, false, start)
+}
+
+fn measure_animation(
+    mut host: Box<dyn Host>,
+    mut size: Size,
+    chromium: bool,
+    launch: Instant,
+) -> Result<()> {
     let start = Instant::now();
     loop {
         if let Some(reason) = host.error() {
@@ -125,6 +148,9 @@ fn measure_animation(mut host: Box<dyn Host>, mut size: Size, chromium: bool) ->
                         f.pixels.ends_with(sample),
                         "Unexpected color along the far edge"
                     );
+                    if distinct.is_empty() && scale == 1. {
+                        eprintln!("First complete animation frame in {:.1?}", launch.elapsed());
+                    }
                     distinct.push(start.elapsed());
                     last = Some(sample[1]);
                 }
