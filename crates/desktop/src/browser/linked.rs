@@ -333,11 +333,15 @@ impl Browser {
                     .text_color(p.sub)
                     .text_size(px(12.))
                     .line_height(px(17.))
-                    .child(if paused {
-                        "Choose an engine to lead once all addresses match."
-                    } else {
-                        "Pointer actions run in every pane. Pause to type in one pane."
-                    }),
+                    .child(
+                        if scene.panes.iter().any(|pane| pane.engine == "Ladybird") {
+                            "Use the pointer or navigation keys. Typing is disabled in Ladybird."
+                        } else if paused {
+                            "Choose an engine to lead once all addresses match."
+                        } else {
+                            "Pointer actions run in every pane. Pause to type in one pane."
+                        },
+                    ),
             );
         }
         let mut rail = vbox()
