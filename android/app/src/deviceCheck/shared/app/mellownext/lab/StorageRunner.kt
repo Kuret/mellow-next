@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import androidx.core.graphics.get
 import androidx.webkit.WebViewFeature
 import app.mellownext.core.Evidence
+import app.mellownext.core.Page
 import app.mellownext.core.Session
 import java.io.File
 import java.util.UUID
@@ -83,6 +84,32 @@ private suspend fun verify(
     } ?: throw StorageFailure(StorageIssue.Timeout)
 }
 
+internal suspend fun samplePage(
+    actions: MobileActions,
+    frame: FrameLayout,
+    origin: Session,
+    tab: MobileTab,
+    probe: Page,
+    restored: Boolean,
+    onVersion: (UInt) -> Unit,
+): Boolean {
+    val driver = actions.factory(tab)
+    tab.driver = driver
+    val view = driver.attach(frame.context)
+    try {
+        frame.addView(view)
+        tab.lifecycle(true, true)
+        val major = verify(origin, probe.id, tab, 1u, restored)
+        onVersion(major)
+        tab.refresh()
+        verify(origin, probe.id, tab, 2u, restored)
+        return tab.engine != Engine.Gecko || expectedIcon(tab)
+    } finally {
+        (view.parent as? ViewGroup)?.removeView(view)
+        driver.release(view)
+    }
+}
+
 internal fun canCheck(engine: Engine) =
     engine == Engine.Gecko || WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
@@ -139,22 +166,12 @@ private suspend fun exercise(
                     progress(report)
                 },
             ) { tab, probe, restored ->
-                val driver = actions.factory(tab)
-                tab.driver = driver
-                val view = driver.attach(frame.context)
-                try {
-                    frame.addView(view)
-                    tab.lifecycle(true, true)
-                    val major = verify(origin, probe.id, tab, 1u, restored)
-                    report = report.copy(major = major)
-                    progress(report)
-                    tab.refresh()
-                    verify(origin, probe.id, tab, 2u, restored)
-                    if (engine == Engine.Gecko && !expectedIcon(tab)) wrongIcon = true
-                } finally {
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    driver.release(view)
-                }
+                val icon =
+                    samplePage(actions, frame, origin, tab, probe, restored) { major ->
+                        report = report.copy(major = major)
+                        progress(report)
+                    }
+                if (!icon) wrongIcon = true
             }
             .run()
         check(report.visit == visitCount)
