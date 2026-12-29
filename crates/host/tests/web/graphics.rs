@@ -128,6 +128,123 @@ fn ladybird_animation() -> Result<()> {
     measure_animation(host, size, false, start)
 }
 
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_canvas_scale_changes() -> Result<()> {
+    install_probe();
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let base = Size::new(1280, 720);
+    let url = format!("{}/animation", site.origin);
+    let host = profile.gecko(env::var("MELLOW_GECKO")?.into(), url, base)?;
+    scale_changes(
+        Tab {
+            host,
+            seen: Vec::new(),
+        },
+        base,
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_disposable_canvas_scale_changes() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let base = Size::new(1280, 720);
+    scale_changes(
+        Tab::gecko_at(&format!("{}/animation", site.origin), base)?,
+        base,
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_static_scale_burst() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let base = Size::new(720, 460);
+    let mut tab = Tab {
+        host: profile.gecko(
+            env::var("MELLOW_GECKO")?.into(),
+            format!("{}/screen", site.origin),
+            base,
+        )?,
+        seen: Vec::new(),
+    };
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    for (width, height, scale) in [
+        (810, 500, 1.5),
+        (720, 460, 2.),
+        (721, 461, 1.25),
+        (720, 460, 1.),
+    ] {
+        for step in 0..24 {
+            let temporary = Size::new(750 + step, 480).scaled(if step % 2 == 0 { 1.5 } else { 1. });
+            tab.host.send(Input::Resize(temporary));
+        }
+        let size = Size::new(width, height).scaled(scale);
+        tab.host.send(Input::Resize(size));
+        tab.paint(|f| size.accepts(f.size) && f.pixels.ends_with(&[0xd0, 0x70, 0x14, 0xff]))?;
+        tab.click(128.);
+        tab.title(&format!("click {scale} {width} {height}"))?;
+    }
+    Ok(())
+}
+
+fn scale_changes(mut tab: Tab, base: Size) -> Result<()> {
+    tab.wait(
+        |e| matches!(e,E::Title {title,..} if title.starts_with("WebGL2 ") || title=="Canvas2D"),
+    )?;
+    let cycles = env::var("MELLOW_TEST_SCALE_CYCLES")
+        .unwrap_or_else(|_| "4".into())
+        .parse::<usize>()?;
+    ensure!((1..=128).contains(&cycles));
+    let mut failed = 0;
+    for round in 0..cycles {
+        for scale in [1.5, 2., 1.5, 1.] {
+            let size = base.scaled(scale);
+            tab.host.send(Input::Resize(size));
+            let started = Instant::now();
+            let frame = tab.paint(|f| {
+                size.accepts(f.size)
+                    && f.pixels[0].abs_diff(191) <= 1
+                    && f.pixels[2].abs_diff(64) <= 1
+            })?;
+            // A correctly sized frame can still hold a stale, smaller
+            // layout. Check the first canvas we would show to the user.
+            let stride = frame.size.width() as usize * 4;
+            let sample = &frame.pixels[..4];
+            let line = |bytes: &[u8]| bytes.chunks_exact(4).take_while(|px| *px == sample).count();
+            let width = line(&frame.pixels[..stride]);
+            let height = frame
+                .pixels
+                .chunks_exact(stride)
+                .take_while(|row| row.starts_with(sample))
+                .count();
+            if width * 4 != stride
+                || height * stride != frame.pixels.len()
+                || !frame.pixels.ends_with(sample)
+            {
+                failed += 1;
+                eprintln!(
+                    "Round {round} at {scale}x after {:?}, canvas {width}x{height}, frame {}x{}",
+                    started.elapsed(),
+                    frame.size.width(),
+                    frame.size.height()
+                );
+            }
+        }
+    }
+    ensure!(
+        failed == 0,
+        "Incomplete canvas on {failed} of {} frames",
+        cycles * 4
+    );
+    Ok(())
+}
+
 fn measure_animation(
     mut host: Box<dyn Host>,
     mut size: Size,
