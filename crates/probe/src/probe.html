@@ -87,7 +87,9 @@ async function storage() {
   if(sessionStorage.getItem('probe')) await signal('reused-tab')
   sessionStorage.setItem('probe',name)
   localStorage.setItem('probe',name)
-  document.cookie='probe='+name+'; Path=/; SameSite=Strict'
+  const persisted=name.startsWith('saved-')
+  document.cookie='probe='+name+'; Path=/; SameSite=Strict'+(persisted?'; Max-Age=3600':'')
+  if(persisted) document.cookie='visit='+name+'; Path=/; SameSite=Strict'
   const leak=previous.some(v=>v && v!==name)
   if(leak) await signal('leak')
   const saved=written===name && localStorage.getItem('probe')===name && document.cookie.includes('probe='+name)

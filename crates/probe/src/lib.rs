@@ -34,6 +34,7 @@ pub struct Counters {
     pub fresh: u32,
     pub restored: u32,
     pub reused_tab: u32,
+    pub reused_session: u32,
     pub cosmetic: u32,
     pub scriptlet: u32,
     pub engine_major: u32,
@@ -115,6 +116,12 @@ impl Probe {
     /// already-populated isolated stores can otherwise trade places unnoticed.
     pub fn storage(&self, slot: u8) -> (Uuid, String) {
         self.case(&format!("store-{slot}"))
+    }
+
+    /// A disposable profile that we close completely between visits.
+    /// Distinguish an expiring cookie from one tied to the engine session.
+    pub fn saved_storage(&self, slot: u8) -> (Uuid, String) {
+        self.case(&format!("saved-{slot}"))
     }
 
     /// The local interstitial has no subresources. It waits for the dedicated
@@ -331,15 +338,20 @@ async fn audit(
     // The test page reports its previous values before writing a cookie.
     // Count a clean or fully restored visit only when the server agrees.
     // Never log or return cookie values.
-    let marker = || {
+    let cookies = |prefix: &'static str| {
         headers
             .get_all(header::COOKIE)
             .iter()
             .filter_map(|header| header.to_str().ok())
             .flat_map(|line| line.split(';'))
-            .filter_map(|pair| pair.trim().strip_prefix("probe="))
+            .filter_map(move |pair| pair.trim().strip_prefix(prefix))
     };
+    let marker = || cookies("probe=");
+    let session = || cookies("visit=");
     let visit: fn(&mut Counters) = match event.as_str() {
+        "fresh" if session().next().is_some() && v.marker(id)?.starts_with("saved-") => {
+            |c| c.leaks += 1
+        }
         "fresh" if marker().next().is_none() => |c| c.fresh += 1,
         "fresh" => |_| {},
         name if name.starts_with("restored-") => {
@@ -350,7 +362,16 @@ async fn audit(
                 &expected
             };
             if name.strip_prefix("restored-") == Some(previous) && marker().eq([previous]) {
-                |c| c.restored += 1
+                if !previous.starts_with("saved-") || session().next().is_none() {
+                    |c| c.restored += 1
+                } else if session().eq([previous]) {
+                    |c| {
+                        c.restored += 1;
+                        c.reused_session += 1;
+                    }
+                } else {
+                    |c| c.leaks += 1
+                }
             } else {
                 |_| {}
             }
@@ -361,6 +382,14 @@ async fn audit(
         "leak" => |c| c.leaks += 1,
         "video" => |c| c.video += 1,
         "type" => |c| c.keystrokes += 1,
+        "stored" if v.marker(id)?.starts_with("saved-") => {
+            let expected = v.marker(id)?;
+            if marker().eq([&expected]) && session().eq([&expected]) {
+                |c| c.stored += 1
+            } else {
+                |_| {}
+            }
+        }
         "stored" => |c| c.stored += 1,
         "cosmetic" => |c| c.cosmetic += 1,
         "scriptlet" => |c| c.scriptlet += 1,
@@ -416,6 +445,49 @@ mod tests {
             assert_eq!((result.fresh, result.restored), (fresh, restored));
         }
         assert_eq!(run.counters(id).unwrap().reused_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn saved_profiles_distinguish_session_cookies_from_persistent_cookies() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.saved_storage(1);
+        let router = routes(run.visits.clone());
+        for (event, cookie, restored, reused, stored, leaks) in [
+            ("fresh", "", 0, 0, 0, 0),
+            ("stored", "probe=saved-1", 0, 0, 0, 0),
+            ("stored", "visit=saved-1; probe=saved-1", 0, 0, 1, 0),
+            (
+                "restored-saved-1",
+                "probe=saved-1; visit=saved-1",
+                1,
+                1,
+                1,
+                0,
+            ),
+            ("restored-saved-1", "probe=saved-1", 2, 1, 1, 0),
+            (
+                "restored-saved-1",
+                "probe=saved-1; visit=saved-2",
+                2,
+                1,
+                1,
+                1,
+            ),
+            ("fresh", "visit=saved-1", 2, 1, 1, 2),
+        ] {
+            let req = Request::builder()
+                .uri(format!("/audit/{id}/{event}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let c = run.counters(id).unwrap();
+            assert_eq!(
+                (c.fresh, c.restored, c.reused_session, c.stored, c.leaks),
+                (1, restored, reused, stored, leaks)
+            );
+        }
     }
 
     #[tokio::test]
