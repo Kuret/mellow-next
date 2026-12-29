@@ -20,6 +20,26 @@ Add `--step differences` as the last step to highlight pixels that differ from t
 
 The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. You can follow links to other pages in that directory. For a single-page app, add `--spa` to start at `/` and load `index.html` for routes such as `/walks/ridge`. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
 
+## Test an app that calls an API
+
+For a page that calls `fetch('/api/stops?walk=ridge')`, save the following as `responses.json` next to `dist`. Use made-up data. Any page in the comparison can request these responses.
+
+```json
+{
+  "/api/stops?walk=ridge": {"json": ["North", "South"]},
+  "/api/details": {"status": 503, "json": {"reason": "Offline"}},
+  "/api/note": {"status": 204}
+}
+```
+
+```sh
+./Mellow-Ladybird --site ./dist --spa --responses ./responses.json --save ./offline.png
+```
+
+All engines get the same responses. The path and query must match exactly, including the order of the parameters. A different query on a listed path returns 404, even with `--spa`. GET returns the `json` value. HEAD returns only the headers. The lab rejects methods other than GET and HEAD and never contacts the real API.
+
+The default status is 200. You can also use 201, 202, 204 or a status from 400 to 599. Omit `json` only for 204. Use 1 to 256 entries in a UTF-8 file of up to 1 MiB. Keep it outside the site directory. Use root-relative paths that don’t match any site file or `/case/compare`.
+
 ## Try linked input
 
 In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders. Press Escape to close.

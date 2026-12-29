@@ -6,7 +6,7 @@ An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one 
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
-The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. Ladybird stays out of the preview downloads.
+The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. In the [offline API check](LADYBIRD.md#test-an-app-that-calls-an-api), all four engines received the expected JSON, a HEAD reply with no body, an empty 204, a 404 for an unmatched query and a 503. Ladybird stays out of the preview downloads.
 
 ## Release rehearsal
 
