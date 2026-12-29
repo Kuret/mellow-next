@@ -319,7 +319,7 @@ def environment(platform, root=None, *, compat=False):
 
 def build_source(platform, jobs, refresh, *, audio=False, compat=False):
     if compat and not audio:
-        raise ValueError("Use the compatibility sysroot with the Linux audio build.")
+        raise ValueError("Use the compatibility sysroot only with the Linux audio build.")
     if audio and platform != "linux":
         raise ValueError("The audio build requires Linux.")
     root = COMPAT_OUT if compat else AUDIO_OUT if audio else OUT

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check every ELF in a Linux release against Debian 12's x86-64 ABI ceilings."""
+"""Check every ELF in a Linux release against Debian 12's x86-64 ABI limits."""
 
 import argparse
 import os
@@ -49,7 +49,7 @@ def audit(root):
         if bad:
             failures.append(f"{path.relative_to(root)} requires {', '.join(bad)}")
     if failures:
-        raise ValueError("Unsupported runtime versions\n" + "\n".join(failures))
+        raise ValueError("Runtime versions outside Debian 12 limits\n" + "\n".join(failures))
     if not count:
         raise ValueError(f"No ELF files found in {root}")
     return count
