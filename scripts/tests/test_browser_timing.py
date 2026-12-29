@@ -61,6 +61,14 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertEqual(failed["reveal_us"], 15000)
         self.assertFalse(failed["timeout"])
 
+    def test_only_the_reveal_counts_toward_the_latency_target(self):
+        rows = [{"hidden_us": 1040000, "reveal_us": 1012000}]
+        waiting = timing["describe"](rows, "hidden_us")
+        self.assertEqual(waiting["p50_ms"], 1040)
+        self.assertNotIn("second_misses", waiting)
+        self.assertNotIn("over_100ms", waiting)
+        self.assertEqual(timing["describe"](rows, "reveal_us")["second_misses"], 1)
+
     def test_reveal_records_timeout_without_fabricating_a_latency(self):
         trace = io.StringIO()
         with self.assertRaises(RuntimeError):

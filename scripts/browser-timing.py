@@ -1013,15 +1013,18 @@ def describe(rows, field="elapsed_us"):
     def percentile(p):
         return round(samples[math.ceil(len(samples) * p) - 1] / 1000, 2)
 
-    return {
+    stats = {
         "actions": len(rows),
         "p50_ms": percentile(0.5),
         "p95_ms": percentile(0.95),
         "p99_ms": percentile(0.99),
         "worst_ms": percentile(1),
-        "over_100ms": sum(v > 100_000 for v in samples),
-        "second_misses": sum(v >= 1_000_000 for v in samples),
     }
+    # The hidden interval includes an intentional one-second sleep.
+    if field != "hidden_us":
+        stats["over_100ms"] = sum(v > 100_000 for v in samples)
+        stats["second_misses"] = sum(v >= 1_000_000 for v in samples)
+    return stats
 
 
 def suspended_stats(rows):
