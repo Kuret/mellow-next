@@ -1957,14 +1957,39 @@ def exercise_linked(left, right, send, base, visits, mixed):
         assert visits["/compare"] == 3, visits
         if mixed:
             zoom_comparison(visits, 2, WIDTH, height, capture)
+        else:
+            for label, dimensions in (("phone", "390/844"), ("landscape", "844/390")):
+                key("m", shift=True)
+                both("viewport/" + dimensions)
+                time.sleep(0.35)
+                capture(label)
+            # The old button position is now in the margin. It must not
+            # send input to the scaled-down view.
+            click(299, 117)
+            time.sleep(0.2)
+            assert not any(path.endswith("/click") for path in visits), visits
         button = 805 if mixed else 299
         x = 590 if mixed else 232
-        move(button, 117)
+        move(button, 117 if mixed else (height - 26) // 2 - 56)
         both("hover")
         send("press")
         send("release")
         both("click")
         time.sleep(0.2)
+        if not mixed:
+            both("clicked-at/844/390")
+            for dimensions in ("768/1024", "1280/800", "1440/900"):
+                key("m", shift=True)
+                both("viewport/" + dimensions)
+                time.sleep(0.25)
+            capture("desktop")
+            # Switch back to Fit pane before dragging in the other engine.
+            key("m", shift=True)
+            left.pixel("1470d0", x=480, y=50)
+            left.pixel("1470d0", x=840, y=50)
+            time.sleep(0.35)
+            assert visits["/compare"] == 3, visits
+            print("Both pages followed five viewport sizes. The margins ignored clicks.")
         # A pane caption can switch the leader without sending a page click.
         if mixed:
             click(72, 110)
