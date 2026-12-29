@@ -195,7 +195,14 @@ Both runs used Chromium with no added delay. Neither needed a reconnect. Moving 
 
 #### Simulated network delay
 
-With a simulated 150 ms round trip from each of five windows to the relay, one window missed 200 edits while offline. The test measured from **Resume sync** to the first capture of the updated sidebar. Each window took 20 turns as the receiver. Across 100 trials, the median was 375.41 ms, p95 was 407.61 ms, p99 was 409.56 ms and the slowest resume took 422.17 ms. Relay traffic averaged 981 kB per trial, including the edits while offline. This measures a warm resume on a single Linux host. It excludes OS wake-up time.
+The [simulator](../crates/lab/src/network.rs) added 50–75 ms in each direction between each window and the relay. The maximum added round trip was 150 ms. We repeated the mixed workload with 10,000 edits per run. Both runs used Chromium on the same host. Moving a tab into a subfolder took the longest in both runs. Every edit appeared on all other sidebars within 356 ms. Neither run needed a reconnect.
+
+| Windows | p50 | p95 | p99 | Slowest | Relay traffic per edit | Elapsed | Child CPU time |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 166.11 ms | 187.24 ms | 202.14 ms | 355.89 ms | 2.44 kB | 4,396 s | 1,084 s |
+| 5 | 187.77 ms | 216.63 ms | 230.88 ms | 292.29 ms | 4.86 kB | 4,682 s | 1,916 s |
+
+In a separate run with the same delay, one of five windows missed 200 edits while offline. The test measured from **Resume sync** to the first capture of the updated sidebar. Each window took 20 turns as the receiver. Across 100 trials, the median was 375.41 ms, p95 was 407.61 ms, p99 was 409.56 ms and the slowest resume took 422.17 ms. Relay traffic averaged 981 kB per trial, including the edits while offline. This measures a warm resume on a single Linux host. It excludes OS wake-up time.
 
 With all five windows connected at the same simulated delay, 100 opens and 100 closes had a median of 190.62 ms, p95 of 223.03 ms and p99 of 232.03 ms. The slowest took 245.60 ms. Each window sent 40 edits. The relay counted 5.46 kB per edit. There were no reconnects.
 
