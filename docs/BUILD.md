@@ -259,6 +259,12 @@ To check the fallback on a system where DXVK cannot share textures, replace `--g
 
 The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITOR=1` with `MELLOW_GECKO_D3D11=1` lets the helper upload a frame to a new Direct3D texture and send a handle. The shell checks that the process belongs to the helper’s [Windows job](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-isprocessinjob) before duplicating any handle. The helper holds at most three unacknowledged handles per profile. A full queue, a failed export or an open dropdown uses the pixel path. Preview, protected Spaces and linked comparison panes always use pixels. See the [test results and startup limitations](RESULTS.md#gecko-compositor-experiment).
 
+### Check saved engine choices on Linux
+
+Set `MELLOW_BIN` to the extracted Linux directory with both `webkit` and `cef-ubo`. Install WebKitGTK and the [display tools](#reproduce-the-checks). Run `python3 scripts/linux-options-smoke.py` from the repository root. Add `--desktop target/release/mellow-desktop` to run a matching local build against the helpers in `MELLOW_BIN`.
+
+The test opens a disposable profile on a private display. It saves both options through Finder, restarts the browser and checks the uBlock Origin logger, WebKit and the original Chromium sign-in. It removes a temporary link to the uBlock Origin helper to check that no request reaches the site. It also checks that the two launch flags leave saved choices intact.
+
 ### Check full uBlock Origin on Chromium
 
 This Linux check tests whether CEF can load the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Build the helper first. Install bubblewrap so the test can use only loopback. The script checks the ZIP against the pinned SHA-256 before extracting it. It opens two local pages in a fresh saved profile and in a temporary profile. It never uses your browser profile.
