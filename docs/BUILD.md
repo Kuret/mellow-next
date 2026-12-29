@@ -198,6 +198,7 @@ python3 scripts/browser-smoke.py --webkit --fullscreen
 python3 scripts/browser-smoke.py --webkit --downloads
 python3 scripts/browser-smoke.py --webkit --uploads
 python3 scripts/browser-smoke.py --webkit --tools
+python3 scripts/browser-smoke.py --webkit --reader
 scripts/webkit-sites.sh
 ```
 
@@ -398,7 +399,7 @@ The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. I
 
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 
-The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. Use `--mixed --reader` for Gecko.
+The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. Use `--mixed --reader` for Gecko and `--webkit --reader` for WebKit.
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
