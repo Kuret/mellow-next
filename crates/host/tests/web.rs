@@ -299,7 +299,22 @@ impl Site {
                           <style>body{margin:0;background:#1470d0}
                           button{position:absolute;top:118px;left:25px;height:20px;width:40px}</style>
                           <button onclick="document.title='click '+devicePixelRatio+' '+innerWidth+' '+innerHeight">test</button>"#.to_vec(),
-                        "/icon.png" => {
+                        "/icon-reader" => {
+                            status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Lax; Path=/");
+                            format!(r#"<!doctype html><link rel=icon href="/reader.png#test">
+                              <script>{}
+                              onload = async () => {{
+                                try {{
+                                  const value = await mellowIcon(() => true);
+                                  const bytes = value ? atob(value) : "";
+                                  document.title = bytes.length === 2304 && bytes.charCodeAt(3) === 255 ?
+                                    "Raster" : "No icon";
+                                }} catch (e) {{ document.title = e.name; }}
+                              }};
+                              </script>"#, include_str!("../../session/src/site-icon.js")).into_bytes()
+                        }
+                        "/reader.png" if signed_in => { status = "403 Forbidden".into(); Vec::new() }
+                        "/icon.png" | "/reader.png" => {
                             mime="image/png";
                             // A 1x1 PNG.
                             vec![137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,100,248,15,0,1,5,1,1,39,24,227,102,0,0,0,0,73,69,78,68,174,66,96,130]

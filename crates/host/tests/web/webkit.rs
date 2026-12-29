@@ -736,3 +736,10 @@ fn webkit_focus_during_composition() -> Result<()> {
 fn webkit_burst_composition() -> Result<()> {
     composition::burst(private)
 }
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_mobile_icon() -> Result<()> {
+    let a = Site::new(String::new())?;
+    private(&format!("{}/icon-reader", a.origin))?.title("Raster")
+}
