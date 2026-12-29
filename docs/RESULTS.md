@@ -356,7 +356,7 @@ Wine reported an illegal instruction during that attempt. Using the module addre
 
 In another 320 launches under Wine with crash dialogs off, launch 198 also stopped after the version report. Wine logged `sendmsg: Bad file descriptor`. The other 319 launches finished within two seconds. Neither Wine run passed. Both stalls occurred with new saved profiles under Wine’s Wayland driver.
 
-With Wine’s X11 driver on a private Xvfb display, the same ZIP passed 240 launches. The median was 1,745 ms, the 95th percentile was 1,790 ms and the slowest launch took 1,859 ms. These runs don’t identify the cause of the two stalls. Check startup and shutdown on native Windows before drawing conclusions about the installed browser.
+With Wine’s X11 driver on a private Xvfb display, the same ZIP passed 240 launches. The median was 1,745 ms, the 95th percentile was 1,790 ms and the slowest launch took 1,859 ms. In a further 1,000 launches with Wine’s Wayland driver and module logging enabled, 998 finished in under five seconds. Launches 197 and 218 both loaded the CEF libraries but neither reported a version or requested the page within 30 seconds. One used a temporary profile, the other a new saved profile. The cause remains open. Check startup and shutdown on native Windows before drawing conclusions about the installed browser.
 
 ## Windows and Android sync check
 
