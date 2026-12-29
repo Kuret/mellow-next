@@ -198,6 +198,54 @@ class TestBrowserTiming(unittest.TestCase):
                 seen.add((timing["resume_receiver"](i, count), i % 2))
             self.assertEqual(seen, {(n, k) for n in range(count) for k in (0, 1)})
 
+    def test_upload_includes_every_window_even_when_the_first_receives_early(self):
+        upload = timing["upload_trials"]
+        author = Mock()
+        signal = Mock()
+        shots = [
+            (0, 3, [self.empty, self.empty]),
+            (10000, 3, [self.inserted, self.empty]),
+            (52000, 3, [self.inserted, self.inserted]),
+            (0, 3, [self.inserted, self.inserted]),
+            (35000, 3, [self.empty, self.empty]),
+        ]
+        with (
+            patch.dict(upload.__globals__, relay_signal=signal),
+            patch("time.monotonic_ns", return_value=0),
+        ):
+            rows = upload(
+                None,
+                author,
+                [self.label] * 2,
+                2,
+                io.StringIO(),
+                {"folder_tabs": 10_000},
+                lambda _: shots.pop(0),
+            )
+        self.assertEqual([r["through"] for r in rows], [10202, 10402])
+        self.assertEqual([r["upload_us"] for r in rows], [52, 35])
+        self.assertEqual(rows[0]["presented_us"], [10, 52])
+        self.assertNotIn("sender", rows[0])
+        self.assertEqual(
+            [c.args[2] for c in signal.call_args_list],
+            [b"Ready", b"Queued 10202", b"Applied 10202", b"Queued 10402", b"Applied 10402"],
+        )
+        self.assertEqual(
+            [c.args[0] for c in author.stdin.write.call_args_list],
+            [b"queue\n", b"reconnect\n"] * 2,
+        )
+
+    def test_upload_does_not_time_an_edit_that_is_already_visible(self):
+        upload = timing["upload_trials"]
+        with (
+            patch.dict(upload.__globals__, relay_signal=Mock()),
+            self.assertRaises(RuntimeError),
+        ):
+            upload(
+                None, Mock(), [self.label] * 2, 1, io.StringIO(), {},
+                lambda _: (0, 0, [self.empty, self.inserted]),
+            )
+
     def test_resume_clock_follows_the_returning_window(self):
         measure = timing["measure_action"]
         frames = [

@@ -179,7 +179,9 @@ def measure_visible(trace, number, source, kind, count, send, metadata, read):
         "slowest_capture_us": captured_us,
         "timeout": None in observations,
     }
-    if "missed" in metadata:
+    if "queued" in metadata:
+        record.update(upload_us=elapsed if not record["timeout"] else None)
+    elif "missed" in metadata:
         record.update(receiver=source + 1, resume_us=observations[source])
     else:
         record.update(
@@ -225,16 +227,51 @@ def resume_receiver(i, count):
     return (i + (i // count if count % 2 == 0 else 0)) % count
 
 
+def relay_signal(root, author, expected, seconds=10):
+    def reported():
+        if author.poll() is not None:
+            raise RuntimeError("The test relay stopped during the sync trial.")
+        return expected in (root / "relay").read_bytes().splitlines()
+
+    wait_for(reported, seconds=seconds)
+
+
+def upload_trials(root, author, templates, rounds, trace, metadata, sample):
+    count = len(templates)
+    relay_signal(root, author, b"Ready")
+    results = []
+    through = metadata["folder_tabs"] + 2 if "folder_tabs" in metadata else 0
+
+    def reconnect():
+        author.stdin.write(b"reconnect\n")
+        author.stdin.flush()
+
+    for i in range(rounds):
+        opening = i % 2 == 0
+        author.stdin.write(b"queue\n")
+        author.stdin.flush()
+        through += 200
+        relay_signal(root, author, f"Queued {through}".encode(), seconds=25)
+        before = sample(count)[2]
+        if not all(
+            visible(label, row, not opening)
+            for label, row in zip(templates, before, strict=True)
+        ):
+            raise RuntimeError("A sidebar changed before the author reconnected.")
+        record = measure_action(
+            trace, i + 1, None, "open" if opening else "close", templates,
+            reconnect, dict(metadata, queued=200, through=through), sample=sample,
+        )
+        relay_signal(root, author, f"Applied {through}".encode())
+        results.append(record)
+    return results
+
+
 def resume_trials(
     root, author, focus, templates, rounds, trace, metadata, *, finder, enter, sample
 ):
-    def author_progress(expected):
-        if author.poll() is not None:
-            raise RuntimeError("The test relay stopped during the resume trial.")
-        return expected in (root / "relay").read_bytes().splitlines()
-
     count = len(templates)
-    wait_for(lambda: author_progress(b"Ready"))
+    relay_signal(root, author, b"Ready")
     results = []
     for i in range(rounds):
         receiver = resume_receiver(i, count)
@@ -248,9 +285,7 @@ def resume_trials(
         target = (i + 1) * 200
         if metadata.get("folder_tabs"):
             target += metadata["folder_tabs"] + 2
-        wait_for(
-            lambda seq=target: author_progress(f"Applied {seq}".encode()), seconds=25
-        )
+        relay_signal(root, author, f"Applied {target}".encode(), seconds=25)
 
         def precondition(receiver=receiver, opening=opening):
             return prepared(templates, sample(count)[2], receiver, opening)
@@ -352,15 +387,10 @@ def seed_folder(root, relay, pointer, focus, templates, tabs, detach):
     count = len(templates)
     start = time.monotonic()
 
-    def progress(line):
-        if relay.poll() is not None:
-            raise RuntimeError("The test relay stopped while loading the folder.")
-        return line in (root / "relay").read_bytes().splitlines()
-
-    wait_for(lambda: progress(b"Ready"))
+    relay_signal(root, relay, b"Ready")
     relay.stdin.write(f"folder {tabs}\n".encode())
     relay.stdin.flush()
-    wait_for(lambda: progress(f"Seeded {tabs + 2}".encode()), seconds=185)
+    relay_signal(root, relay, f"Seeded {tabs + 2}".encode(), seconds=185)
     for i, template in enumerate(templates):
         # Wait for one folder and at least two children before folding.
         wait_for(
@@ -384,7 +414,7 @@ def seed_folder(root, relay, pointer, focus, templates, tabs, detach):
         # measured UI actions. Resume trials still need it to send edits.
         relay.stdin.write(b"detach\n")
         relay.stdin.flush()
-        wait_for(lambda: progress(b"Detached"))
+        relay_signal(root, relay, b"Detached")
     return round(time.monotonic() - start, 2)
 
 
@@ -563,9 +593,12 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
 
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
-    stall_seconds=None, folder_tabs=0,
+    stall_seconds=None, folder_tabs=0, uploads=0,
 ):
-    metadata = dict(link_parameters(rtt_ms), engine=engine)
+    metadata = link_parameters(rtt_ms)
+    if engine:
+        metadata["engine"] = engine
+    author = bool(resumes or uploads or folder_tabs)
     if stall_seconds is not None:
         metadata["seconds_before_edit"] = stall_seconds
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -577,7 +610,7 @@ def trial(
             WIDTH,
             HEIGHT,
             rtt_ms=rtt_ms,
-            author=bool(resumes or folder_tabs),
+            author=author,
             traffic=traffic is not None,
         ) as (start, profiles, relay),
         ExitStack() as observations,
@@ -629,7 +662,7 @@ def trial(
             metadata.update(
                 folder_tabs=folder_tabs,
                 setup_s=seed_folder(
-                    root, relay, pointer, focus, labels, folder_tabs, not resumes
+                    root, relay, pointer, focus, labels, folder_tabs, not (resumes or uploads)
                 ),
             )
             offset = 2
@@ -679,8 +712,10 @@ def trial(
         ):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
         observations.enter_context(
-            observe_traffic(relay, root, traffic, count + bool(resumes or folder_tabs), rtt_ms)
+            observe_traffic(relay, root, traffic, count + author, rtt_ms)
         )
+        if uploads:
+            return upload_trials(root, relay, templates, uploads, trace, metadata, sample)
         if resumes:
             return resume_trials(
                 root,
@@ -689,7 +724,7 @@ def trial(
                 templates,
                 resumes,
                 trace,
-                {k: v for k, v in metadata.items() if k != "engine"},
+                metadata,
                 finder=wayland_finder,
                 enter=wayland_enter,
                 sample=sample,
@@ -866,6 +901,12 @@ def main():
         metavar="ROUNDS",
         help="Time resume after 200 missed edits",
     )
+    workload.add_argument(
+        "--upload",
+        type=int,
+        metavar="ROUNDS",
+        help="Time 200 queued edits from reconnect to the last visible sidebar change",
+    )
     parser.add_argument(
         "--rtt-ms", type=int, help="Upper bound on simulated round trip to the relay"
     )
@@ -892,14 +933,17 @@ def main():
         args.mix is None or not 0 <= args.stall_renderer <= 60
     ):
         parser.error("Use --stall-renderer with --mix and a wait of 0 to 60 seconds.")
-    if args.resume is not None and args.engine is not None:
+    sync_only = args.resume is not None or args.upload is not None
+    if sync_only and args.engine is not None:
         parser.error(
-            "Resume trials do not load pages. Use --engine with --pairs or --mix."
+            "Resume and upload trials do not load pages. Use --engine with --pairs or --mix."
         )
-    if args.resume is None and args.engine is None:
+    if not sync_only and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
         parser.error("Choose between 1 and 1,000 resume trials.")
+    if args.upload is not None and not 1 <= args.upload <= 1000:
+        parser.error("Choose between 1 and 1,000 upload trials.")
     if args.mix is not None and not 1 <= args.mix <= 2000:
         parser.error("Choose between 1 and 2,000 rounds of mixed edits.")
     if not 1 <= args.pairs <= 10000:
@@ -928,6 +972,7 @@ def main():
             traffic,
             args.stall_renderer,
             args.folder_tabs,
+            args.upload,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -938,7 +983,9 @@ def main():
     }
     if args.folder_tabs:
         summary.update(folder_tabs=args.folder_tabs, setup_s=rows[0]["setup_s"])
-    if args.resume:
+    if args.upload:
+        summary.update(queued_per_trial=200, upload=describe(rows, "upload_us"))
+    elif args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
     else:
         summary.update(
