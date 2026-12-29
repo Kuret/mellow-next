@@ -3,6 +3,7 @@ package app.mellownext.lab
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.Window
+import androidx.core.graphics.get
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
@@ -20,10 +21,7 @@ internal suspend fun checkTestPixels(frames: List<Bitmap>): Boolean {
     for ((i, frame) in frames.withIndex()) {
         val x = frame.width / 4
         val y = frame.height / 10
-        if (
-            !frame.getPixel(x, y).closeTo(buttons[i]) ||
-                !frame.getPixel(3 * x, y).closeTo(0xffe1e4e0.toInt())
-        )
+        if (!frame[x, y].closeTo(buttons[i]) || !frame[3 * x, y].closeTo(0xffe1e4e0.toInt()))
             return false
     }
     val marks = compareFrames(frames[0], frames[1], false) ?: return false
@@ -31,8 +29,8 @@ internal suspend fun checkTestPixels(frames: List<Bitmap>): Boolean {
     val y = marks.bitmap.height / 10
     val orange = Color.rgb(255, 162, 66)
     return marks.changed in 1 until marks.compared &&
-        marks.bitmap.getPixel(x, y) == orange &&
-        marks.bitmap.getPixel(3 * x, y) != orange
+        marks.bitmap[x, y] == orange &&
+        marks.bitmap[3 * x, y] != orange
 }
 
 internal suspend fun checkGestureFrames(pair: MobileComparison, window: Window): Boolean {
