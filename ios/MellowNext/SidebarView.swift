@@ -189,7 +189,7 @@ private struct SpaceList: View {
           Image(systemName: "pause.circle").foregroundStyle(look.accent).frame(width: 20)
             .accessibilityLabel("Media suspended")
         } else {
-          SiteBadge(host: item.host)
+          SiteBadge(host: item.host, icon: browser.icons.lookup(item))
         }
         Text(item.title).font(
           .system(size: 15, weight: selected || item.folder ? .medium : .regular)
@@ -230,7 +230,8 @@ private struct SpaceList: View {
               Button {
                 activate(item)
               } label: {
-                SiteBadge(host: item.host, size: 24).frame(maxWidth: .infinity, minHeight: 52)
+                SiteBadge(host: item.host, size: 24, icon: browser.icons.lookup(item))
+                  .frame(maxWidth: .infinity, minHeight: 52)
                   .background(
                     (browser.marked.isEmpty
                       ? browser.selected == item.id : browser.marked.contains(item.id))

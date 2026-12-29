@@ -1,3 +1,5 @@
+import CoreGraphics
+import Foundation
 import SwiftUI
 
 extension Color {
@@ -95,9 +97,33 @@ struct SymbolButton: View {
 struct SiteBadge: View {
   let host: String
   var size: CGFloat = 20
-  @Environment(\.look) private var look
+  var icon: SiteIcon? = nil
+
+  // The reader hands us straight-alpha BGRA, never a site-supplied image file.
+  private var image: CGImage? {
+    guard let icon, (1...64).contains(icon.width), (1...64).contains(icon.height),
+      icon.bgra.count == Int(icon.width * icon.height * 4),
+      let provider = CGDataProvider(data: icon.bgra as CFData),
+      let space = CGColorSpace(name: CGColorSpace.sRGB)
+    else { return nil }
+    let format = CGBitmapInfo.byteOrder32Little.union(
+      CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue))
+    return CGImage(
+      width: Int(icon.width), height: Int(icon.height), bitsPerComponent: 8, bitsPerPixel: 32,
+      bytesPerRow: Int(icon.width) * 4, space: space, bitmapInfo: format, provider: provider,
+      decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
 
   var body: some View {
+    if let image {
+      Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+        .frame(width: size, height: size).accessibilityHidden(true)
+    } else {
+      initials
+    }
+  }
+
+  private var initials: some View {
     let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     let hue = name.utf8.reduce(35) { ($0 * 31 + Int($1)) % 360 }
     let base = Color(hue: Double(hue) / 360, saturation: 0.43, brightness: 0.66)

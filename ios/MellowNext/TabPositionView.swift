@@ -38,7 +38,7 @@ struct TabPositionView: View {
               if item.folder {
                 Image(systemName: "folder").frame(width: 20)
               } else {
-                SiteBadge(host: item.host)
+                SiteBadge(host: item.host, icon: browser.icons.lookup(item))
               }
               VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).lineLimit(1)

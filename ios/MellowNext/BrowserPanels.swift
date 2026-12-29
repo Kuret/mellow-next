@@ -62,9 +62,9 @@ private struct Finder: View {
     }
   }
 
-  private func result(title: String, hint: String, host: String) -> some View {
+  private func result(title: String, hint: String, host: String, icon: SiteIcon? = nil) -> some View {
     HStack(spacing: 12) {
-      SiteBadge(host: host, size: 25)
+      SiteBadge(host: host, size: 25, icon: icon)
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.body).foregroundStyle(look.ink).lineLimit(1)
         Text(hint).font(.caption).foregroundStyle(look.sub).lineLimit(1)
@@ -118,7 +118,12 @@ private struct Finder: View {
                   browser.choose(tab.spaceId)
                   browser.select(tab.id)
                 } label: {
-                  result(title: tab.title, hint: "\(tab.spaceName) · \(tab.host)", host: tab.host)
+                  let icon = browser.side.item(tab.id).flatMap {
+                    $0.url == tab.url ? browser.icons.lookup($0) : nil
+                  }
+                  result(
+                    title: tab.title, hint: "\(tab.spaceName) · \(tab.host)", host: tab.host,
+                    icon: icon)
                 }
               }
             }

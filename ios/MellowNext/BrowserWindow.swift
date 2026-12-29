@@ -31,7 +31,7 @@ private struct PageView: View {
         }
       } else if let entry {
         VStack(spacing: 16) {
-          SiteBadge(host: entry.host, size: 36)
+          SiteBadge(host: entry.host, size: 36, icon: browser.icons.lookup(entry))
           Text(entry.title).font(.title3.weight(.medium)).lineLimit(3).multilineTextAlignment(
             .center)
           Text(entry.url).font(.footnote).foregroundStyle(look.sub).lineLimit(3).textSelection(

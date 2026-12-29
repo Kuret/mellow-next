@@ -226,6 +226,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var addressChanges: NSKeyValueObservation?
   private var titleChanges: NSKeyValueObservation?
   private var documentToken: UUID?
+  private var iconDocument: UUID?
   private var documentCheckPending = false
   private var ready = false
   private var queued: URL?
@@ -318,7 +319,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     if visible != showing {
       showing = visible
       capture?.show(visible)
-      if !visible {
+      if visible {
+        scheduleDocumentCheck()
+      } else {
         cancelRequests()
         view.closeAllMediaPresentations(completionHandler: nil)
       }
@@ -384,7 +387,37 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
         webAddress(url: visible)?.url == url.url
       else { return }
       browser?.inPage(page, url: url.url, title: view.title)
+      collectIcon(token, page: page, address: raw)
       history()
+    }
+  }
+
+  private static let iconScript: String? = {
+    guard let file = Bundle.main.url(forResource: "site-icon", withExtension: "js"),
+      let code = try? String(contentsOf: file, encoding: .utf8)
+    else { return nil }
+    return code + """
+
+      return await mellowIcon(() =>
+        globalThis.__mellowDocument === expectedDocument && location.href === expectedURL);
+      """
+  }()
+
+  private func collectIcon(_ token: UUID, page: BrowserPage, address: String) {
+    guard showing, iconDocument != token, let browser, let script = Self.iconScript,
+      let request = browser.icons.request(for: page, in: browser)
+    else { return }
+    iconDocument = token
+    // Keep an address supplied by the page out of executable JavaScript.
+    view.callAsyncJavaScript(
+      script, arguments: ["expectedDocument": token.uuidString, "expectedURL": address],
+      in: nil, in: .defaultClient
+    ) { [weak self] result in
+      guard let self, showing, documentToken == token, let current = self.browser,
+        let visible = view.url?.absoluteString, webAddress(url: visible)?.url == request.url,
+        case .success(let value) = result, let raster = value as? String
+      else { return }
+      current.icons.receive(raster, request: request, in: current)
     }
   }
 
