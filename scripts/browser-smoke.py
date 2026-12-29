@@ -3833,6 +3833,13 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         third, window = open_browser("peer-3")
         key("1")
         window.pixel(GREEN)
+        if webkit:
+            binary = Path(shell["MELLOW_WEBKIT"]).resolve()
+        elif not ladybird:
+            binary = helper_binary(mixed)
+        # Capture the ordinary helper before opening Orchard. Gecko can
+        # still be flushing Orchard's storage when the Space locks.
+        main_profile = renderer_children(third, binary)
         key("t", value="> orchard")
         window.title("Orchard · Isolated Space · Mellow Next")
         key("2")
@@ -3841,9 +3848,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         key("l", shift=True)
         window.pixel(GREEN)
         prior = requests["cookie"]
-        if ladybird:
-            wait("ordinary profile only", lambda: len(renderer_children(third, binary)) == 1)
-            main_profile = renderer_children(third, binary)
+        wait("ordinary profile only", lambda: renderer_children(third, binary) == main_profile)
         start_password_setup()
         type_password()
         key("s")
@@ -3858,8 +3863,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
             assert len(renderer_children(third, binary) - main_profile) == 1
         key("l", shift=True)
         window.pixel(GREEN)
-        if ladybird:
-            wait("protected renderer exit", lambda: renderer_children(third, binary) == main_profile)
+        wait("protected renderer exit", lambda: renderer_children(third, binary) == main_profile)
         key("t", value="> protected space 1")
         type_password()
         window.title(PROTECTED_TITLE)
@@ -3874,6 +3878,25 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
             assert len(list(home.rglob("chromium-ubo.lock"))) == 1
             assert len(list(home.rglob("chromium.lock"))) == 1
             print("Clearing the isolated Chromium profile left the ordinary profile signed in.")
+        # One of the restored tabs has been selected. Restarting its
+        # stalled helper should wait for this Space's writer lease to end.
+        # The ordinary profile must stay untouched throughout.
+        (old,) = renderer_children(third, binary) - main_profile
+        before = visits.copy()
+        with suspended(third, binary, old):
+            wait(
+                "protected stall warning",
+                lambda: checked("grim", "-g", "550,140 1x1", "-t", "ppm", "-")[-3:].hex()
+                in ("1e2029", "f8f9fc"),
+            )
+            key("r")
+            checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+            wait("old protected helper retired", lambda: old not in renderer_children(third, binary))
+            window.pixel(GREEN)
+        assert main_profile <= renderer_children(third, binary)
+        assert visits == before + Counter({"/field-check": 1}), (before, visits)
+        assert marker_counts(requests) == [3, 3, 4], requests
+        print("Restarting a stalled tab kept the protected sign-in and loaded the page once.")
         key("q")
         assert third.wait(timeout=12) == 0
         print("Saving site data during setup kept the protected Space signed in.")
