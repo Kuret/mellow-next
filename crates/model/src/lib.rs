@@ -85,6 +85,33 @@ pub struct Node {
     pub item: Item,
 }
 
+impl Node {
+    pub fn tab(&self) -> Option<&Tab> {
+        match &self.item {
+            Item::Tab(tab) => Some(tab),
+            Item::Folder(_) => None,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match &self.item {
+            Item::Tab(tab) if !tab.renamed => {
+                tab.page_title.as_deref().unwrap_or(&self.title.value)
+            }
+            _ => &self.title.value,
+        }
+    }
+
+    /// A traversal already knows the Space containing this row. Essentials
+    /// follow the global preference even when displayed inside another Space.
+    pub fn requested_in(&self, space: &Space, global: Option<Engine>) -> Option<Engine> {
+        let local = (self.parent.value != Parent::Essentials)
+            .then_some(space.engine.value)
+            .flatten();
+        self.tab()?.engine.value.or(local).or(global)
+    }
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Space {
     #[serde(default = "home_name")]
@@ -329,20 +356,11 @@ impl Model {
     }
 
     pub fn label(&self, id: Id) -> Option<&str> {
-        let node = self.nodes.get(&id)?;
-        Some(match &node.item {
-            Item::Tab(tab) if !tab.renamed => {
-                tab.page_title.as_deref().unwrap_or(&node.title.value)
-            }
-            _ => &node.title.value,
-        })
+        Some(self.nodes.get(&id)?.label())
     }
 
     pub fn tab(&self, id: Id) -> Option<&Tab> {
-        match &self.nodes.get(&id)?.item {
-            Item::Tab(tab) => Some(tab),
-            _ => None,
-        }
+        self.nodes.get(&id)?.tab()
     }
 
     pub fn requested(&self, id: Id) -> Option<Engine> {
@@ -351,13 +369,9 @@ impl Model {
 
     /// The vault-wide default can belong to a different encrypted stream.
     pub fn requested_with_default(&self, id: Id, global: Option<Engine>) -> Option<Engine> {
-        let tab = self.tab(id)?;
-        let space_default = if self.nodes[&id].parent.value == Parent::Essentials {
-            None
-        } else {
-            self.spaces.get(&self.space_of(id)?)?.engine.value
-        };
-        tab.engine.value.or(space_default).or(global)
+        let node = self.nodes.get(&id)?;
+        let space = self.spaces.get(&self.space_of(id)?)?;
+        node.requested_in(space, global)
     }
 
     fn tab_mut(&mut self, id: Id) -> Result<&mut Tab, Conflict> {
