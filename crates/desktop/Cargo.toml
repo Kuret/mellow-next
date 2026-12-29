@@ -7,15 +7,15 @@ publish.workspace = true
 [features]
 # The native target accepts only a built-in guide. The Linux site lab
 # can use a developer's files inside a private network namespace.
-ladybird-guide = [
-  "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
-  "native-webkit",
-]
+ladybird-guide = ["native-webkit"]
 # Compile only the macOS UI bindings used by the built-in guide.
-native-webkit = ["dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle"]
+native-webkit = [
+  "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
+  "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
+]
 # A separate opt-in for disposable WebKit comparisons in the Mac app.
 mac-webkit = [
-  "native-webkit", "dep:mellow-blocking", "mellow-probe/ladybird-guide", "mellow-host/ladybird-guide",
+  "native-webkit", "dep:mellow-blocking",
   "objc2-foundation/NSStream", "objc2-foundation/NSURLResponse",
   "objc2-web-kit/WKNavigationDelegate", "objc2-web-kit/WKNavigationAction", "objc2-web-kit/WKNavigationResponse",
   "objc2-web-kit/WKContentRuleList", "objc2-web-kit/WKContentRuleListStore", "objc2-web-kit/WKUserContentController",
