@@ -24,7 +24,7 @@ fn local_only(interfaces: &str) -> bool {
 fn check_status(scene: &Comparison) -> &'static str {
     if scene.panes.iter().any(|pane| pane.failed) {
         "failed"
-    } else if scene.can_link() {
+    } else if scene.can_link() && scene.panes.iter().all(|pane| pane.css_viewport().is_some()) {
         "ready"
     } else {
         "loading"
@@ -32,10 +32,15 @@ fn check_status(scene: &Comparison) -> &'static str {
 }
 
 pub(crate) fn run(args: Vec<String>) -> Result<()> {
-    let [port, names] = args.as_slice() else {
+    let [port, names, zoom] = args.as_slice() else {
         anyhow::bail!("Start the comparison with scripts/ladybird-window.sh --site DIR.");
     };
     let port = port.parse::<NonZeroU16>()?;
+    let zoom = zoom.parse::<u16>()?;
+    ensure!(
+        (50..=200).contains(&zoom),
+        "Choose a zoom level from 50% to 200%."
+    );
     ensure!(
         local_only(&std::fs::read_to_string("/proc/net/dev")?),
         "The comparison needs an isolated network with only the loopback interface."
@@ -75,12 +80,22 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
                             .map(Box::new);
                     cx.spawn(async move |entity, cx| {
                         let mut last = "";
+                        let mut initial_zoom = (zoom != 100).then_some(zoom);
                         loop {
                             cx.background_executor()
                                 .timer(Duration::from_millis(100))
                                 .await;
-                            let Ok(Some(state)) = entity.update(cx, |browser, _| {
-                                browser.linked.as_deref().map(check_status)
+                            let Ok(Some(state)) = entity.update(cx, |browser, cx| {
+                                let scene = browser.linked.as_deref_mut()?;
+                                // Apply the requested zoom only after every engine
+                                // has loaded. Startup navigations can reset it.
+                                if scene.can_link()
+                                    && let Some(percent) = initial_zoom.take()
+                                {
+                                    scene.set_zoom(percent);
+                                    cx.notify();
+                                }
+                                Some(check_status(scene))
                             }) else {
                                 cx.update(|cx| cx.quit());
                                 break;

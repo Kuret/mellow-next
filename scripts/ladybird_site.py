@@ -150,7 +150,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
-def serve(engines):
+def serve(engines, zoom):
     # Reached only in the second process, after bubblewrap unshares the network.
     devices = Path("/proc/net/dev").read_text().splitlines()[2:]
     if [dev.split(":")[0].strip() for dev in devices] != ["lo"]:
@@ -169,6 +169,7 @@ def serve(engines):
                     "--compare-fixture",
                     str(server.server_port),
                     engines,
+                    zoom,
                 ],
                 stdin=sp.DEVNULL,
             )
@@ -306,6 +307,7 @@ def run(args, sandbox):
                 "/server.py",
                 "--serve",
                 ",".join(args.engines),
+                str(args.zoom),
             ]
             with process(
                 *command,
@@ -335,8 +337,8 @@ def run(args, sandbox):
 
 
 def main(argv):
-    if len(argv) == 2 and argv[0] == "--serve":
-        return serve(argv[1])
+    if len(argv) == 3 and argv[0] == "--serve":
+        return serve(argv[1], argv[2])
     parser = argparse.ArgumentParser(prog="scripts/ladybird-window.sh")
     parser.add_argument(
         "--site", type=Path, required=True, help="directory with index.html"
@@ -356,6 +358,9 @@ def main(argv):
     )
     parser.add_argument("--width", type=int, default=1820)
     parser.add_argument("--height", type=int, default=960)
+    parser.add_argument(
+        "--zoom", type=int, default=100, help="initial page zoom in percent (50 to 200)"
+    )
     parser.add_argument(
         "--delay", type=float, default=0.75, help="seconds to wait after all panes load"
     )
@@ -377,6 +382,8 @@ def main(argv):
         parser.error(
             "Use a size from 680×440 to 3840×2160 and a delay from 0 to 20 seconds."
         )
+    if not 50 <= args.zoom <= 200:
+        parser.error("Choose a zoom level from 50% to 200%.")
     if argv[split : split + 2] != ["--", "bwrap"]:
         parser.error("Use scripts/ladybird-window.sh to start the lab.")
     return run(args, argv[split + 1 :])

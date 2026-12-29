@@ -141,6 +141,17 @@ class Samples(unittest.TestCase):
             driver["run"](SimpleNamespace(save=output), [])
         self.assertEqual(output.read_bytes(), b"existing")
 
+    def test_site_zoom_limits_apply_before_the_launcher_runs(self):
+        for percent in [49, 50, 100, 125, 200, 201]:
+            argv = ["--site", str(self.site), "--zoom", str(percent), "--", "bwrap"]
+            main = driver["main"]
+            with patch.dict(main.__globals__, run=lambda args, cmd: args.zoom):
+                if 50 <= percent <= 200:
+                    self.assertEqual(main(argv), percent)
+                else:
+                    with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                        main(argv)
+
     def test_nested_display_never_guesses_a_host_socket(self):
         with (
             patch.dict(os.environ, {}, clear=True),

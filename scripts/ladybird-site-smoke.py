@@ -24,6 +24,7 @@ def sample(site):
     """)
     (site / "theme.css").write_text("""
         body {background: #0878b3}
+        @media (max-width: 380px) { body {background: #4b3573} }
         button {position: absolute; inset: 50px 50px auto; height: 200px; background: white}
     """)
     (site / "logic.js").write_text("""
@@ -77,8 +78,8 @@ def interactive(work, site):
             raise RuntimeError("The comparison did not close cleanly.")
 
 
-def capture(work, site):
-    path = work / "two engines.png"
+def capture(work, site, zoom, expected):
+    path = work / f"two engines {zoom}.png"
     sp.run(
         [
             COMMAND,
@@ -89,6 +90,8 @@ def capture(work, site):
             "Ladybird",
             "--save",
             path,
+            "--zoom",
+            str(zoom),
             "--width",
             "1152",
             "--height",
@@ -98,7 +101,7 @@ def capture(work, site):
         timeout=90,
     )
     with Image.open(path) as image:
-        if image.size != (1152, 768) or not matches(image, "0878b3", [370, 950]):
+        if image.size != (1152, 768) or not matches(image, expected, [370, 950]):
             raise RuntimeError("Expected the test page in both panes.")
 
 
@@ -120,7 +123,8 @@ def main():
         root = Path(work)
         site = root / "example site"
         sample(site)
-        capture(root, site)
+        capture(root, site, 100, "0878b3")
+        capture(root, site, 125, "4b3573")
         interactive(root, site)
         print(
             "Gecko and Ladybird saved a comparison. All four engines followed the hover and click."
