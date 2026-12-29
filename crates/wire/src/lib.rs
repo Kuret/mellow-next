@@ -4,6 +4,17 @@ pub mod devices;
 pub mod direct;
 pub mod link;
 pub mod recovery;
+#[cfg(all(feature = "local-stages", target_os = "linux"))]
+pub mod stages;
+#[cfg(not(all(feature = "local-stages", target_os = "linux")))]
+pub mod stages {
+    #[inline]
+    pub fn saved(_: super::Id) {}
+    #[inline]
+    pub fn relayed(_: super::Id) {}
+    #[inline]
+    pub fn applied(_: &[super::Entry], _: super::Seq) {}
+}
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid as Id;
 
