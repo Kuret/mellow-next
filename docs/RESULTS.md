@@ -302,6 +302,32 @@ We repeated the same mixed edits on Hyprland with [netem](BUILD.md#time-the-brow
 | 2 | 124.94 ms | 151.67 ms | 228.95 ms | 735.11 ms | 723 | 2.44 kB | 4,407 s | 1,107 s |
 | 5 | 149.57 ms | 180.31 ms | 434.43 ms | 769.72 ms | 1,035 | 4.86 kB | 4,675 s | 1,798 s |
 
+#### Large folders
+
+Five Hyprland windows shared an ordinary Space with a [collapsed folder of 10,000 tabs](BUILD.md#time-an-offline-upload). The test created each tab as a separate encrypted edit. Setup includes checking the first rows and collapsing the folder in every window. With 100–150 ms of simulated round-trip delay per client, setup took 62.33 seconds with up to 32 writes awaiting confirmation. Allowing up to 256 small writes, with a 384 KiB limit, reduced that to 11.40 seconds.
+
+With no added delay, we repeated 1,000 mixed edits after widening the upload window and reusing unchanged tab records and sidebar rows. We timed the last other sidebar to show each change. These measurements used the default loopback relay on one Linux host.
+
+| Build | Median | p95 | p99 | Slowest | Over 100 ms |
+|---|---:|---:|---:|---:|---:|
+| Original | 73.46 ms | 104.03 ms | 117.28 ms | 136.06 ms | 89 |
+| Wider upload window, unchanged rows reused | 56.62 ms | 83.96 ms | 91.86 ms | 190.29 ms | 2 |
+
+With the same 10,000 tabs present and simulated delay restored, we tested 50 resumes and 50 uploads of 200 edits. For a returning browser, p95 was 411.05 ms and the slowest resume took 413.05 ms. For a returning writer, p95 was 526.19 ms and the last of the five windows showed the change within 539.08 ms. Setup took 11.47 and 11.44 seconds respectively.
+
+#### Uploading edits after a reconnect
+
+A [separate writer](BUILD.md#time-an-offline-upload) queued 200 edits offline. Only the last one changed the visible tab list. We reconnected the writer and watched for the final change on the slowest visible sidebar. With a simulated 100–150 ms round trip, all 120 trials using the original 32-edit window took over a second. With the larger window, all 200 trials finished within 612 ms. These trials used loopback without TLS.
+
+| Windows | Upload limit | Trials | Median | p95 | Slowest |
+|---|---|---:|---:|---:|---:|
+| 2 | 32 edits | 60 | 1,496.99 ms | 1,599.08 ms | 1,615.95 ms |
+| 5 | 32 edits | 60 | 1,568.80 ms | 1,677.28 ms | 1,812.36 ms |
+| 2 | 256 edits or 384 KiB | 100 | 508.20 ms | 546.39 ms | 562.33 ms |
+| 5 | 256 edits or 384 KiB | 100 | 518.68 ms | 563.01 ms | 611.66 ms |
+
+With 45 ms delay, 5 ms jitter and 0.4% packet loss, nine of 400 trials with the larger window took at least a second. Six had already taken that long when the relay accepted the TCP connection. The client now starts a second TCP attempt after 250 ms if the first is still pending. Only the winner starts TLS or sends a request. In a repeat with 200 trials per window count, the relay accepted every connection within 395 ms. Eight uploads still took at least a second. The slowest took 1,182.75 ms, down from 1,776.14 ms. Random loss affects different packets in each run.
+
 #### Sync with a suspended page helper
 
 In a [five-window test](BUILD.md#time-sync-while-a-page-helper-is-suspended), the test suspended the page helper in the window that opened the tabs for 12 seconds before the first drag. We added a simulated 100–150 ms round trip per window. The helper stayed suspended for 12 edits across two rounds in each engine. All five sidebars showed both moves, the new order, the split and both closes in each round. The slowest other sidebar updated within 184.81 ms with Chromium and 199.62 ms with Gecko. Neither run reconnected to the relay.
