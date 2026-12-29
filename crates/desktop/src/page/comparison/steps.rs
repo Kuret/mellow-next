@@ -30,6 +30,7 @@ impl Pixel {
 enum Step {
     Hover(Pixel),
     Click(Pixel),
+    Sample(Pixel),
     Drag(Pixel, Pixel),
     Scroll(Pixel, i16),
     Key(Key),
@@ -50,6 +51,7 @@ impl Step {
         Some(match args.as_slice() {
             ["hover", x, y] => Self::Hover(pixel(x, y)?),
             ["click", x, y] => Self::Click(pixel(x, y)?),
+            ["sample", x, y] => Self::Sample(pixel(x, y)?),
             ["drag", x, y, x2, y2] => Self::Drag(pixel(x, y)?, pixel(x2, y2)?),
             ["scroll", x, y, amount] => {
                 let dy = amount.parse::<i16>().ok()?;
@@ -97,6 +99,10 @@ impl Step {
         let locate = |p: Pixel| p.locate(viewport, pane.bounds);
         match self {
             Self::Hover(at) => scene.motion(locate(at)?),
+            Self::Sample(at) => {
+                let pos = locate(at)?;
+                scene.sample_at(pos).then_some(())?;
+            }
             Self::Click(at) | Self::Drag(at, _) => {
                 // Check both endpoints before even moving the pointer.
                 let start = locate(at)?;
@@ -307,7 +313,11 @@ mod tests {
             parse("drag 2 3 45 67"),
             Some(Step::Drag(Pixel(2, 3), Pixel(45, 67)))
         );
+        assert_eq!(parse("sample 27 82"), Some(Step::Sample(Pixel(27, 82))));
         for bad in [
+            "sample 42",
+            "sample 27 82 text",
+            "sample 1 65536",
             "lead Chromium",
             "differences raw",
             "key Enter",

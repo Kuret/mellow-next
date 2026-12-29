@@ -298,6 +298,44 @@ def replay(root, command, site):
                     f"{name} expected {color} in all panes. Saw {colors}."
                 )
 
+    # Each engine supplies the constant locally. A wide panel and a
+    # shifted field force an element lookup before the first insertion.
+    fields = root / "sample fields"
+    fields.mkdir()
+    (fields / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Find a trail</title>
+        <style>
+          html{background:#294452}
+          input,textarea{position:absolute;top:50px;left:40px;width:120px;height:60px}
+          textarea{top:160px}
+          #busy{top:260px}
+        </style>
+        <input id=query type=search>
+        <textarea id=note></textarea>
+        <input id=busy>
+        <script>
+          if (navigator.userAgent.includes("Firefox")) {
+            document.getElementById("query").style.left = "210px";
+            document.getElementById("busy").value = "Local draft";
+          }
+          let count = 0, wrong = false;
+          for (const kind of ["click", "focusin", "beforeinput", "input"]) {
+            document.addEventListener(kind, e => {
+              const expected = count%2 ? "input" : "beforeinput";
+              const field = count<2 ? "query" : "note";
+              if (kind !== expected || e.target.id !== field ||
+                  e.inputType !== "insertText" || e.data !== "Café 42" ||
+                  e.target.value !== (count%2 ? "Café 42" : "")) wrong = true;
+              count++;
+              document.documentElement.style.background =
+                wrong ? "#aa3626" : count === 4 ? "#087954" : "#834590";
+            });
+          }
+        </script>
+    """)
+    run("insert sample", fields, ["sample 80 80", "lead Gecko", "sample 80 190"], "087954")
+    run("saved draft", fields, ["sample 80 290"], "27404e", stopped="step 1 in Gecko")
+
     # Synthetic responses must work as same-origin requests. No page or
     # renderer can read the entire manifest through the static server.
     api = root / "api sample"

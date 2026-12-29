@@ -443,7 +443,7 @@ def steps_for_capture(steps, engines):
 
     for index, words in enumerate(steps, 1):
         match words:
-            case ["click" | "hover", x, y]:
+            case ["click" | "hover" | "sample", x, y]:
                 valid = number(x) and number(y)
             case ["drag", x, y, x2, y2]:
                 valid = all(number(value) for value in (x, y, x2, y2))
