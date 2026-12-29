@@ -594,7 +594,7 @@ Two windows send ten edits per round. The pair changes each round. `--rtt-ms 150
 
 The `--session-lock` checks need `dbus-daemon` and Python with PyGObject. A [test login manager](../scripts/session_lock_test.py) sends lock and sleep notifications on a private D-Bus socket. The test keeps the browser focused and checks that a protected page closes while an ordinary page stays open. It never locks the host or puts it to sleep.
 
-The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. The timing command needs a new filename and keeps the partial trace on failure. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
+The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. Give each timing run a new filename. If a browser trial fails, the launcher keeps the partial trace and tries to save a PNG of the private display beside it as `<trace>.failed.png`. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
 
 ### Test Linux web links
 
@@ -644,7 +644,7 @@ python3 scripts/window-resize.py
 
 The [browser timing test](../scripts/browser-timing.py) starts two or five independent windows on a private Sway display. The test presses Enter to open a local article, then middle-clicks the tab in another window to close it. Each trace records the first capture in which every window shows the changed row and the **New tab** label. The test checks which engine requested the article and fails on duplicate loads.
 
-Use `--mix 1000` for 10,000 mixed edits. The test creates a folder and a subfolder before timing starts. Each round opens and renames two tabs, drags both into the subfolder, reverses their order, splits them and closes both from a different window. The two windows that send edits rotate each round. Timing starts at Enter, the middle click or the release at the end of a drag. The test checks the label widths, indentation, row order and split icons in the sidebar. It does not wait for both pages to paint in the new split.
+Use `--mix 1000` for 10,000 mixed edits. The test creates a folder and a subfolder before timing starts. Each round opens and renames two tabs, drags both into the subfolder, reverses their order, splits them and closes both from a different window. The two windows that send edits rotate each round. Timing starts at Enter, the middle click or the release at the end of a drag. The test checks the label widths, indentation, row order and split icons in the sidebar. Before releasing a split drag, the test checks that the target page has painted and that the bottom half shows the drop preview. `preview_us` records how long it waited for the preview. The sync clock starts on release and ends when the sidebars show the new split. It excludes page rendering in the new panes.
 
 ```sh
 cargo build --locked -p mellow-wayland --example smoke-pointer
@@ -656,9 +656,25 @@ scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 2 --pairs 50 
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --resume 100 --rtt-ms 150 --trace "$out/resume.jsonl"
 ```
 
-With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP payload bytes in each direction across all clients, starting after they connect. This includes WebSocket framing, heartbeat messages, reconnects and any setup for the workload, such as creating the two folders. It excludes article loads, IP and TCP headers and the initial handshakes. The test uses loopback without TLS. `bytes_per_trial` is the average for one edit or one resume trial. `child_cpu_s` includes the virtual display, input tools and screen captures.
+With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP payload bytes in each direction across all clients, starting after they connect. This includes WebSocket framing, heartbeat messages, reconnects and any setup for the workload, such as creating the two folders. It excludes article loads, IP and TCP headers and the initial handshakes. The default test uses loopback without TLS. `bytes_per_trial` is the average for one edit, resume or upload trial. `child_cpu_s` includes the virtual display, input tools and screen captures.
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
+
+### Time an offline upload
+
+Use `--upload` to time a writer that reconnects with queued edits. A separate writer saves 200 edits offline, including a final change in the visible Space. The test checks that every browser still shows the previous state. Timing starts when the test reconnects the writer and ends when the last window shows the change. The writer waits for the relay to confirm its entire queue before the next trial. Its confirmation time is separate from the time to display the change.
+
+Use `--folder-tabs 10000` to populate a folder in the same Space before a run. The test checks the first rows, collapses the folder in every window and records that setup time separately. For mixed edits and open/close pairs, the writer goes offline before the first timed edit.
+
+```sh
+scripts/hyprland-test.sh --timing "$out/upload.jsonl" --clients 5 --upload 100 --traffic --rtt-ms 150
+scripts/hyprland-test.sh --timing "$out/folder.jsonl" --clients 5 --folder-tabs 10000 --mix 100 --traffic
+scripts/hyprland-test.sh --timing "$out/secure.jsonl" --netem --direct-tls --clients 2 --upload 200 --traffic
+```
+
+With `--direct-tls`, the lab creates a loopback relay with a fresh identity and pairs one device for each test profile. The clients pin that relay identity and authenticate with their own keys. With `--traffic`, the test counts TLS traffic after setup, including new handshakes on reconnect. Pairing uses disposable keys and runs before measurement. The test profiles start with no key changes or saved checkpoints.
+
+The upload trace records `live_us` when the client reports a live connection, `confirmed_us` when its queue clears and `upload_us` at the last visible change. With `--traffic`, `accept_us` measures from reconnect to the relay accepting the TCP socket. That field stays empty if more than one socket connects. With `--rtt-ms`, a local proxy delays the byte stream after TCP connects. Use `--netem` to include delay and loss during TCP setup.
 
 ### Time sync while a page helper is suspended
 
@@ -683,9 +699,10 @@ win=target/dist/Mellow-Next-Windows.zip
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --pairs 100 --trace "$out/local.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --engine Gecko --pairs 100 --rtt-ms 150 --trace "$out/delay.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --resume 50 --rtt-ms 150 --trace "$out/resume.jsonl"
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --upload 100 --rtt-ms 150 --trace "$out/wine-upload.jsonl"
 ```
 
-The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.
+The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. For an offline upload, it reports the slowest visible sidebar on each platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.
 
 ### Time the original sync lab
 
