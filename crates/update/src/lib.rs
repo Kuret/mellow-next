@@ -190,6 +190,10 @@ impl Client {
         for (name, info) in &targets.targets {
             let item = Package::parse(self.channel, name)?;
             ensure!(
+                self.product.same_repository(item.product, self.channel),
+                "Use a separate preview repository for the offline Ladybird lab."
+            );
+            ensure!(
                 products.insert(item.product.id()),
                 "The release lists the same package twice."
             );

@@ -26,6 +26,16 @@ impl Product {
         PRODUCTS[self.0]
     }
 
+    // The experimental lab has a separate preview repository. Keep
+    // normal clients compatible with the original product catalog.
+    pub(super) fn same_repository(self, other: Self, channel: Channel) -> bool {
+        const LAB: &str = "ladybird-linux-x64";
+        if self.0 == LAB || other.0 == LAB {
+            return cfg!(feature = "cli") && channel == Channel::Preview && self == other;
+        }
+        true
+    }
+
     pub fn desktop() -> Option<Self> {
         let id = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("linux", "x86_64") => "linux-x64",
@@ -96,6 +106,23 @@ mod tests {
             assert_eq!(package.product.filename(), value);
             assert_eq!(package.build, 16);
             assert!(Package::parse(Channel::Stable, &name).is_err());
+        }
+    }
+
+    #[test]
+    fn the_offline_lab_cannot_share_a_desktop_release() {
+        let lab = Product::from_id("ladybird-linux-x64").unwrap();
+        let desktop = Product::from_id("linux-x64").unwrap();
+        assert_ne!(Product::desktop(), Some(lab));
+        assert_eq!(
+            lab.same_repository(lab, Channel::Preview),
+            cfg!(feature = "cli")
+        );
+        assert!(!lab.same_repository(lab, Channel::Stable));
+        for track in [Channel::Preview, Channel::Stable] {
+            assert!(!lab.same_repository(desktop, track));
+            assert!(!desktop.same_repository(lab, track));
+            assert!(desktop.same_repository(Product::from_id("android").unwrap(), track));
         }
     }
 
