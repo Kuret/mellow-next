@@ -228,7 +228,8 @@ async fn cycle(
 ) -> Result<Option<Stop>> {
     use crate::devices::DeviceError;
     let known = shared.account.get().map(|a| a.history().revision());
-    let reason = match connected(shared, profile, known, cached).await {
+    match connected(shared, profile, known, cached).await {
+        Ok(Some(Stop::Rekey)) => (),
         Err(error)
             if crate::health::pin_rejected(&error)
                 && matches!(
@@ -236,12 +237,9 @@ async fn cycle(
                     Some(mellow_wire::link::Transport::Direct(_))
                 ) =>
         {
-            Stop::WrongStream
+            return Ok(Some(Stop::WrongStream));
         }
-        result => result?,
-    };
-    if reason != Stop::Rekey {
-        return Ok(Some(reason));
+        result => return result,
     }
     let Some((account, known)) = shared.account.get().zip(known) else {
         return Ok(Some(Stop::Unsupported));
@@ -263,10 +261,10 @@ async fn connected(
     profile: &Profile,
     known: Option<mellow_wire::devices::Revision>,
     cached: &std::sync::OnceLock<mellow_wire::Seq>,
-) -> Result<Stop> {
+) -> Result<Option<Stop>> {
     let Some(mut socket) = authenticated(&profile.endpoint, "/v1/live", &profile.token).await?
     else {
-        return Ok(Stop::Access);
+        return Ok(Some(Stop::Access));
     };
     // Ask for one overlapping entry. A restored relay can have exactly the
     // old identity and length but a different edit at our last durable cursor.
@@ -310,6 +308,7 @@ async fn connected(
     };
     send(&mut socket, follow).await?;
     let mut ready = false;
+    let mut checking_path = false;
     let mut upload = upload::Upload::default();
     let deadline = sleep(IO);
     tokio::pin!(deadline);
@@ -318,16 +317,29 @@ async fn connected(
     let mut socket = socket.ready_chunks(64);
     loop {
         let messages = tokio::select! {
-            _ = &mut deadline => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
+            _ = &mut deadline => {
+                let error = std::io::Error::from(std::io::ErrorKind::TimedOut).into();
+                if checking_path {
+                    // The probe already gave the old route one round trip
+                    // plus slack. Redial once now. A failed new handshake
+                    // takes the ordinary retry and backoff path.
+                    shared.monitor.interrupted(&error);
+                    return Ok(None);
+                }
+                return Err(error);
+            }
             _ = resumed.changed(), if ready => {
                 // A suspended client can have an apparently open but dead
                 // socket. Ask for the current watermark without waiting for
                 // the next three-second heartbeat. Never extend a pending
                 // deadline if the OS delivers several foreground events.
-                let by = (tokio::time::Instant::now() + Duration::from_millis(350))
+                let by = (tokio::time::Instant::now() + Duration::from_millis(240))
                     .min(deadline.deadline());
+                checking_path = true;
                 deadline.as_mut().reset(by);
-                tokio::time::timeout_at(by, send(socket.get_mut(), Request::Ping)).await??;
+                if let Ok(result) = tokio::time::timeout_at(by, send(socket.get_mut(), Request::Ping)).await {
+                    result?;
+                }
                 continue;
             }
             _ = outgoing.changed(), if ready => {
@@ -352,13 +364,14 @@ async fn connected(
                 .peekable();
         let mut refill = false;
         while let Some(reply) = replies.next() {
+            checking_path = false;
             deadline.as_mut().reset(tokio::time::Instant::now() + IO);
             let offered = std::mem::take(&mut can_join);
             match reply? {
-                Reply::Stop(reason) => return Ok(reason),
+                Reply::Stop(reason) => return Ok(Some(reason)),
                 Reply::Checkpoint { stream, version } => {
                     if offered != Some(version) || stream != profile.binding.stream {
-                        return Ok(Stop::Invalid);
+                        return Ok(Some(Stop::Invalid));
                     }
                     // If the transfer is interrupted, unavailable or invalid,
                     // request replay with the original journal overlap.
@@ -380,11 +393,11 @@ async fn connected(
                     checkpoint,
                 } => {
                     if stream != profile.binding.stream {
-                        return Ok(Stop::WrongStream);
+                        return Ok(Some(Stop::WrongStream));
                     }
                     let mut db = shared.db.lock().unwrap();
                     if verify_tip || db.check_head(stream, head).is_err() {
-                        return Ok(Stop::Rollback);
+                        return Ok(Some(Stop::Rollback));
                     }
                     ensure!(db.received() == head, "Missing entries.");
                     if !ready {
@@ -405,12 +418,12 @@ async fn connected(
                 Reply::Entry(entry) => {
                     if verify_tip {
                         if entry.seq != cursor {
-                            return Ok(Stop::Rollback);
+                            return Ok(Some(Stop::Rollback));
                         }
                         match shared.receive(&mut [entry]) {
                             Ok(()) => (),
-                            Err(Stop::Rekey) => return Ok(Stop::Rekey),
-                            Err(_) => return Ok(Stop::Rollback),
+                            Err(Stop::Rekey) => return Ok(Some(Stop::Rekey)),
+                            Err(_) => return Ok(Some(Stop::Rollback)),
                         }
                         verify_tip = false;
                         continue;
@@ -430,13 +443,13 @@ async fn connected(
                     };
                     for entry in &group {
                         if entry.envelope.header.version != VERSION {
-                            return Ok(Stop::Unsupported);
+                            return Ok(Some(Stop::Unsupported));
                         }
                         ensure!(entry.seq <= through + 1, "Missing entry.");
                         through = through.max(entry.seq);
                     }
                     if let Err(reason) = shared.receive(&mut group) {
-                        return Ok(reason);
+                        return Ok(Some(reason));
                     }
                     // A missing receipt must not stall the rest of the outbox.
                     let mut uploaded = None;
@@ -455,12 +468,12 @@ async fn connected(
                     let db = shared.db.lock().unwrap();
                     if let Some(sent) = upload.acknowledge(&op) {
                         if db.receipt(op, seq).is_err() {
-                            return Ok(Stop::Invalid);
+                            return Ok(Some(Stop::Invalid));
                         }
                         shared.monitor.response(Some(sent));
                         refill = true;
                     } else if !db.matches_receipt(op, seq)? {
-                        return Ok(Stop::Invalid);
+                        return Ok(Some(Stop::Invalid));
                     }
                 }
             }
