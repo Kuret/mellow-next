@@ -49,6 +49,12 @@ def gecko_executable(launcher):
     return launcher
 
 
+def site_owners(home):
+    # Avoid walking live cookie stores. Gecko may delete one of its own
+    # subdirectories between scandir calls on Python 3.11.
+    return set(home.glob("sites/*.owner")) | set(home.glob("spaces/*/*/sites/*.owner"))
+
+
 def renderer_children(browser, binary):
     result = set()
     for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):

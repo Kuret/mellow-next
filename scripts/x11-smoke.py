@@ -163,7 +163,7 @@ def test(root, start, options):
             lambda: title().decode(),
             lambda: pixel(snapshot(), width - 64 * scale, 70 * scale),
             restart,
-            lambda: set(home.rglob("*.owner")),
+            home,
         )
     elif options.linked:
         check_linked(

@@ -39,6 +39,7 @@ from wayland_test import (
     key,
     private_display,
     renderer_children,
+    site_owners,
     test_directory_prefix,
     wait_for,
     windows,
@@ -3862,7 +3863,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         window.pixel(GREEN)
         key("q")
         assert first.wait(timeout=12) == 0
-        assert len(list(home.rglob("*.owner"))) == 2
+        assert len(site_owners(home)) == 2
         before = visits.copy()
         second, window = open_browser("peer-restored")
         assert visits == before
@@ -3887,7 +3888,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
             "-k",
             "Return",
         )
-        wait("forget isolated store", lambda: len(list(home.rglob("*.owner"))) == 1)
+        wait("forget isolated store", lambda: len(site_owners(home)) == 1)
         key("2")
         window.pixel(PLUM)
         key("l", shift=True)
@@ -3908,7 +3909,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         window.title("Orchard · Isolated Space · Mellow Next")
         key("2")
         window.pixel(PLUM)
-        assert len(list(home.rglob("*.owner"))) == 1
+        assert len(site_owners(home)) == 1
         key("l", shift=True)
         window.pixel(GREEN)
         prior = requests["cookie"]
@@ -3922,7 +3923,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         type_password()
         window.title(PROTECTED_TITLE)
         open_store(window)
-        assert len(list(home.rglob("*.owner"))) == 2
+        assert len(site_owners(home)) == 2
         if ladybird:
             assert len(renderer_children(third, binary) - main_profile) == 1
         key("l", shift=True)
@@ -4098,7 +4099,7 @@ def exercise_persistent(root, mixed):
         configure()
         wait(
             "isolated generation",
-            lambda: len(list((root / "db-1").rglob("*.owner"))) == 2,
+            lambda: len(site_owners(root / "db-1")) == 2,
         )
         key("t", value=base + "/stay")
         left.pixel(GECKO if mixed else BLUE)
@@ -4109,7 +4110,7 @@ def exercise_persistent(root, mixed):
         left.pixel(GREEN)
 
         def saved_count():
-            return len(list((root / "db-1").rglob("*.owner")))
+            return len(site_owners(root / "db-1"))
 
         start_password_setup()
         type_password()
@@ -4172,7 +4173,7 @@ def exercise_persistent(root, mixed):
             left.pixel(GREEN)
             interval(1)
             left.pixel(GREEN)
-            old = (set((root / "db-1").rglob("*.owner")) - markers()).pop()
+            old = (site_owners(root / "db-1") - markers()).pop()
             key("t", value="> back to spaces")
             left.pixel(GREEN)
             key("q")
@@ -4241,7 +4242,7 @@ def exercise_persistent(root, mixed):
         left.pixel(PLUM)
         configure()
         wait("disabled storage", lambda: not markers())
-        assert len(list((root / "db-1").rglob("*.owner"))) == 1
+        assert len(site_owners(root / "db-1")) == 1
         time.sleep(0.25)
         key("2")
         left.pixel(PLUM)

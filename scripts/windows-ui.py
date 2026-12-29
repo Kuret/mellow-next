@@ -475,7 +475,7 @@ def check_window(options, start, env, root):
             lambda: checked("xdotool", "getwindowname", window).decode().strip(),
             lambda: pixel(snapshot(), width - 64 * scale, 70 * scale),
             restart,
-            lambda: set((drive / DATA[3:]).rglob("*.owner")),
+            drive / DATA[3:],
         )
         key("alt+F4")
         wait_closed(18)

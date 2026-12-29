@@ -7,7 +7,7 @@ import subprocess as sp
 import time
 
 from PIL import ImageGrab
-from wayland_test import ROOT, checked, wait_for
+from wayland_test import ROOT, checked, site_owners, wait_for
 from webgl_test import matches, site
 
 WHEEL = b"""<!doctype html>
@@ -489,7 +489,10 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             raise
 
 
-def check_site_data(engine, key, title, pixel, restart, owners):
+def check_site_data(engine, key, title, pixel, restart, home):
+    def owners():
+        return site_owners(home)
+
     # Reuse the same Field checks page as the private Wayland tests.
     checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
 
