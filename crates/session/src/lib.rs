@@ -197,6 +197,7 @@ pub struct Evidence {
     pub fresh: u32,
     pub restored: u32,
     pub reused_tab: u32,
+    pub reused_session: u32,
     pub cosmetic: u32,
     pub engine_major: u32,
 }
@@ -276,12 +277,17 @@ impl Session {
     }
 
     fn test_server(&self) -> Result<&Probe, LabError> {
+        self.test_server_at(0)
+    }
+
+    fn test_server_at(&self, port: u16) -> Result<&Probe, LabError> {
         if self.is_isolated() || self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }
         self.probe
-            .get_or_init(|| self._runtime.block_on(Probe::start()).ok())
+            .get_or_init(|| self._runtime.block_on(Probe::start_at(port)).ok())
             .as_ref()
+            .filter(|server| port == 0 || port == server.port())
             .ok_or(LabError::Profile)
     }
 }
@@ -394,6 +400,15 @@ impl Session {
         Ok(self.test_server()?.storage(slot).into())
     }
 
+    /// Only the standalone test session can reuse a previous loopback origin.
+    /// The OS chooses a free port on the first launch.
+    pub fn restart_page(&self, slot: u8, port: u16) -> Result<Page, LabError> {
+        if self.paired || !matches!(self.files.storage, storage::Storage::Test) {
+            return Err(LabError::Locked);
+        }
+        Ok(self.test_server_at(port)?.saved_storage(slot).into())
+    }
+
     pub fn ubo_check(&self) -> Result<Page, LabError> {
         Ok(self.test_server()?.guarded().into())
     }
@@ -415,6 +430,7 @@ impl Session {
             fresh: counters.fresh,
             restored: counters.restored,
             reused_tab: counters.reused_tab,
+            reused_session: counters.reused_session,
             cosmetic: counters.cosmetic,
             engine_major: counters.engine_major,
         })
@@ -428,6 +444,32 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_check_requires_the_same_local_origin_in_a_disposable_session() {
+        let home = tempfile::tempdir().unwrap();
+        let launch = || Session::open(home.path().to_str().unwrap().into(), None).unwrap();
+        let first = launch();
+        let page = first.restart_page(2, 0).unwrap();
+        let port = first.test_server().unwrap().port();
+        assert!(page.url.starts_with(&format!("http://127.0.0.1:{port}/")));
+        assert!(page.url.ends_with("/saved-2"));
+        assert!(first.restart_page(0, 1000).is_err());
+        let child = first.create_isolated("Journal".into()).unwrap();
+        assert!(child.restart_page(0, 0).is_err());
+        drop(child);
+        drop(first);
+
+        let next = launch();
+        let resumed = next.restart_page(2, port).unwrap();
+        assert_ne!(resumed.id, page.id);
+        assert!(next.evidence(page.id).is_none());
+        assert_eq!(next.test_server().unwrap().port(), port);
+        let other = tempfile::tempdir().unwrap();
+        let device = Arc::new(crate::storage::tests::MemoryStore::default());
+        let browser = Session::managed(other.path(), device).unwrap();
+        assert!(browser.restart_page(0, 0).is_err());
+    }
+
     #[test]
     fn desktop_import_opens_next_time_and_rejects_concurrent_writers() {
         let root = tempfile::tempdir().unwrap();

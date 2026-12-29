@@ -20,6 +20,7 @@ class StorageRunnerTest {
             fresh = 1u,
             restored = 0u,
             reusedTab = 0u,
+            reusedSession = 0u,
             cosmetic = 0u,
             engineMajor = 162u,
         )
