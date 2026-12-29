@@ -53,6 +53,13 @@ Each engine makes 16 visits and reloads every page. The checks cover two ordinar
 - Isolated GeckoView tabs should share site data until you lock their Space. Chromium should keep that site data after unlocking when the Space keeps site data. **Unavailable** means this System WebView cannot keep separate profiles.
 - **Copy results** copies the Android API level, engine names, reported major versions and outcomes. If a check fails, the report includes the last visit and the reason. Keep the report with the device and build details. Uninstall Mellow Checks after testing to remove its local data.
 
+## Check Android site data after a restart
+
+1. Open **Mellow Checks → Restart → Save test data**. The app creates five test Spaces and saves cookies, local storage and IndexedDB on a local site. It uses its own test profiles. Your Mellow Next tabs stay open.
+2. Choose **Close Mellow Checks**. Open it again from the launcher within 30 minutes of saving. Rotating the screen or switching apps keeps the same process alive and won’t count as a restart.
+3. Choose **Check saved data**. Both ordinary Spaces should still share one sign-in per engine. Chromium should restore two separate isolated profiles and the protected profile. GeckoView should start fresh in those three Spaces. Session cookies should be gone in both engines.
+4. Choose **Copy results** to keep the report. If the check stops or the site’s local port is busy, choose **Start over**. A later visit could read data written during the failed check.
+
 ## Check Android linked input
 
 Open **Mellow Checks** and select **Linked input**. Tap **Run checks** and leave the app in the foreground. Chromium taps a button and scrolls a list to the bottom. GeckoView then taps the same button. The app captures both test panes and checks the button colors. The Chromium button should be green and the GeckoView button purple. Both text fields should have the same light background. The app discards the images, then GeckoView scrolls back to the top. Both engines must reach each end of the list and report exactly two taps by the end of the check. After each scroll, the app also tries to tap a read-only text field. Input must pause before either page receives the touch.
