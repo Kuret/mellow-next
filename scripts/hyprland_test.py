@@ -76,6 +76,9 @@ def launch(directory, width, height, start, wait_for):
         "compositor",
         "kwin_wayland",
         "--virtual",
+        # All input goes to the nested compositor. The outer, disposable
+        # display otherwise goes idle after five minutes during long runs.
+        "--no-lockscreen",
         "--width",
         str(width),
         "--height",
