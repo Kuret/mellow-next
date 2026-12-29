@@ -135,7 +135,7 @@ The experimental helper keeps its site data separate from the standard Chromium 
 
 If the extracted package has a `webkit` folder, install the [WebKitGTK 6.0](https://webkitgtk.org/) runtime, version 2.54.6 or later. Quit Mellow Next, run `./Mellow-Next --webkit` and choose **WebKit** under **Ctrl+E**. You can combine this with `--chromium-ubo`. Launch without `--webkit` to return to the usual engine choices. Other devices keep their requested engine even when this device uses a fallback.
 
-This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. You can save downloads from ordinary and passwordless isolated Spaces. This helper saves only HTTP and HTTPS downloads requested with GET. To share files, choose them on the main page. The helper blocks file requests from embedded frames. Website dialogs, camera, microphone and developer tools are unavailable in this helper.
+This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. You can save downloads from ordinary and passwordless isolated Spaces. This helper saves only HTTP and HTTPS downloads requested with GET. To share files, choose them on the main page. The helper blocks file requests from embedded frames. Website dialogs, camera and microphone are unavailable in this helper.
 
 ### Compare with linked input
 
@@ -248,9 +248,11 @@ In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy 
 
 ## Inspect a page
 
-Right-click an element in an ordinary desktop tab and choose **Inspect**. You can also use **Developer Tools** in the sidebar menu or type `> developer tools` in Finder. In a split, each pane has its own tools. Switching to a tab outside the split closes them.
+Press **F12**, choose **Developer Tools** in the sidebar menu or type `> developer tools` in Finder. In Chromium and Gecko you can also right-click an element and choose **Inspect**. In WebKit on Linux, press **F12** to open Web Inspector and use its element picker. Each pane in a split has its own tools. Switching to a tab outside the split closes them.
 
-Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/devtools/overview). On Linux, Chromium Developer Tools require Wayland. Gecko docks its [Inspector](https://firefox-source-docs.mozilla.org/devtools-user/page_inspector/how_to/open_the_inspector/) below the page. Drag the top of the toolbox to resize it. Clipboard shortcuts are unavailable in Gecko’s Developer Tools. Preview, recovered pages and protected Spaces have no developer tools. The tools stay local and neither engine starts a remote debugging service.
+Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/devtools/overview). On Linux, Chromium Developer Tools require Wayland. Gecko’s [Inspector](https://firefox-source-docs.mozilla.org/devtools-user/page_inspector/how_to/open_the_inspector/) and WebKit’s [Web Inspector](https://webkit.org/web-inspector/) dock below the page. Drag the divider to resize them. Full-screen video temporarily hides the docked tools. Press **Escape** or **F12** to leave full screen and show the inspector again. Clipboard shortcuts are unavailable in the docked tools.
+
+Preview, recovered pages and protected Spaces have no developer tools. The tools stay local. Mellow starts no remote debugging service.
 
 ## Open an incoming link in Preview
 

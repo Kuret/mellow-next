@@ -197,6 +197,7 @@ python3 scripts/browser-smoke.py --webkit --preedit
 python3 scripts/browser-smoke.py --webkit --fullscreen
 python3 scripts/browser-smoke.py --webkit --downloads
 python3 scripts/browser-smoke.py --webkit --uploads
+python3 scripts/browser-smoke.py --webkit --tools
 scripts/webkit-sites.sh
 ```
 
@@ -438,7 +439,7 @@ python3 scripts/x11-smoke.py --device-sites Chromium --scale 1.25
 python3 scripts/x11-smoke.py --device-sites Gecko --scale 1.5
 ```
 
-The [Windows check](../scripts/windows-ui.py) uses the same full-screen test under Wine. Both tests play a muted video from a local page in a split.
+The [Windows check](../scripts/windows-ui.py) uses the same full-screen test under Wine. Both tests play a muted video from a local page in a split. The Gecko test opens the Inspector first, checks the bottom corners during playback and uses F12 to return to the Inspector.
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --fullscreen Chromium --scale 1.5
