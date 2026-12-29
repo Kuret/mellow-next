@@ -301,7 +301,7 @@ The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercis
 
 ## Video and text input
 
-In the Linux window, video in the Ladybird pane filled the display. Escape and the page’s exit button both restored the split and sidebar. With F11 already on, the window stayed in full screen after the video exited. Neither pane reloaded. In six separate [WebM playback tests](../crates/host/tests/web/video.rs), the host counted 32 distinct frames by brightness in four seconds on each run. The clip has no audio.
+In the Linux window, video in the Ladybird pane filled the display. Escape and the page’s exit button both restored the split and sidebar. With F11 already on, the window stayed in full screen after the video exited. Neither pane reloaded. On Hyprland, the first run timed out waiting for the video to reach the right edge. Five consecutive repeats passed. Each covered the player on its own page and in a frame from another origin. In six separate [WebM playback tests](../crates/host/tests/web/video.rs), the host counted 32 distinct frames by brightness in four seconds on each run. The clip has no audio.
 
 The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. The built-in guide comparison still excludes typing.
 

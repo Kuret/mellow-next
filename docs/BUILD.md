@@ -410,6 +410,8 @@ The `--linked` runs open a disposable Chromium and Gecko pair. They check a hove
 
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. The `--fullscreen` runs play a muted video from a local canvas in a split. They check the compositor’s full-screen flag and the pixels at the edges of the screen, then leave full screen and check that both panes return.
 
+The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes.
+
 The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address.
 
 The Android checks exercise the [WebView navigation callbacks](https://developer.android.com/reference/androidx/webkit/Navigation) and controlled [Activity recreation](https://developer.android.com/guide/topics/resources/runtime-changes). The iOS app checks [WebKit’s current URL](https://developer.apple.com/documentation/webkit/wkwebview/url) against the live document before sharing a change within that document. Verify the Android and iOS behavior on real devices, including a form that changes its address after a POST.
