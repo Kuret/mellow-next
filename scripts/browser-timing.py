@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from browser_stages import stage_capture
 from wayland_test import (
     BIN,
     ROOT,
@@ -133,7 +134,8 @@ def visible(template, sample, opened):
 
 
 def measure_action(
-    trace, number, source, kind, templates, send, metadata, *, sample=None, finish=None
+    trace, number, source, kind, templates, send, metadata, *,
+    sample=None, finish=None, stages=None
 ):
     def read():
         end, cost, frame = (sample or capture)(len(templates))
@@ -147,7 +149,7 @@ def measure_action(
         )
 
     return measure_visible(
-        trace, number, source, kind, len(templates), send, metadata, read, finish
+        trace, number, source, kind, len(templates), send, metadata, read, finish, stages=stages
     )
 
 
@@ -189,7 +191,9 @@ def handoff_action(trace, number, source, kind, templates, send, metadata, *, sa
     return result
 
 
-def measure_visible(trace, number, source, kind, count, send, metadata, read, finish=None):
+def measure_visible(
+    trace, number, source, kind, count, send, metadata, read, finish=None, *, stages=None
+):
     observations = [None] * count
     samples = 0
     captured_us = 0
@@ -233,10 +237,17 @@ def measure_visible(trace, number, source, kind, count, send, metadata, read, fi
         )
     if finish is not None and not record["timeout"]:
         record.update(finish())
+    if stages is not None and not record["timeout"]:
+        try:
+            stages.observe(record, start, end)
+        except ValueError as error:
+            record["stage_error"] = str(error)
     trace.write(json.dumps(record) + "\n")
     trace.flush()
     if record["timeout"]:
         raise TimeoutError(record)
+    if "stage_error" in record:
+        raise ValueError(record["stage_error"])
     return record
 
 
@@ -507,7 +518,8 @@ def split_frame(actor, preview):
 
 
 def mixed_trials(
-    trace, rounds, templates, focus, title, pointer, articles, metadata, stall=None, offset=0
+    trace, rounds, templates, focus, title, pointer, articles, metadata,
+    stall=None, offset=0, stages=None
 ):
     count = len(templates)
     base, loads = articles
@@ -544,6 +556,7 @@ def mixed_trials(
                 send,
                 dict(metadata, rows=expected, **paused, **extra),
                 lambda: snapshot(expected),
+                stages=stages,
             )
         )
 
@@ -705,7 +718,7 @@ def observe_failure(loads, path):
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
     stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
-    hidden=False,
+    hidden=False, record_stages=False,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
@@ -718,6 +731,7 @@ def trial(
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
         site(mixed=bool(mix)) as (base, loads),
+        stage_capture(root, record_stages) as stages,
         browser_display(
             root,
             count,
@@ -747,6 +761,8 @@ def trial(
             wait_for(lambda expected=i: len(windows(APP)) == expected, seconds=15)
         arrange_row(APP, count, WIDTH, HEIGHT)
         peers = sorted(windows(APP), key=lambda p: p["rect"]["x"])
+        if stages:
+            stages.attach(browsers, peers)
         for i, window in enumerate(peers):
             rect = window["rect"]
             if (rect["x"], rect["y"], rect["width"], rect["height"]) != (
@@ -854,6 +870,7 @@ def trial(
                 trace, mix, templates, focus, title, pointer, (base, loads), metadata,
                 stall=pause if stall_seconds is not None else None,
                 offset=offset,
+                stages=stages,
             )
         return pair_trials(
             trace,
@@ -875,6 +892,7 @@ def trial(
             ),
             middle=lambda: control(pointer, "middle"),
             toggle=wayland_toggle if hidden else None,
+            stages=stages,
             route=route_control(profiles, count) if os.getenv("MELLOW_TEST_HANDOFF") else None,
         )
 
@@ -982,6 +1000,7 @@ def pair_trials(
     middle,
     toggle=None,
     route=None,
+    stages=None,
 ):
     count = len(templates)
     base, loads = article
@@ -992,7 +1011,7 @@ def pair_trials(
         if route is not None:
             return {"route": route}
         if toggle is None:
-            return {}
+            return {"stages": stages} if stages else {}
         focus(peer)
         toggle()
         wait_for(lambda: collapsed(sample(count)[2][peer]))
@@ -1138,9 +1157,17 @@ def main():
         "--failure-frame", type=Path,
         help="Save a PNG of the private test display if the trial fails",
     )
+    parser.add_argument(
+        "--stages", action="store_true",
+        help="Measure the local save, relay commit and each peer's apply time on one Linux clock",
+    )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
     handoff = bool(os.getenv("MELLOW_TEST_HANDOFF"))
+    if args.stages and (handoff or any(
+        v is not None for v in (args.hidden, args.resume, args.upload)
+    )):
+        parser.error("Use --stages with --pairs or --mix on a continuous link.")
     if handoff and any(v is not None for v in (
         args.hidden, args.mix, args.resume, args.upload, args.folder_tabs,
     )):
@@ -1196,6 +1223,7 @@ def main():
             args.direct_tls,
             args.failure_frame,
             args.hidden is not None,
+            record_stages=args.stages,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1240,6 +1268,13 @@ def main():
     if args.stall_renderer is not None:
         summary["seconds_before_edit"] = args.stall_renderer
         summary.update(suspended_stats(rows))
+    if args.stages:
+        summary["stages"] = {
+            field.removesuffix("_us"): describe(rows, field)
+            for field in (
+                "saved_us", "relay_us", "last_apply_us", "save_to_relay_us", "max_paint_delay_us"
+            )
+        }
     if traffic:
         total = traffic["to_relay"] + traffic["from_relay"]
         summary["traffic"] = dict(
