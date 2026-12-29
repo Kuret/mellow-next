@@ -89,11 +89,11 @@ def guide(send, check):
     check(lambda image: not any(last_stop(image, left) for left in edges))
 
 
-def interactive(work, site, command, exercise):
+def interactive(work, exercise, *command):
     with headless_display(work, WIDTH, HEIGHT) as start:
         pointer = start("pointer", POINTER, work, stdin=sp.PIPE)
         wait_for(has_pointer)
-        browser = start("sample", command, "--site", site)
+        browser = start("sample", *command)
 
         def send(action):
             pointer.stdin.write((action + "\n").encode())
@@ -146,10 +146,28 @@ def capture(work, site, command, zoom, expected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    version = parser.add_mutually_exclusive_group()
+    version.add_argument(
+        "--native-guide",
+        type=Path,
+        help="path to the desktop built with ladybird-guide",
+    )
+    version.add_argument(
         "--kit", type=Path, help="directory of the extracted Mellow-Ladybird lab"
     )
     args = parser.parse_args()
+    if args.native_guide:
+        with tempfile.TemporaryDirectory() as work:
+            interactive(
+                Path(work),
+                guide,
+                args.native_guide.resolve(),
+                "--compare-guide",
+                "Ladybird,Chromium,Gecko,WebKit",
+                "100",
+            )
+        print("The guide switched walks and scrolled both ways in all four panes.")
+        return
     command = (
         args.kit.resolve() / "Mellow-Ladybird"
         if args.kit
@@ -174,11 +192,11 @@ def main():
         sample(site)
         capture(root, site, command, 100, "0878b3")
         capture(root, site, command, 125, "4b3573")
-        interactive(root, site, command, controls)
+        interactive(root, controls, command, "--site", site)
         if args.kit:
             trial = root / "guide"
             trial.mkdir()
-            interactive(trial, args.kit.resolve() / "example", command, guide)
+            interactive(trial, guide, command, "--site", args.kit.resolve() / "example")
             print("The guide switched walks and scrolled both ways in all four panes.")
         print(
             "Gecko and Ladybird saved a comparison. All four engines followed the hover and click."
