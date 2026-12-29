@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/gpui_renderer_wgpu", "vendor/gpui_renderer_d3d11", "vendor/gpui_platform_windows"]
+exclude = ["vendor/gpui_renderer_wgpu", "vendor/gpui_renderer_d3d11", "vendor/gpui_platform_windows", "vendor/gpui_platform_linux"]
 resolver = "3"
 
 [workspace.package]
@@ -45,6 +45,7 @@ debug = 0
 gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 [profile.release]
 strip = "debuginfo"
