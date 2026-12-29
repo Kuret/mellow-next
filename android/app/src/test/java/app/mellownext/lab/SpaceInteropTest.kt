@@ -5,6 +5,7 @@ import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeNotNull
@@ -98,7 +99,7 @@ class SpaceInteropTest {
         val protected =
             owner.createNamedProtected(owner.beginProtected(), "Ferries", password).retain()
         val isolated = owner.createIsolated("Cabins").retain()
-        owner.openUrl("", "https://shared.test/one")
+        val shared = owner.openUrl("", "https://shared.test/one")
         val cabin = isolated.openUrl("", "https://cabin.test/one")
         val ferry = protected.openUrl("", "https://ferry.test/one")
         protected.rememberVisit(ferry.id, ferry.navigationId)
@@ -125,9 +126,52 @@ class SpaceInteropTest {
             assertTrue(first.sidebar().locked)
         }
         swiftPeers.forEach { it.expect("locked") }
+        reader.setOnline(false)
+        waitFor("Kotlin offline") { !reader.sidebar().connected && !witness.sidebar().connected }
+        reader.perform(Action.RENAME, shared.id, "Passenger guide")
+        assertEquals(1uL, reader.sidebar().pending)
+        owner.perform(Action.RENAME, shared.id, "Route map")
+        isolated.perform(Action.RENAME, cabin.id, "Cliff cabin")
         protected.navigate(ferry.id, ferry.navigationId, "https://ferry.test/two")
         isolated.navigate(cabin.id, cabin.navigationId, "https://cabin.test/two")
         owner.openUrl("", "https://shared.test/two")
+        waitFor("online names") {
+            synced(locked) { view -> view.rows.any { it.title == "Route map" } } &&
+                synced(open) { it.rows.singleOrNull()?.title == "Cliff cabin" }
+        }
+        reader.setOnline(true)
+        waitFor("conflict on the phone") {
+            val state = reader.sidebar()
+            state.connected &&
+                state.pending == 0uL &&
+                state.conflicts == 1uL &&
+                reader.editReviews("").size == 1
+        }
+        assertTrue(witness.editReviews("").isEmpty())
+        assertTrue(owner.editReviews("").isEmpty())
+        val phone = BrowserState(reader)
+        try {
+            val review = reader.editReviews(phone.side.spaceId).single()
+            assertEquals("Passenger guide", review.mine)
+            assertEquals("Route map", review.current)
+            phone.show(Card.EditReviews)
+            phone.reviewEdit(review)
+            phone.dismiss()
+            phone.resolveEdit(review, true)
+            runBlocking { phone.drain() }
+            assertEquals(review, reader.editReviews("").single())
+            phone.show(Card.EditReviews)
+            phone.reviewEdit(review)
+            assertEquals(Card.ResolveEdit, phone.sheet?.card)
+            phone.resolveEdit(review, false)
+            runBlocking { phone.drain() }
+            assertNull(phone.sheet)
+            assertTrue(reader.editReviews("").isEmpty())
+            assertEquals("Route map", phone.side.item(shared.id)?.title)
+            assertEquals(0uL, phone.side.pending)
+        } finally {
+            phone.close()
+        }
         waitFor("navigation while locked") {
             synced(witness) { it.rows.singleOrNull()?.url == "https://ferry.test/two" } &&
                 synced(open) { it.rows.singleOrNull()?.url == "https://cabin.test/two" } &&
@@ -149,6 +193,12 @@ class SpaceInteropTest {
                                 row.title == "Ferry at dawn"
                         }
                 }
+            }
+        }
+        waitFor("Swift resolution") {
+            listOf(isolated, open).all { session ->
+                synced(session) { it.rows.singleOrNull()?.title == "Forest lodge" } &&
+                    session.editReviews("").isEmpty()
             }
         }
         val returning = witness.sidebar().rows.single { it.url == "https://ferry.test/return" }

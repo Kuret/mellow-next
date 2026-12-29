@@ -40,7 +40,8 @@ struct BindingSmoke {
 
   // Three Kotlin peers and two Swift peers share one disposable relay.
   // Wait on state, not delays, and put no URLs or credentials on the pipe.
-  static func exerciseSpaces(directory: String, profile: String, offline: Bool) throws {
+  @MainActor
+  static func exerciseSpaces(directory: String, profile: String, offline: Bool) async throws {
     let owner = try Session.open(directory: directory, profile: profile)
     func meet(_ event: String) throws {
       try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
@@ -84,6 +85,9 @@ struct BindingSmoke {
         let tab = secret.sidebar().rows[0]
         _ = try secret.perform(action: .rename, selected: tab.id, value: "Ferry at dawn")
         precondition(secret.sidebar().pending == 1)
+        let cabin = isolated.sidebar().rows[0]
+        _ = try isolated.perform(action: .rename, selected: cabin.id, value: "Forest lodge")
+        precondition(isolated.sidebar().pending == 1)
       }
       try owner.lockProtectedSpaces()
       precondition(secret.sidebar().locked && secret.sidebar().rows.isEmpty)
@@ -98,7 +102,31 @@ struct BindingSmoke {
       owner.setOnline(online: true)
     }
     waitFor("other Spaces while locked") {
-      synced(owner, "shared.test/two") && synced(isolated, "cabin.test/two")
+      let state = isolated.sidebar()
+      return synced(owner, "shared.test/two") && state.connected && state.pending == 0
+        && state.conflicts == (offline ? 1 : 0)
+        && state.rows.first?.url == "https://cabin.test/two"
+    }
+    if offline {
+      precondition(owner.editReviews(space: "").isEmpty)
+      let reviews = isolated.editReviews(space: "")
+      precondition(reviews.count == 1)
+      let review = reviews[0]
+      precondition(review.current == "Cliff cabin" && review.mine == "Forest lodge")
+      let browser = Browsing(session: isolated)
+      browser.resolveEdit(review, useMine: false)
+      await browser.drain()
+      precondition(isolated.editReviews(space: "") == reviews)
+      browser.sheet = .history
+      browser.resolveEdit(review, useMine: true)
+      await browser.drain()
+      precondition(browser.sheet == nil && browser.message != nil)
+      precondition(isolated.editReviews(space: "").isEmpty)
+      browser.dispose()
+    }
+    waitFor("chosen name") {
+      let state = isolated.sidebar()
+      return state.connected && state.pending == 0 && state.rows.first?.title == "Forest lodge"
     }
     precondition(owner.findTabs(space: "", query: "ferry", limit: 10).isEmpty)
     precondition(isolated.findTabs(space: "", query: "ferry", limit: 10).isEmpty)
@@ -257,7 +285,7 @@ struct BindingSmoke {
       }
     #endif
     if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--spaces" {
-      try exerciseSpaces(
+      try await exerciseSpaces(
         directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],
         offline: CommandLine.arguments[4] == "offline")
       return
