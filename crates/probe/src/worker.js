@@ -9,7 +9,7 @@ async function checkRequests() {
   const control = await local("/worker-control/@id")
   if (!control.ok) throw new Error("Missing control response")
   await Promise.allSettled([
-    local("/ads/@id/worker-direct"),
+    local("@direct"),
     local("/worker-via/@id")
   ])
   await local("/audit/@id/worker-done")

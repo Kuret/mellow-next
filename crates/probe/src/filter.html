@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local filter check</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif }
+body { margin: 18px }
+.ad-slot { padding: 6px; border: 1px dashed currentColor }
+</style>
+<p id="status">Checking requests…</p>
+<div id="slot" class="ad-slot">Sample ad</div>
+<script src="/assets/@id/control.js"></script>
+<script src="/assets/@id/ads/cbr.js"></script>
+<script>
+const report = event => fetch('/audit/@id/' + event).then(r => r.json())
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function checkWorker() {
+  let registration
+  try {
+    registration = await navigator.serviceWorker.register(
+      '/worker/@id/' + crypto.randomUUID() + '/check.js', { updateViaCache: 'none' })
+    for (let i = 0; i < 80; i++) {
+      if ((await report('read')).worker_done > 0) return
+      await delay(100)
+    }
+  } catch {
+    // The test distinguishes a missing worker from a worker that blocked both requests.
+  } finally {
+    if (registration) await registration.unregister().catch(() => {})
+  }
+  await report('worker-error')
+}
+async function check() {
+  const status = document.getElementById('status')
+  if (!window.controlLoaded) {
+    status.textContent = 'Control script missing'
+    return
+  }
+  // Creating the redirect here keeps the speculative loader from issuing
+  // a second copy of the same request when the final script is blocked.
+  await new Promise(done => {
+    const script = document.createElement('script')
+    script.onload = script.onerror = done
+    script.src = '/via/@id'
+    document.head.append(script)
+  })
+  const hits = await report('ready')
+  status.textContent = hits.redirect === 0 ? 'Redirect missing'
+    : hits.direct || hits.redirected ? 'Test requests reached the server' : 'Test requests blocked'
+  await Promise.all([checkWorker(), delay(1500)])
+  if (getComputedStyle(document.getElementById('slot')).display === 'none') await report('cosmetic')
+  await report('worker-result')
+}
+check()
+</script>
+</html>

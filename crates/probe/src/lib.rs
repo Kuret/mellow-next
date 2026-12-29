@@ -119,6 +119,12 @@ impl Probe {
         self.case(if isolated { "isolated" } else { "ordinary" })
     }
 
+    /// Use script and worker paths recognized by the signed extension's
+    /// stock lists. No injected test rules and no third-party origin.
+    pub fn filter_page(&self) -> (Uuid, String) {
+        self.case("filter")
+    }
+
     pub fn linked(&self) -> (Uuid, String) {
         self.case("linked")
     }
@@ -156,6 +162,12 @@ impl Probe {
         );
         (id, format!("http://{}/case/{id}/{space}", self.bound))
     }
+    pub fn filter_counters(&self, id: Uuid) -> Option<Counters> {
+        let visits = self.visits.0.lock().unwrap();
+        let visit = visits.get(&id)?;
+        (visit.marker == "filter").then_some(visit.counts)
+    }
+
     pub fn counters(&self, id: Uuid) -> Option<Counters> {
         self.visits.0.lock().unwrap().get(&id).map(|v| v.counts)
     }
@@ -175,6 +187,10 @@ fn routes(visits: Visits) -> Router {
         .route("/case/{id}/{space}", get(page))
         .route("/assets/{id}/control.js", get(control))
         .route("/assets/{id}/sample.png", get(icon))
+        .route("/assets/{id}/ads/cbr.js", get(direct))
+        .route("/assets/{id}/via/ads/cbr.js", get(redirected))
+        .route("/ads/!rotator/{id}/direct", get(worker_direct))
+        .route("/ads/!rotator/{id}/via", get(worker_redirected))
         .route("/ads/{id}/banner.js", get(direct))
         .route("/via/{id}", get(redirect))
         .route("/ads/{id}/redirected.js", get(redirected))
@@ -234,6 +250,11 @@ async fn page(
         n.page += 1;
         n.engine_major = version.unwrap_or_default();
     })?;
+    if space == "filter" {
+        return Ok(Html(
+            include_str!("filter.html").replace("@id", &id.to_string()),
+        ));
+    }
     Ok(Html(
         include_str!("probe.html")
             .replace(
@@ -292,7 +313,12 @@ async fn redirect(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, StatusCode> {
     v.touch(id, |n| n.redirect += 1)?;
-    Ok(Redirect::temporary(&format!("/ads/{id}/redirected.js")))
+    let destination = if v.marker(id)? == "filter" {
+        format!("/assets/{id}/via/ads/cbr.js")
+    } else {
+        format!("/ads/{id}/redirected.js")
+    };
+    Ok(Redirect::temporary(&destination))
 }
 async fn redirected(
     State(v): State<Visits>,
@@ -306,10 +332,16 @@ async fn worker(
     State(v): State<Visits>,
     Path((id, _generation)): Path<(Uuid, Uuid)>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    v.touch(id, |_| {})?;
+    let path = if v.marker(id)? == "filter" {
+        "/ads/!rotator/@id/direct"
+    } else {
+        "/ads/@id/worker-direct"
+    };
     Ok((
         [(header::CONTENT_TYPE, "application/javascript")],
-        include_str!("worker.js").replace("@id", &id.to_string()),
+        include_str!("worker.js")
+            .replace("@direct", path)
+            .replace("@id", &id.to_string()),
     ))
 }
 
@@ -334,7 +366,12 @@ async fn worker_redirect(
     Path(id): Path<Uuid>,
 ) -> Result<Redirect, StatusCode> {
     v.touch(id, |n| n.worker_redirect += 1)?;
-    Ok(Redirect::temporary(&format!("/ads/{id}/worker-redirected")))
+    let destination = if v.marker(id)? == "filter" {
+        format!("/ads/!rotator/{id}/via")
+    } else {
+        format!("/ads/{id}/worker-redirected")
+    };
+    Ok(Redirect::temporary(&destination))
 }
 
 async fn worker_redirected(
@@ -546,6 +583,69 @@ mod tests {
         assert_eq!(body, include_str!("linked.html"));
         run.clear();
         assert_eq!(get(id).await.unwrap().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn only_filter_cases_use_the_extensions_stock_rules() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.filter_page();
+        let (old, _) = run.open(false);
+        let router = routes(run.visits.clone());
+        let get = |path: String| {
+            router
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+        };
+        let body = |response: axum::response::Response| async {
+            let bytes = axum::body::to_bytes(response.into_body(), 8192)
+                .await
+                .unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        };
+        assert_eq!(
+            get(format!("/case/{old}/filter")).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        let script = format!("/assets/{id}/ads/cbr.js");
+        let html = body(get(format!("/case/{id}/filter")).await.unwrap()).await;
+        assert!(html.contains(&script));
+        let via = get(format!("/via/{id}")).await.unwrap();
+        let destination = format!("/assets/{id}/via/ads/cbr.js");
+        assert_eq!(via.headers()[header::LOCATION], destination);
+        for path in [script, destination] {
+            assert_eq!(get(path).await.unwrap().status(), StatusCode::OK);
+        }
+        let worker = |case| get(format!("/worker/{case}/{}/check.js", Uuid::new_v4()));
+        let path = format!("/ads/!rotator/{id}/direct");
+        assert!(body(worker(id).await.unwrap()).await.contains(&path));
+        assert!(
+            body(worker(old).await.unwrap())
+                .await
+                .contains(&format!("/ads/{old}/worker-direct"))
+        );
+        let redirect = get(format!("/worker-via/{id}")).await.unwrap();
+        let target = format!("/ads/!rotator/{id}/via");
+        assert_eq!(redirect.headers()[header::LOCATION], target);
+        for path in [path, target] {
+            assert_eq!(get(path).await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            run.counters(id),
+            Some(Counters {
+                page: 1,
+                direct: 1,
+                redirect: 1,
+                redirected: 1,
+                worker_direct: 1,
+                worker_redirect: 1,
+                worker_redirected: 1,
+                ..Counters::default()
+            })
+        );
+        assert_eq!(run.filter_counters(old), None);
+        assert_eq!(run.filter_counters(id), run.counters(id));
+        run.clear();
+        assert_eq!(run.filter_counters(id), None);
     }
 
     #[tokio::test]
