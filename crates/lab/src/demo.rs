@@ -1,5 +1,6 @@
 //! One command for a disposable same-machine trial. Bind before writing any
 //! credentials so that another local listener can never take the chosen port.
+use crate::traffic::Traffic;
 use anyhow::{Context, Result, ensure};
 use axum::serve::ListenerExt;
 use mellow_relay::{Log, router};
@@ -36,7 +37,11 @@ async fn serve(
         log,
         _link,
     }: Local,
+    traffic: Option<Traffic>,
 ) -> std::io::Result<()> {
+    if let Some(stats) = traffic {
+        return axum::serve(stats.listen(listener), router(log)).await;
+    }
     axum::serve(
         listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
@@ -46,22 +51,43 @@ async fn serve(
     .await
 }
 
-pub async fn local(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<()> {
-    serve(prepare(profiles, count, rtt).await?).await?;
+pub async fn local(
+    profiles: &Path,
+    count: usize,
+    rtt: Option<u64>,
+    traffic: Option<Traffic>,
+) -> Result<()> {
+    let server = serve(prepare(profiles, count, rtt).await?, traffic.clone());
+    if let Some(stats) = traffic {
+        // Only the explicit measurement mode takes control of stdin.
+        let relay = tokio::spawn(server);
+        for line in std::io::stdin().lines() {
+            ensure!(line? == "traffic", "Expected a traffic request.");
+            stats.report()?;
+        }
+        relay.abort();
+    } else {
+        server.await?;
+    }
     Ok(())
 }
 
 /// Use a fresh loopback-only relay. The author sees exactly the profiles
 /// created here, never a path to a user's existing account or site data.
-pub async fn with_author(profiles: &Path, count: usize, rtt: Option<u64>) -> Result<()> {
+pub async fn with_author(
+    profiles: &Path,
+    count: usize,
+    rtt: Option<u64>,
+    traffic: Option<Traffic>,
+) -> Result<()> {
     ensure!(matches!(count, 2 | 5), "Choose two or five test windows.");
     let server = prepare(profiles, count + 1, rtt).await?;
     let profile = serde_json::from_reader(std::fs::File::open(
         profiles.join(format!("peer-{}.mellow.json", count + 1)),
     )?)?;
-    let relay = tokio::spawn(serve(server));
+    let relay = tokio::spawn(serve(server, traffic.clone()));
     let client = mellow_sync::Client::start(&profiles.join("author.sqlite"), profile)?;
-    let result = super::bench::sidebar(client).await;
+    let result = super::bench::sidebar(client, traffic).await;
     relay.abort();
     result
 }
@@ -76,7 +102,7 @@ pub async fn run(count: usize) -> Result<()> {
     );
     let root = tempfile::Builder::new().prefix("mellow-demo-").tempdir()?;
     let profiles = root.path().join("profiles");
-    let server = serve(prepare(&profiles, count, None).await?);
+    let server = serve(prepare(&profiles, count, None).await?, None);
     println!("This demo is temporary. Closing all windows deletes the test profiles.");
     let mut windows = JoinSet::new();
     for index in 1..=count {

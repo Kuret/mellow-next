@@ -35,7 +35,7 @@ fn edit(index: u64, model: &Model) -> Command {
     sample_in(index - round - 1, model, space).1
 }
 
-pub async fn sidebar(client: Client) -> Result<()> {
+pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -> Result<()> {
     let state = until(&client, |s| s.connection == Connection::Connected).await?;
     ensure!(
         state.applied == 0 && state.pending == 0,
@@ -45,12 +45,18 @@ pub async fn sidebar(client: Client) -> Result<()> {
     io::stdout().flush()?;
     // The local harness drives one batch at a time. It does not get
     // credentials from the user or accept arbitrary network commands.
-    for (round, line) in io::stdin().lines().enumerate() {
-        ensure!(
-            round < 1000 && line? == "batch",
-            "Expected a batch request."
-        );
-        let start = round as u64 * MISSED;
+    let mut round = 0;
+    for line in io::stdin().lines() {
+        let line = line?;
+        if line == "traffic"
+            && let Some(stats) = &traffic
+        {
+            stats.report()?;
+            continue;
+        }
+        ensure!(round < 1000 && line == "batch", "Expected a batch request.");
+        let start = round * MISSED;
+        round += 1;
         ensure!(
             client.snapshot().applied == start,
             "The display trial received an unexpected edit."
