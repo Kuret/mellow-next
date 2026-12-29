@@ -33,6 +33,8 @@ class GestureTrialTest {
         MissingToggle,
         WrongTogglePane,
         ToggleTouch,
+        MissingSample,
+        DuplicateSample,
         Capture,
         Navigation,
         Cancel,
@@ -50,6 +52,7 @@ class GestureTrialTest {
             val engines = List(2) { TestComparisonEngine() }
             val stages = mutableListOf<GestureStage>()
             val led = mutableListOf<Int>()
+            val samples = IntArray(2)
             val widths = listOf(160, 280)
             var height = 180
             var restored = false
@@ -79,7 +82,14 @@ class GestureTrialTest {
                         return@connect
                     }
                     val at = question.getJSONObject("at")
-                    val field = at.getInt("x") > 39000
+                    val purpose = question.getString("purpose")
+                    val sample = purpose == "SampleField" || purpose == "InsertSample"
+                    if (sample) {
+                        assertTrue(at.getInt("x") > 39000)
+                        assertEquals(GestureStage.Sample, stages.last())
+                        if (purpose == "InsertSample") samples[i]++
+                    }
+                    val field = !sample && at.getInt("x") > 39000
                     if (field) led.add(i)
                     val result =
                         when {
@@ -143,6 +153,12 @@ class GestureTrialTest {
                                         fault == Fault.ToggleTouch &&
                                         stages.lastOrNull() == GestureStage.Toggle ->
                                         "Button touched"
+                                    samples[i] > 1 ||
+                                        (samples[i] == 1 &&
+                                            i == 0 &&
+                                            fault == Fault.DuplicateSample) -> "Wrong sample"
+                                    samples[i] == 1 && (i == 0 || fault != Fault.MissingSample) ->
+                                        "Sample inserted"
                                     else -> "Linked $taps $edge"
                                 },
                             )
@@ -153,6 +169,7 @@ class GestureTrialTest {
                 assertTrue(restored)
                 assertTrue(views.all { it.height == 180 })
                 assertEquals(listOf(0, 1), led)
+                assertArrayEquals(intArrayOf(1, 1), samples)
                 for ((i, engine) in engines.withIndex()) {
                     val presses = engine.touches.filter { it.first == MotionEvent.ACTION_DOWN }
                     assertEquals(4, presses.size)
@@ -185,6 +202,8 @@ class GestureTrialTest {
                 Fault.MissingToggle to GestureIssue.Toggle,
                 Fault.WrongTogglePane to GestureIssue.Toggle,
                 Fault.ToggleTouch to GestureIssue.Toggle,
+                Fault.MissingSample to GestureIssue.Sample,
+                Fault.DuplicateSample to GestureIssue.Sample,
                 Fault.Capture to GestureIssue.Frames,
                 Fault.Navigation to GestureIssue.Page,
             )) {

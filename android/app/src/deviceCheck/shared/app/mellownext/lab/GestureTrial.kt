@@ -19,6 +19,7 @@ internal enum class GestureStage(val task: String) {
     Up("Scrolling up in GeckoView"),
     SecondField("Checking that GeckoView pauses at a text field"),
     Toggle("Checking that the engines pause at buttons with different pressed states"),
+    Sample("Inserting “Café 42” once in each empty text field"),
 }
 
 internal enum class GestureIssue(val explanation: String) {
@@ -33,13 +34,14 @@ internal enum class GestureIssue(val explanation: String) {
     Frames("The capture didn’t show the expected button and field colors."),
     Guard("Input reached the text field or didn’t pause before it."),
     Toggle("The engines didn’t pause before a tap on buttons with different pressed states."),
+    Sample("One or both engines didn’t insert “Café 42” exactly once."),
 }
 
 internal class GestureFailure(val issue: GestureIssue) : IllegalStateException(issue.explanation)
 
 /**
  * The only input path is the leading ComparisonView. Both native children must report their own tap
- * count and the edge of their nested list. Never inspect a personal page or send text.
+ * count and the edge of their nested list. Only the local page receives the fixed sample.
  */
 internal class GestureTrial(
     private val pair: MobileComparison,
@@ -59,6 +61,7 @@ internal class GestureTrial(
             throw GestureFailure(GestureIssue.Page)
         if (pages.any { it.title == "Field touched" }) throw GestureFailure(GestureIssue.Guard)
         if (pages.any { it.title == "Button touched" }) throw GestureFailure(GestureIssue.Toggle)
+        if (pages.any { it.title == "Wrong sample" }) throw GestureFailure(GestureIssue.Sample)
         if (pair.reason != null && pair.reason != expected)
             throw GestureFailure(GestureIssue.Stopped)
     }
@@ -139,9 +142,12 @@ internal class GestureTrial(
         }
     }
 
-    private suspend fun tap(expected: ComparisonPause? = null) {
+    private suspend fun tap(
+        expected: ComparisonPause? = null,
+        field: Boolean = expected == ComparisonPause.SENSITIVE,
+    ) {
         val start = SystemClock.uptimeMillis()
-        val x = if (expected == ComparisonPause.SENSITIVE) .75f else .25f
+        val x = if (field) .75f else .25f
         touch(MotionEvent.ACTION_DOWN, x, .2f, start)
         advance(60, expected)
         touch(MotionEvent.ACTION_UP, x, .2f, start)
@@ -208,5 +214,21 @@ internal class GestureTrial(
         pair.link(1)
         check(pair.leader == 1 && pair.reason == null)
         guard(2, "top", toggle = true)
+        progress(GestureStage.Sample)
+        pair.link(0)
+        pages.forEachIndexed { index, page -> page.lifecycle(true, index == pair.leader) }
+        pair.toggleField()
+        if (pair.fieldChoice == null) throw GestureFailure(GestureIssue.Sample)
+        tap(field = true)
+        repeat(200) {
+            advance(30)
+            if (
+                pair.fieldChoice == null &&
+                    !pair.ticking &&
+                    pages.all { it.title == "Sample inserted" }
+            )
+                return
+        }
+        throw GestureFailure(GestureIssue.Sample)
     }
 }
