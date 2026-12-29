@@ -136,7 +136,7 @@ pub fn activate(data: &Path) -> Result<()> {
     let path = endpoint(data, None)?;
     ensure!(
         transport::send(&path, ACTIVATE)? == 1,
-        "Couldn’t activate the open window."
+        "Couldn’t activate the open browser window."
     );
     Ok(())
 }

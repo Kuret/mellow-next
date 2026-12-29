@@ -21,27 +21,27 @@ impl Review {
     pub(super) fn header(self) -> (&'static str, &'static str) {
         match self {
             Self::Current(State::Available(_)) => (
-                "Add Mellow Next to Applications?",
+                "Add Mellow Next to the applications menu?",
                 "This lists Mellow Next for HTTP and HTTPS links on your account. Your desktop chooses the default browser. Links open in Preview. Use test pages only.",
             ),
             Self::Current(State::Registered(_)) => (
                 LABEL,
-                "This copy is listed in Applications. Remove the listing before you move the folder or change the launch options.",
+                "This copy is in the applications menu. Remove the listing before you move the folder or change the launch options.",
             ),
             Self::Current(State::Conflict) => (
                 "Can’t change the desktop entry",
                 "Check for another copy of Mellow Next or a custom desktop entry. The applications folder must be private to your account.",
             ),
             Self::Current(State::Unavailable) => (
-                "Can’t add this copy to Applications",
+                "Can’t add this copy to the applications menu",
                 "Extract the complete Linux archive to a folder without % or = in its path. Open Mellow Next from that folder.",
             ),
             Self::Remove => (
-                "Remove Mellow Next from Applications?",
-                "If Mellow Next is your default browser, choose another one first. Your tabs and site data will stay here.",
+                "Remove Mellow Next from the applications menu?",
+                "If Mellow Next is your default browser, choose another one in your desktop settings first. Your tabs and site data will stay here.",
             ),
             Self::Failed => (
-                "Couldn’t update Applications",
+                "Couldn’t update the listing",
                 "Check that you can write to your applications folder and try again.",
             ),
         }
@@ -57,7 +57,7 @@ impl Review {
         let options = |selection: Options| match (selection.ubo, selection.webkit) {
             (false, false) => "Standard launch",
             (true, false) => "Chromium with uBlock Origin",
-            (false, true) => "Includes WebKit",
+            (false, true) => "Standard launch with WebKit",
             (true, true) => "Chromium with uBlock Origin, plus WebKit",
         };
         match self {
@@ -65,7 +65,7 @@ impl Review {
                 cancel,
                 Entry::new(
                     "plus",
-                    "Add to Applications",
+                    "Add to applications menu",
                     Op::ConfigureLinks(Action::Register),
                 )
                 .note(options(selection)),
@@ -103,7 +103,7 @@ impl Browser {
             Action::Register | Action::Remove => {
                 match registration::change(matches!(action, Action::Register)) {
                     Ok(State::Available(_)) if matches!(action, Action::Remove) => {
-                        self.tell("Removed Mellow Next from Applications.");
+                        self.tell("Removed Mellow Next from the applications menu.");
                         return;
                     }
                     Ok(state) => Review::Current(state),
