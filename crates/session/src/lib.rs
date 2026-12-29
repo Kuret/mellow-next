@@ -30,6 +30,8 @@ pub use protected::{AddressMove, IsolatedEntry, ProtectedEntry, SpaceChoice, Spa
 pub use storage::DeviceStorage;
 pub use upload::{UploadPolicy, upload_policy, valid_upload_name};
 mod close_selection;
+mod conflicts;
+pub use conflicts::EditReview;
 mod local;
 pub use close_selection::CloseReview;
 #[cfg(test)]
