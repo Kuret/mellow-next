@@ -59,6 +59,7 @@ pub enum Purpose {
     AlignX,
     AlignY,
     Keyboard,
+    Viewport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,18 +108,46 @@ impl Target {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Reply {
-    pub id: NonZeroU32,
-    pub result: Result<Sample, Reason>,
+pub struct Viewport {
+    pub width: std::num::NonZeroU16,
+    pub height: std::num::NonZeroU16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Reply {
+    Hit {
+        id: NonZeroU32,
+        result: Result<Sample, Reason>,
+    },
+    Viewport {
+        id: NonZeroU32,
+        viewport: Viewport,
+    },
 }
 
 impl Reply {
+    pub fn id(self) -> NonZeroU32 {
+        match self {
+            Self::Hit { id, .. } | Self::Viewport { id, .. } => id,
+        }
+    }
+
+    /// A size report can never authorize a gesture, even if a renderer
+    /// returns it with the id of an outstanding hit test.
+    pub fn hit(self) -> Result<Sample, Reason> {
+        match self {
+            Self::Hit { result, .. } => result,
+            Self::Viewport { .. } => Err(Reason::Layout),
+        }
+    }
+
     pub fn json(self) -> String {
         serde_json::to_string(&self).expect("serializable comparison answer")
     }
 
     pub fn stopped(id: NonZeroU32, reason: Reason) -> Self {
-        Self {
+        Self::Hit {
             id,
             result: Err(reason),
         }

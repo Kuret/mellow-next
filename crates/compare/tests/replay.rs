@@ -29,10 +29,20 @@ fn inspect(d: &[Instruction], pane: usize) -> Probe {
 }
 
 fn ok(probe: Probe, at: Point) -> Reply {
-    Reply {
+    Reply::Hit {
         id: probe.id,
         result: Ok(Sample { at, target: MARK }),
     }
+}
+
+fn sample(reply: &mut Reply) -> &mut Sample {
+    let Reply::Hit {
+        result: Ok(sample), ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    sample
 }
 
 fn cycle(r: &mut Replay, now: u64, next: Action, purpose: Purpose) -> Vec<Instruction> {
@@ -144,7 +154,7 @@ fn mismatches_abort_before_either_engine_gets_the_click() {
             r.answer(
                 5,
                 1,
-                Reply {
+                Reply::Hit {
                     id: t.id,
                     result: Ok(Sample { at: THERE, target })
                 }
@@ -227,7 +237,7 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     let last = inspect(&r.tick(460), 0);
     assert_eq!(last.purpose, Purpose::AlignY);
     let mut changed = ok(last, HERE);
-    changed.result.as_mut().unwrap().target.offset = 11800;
+    sample(&mut changed).target.offset = 11800;
     let check = inspect(&r.answer(470, 0, changed), 1);
     assert_eq!(check.expected.unwrap().offset, 11800);
     assert!(r.answer(480, 1, ok(check, THERE)).is_empty());
@@ -241,7 +251,7 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     let s = inspect(&r.tick(954), 0);
     assert_eq!(s.purpose, Purpose::AlignX);
     let mut mismatched = ok(s, HERE);
-    mismatched.result.as_mut().unwrap().target.node = [0; 2];
+    sample(&mut mismatched).target.node = [0; 2];
     assert!(r.answer(955, 0, mismatched).is_empty());
     assert_eq!(r.stopped(), None);
 }
@@ -299,7 +309,7 @@ fn a_delayed_focus_change_after_press_never_retargets_or_duplicates_the_gesture(
         assert_ne!(again.id, p.id);
         let mut source = ok(again, HERE);
         if changed {
-            source.result.as_mut().unwrap().target.node = [0; 2];
+            sample(&mut source).target.node = [0; 2];
         }
         let commands = r.answer(20, 0, source);
         if changed {
@@ -380,7 +390,7 @@ fn a_scroll_recheck_can_never_target_a_different_control_or_obstruct_a_press() {
             "control" => {
                 let p = inspect(&r.tick(472), 0);
                 let mut elsewhere = ok(p, HERE);
-                elsewhere.result.as_mut().unwrap().target.node = [2, 3];
+                sample(&mut elsewhere).target.node = [2, 3];
                 assert!(r.answer(476, 0, elsewhere).is_empty());
             }
             "pause" => {
@@ -395,5 +405,38 @@ fn a_scroll_recheck_can_never_target_a_different_control_or_obstruct_a_press() {
                 .is_empty()
         );
         assert_eq!(r.stopped(), None);
+    }
+}
+#[test]
+fn measurements_never_authorize_an_input() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let m = r.viewport().unwrap();
+    assert_eq!(m.purpose, Purpose::Viewport);
+    let at = inspect(&r.input(2, 0, action(Action::Press)), 0);
+    let mut size = Reply::parse(r#"{"id":1,"viewport":{"width":712,"height":307}}"#).unwrap();
+    assert_eq!(size.id(), m.id);
+    assert_ne!(size.id(), at.id);
+    assert!(r.answer(3, 0, size).is_empty());
+    assert_eq!(r.stopped(), None);
+    assert_eq!(Reply::parse(&size.json()), Some(size));
+    let Reply::Viewport { ref mut id, .. } = size else {
+        panic!()
+    };
+    *id = at.id;
+    assert!(r.answer(4, 0, size).is_empty());
+    assert_eq!(
+        r.stopped(),
+        Some(Stopped {
+            pane: 0,
+            reason: Reason::Layout
+        })
+    );
+    for s in [
+        r#"{"id":1,"viewport":{"width":0,"height":480}}"#,
+        r#"{"id":1,"viewport":{"width":640,"height":65536}}"#,
+        r#"{"id":1,"viewport":{"width":640,"height":480,"url":"no"}}"#,
+        r#"{"id":1,"viewport":{"width":640,"height":480},"result":{"Err":"Layout"}}"#,
+    ] {
+        assert_eq!(Reply::parse(s), None);
     }
 }

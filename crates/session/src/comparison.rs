@@ -250,7 +250,7 @@ mod tests {
         let q = Probe::parse(s.question.as_deref().unwrap()).unwrap();
         let point = Point::from_ratio(0.8, 0.3).unwrap();
         let at = if q.expected.is_some() { point } else { q.at };
-        Reply {
+        Reply::Hit {
             id: q.id,
             result: Ok(Sample {
                 at,

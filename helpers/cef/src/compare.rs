@@ -66,7 +66,7 @@ fn evaluate(ctx: &V8Context, query: Probe) -> Option<Reply> {
         && value.is_string() == 1
     {
         Reply::parse(&CefString::from(&value.string_value()).to_string())
-            .filter(|reply| reply.id == query.id)
+            .filter(|reply| reply.id() == query.id)
     } else {
         None
     };

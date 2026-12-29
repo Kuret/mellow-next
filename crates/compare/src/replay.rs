@@ -314,12 +314,26 @@ impl Replay {
         self.inspect(step, None)
     }
 
+    // Hit tests and layout reads share one sequence. Never reuse an id
+    // while late replies can still arrive from these renderers.
+    fn next_id(&mut self) -> Option<NonZeroU32> {
+        self.next = self.next.checked_add(1)?;
+        NonZeroU32::new(self.next)
+    }
+
+    pub fn viewport(&mut self) -> Option<Probe> {
+        Some(Probe {
+            id: self.next_id()?,
+            purpose: Purpose::Viewport,
+            at: Point::default(),
+            expected: None,
+        })
+    }
+
     fn inspect(&mut self, step: Step, settling: Option<(Target, u8)>) -> Vec<Instruction> {
-        // Avoid ever reusing the nonce of an earlier request in this session.
-        let Some(next) = self.next.checked_add(1).and_then(NonZeroU32::new) else {
+        let Some(next) = self.next_id() else {
             return self.stop(self.leader, Reason::Interrupted);
         };
-        self.next = next.get();
         let wait = Waiting {
             step,
             id: next,
@@ -335,7 +349,7 @@ impl Replay {
             return Vec::new();
         };
         if pane >= self.count
-            || reply.id != wait.id
+            || reply.id() != wait.id
             || wait.hits[pane].is_some()
             || (pane != self.leader && wait.hits[self.leader].is_none())
         {
@@ -344,7 +358,7 @@ impl Replay {
         if now.saturating_sub(wait.step.entered) > MAX_WAIT_MS {
             return self.stop(pane, Reason::Timeout);
         }
-        let sample = match reply.result {
+        let sample = match reply.hit() {
             // The browser may have received the press while one compositor
             // still has its focus change queued. Recheck both documents and
             // the exact hit before moving or releasing. Never repeat a press.

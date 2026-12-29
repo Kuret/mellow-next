@@ -493,7 +493,7 @@ impl Page {
                         let reply = result
                             .as_deref()
                             .and_then(compare::Reply::parse)
-                            .filter(|reply| reply.id == id)
+                            .filter(|reply| reply.id() == id)
                             .unwrap_or_else(|| compare::Reply::stopped(id, compare::Reason::Page));
                         out.send(Event::Compared(reply));
                     },

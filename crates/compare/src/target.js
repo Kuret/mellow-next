@@ -13,6 +13,15 @@ function mellowTarget(doc, query) {
     )
       return fail("Page");
 
+    // Report layout pixels, including any classic scrollbars. This is the
+    // size a responsive layout sees, even when engine zoom is quantized.
+    if (purpose === "Viewport") {
+      const width = view.innerWidth;
+      const height = view.innerHeight;
+      if (!(width > 0 && height > 0)) return fail("Layout");
+      return { id, viewport: { width, height } };
+    }
+
     // Two small comparison checksums. These are transient equality hints.
     // The calling app must still check the committed URL of each live view.
     function fingerprint(value) {

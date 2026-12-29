@@ -53,10 +53,10 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
             }),
         );
         tab.wait(|e| {
-            matches!(e,E::Compared(reply) if reply.id==id && if sensitive {
-                reply.result == Err(Reason::Sensitive)
+            matches!(e,E::Compared(reply) if reply.id()==id && if sensitive {
+                reply.hit() == Err(Reason::Sensitive)
             } else {
-                reply.result.is_ok()
+                reply.hit().is_ok()
             })
         })
     };

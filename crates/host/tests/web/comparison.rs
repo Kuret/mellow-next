@@ -45,7 +45,7 @@ impl Pair {
             if let Some(i) = tab
                 .seen
                 .iter()
-                .position(|v| matches!(v,E::Compared(r) if r.id==probe.id))
+                .position(|v| matches!(v,E::Compared(r) if r.id()==probe.id))
                 && let E::Compared(r) = tab.seen.remove(i)
             {
                 return Ok(r);
@@ -110,7 +110,7 @@ impl Pair {
             self.tabs[i].host.web(A::Compare(probe));
             *offset = self
                 .wait_reply(i, probe)?
-                .result
+                .hit()
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?
                 .target
                 .offset;
@@ -266,6 +266,36 @@ fn comparison_checks_the_control_under_the_pointer_next_to_a_scrollbar() -> Resu
             clicks += 1;
             pair.title(&format!("Clicked {clicks}"))?;
         }
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn comparison_reads_each_css_viewport_at_the_active_zoom() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/gutter", site.origin))?;
+    for (percent, width, height) in [(100, 720, 460), (125, 576, 368), (100, 720, 460)] {
+        for lane in 0..2 {
+            let tab = &mut pair.tabs[lane];
+            tab.host.web(A::Zoom(percent));
+            let started = Instant::now();
+            loop {
+                let question = pair.replay.viewport().unwrap();
+                pair.tabs[lane].host.web(A::Compare(question));
+                let reply = pair.wait_reply(lane, question)?;
+                if matches!(reply, Reply::Viewport { viewport, .. }
+                    if viewport.width.get() == width && viewport.height.get() == height)
+                {
+                    break;
+                }
+                ensure!(
+                    started.elapsed() < Duration::from_secs(2),
+                    "{lane} at {percent}% reported {reply:?}"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        pair.apply(0.78, 0.32, Action::Motion)?;
     }
     Ok(())
 }
