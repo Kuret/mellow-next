@@ -150,6 +150,24 @@ struct BindingSmoke {
       precondition(observed.insert(store).inserted != visit.restored)
       precondition(!removed.contains(store))
       markers.append(visit.probe.url.components(separatedBy: "/").last!)
+      // Feed the test app's marker to the real write queue and icon store.
+      // Reading the asset via WebKit itself is covered only on a device.
+      precondition(!visit.receivedIcon)
+      let browser = visit.browser
+      browser.commit(visit.page, url: visit.probe.url, share: true)
+      browser.finished(visit.page, title: "Test", success: true)
+      let request = browser.icons.request(for: visit.page, in: browser)!
+      var pixels = Data(repeating: 0, count: 24 * 24 * 4)
+      browser.icons.receive(pixels.base64EncodedString(), request: request, in: browser)
+      await browser.drain()
+      precondition(!visit.receivedIcon)
+      browser.commit(visit.page, url: visit.probe.url, share: true)
+      browser.finished(visit.page, title: "Test", success: true)
+      let reload = browser.icons.request(for: visit.page, in: browser)!
+      for index in stride(from: 3, to: pixels.count, by: 4) { pixels[index] = 255 }
+      browser.icons.receive(pixels.base64EncodedString(), request: reload, in: browser)
+      await browser.drain()
+      precondition(visit.receivedIcon)
       var evidence = visit.origin.evidence(id: visit.probe.id)!
       for n: UInt32 in [1, 2] {
         evidence.ready = n

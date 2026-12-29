@@ -11,6 +11,13 @@
     let origin: Session
     let restored: Bool
 
+    var receivedIcon: Bool {
+      guard let row = browser.side.item(page.tab), let icon = browser.icons.lookup(row),
+        icon.width == 24, icon.height == 24, icon.bgra.count == 24 * 24 * 4
+      else { return false }
+      return icon.bgra.enumerated().allSatisfy { $0.element == ($0.offset % 4 == 3 ? 255 : 0) }
+    }
+
     func accepts(_ value: Evidence, requests: UInt32) -> Bool {
       let fresh: UInt32 = restored ? 0 : 1
       return (requests == 1 || requests == 2) && value.ready == requests
@@ -206,6 +213,7 @@
   struct SiteDataCheckView: View {
     @State private var active: SiteVisit?
     @State private var visit = 0
+    @State private var icons = 0
     @State private var status = "Preparing the local site…"
     @State private var running = false
     @State private var complete = false
@@ -219,12 +227,14 @@
           ProgressView(value: Double(visit), total: 16)
           Text(status)
             .monospacedDigit()
+          Text("Test icon loaded in \(icons) of 16 tabs.")
+            .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
           if let failure {
             Label(failure, systemImage: "exclamationmark.triangle")
               .foregroundStyle(.orange)
           } else if complete {
             Label(
-              "All 16 visits passed. The test stores were removed.",
+              "All 16 site data checks passed. The test stores were removed.",
               systemImage: "checkmark.circle"
             )
             .foregroundStyle(.green)
@@ -266,6 +276,13 @@
           guard let driver = sample.page.driver else { throw SiteCheckError.page }
           driver.reload()
           try await verify(sample, requests: 2)
+          // Collect icon results independently so a decoding problem cannot
+          // hide a failure in a later storage or lock check.
+          let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+          while !sample.receivedIcon && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+          }
+          if sample.receivedIcon { icons += 1 }
         }
         status = "Site data check complete"
         complete = true
@@ -293,15 +310,15 @@
     }
 
     private func explanation(_ error: Error) -> String {
-      guard let error = error as? SiteCheckError else { return "The test could not finish." }
+      guard let error = error as? SiteCheckError else { return "The test couldn’t finish." }
       switch error {
-      case .space: return "The browser could not switch Spaces."
+      case .space: return "The browser couldn’t switch Spaces."
       case .store: return "The browser used an unexpected site data store."
       case .tab: return "A tab did not open or close as expected."
-      case .page: return "WebKit could not load the test page."
+      case .page: return "WebKit couldn’t load the test page."
       case .timeout: return "The page did not report its results within 45 seconds."
       case .mismatch: return "The site data did not match the expected values."
-      case .cleanup: return "WebKit could not remove a test store."
+      case .cleanup: return "WebKit couldn’t remove a test store."
       }
     }
   }
