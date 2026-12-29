@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 @main
 struct MellowNextApp: App {
   var body: some Scene {
-    WindowGroup { AppleBrowser() }
+    #if MELLOW_SITE_CHECK
+      WindowGroup { SiteDataCheckView() }
+    #else
+      WindowGroup { AppleBrowser() }
+    #endif
   }
 }
 

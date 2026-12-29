@@ -198,3 +198,111 @@
     }
   }
 #endif
+
+#if MELLOW_SITE_CHECK && os(iOS)
+  import SwiftUI
+
+  @MainActor
+  struct SiteDataCheckView: View {
+    @State private var active: SiteVisit?
+    @State private var visit = 0
+    @State private var status = "Preparing the local site…"
+    @State private var running = false
+    @State private var complete = false
+    @State private var failure: String?
+
+    var body: some View {
+      NavigationStack {
+        VStack(alignment: .leading, spacing: 14) {
+          Label("WebKit", systemImage: "safari")
+            .font(.headline)
+          ProgressView(value: Double(visit), total: 16)
+          Text(status)
+            .monospacedDigit()
+          if let failure {
+            Label(failure, systemImage: "exclamationmark.triangle")
+              .foregroundStyle(.orange)
+          } else if complete {
+            Label(
+              "All 16 visits passed. The test profiles were removed.",
+              systemImage: "checkmark.circle"
+            )
+            .foregroundStyle(.green)
+          }
+          if let active {
+            WebSurface(page: active.page, browser: active.browser)
+              .id(active.page.key)
+              .allowsHitTesting(false)
+              .clipShape(RoundedRectangle(cornerRadius: 12))
+          } else {
+            Spacer()
+          }
+        }
+        .padding()
+        .navigationTitle("Site data check")
+      }
+      .task { await run() }
+    }
+
+    private func run() async {
+      guard !running else { return }
+      running = true
+      guard Bundle.main.bundleIdentifier?.hasSuffix(".checks") == true else {
+        status = "Check stopped"
+        failure = "The test app needs a separate bundle identifier ending in .checks."
+        return
+      }
+      do {
+        try await SiteDataCheck.run { id in
+          try await Browsing.removeWebKitStore(id)
+        } load: { sample in
+          visit = sample.number
+          active = sample
+          defer { active = nil }
+          let expected = sample.restored ? "Saved site data" : "Empty store"
+          status = "Visit \(visit) of 16 · \(expected)"
+          try await verify(sample, requests: 1)
+          status = "Visit \(visit) of 16 · Reload"
+          guard let driver = sample.page.driver else { throw SiteCheckError.page }
+          driver.reload()
+          try await verify(sample, requests: 2)
+        }
+        status = "Site data check complete"
+        complete = true
+      } catch {
+        failure = explanation(error)
+      }
+    }
+
+    private func verify(_ sample: SiteVisit, requests: UInt32) async throws {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+      while ContinuousClock.now < deadline {
+        try Task.checkCancellation()
+        guard sample.page.failure == nil, !sample.page.closed,
+          let value = sample.origin.evidence(id: sample.probe.id)
+        else { throw SiteCheckError.page }
+        if value.ready >= requests && !sample.page.loading {
+          guard sample.accepts(value, requests: requests) else {
+            throw SiteCheckError.mismatch
+          }
+          return
+        }
+        try await Task.sleep(for: .milliseconds(35))
+      }
+      throw SiteCheckError.timeout
+    }
+
+    private func explanation(_ error: Error) -> String {
+      guard let error = error as? SiteCheckError else { return "The test could not finish." }
+      switch error {
+      case .space: return "The browser could not switch Spaces."
+      case .store: return "The browser chose an unexpected site data store."
+      case .tab: return "A tab did not open or close as expected."
+      case .page: return "WebKit could not load the test page."
+      case .timeout: return "The page did not report its results within 45 seconds."
+      case .mismatch: return "The site data did not match the expected values."
+      case .cleanup: return "WebKit could not remove a test profile."
+      }
+    }
+  }
+#endif

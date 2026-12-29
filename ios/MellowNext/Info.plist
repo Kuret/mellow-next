@@ -16,7 +16,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use the microphone on a website you approve.</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mellow Next</string>
+	<string>$(MELLOW_APP_TITLE)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
