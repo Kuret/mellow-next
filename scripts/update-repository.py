@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import release_ladybird
 from release_android import version_code
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,6 +66,9 @@ def check_optional_chromium(files, contents):
 def check_contents(path, product, build):
     # This is an extra check against accidentally including a paired test
     # package or a local profile. Build and verify the archive first.
+    if product == release_ladybird.PRODUCT:
+        release_ladybird.check_lab(path)
+        return
     if product.startswith(("linux-", "relay-")):
         with tarfile.open(path, "r|gz") as archive:
             files = set()
@@ -140,12 +144,14 @@ def check_contents(path, product, build):
         raise ValueError(f"Check the contents of {path.name} before signing.")
 
 
-def checked_inputs(paths):
+def checked_inputs(paths, channel):
     seen = set()
     for path in paths:
         product = PRODUCTS.get(path.name)
         if product is None or product in seen:
             raise ValueError(f"Unknown or duplicate release package at {path}.")
+        if product == release_ladybird.PRODUCT and (len(paths) != 1 or channel != "preview"):
+            raise ValueError("Use a separate preview repository for the offline Ladybird lab.")
         validate_file(path)
         seen.add(product)
         yield product, path
@@ -158,7 +164,7 @@ def create(args, work):
     packages.mkdir()
     repo = work / "repository"
     expected = {}
-    for product, path in checked_inputs(args.package):
+    for product, path in checked_inputs(args.package, args.channel):
         name = f"{args.channel}-{args.build}-{path.name}"
         copy = packages / name
         shutil.copyfile(path, copy)

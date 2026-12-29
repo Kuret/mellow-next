@@ -1,3 +1,4 @@
+import hashlib
 import io
 import runpy
 import sys
@@ -8,7 +9,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-check = runpy.run_path(str(SCRIPTS / "update-repository.py"))["check_contents"]
+signing = runpy.run_path(str(SCRIPTS / "update-repository.py"))
+check = signing["check_contents"]
+lab = signing["release_ladybird"]
 
 
 class BrowserArchive(unittest.TestCase):
@@ -54,3 +57,73 @@ class BrowserArchive(unittest.TestCase):
                     )
                 ]
             )
+
+
+class LadybirdLab(unittest.TestCase):
+    def examine(
+        self,
+        *,
+        extra="",
+        kind=tarfile.REGTYPE,
+        mode=0o700,
+        changed=False,
+        checksum=False,
+        tail=b"",
+    ):
+        stream = io.BytesIO()
+        good = hashlib.sha256(b"example").hexdigest()
+        data = b"different" if changed else b"example"
+        recorded = good if checksum else hashlib.sha256(data).hexdigest()
+        with tarfile.open(fileobj=stream, mode="w") as archive:
+            root = tarfile.TarInfo("Mellow-Ladybird")
+            root.type = tarfile.DIRTYPE
+            archive.addfile(root)
+            for name, value in (
+                ("app", data),
+                ("SHA256SUMS", f"{recorded}  ./app\n".encode()),
+            ):
+                entry = tarfile.TarInfo("Mellow-Ladybird/" + name)
+                entry.size = len(value)
+                archive.addfile(entry, io.BytesIO(value))
+            if extra:
+                entry = tarfile.TarInfo("Mellow-Ladybird/" + extra)
+                entry.type = kind
+                entry.mode = mode
+                archive.addfile(entry)
+        test_inventory = hashlib.sha256(b"SHA256SUMS\0app\0").hexdigest()
+        lab.check_stream(
+            io.BytesIO(stream.getvalue() + tail), test_inventory, {"app": good}
+        )
+
+    def test_exact_files_and_recorded_checksums(self):
+        self.examine()
+        for options in [
+            {"extra": "runtime/profile.sqlite"},
+            {"extra": "app"},
+            {"extra": "../app"},
+            {"extra": "file", "kind": tarfile.LNKTYPE},
+            {"extra": "file", "kind": tarfile.SYMTYPE},
+            {"extra": "file", "mode": 0o4700},
+            {"changed": True},
+            {"changed": True, "checksum": True},
+            {"tail": b"another archive"},
+        ]:
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.examine(**options)
+
+    def test_lab_and_browser_need_separate_repositories(self):
+        verify = signing["checked_inputs"]
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            kit = folder / signing["NAMES"][lab.PRODUCT]
+            desktop = folder / signing["NAMES"]["linux-x64"]
+            for target in [desktop, kit]:
+                target.write_bytes(b"test")
+            self.assertEqual(list(verify([kit], "preview")), [(lab.PRODUCT, kit)])
+            for inputs, track in [
+                ([kit], "stable"),
+                ([kit, desktop], "preview"),
+                ([desktop, kit], "preview"),
+            ]:
+                with self.assertRaisesRegex(ValueError, "separate preview"):
+                    list(verify(inputs, track))
