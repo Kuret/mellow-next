@@ -71,7 +71,8 @@ bwrap --clearenv --unshare-net --unshare-pid --die-with-parent --unshare-ipc --n
     --setenv LANG C.UTF-8 dbus-run-session -- bash -s -- "$@" <<'RUN'
 set -eu
 umask 077
-mkdir -p "$HOME"
+# The PulseAudio client and server can race to create this directory.
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR/pulse"
 pipewire 2>pw.log &
 server=$!
 wireplumber 2>wire.log &
@@ -79,7 +80,10 @@ manager=$!
 pipewire-pulse 2>pulse.log &
 pulse=$!
 trap 'kill "$pulse" "$manager" "$server" 2>/dev/null || true' EXIT
-for i in {1..100}; do if pactl info >/dev/null 2>&1;then break;fi;sleep .05;done
+for i in {1..100}; do
+    if [[ -S "$XDG_RUNTIME_DIR/pulse/native" ]] && pactl info >/dev/null 2>&1; then break; fi
+    sleep .05
+done
 pactl info >info || { cat pw.log wire.log pulse.log;exit 1; }
 pactl load-module module-null-sink sink_name=check rate=48000 channels=2
 # Wait for the session manager to adopt the sink.
