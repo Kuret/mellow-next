@@ -145,7 +145,9 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
     use mellow_wire::{Entry, Reply, Request, Stream};
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-    const TOTAL: u64 = 82;
+    // Cover both byte-limited windows and several full windows of
+    // short edits. A duplicate receipt must only free capacity once.
+    const TOTAL: u64 = 690;
     let root = tempdir().unwrap();
     let stream = Stream {
         server: Id::new_v4(),
@@ -165,9 +167,20 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
     };
     let client =
         Client::start_with_network(&root.path().join("peer.sqlite"), profile, false).unwrap();
-    for _ in 0..TOTAL {
-        client.edit(page()).unwrap();
-    }
+    client
+        .edit_batch(|_, push| {
+            for n in 0..TOTAL {
+                let mut command = page();
+                if let Command::Open { url, .. } = &mut command
+                    && n < 100
+                {
+                    url.push_str(&"x".repeat(8000));
+                }
+                push(command);
+            }
+            Ok(())
+        })
+        .unwrap();
     let emulator = tokio::spawn(async move {
         let wire = |reply: Reply| Message::Text(serde_json::to_string(&reply).unwrap().into());
         let (tcp, _) = listener.accept().await.unwrap();

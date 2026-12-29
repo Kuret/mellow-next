@@ -367,7 +367,7 @@ async fn session(
         .as_ref()
         .filter(|_| child.is_none())
         .map(|presence| presence.enter(device));
-    // Flush whatever is readable now. The bound matches the client's outbox
+    // Limit each transaction even when the sender has a larger upload
     // window. No timer holds a single edit while waiting for more requests.
     let mut socket = ws.ready_chunks(32);
     loop {

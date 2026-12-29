@@ -2,13 +2,9 @@ use crate::client::{Connection, Profile, Shared};
 use crate::continuity::Check;
 use anyhow::{Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
-use mellow_wire::{Id, MAX_FRAME, Reply, Request, Stop, VERSION};
+use mellow_wire::{MAX_FRAME, Reply, Request, Stop, VERSION};
 use rand::Rng;
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpStream,
     sync::watch,
@@ -24,6 +20,7 @@ use tokio_tungstenite::{
 
 mod checkpoint;
 mod join;
+mod upload;
 pub use join::join_trial;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -148,40 +145,11 @@ async fn active_network(
 }
 
 async fn send(socket: &mut Socket, request: Request) -> Result<()> {
-    let raw = serde_json::to_string(&request)?;
-    timeout(IO, socket.send(Message::Text(raw.into()))).await??;
-    Ok(())
+    send_text(socket, serde_json::to_string(&request)?).await
 }
 
-// Keep the number of unacknowledged writes bounded. In particular a long offline
-// queue must not deadlock a peer which is sending us the committed entries.
-async fn pump(
-    socket: &mut Socket,
-    shared: &Shared,
-    sent: &mut u64,
-    in_flight: &mut BTreeMap<Id, Instant>,
-) -> Result<()> {
-    if in_flight.len() >= 32 {
-        return Ok(());
-    }
-    let history = shared.account.get().map(|account| account.history());
-    let pending = {
-        let mut db = shared.db.lock().unwrap();
-        let stream = shared.parent.unwrap_or(db.binding().stream);
-        db.for_delivery(
-            *sent,
-            (32 - in_flight.len()) as i64,
-            history.as_deref().map(|keys| (stream, keys)),
-        )?
-    };
-    for envelope in pending {
-        if shared.continuity().paused() {
-            break;
-        }
-        *sent = envelope.header.counter;
-        in_flight.insert(envelope.header.op, Instant::now());
-        send(socket, Request::Push(envelope)).await?;
-    }
+async fn send_text(socket: &mut Socket, raw: String) -> Result<()> {
+    timeout(IO, socket.send(Message::Text(raw.into()))).await??;
     Ok(())
 }
 
@@ -337,8 +305,7 @@ async fn connected(
     };
     send(&mut socket, follow).await?;
     let mut ready = false;
-    let mut sent = 0;
-    let mut in_flight = BTreeMap::new();
+    let mut upload = upload::Upload::default();
     let deadline = sleep(IO);
     tokio::pin!(deadline);
     // ready_chunks returns a single frame immediately on an idle connection.
@@ -348,7 +315,7 @@ async fn connected(
         let messages = tokio::select! {
             _ = &mut deadline => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
             _ = outgoing.changed(), if ready => {
-                pump(socket.get_mut(), shared, &mut sent, &mut in_flight).await?;
+                upload.pump(socket.get_mut(), shared).await?;
                 continue;
             }
             messages = socket.next() => messages,
@@ -460,7 +427,7 @@ async fn connected(
                     for entry in group {
                         let header = entry.envelope.header;
                         if header.author == profile.binding.device
-                            && let Some(sent) = in_flight.remove(&header.op)
+                            && let Some(sent) = upload.acknowledge(&header.op)
                         {
                             uploaded = Some(sent);
                             refill = true;
@@ -470,7 +437,7 @@ async fn connected(
                 }
                 Reply::Receipt { op, seq } => {
                     let db = shared.db.lock().unwrap();
-                    if let Some(sent) = in_flight.remove(&op) {
+                    if let Some(sent) = upload.acknowledge(&op) {
                         if db.receipt(op, seq).is_err() {
                             return Ok(Stop::Invalid);
                         }
@@ -482,8 +449,8 @@ async fn connected(
                 }
             }
         }
-        if refill && in_flight.len() < 16 {
-            pump(socket.get_mut(), shared, &mut sent, &mut in_flight).await?;
+        if refill && upload.refill() {
+            upload.pump(socket.get_mut(), shared).await?;
         }
     }
 }
