@@ -339,6 +339,52 @@ fn personal_ready(folder: &Path) -> Result<bool> {
     }
 }
 
+fn installer_input(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    ensure!(fs::symlink_metadata(path)?.is_file());
+    let mut buffer = Vec::new();
+    fs::File::open(path)?
+        .take(65_537)
+        .read_to_end(&mut buffer)?;
+    ensure!((1..=65_536).contains(&buffer.len()));
+    Ok(buffer)
+}
+
+fn relay_command(host: &str, folder: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    // A shell command can use only the configured authority. Do not copy
+    // request headers or per-device data into the program.
+    ensure!(
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c)),
+        "Check the download hostname."
+    );
+    // A new release replaces the whole directory while the relay runs.
+    // Never serve a command for a partially published or changed file.
+    ensure!(personal_ready(folder)?);
+    let script = installer_input(&folder.join("install.sh"))?;
+    let manifest = installer_input(&folder.join("SHA256SUMS"))?;
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(&script) {
+        write!(digest, "{byte:02x}")?;
+    }
+    let mut entries = std::str::from_utf8(&manifest)?
+        .lines()
+        .filter_map(|line| line.strip_suffix("  install.sh"));
+    ensure!(entries.next() == Some(digest.as_str()) && entries.next().is_none());
+    Ok(include_str!("../../../scripts/install-relay-command.sh.in")
+        .trim()
+        .replace("@BASE_URL@", &format!("https://{host}/personal/server"))
+        .replace("@SHA256@", &digest)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;"))
+}
+
 fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
     let personal = files.join("personal");
     let available = personal_ready(&personal)?;
@@ -462,16 +508,15 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             for (name, mime) in SERVER {
                 app = download(app, "/personal/server", &server, name, mime)?;
             }
-            // This name appears in a shell command. Use only our configured
-            // Tailscale host, never a request header or a device profile.
             let host = trial.owner.host.clone();
-            ensure!(
-                host.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c)),
-                "Check the download hostname."
-            );
             let page = move || async move {
-                Html(include_str!("trial/server.html").replace("@HOST@", &host))
+                let command = tokio::task::spawn_blocking(move || relay_command(&host, &server))
+                    .await
+                    .map_err(|_| UNAVAILABLE)?
+                    .map_err(|_| UNAVAILABLE)?;
+                Ok::<_, StatusCode>(Html(
+                    include_str!("trial/server.html").replace("@INSTALL@", &command),
+                ))
             };
             app = app
                 .route("/personal/server", get(page.clone()))

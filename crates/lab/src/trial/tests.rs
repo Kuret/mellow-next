@@ -475,6 +475,9 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     assert!(load().is_err());
     fs::remove_file(&script)?;
     fs::write(&script, "server release")?;
+    let sums = server.join("SHA256SUMS");
+    let known = "334cb4b6ffd3fc9da6ea7fd6ceb309e8243a21af9263c8440e2677b19bb9e494  install.sh\n";
+    fs::write(&sums, known)?;
     let app = load()?;
     let page = app.clone().oneshot(request("/personal", true)).await?;
     let html = to_bytes(page.into_body(), 65536).await?;
@@ -487,11 +490,13 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
         .await?;
     let html = to_bytes(page.into_body(), 65536).await?;
     let server_page = std::str::from_utf8(&html)?;
-    assert!(
-        server_page
-            .contains("curl -qfsS https://desk.example:9443/personal/server/install.sh | sh")
-    );
-    assert!(!server_page.contains("@HOST@"));
+    assert!(server_page.contains("https://desk.example:9443/personal/server/install.sh 334cb4b6ffd3fc9da6ea7fd6ceb309e8243a21af9263c8440e2677b19bb9e494"));
+    assert!(server_page.contains("sha256sum &lt;"));
+    assert!(server_page.contains("&gt;&amp;2"));
+    assert!(!server_page.contains("@INSTALL@"));
+    assert!(!server_page.contains("| sh"));
+    assert!(relay_command("site.example;echo", &server).is_err());
+    assert!(relay_command("site.example/other", &server).is_err());
     assert!(!server_page.contains("wss://"));
     for (name, mime) in SERVER {
         let path = format!("/personal/server/{name}");
@@ -512,9 +517,23 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
         );
         assert_eq!(
             to_bytes(response.into_body(), 128).await?.as_ref(),
-            b"server"
+            if name == "SHA256SUMS" {
+                &known.as_bytes()[..6]
+            } else {
+                b"server"
+            }
         );
     }
+    fs::write(&script, "new release")?;
+    let page = || app.clone().oneshot(request("/personal/server", true));
+    assert_eq!(page().await?.status(), UNAVAILABLE);
+    let new_digest = "c75af4a2cbca7268009788dec49cd13e87f252e9304f834638baf9a3f67cde5e";
+    let new_sum = format!("{new_digest}  install.sh\n");
+    fs::write(&sums, new_sum.repeat(2))?;
+    assert_eq!(page().await?.status(), UNAVAILABLE);
+    fs::write(&sums, new_sum)?;
+    let changed = to_bytes(page().await?.into_body(), 65536).await?;
+    assert!(std::str::from_utf8(&changed)?.contains(new_digest));
     for page in [
         "/personal",
         "/personal/",
