@@ -127,9 +127,11 @@ def visible(template, sample, opened):
     return same(first) and len(second) < 10
 
 
-def measure_action(trace, number, source, kind, templates, send, metadata):
+def measure_action(
+    trace, number, source, kind, templates, send, metadata, *, sample=None
+):
     def read():
-        end, cost, frame = capture(len(templates))
+        end, cost, frame = (sample or capture)(len(templates))
         return (
             end,
             cost,
@@ -214,27 +216,9 @@ def link_parameters(rtt_ms):
     return fields
 
 
-def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
-    def finder(value):
-        checked(
-            "wtype",
-            "-s",
-            "55",
-            "-M",
-            "ctrl",
-            "-k",
-            "t",
-            "-m",
-            "ctrl",
-            "-s",
-            "90",
-            "-d",
-            "6",
-            value,
-            "-s",
-            "70",
-        )
-
+def resume_trials(
+    root, author, focus, templates, rounds, trace, metadata, *, finder, enter, sample
+):
     def author_progress(expected):
         if author.poll() is not None:
             raise RuntimeError("The test relay stopped during the resume trial.")
@@ -248,7 +232,7 @@ def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
         opening = i % 2 == 0
         focus(receiver)
         finder("> work offline")
-        checked("wtype", "-k", "Return")
+        enter()
         time.sleep(0.2)
         author.stdin.write(b"batch\n")
         author.stdin.flush()
@@ -258,7 +242,7 @@ def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
         )
 
         def precondition(receiver=receiver, opening=opening):
-            return prepared(templates, capture(count)[2], receiver, opening)
+            return prepared(templates, sample(count)[2], receiver, opening)
 
         wait_for(precondition, seconds=5)
         finder("> resume sync")
@@ -268,8 +252,9 @@ def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
             receiver,
             "open" if opening else "close",
             templates,
-            lambda: checked("wtype", "-k", "Return"),
-            dict(link_parameters(rtt_ms), missed=200, through=target),
+            enter,
+            dict(metadata, missed=200, through=target),
+            sample=sample,
         )
         results.append(record)
     return results
@@ -572,73 +557,134 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=N
             observe_traffic(relay, root, traffic, count + bool(resumes), rtt_ms)
         )
         if resumes:
-            return resume_trials(root, relay, focus, templates, resumes, trace, rtt_ms)
+            return resume_trials(
+                root,
+                relay,
+                focus,
+                templates,
+                resumes,
+                trace,
+                link_parameters(rtt_ms),
+                finder=wayland_finder,
+                enter=wayland_enter,
+                sample=capture,
+            )
         if mix:
             return mixed_trials(
                 trace, mix, templates, focus, title, pointer, (base, loads), metadata
             )
-        results = []
-        for i in range(pairs):
-            source = i % count
-            closer = (source + 1 + i // count % (count - 1)) % count
-            focus(source)
-            # Prepare the text before starting the timer. The measured
-            # command is Enter, including launching the virtual input tool.
-            checked(
-                "wtype",
-                "-s",
-                "35",
-                "-M",
-                "ctrl",
-                "-k",
-                "t",
-                "-m",
-                "ctrl",
-                "-s",
-                "95",
-                "-d",
-                "3",
-                f"{base}/trail-{i + 1}",
-                "-s",
-                "70",
-            )
-            record = measure_action(
-                trace,
-                2 * i + 1,
-                source,
-                "open",
-                templates,
-                lambda: checked("wtype", "-k", "Return"),
-                metadata,
-            )
-            results.append(record)
-            # Page title and loading are outside the sync clock. Wait until
-            # the real renderer reports the new title before closing remotely.
-            wait_for(
-                lambda n=source, round_id=i + 1: title(
-                    n, f"Trail {round_id} · Mellow Next"
-                ),
-                seconds=15,
-            )
-            if len(loads) != i + 1 or loads[-1] != (i + 1, engine):
-                raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
-            focus(closer)
-            control(pointer, f"move {closer * WIDTH + 74} 137 {WIDTH * count} {HEIGHT}")
-            time.sleep(0.075)
-            record = measure_action(
-                trace,
-                2 * i + 2,
-                closer,
-                "close",
-                templates,
-                lambda: control(pointer, "middle"),
-                metadata,
-            )
-            results.append(record)
-            wait_for(lambda n=source: title(n, "Mellow Next"))
-        if loads != [(n, engine) for n in range(1, pairs + 1)]:
-            raise RuntimeError("Unexpected page loads.", loads[-5:])
-        return results
+        return pair_trials(
+            trace,
+            pairs,
+            templates,
+            focus,
+            title,
+            (base, loads),
+            metadata,
+            finder=wayland_finder,
+            enter=wayland_enter,
+            sample=capture,
+            destination=lambda i, source, count: (
+                (source + 1 + i // count % (count - 1)) % count
+            ),
+            position=lambda closer: control(
+                pointer, f"move {closer * WIDTH + 74} 137 {WIDTH * count} {HEIGHT}"
+            ),
+            middle=lambda: control(pointer, "middle"),
+        )
+
+
+def wayland_enter():
+    checked("wtype", "-k", "Return")
+
+
+def wayland_finder(value):
+    checked(
+        "wtype",
+        "-s",
+        "55",
+        "-M",
+        "ctrl",
+        "-k",
+        "t",
+        "-m",
+        "ctrl",
+        "-s",
+        "90",
+        "-d",
+        "6",
+        value,
+        "-s",
+        "70",
+    )
+
+
+def pair_trials(
+    trace,
+    pairs,
+    templates,
+    focus,
+    title,
+    article,
+    metadata,
+    *,
+    finder,
+    enter,
+    sample,
+    destination,
+    position,
+    middle,
+):
+    count = len(templates)
+    base, loads = article
+    engine = metadata["engine"]
+    results = []
+    for i in range(pairs):
+        source = i % count
+        closer = destination(i, source, count)
+        focus(source)
+        # Prepare the text before starting the timer. The measured
+        # command is Enter, including launching the virtual input tool.
+        finder(f"{base}/trail-{i + 1}")
+        record = measure_action(
+            trace,
+            2 * i + 1,
+            source,
+            "open",
+            templates,
+            enter,
+            metadata,
+            sample=sample,
+        )
+        results.append(record)
+        # Page title and loading are outside the sync clock. Wait until
+        # the real renderer reports the new title before closing remotely.
+        wait_for(
+            lambda n=source, round_id=i + 1: title(
+                n, f"Trail {round_id} · Mellow Next"
+            ),
+            seconds=15,
+        )
+        if len(loads) != i + 1 or loads[-1] != (i + 1, engine):
+            raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
+        focus(closer)
+        position(closer)
+        time.sleep(0.075)
+        record = measure_action(
+            trace,
+            2 * i + 2,
+            closer,
+            "close",
+            templates,
+            middle,
+            metadata,
+            sample=sample,
+        )
+        results.append(record)
+        wait_for(lambda n=source: title(n, "Mellow Next"))
+    if loads != [(n, engine) for n in range(1, pairs + 1)]:
+        raise RuntimeError("Unexpected page loads.", loads[-5:])
+    return results
 
 
 def describe(rows, field="elapsed_us"):
