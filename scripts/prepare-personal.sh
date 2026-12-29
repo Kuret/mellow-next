@@ -3,8 +3,13 @@
 # publishes the checked builds and their matching checksums.
 set -euo pipefail
 umask 077
+checks=
+if [[ ${1:-} == --android-checks ]]; then
+    checks=${2:?Choose the Mellow Checks APK.}
+    shift 2
+fi
 if [[ $# != 4 && $# != 5 ]]; then
-    echo "Usage: prepare-personal.sh TRIAL_ROOT WINDOWS_ZIP ANDROID_APK LINUX_ARCHIVES [APPLE_KITS]" >&2
+    echo "Usage: prepare-personal.sh [--android-checks APK] TRIAL_ROOT WINDOWS_ZIP ANDROID_APK LINUX_ARCHIVES [APPLE_KITS]" >&2
     exit 2
 fi
 root=$1
@@ -33,6 +38,20 @@ fi
 apksigner verify "$stage/Mellow-Next-Personal.apk"
 aapt2 dump badging "$stage/Mellow-Next-Personal.apk" >"$stage/badging"
 grep -q "^package: name='app.mellownext' " "$stage/badging"
+if [[ -n $checks ]]; then
+    apk="$stage/Mellow-Next-Checks.apk"
+    cp --reflink=auto -- "$checks" "$apk"
+    apksigner verify "$apk"
+    aapt2 dump badging "$apk" >"$stage/badging"
+    grep -q "^package: name='app.mellownext.checks' " "$stage/badging"
+    grep -q "^launchable-activity: name='app.mellownext.lab.SiteCheckActivity' " "$stage/badging"
+    aapt2 dump xmltree "$apk" --file AndroidManifest.xml >"$stage/manifest"
+    if grep -Eq 'android.permission.(RECORD_AUDIO|CAMERA)|app.mellownext.lab.(BrowserActivity|PreviewActivity)|android.intent.category.BROWSABLE|testOnly' "$stage/manifest"; then
+        echo 'Choose the standalone Mellow Checks app.' >&2
+        exit 1
+    fi
+    rm "$stage/manifest"
+fi
 rm "$stage/badging"
 python3 - "$stage" "$root/target" <<'PY'
 from pathlib import Path
@@ -67,11 +86,12 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
         sys.exit("Choose an intact personal Windows ZIP.")
     standalone(package.read("mellow-desktop.exe"))
 
-with zipfile.ZipFile(folder / "Mellow-Next-Personal.apk") as package:
-    apis = ["lib/" + abi + "/libmellow_session.so" for abi in ("arm64-v8a", "x86_64")]
-    check(set(package.namelist()), apis)
-    for api in apis:
-        standalone(package.read(api))
+for apk in folder.glob("*.apk"):
+    with zipfile.ZipFile(apk) as package:
+        apis = ["lib/" + abi + "/libmellow_session.so" for abi in ("arm64-v8a", "x86_64")]
+        check(set(package.namelist()), apis)
+        for api in apis:
+            standalone(package.read(api))
 
 for app in ("Mellow-Next", "Mellow-Next-Relay"):
     with tarfile.open(folder / (app + "-Linux-x64.tar.gz"), "r|gz") as package:
@@ -111,14 +131,15 @@ if apple.exists():
         for item in source.namelist():
             standalone(source.read(item))
 
-# Allow upgrading the original four-package set to six. Never replace
-# unrelated files or silently remove kits from a later release.
+# Allow adding a checks app or both Apple kits. Never replace unrelated
+# files or silently remove a kit that is already available.
 previous = folder.parent / "personal"
 if previous.is_dir():
     current = {p.name for p in previous.iterdir()}
     planned = {p.name for p in folder.iterdir()} | {"SHA256SUMS"}
-    original = planned - {"Mellow-Next-iOS.zip", "Mellow-Next-Apple-source.zip"}
-    if current not in (original, planned):
+    apple_kits = {"Mellow-Next-iOS.zip", "Mellow-Next-Apple-source.zip"}
+    checks = {"Mellow-Next-Checks.apk"}
+    if current not in (planned, planned - apple_kits, planned - checks, planned - apple_kits - checks):
         sys.exit("The existing download folder contains a different set of files.")
 PY
 
