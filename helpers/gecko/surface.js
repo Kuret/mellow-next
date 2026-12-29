@@ -300,17 +300,19 @@ function makeSurface() {
       attempts = 0;
       wake();
     },
-    tools(frame) {
+    tools(frame, restore = false) {
       menu.hide();
       if (toolbox)
         toolbox.style.setProperty("visibility", "hidden", "important");
       toolbox = frame;
       if (frame) {
-        document.documentElement.style.setProperty(
-          "--mellow-developer-height",
-          "min(45vh, 390px)",
-        );
+        if (!restore)
+          document.documentElement.style.setProperty(
+            "--mellow-developer-height",
+            "min(45vh, 390px)",
+          );
         for (const [k, v] of Object.entries({
+          visibility: "visible",
           position: "fixed",
           bottom: "0",
           left: "0",

@@ -247,6 +247,7 @@ function startView({ extension, action }, owners) {
       exitFullscreen();
       return;
     }
+    tools.present(active);
     emit({ Fullscreen: active });
     view.wake();
   }

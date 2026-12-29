@@ -22,6 +22,7 @@ function developerTools(view) {
   let live = null;
   let queue = Promise.resolve();
   let frozen = false;
+  let presenting = false;
   let desired = 0;
   let dragging = false;
   let handle = false;
@@ -127,7 +128,9 @@ function developerTools(view) {
       await close();
       return;
     }
+    current.frame = frame;
     view.tools(frame);
+    if (presenting) view.tools(null);
     browser.focus();
     notify(id, "Ready");
   }
@@ -151,6 +154,23 @@ function developerTools(view) {
       } else if (action.Open) {
         desired = id;
         schedule(() => open(id, action.Open.at), id);
+      }
+    },
+    // Only the document owns the display in DOM fullscreen. Keep the
+    // toolbox attached so the debugger, console and divider all survive.
+    present(active) {
+      if (presenting === active) return;
+      presenting = active;
+      if (!live?.frame) return;
+      if (active) {
+        this.leave();
+        if (live.focused) {
+          live.focused = false;
+          notify(live.id, { Focused: false });
+        }
+        view.tools(null);
+      } else if (eligible(live.id)) {
+        view.tools(live.frame, true);
       }
     },
     suspend(value) {
