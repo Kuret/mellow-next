@@ -15,6 +15,8 @@ val releaseConfig = releaseKeys.mapNotNull { name ->
     providers.environmentVariable(name).orNull?.let { name to it }
 }.toMap()
 val configured = releaseConfig.isNotEmpty()
+val deviceTests = providers.gradleProperty("mellowDeviceTests").orNull == "true"
+require(!deviceTests || (!configured && trial == null))
 require(!configured || trial == null) { "Trial builds cannot use the personal release channel." }
 require(!configured || releaseConfig.size == releaseKeys.size) { "Set all four MELLOW_RELEASE variables." }
 val releaseCode = if (configured) {
@@ -29,6 +31,7 @@ val variant = when {
 }
 val generated = repository.resolve("target/generated/android" + (variant?.let { "-$it" } ?: ""))
 if (variant != null) layout.buildDirectory.set(file("build/$variant"))
+if (deviceTests) layout.buildDirectory.set(file("build/checks"))
 // GeckoView identifies a JavaScript prompt's principal in a localized
 // heading. Extract the exact templates from the pinned runtime. The app
 // compares the whole heading, never a URL substring in a site's message.
@@ -93,6 +96,10 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "app.mellownext"
+        if (deviceTests) {
+            applicationIdSuffix = ".checks"
+            testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
         minSdk = 26
         targetSdk = 37
         versionCode = releaseCode
@@ -110,6 +117,10 @@ android {
         buildConfig = true
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+    if (deviceTests) {
+        sourceSets["debug"].manifest.srcFile("src/deviceCheck/AndroidManifest.xml")
+        sourceSets["androidTest"].kotlin.directories.add(file("src/deviceCheck/kotlin").absolutePath)
+    }
     sourceSets["main"].apply {
         res.directories.add(art.resolve("res").absolutePath)
         assets.directories.add(art.resolve("assets").absolutePath)
@@ -123,6 +134,10 @@ android {
 tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork, buildPromptTemplates) }
 
 dependencies {
+    if (deviceTests) {
+        androidTestImplementation("androidx.test:runner:1.7.0")
+        androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
