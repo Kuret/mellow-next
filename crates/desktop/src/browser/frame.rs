@@ -228,6 +228,11 @@ impl Browser {
 impl Render for Browser {
     fn render(&mut self, w: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let root = self.render_browser(w, cx);
+        // GPUI paints the dragged tab title separately from the sidebar.
+        // Never carry it onto the frame that replaces a locked Space.
+        if std::mem::take(&mut self.cancel_drag) {
+            cx.stop_active_drag(w);
+        }
         #[cfg(target_os = "linux")]
         let root = self.window_grips(root, w, cx);
         root

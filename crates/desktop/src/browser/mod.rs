@@ -83,6 +83,7 @@ pub struct Browser {
     revision: u64,
     active: String,
     selection: selection::Selection,
+    cancel_drag: bool,
     history: HashMap<String, String>,
     closed: HashSet<String>,
     muted: HashSet<String>,
@@ -195,6 +196,7 @@ impl Browser {
             wallpaper,
             active,
             selection: Default::default(),
+            cancel_drag: false,
             layout: None,
             icons: HashMap::new(),
             icon_generation: 0,
@@ -476,6 +478,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.cancel_drag |= cx.has_active_drag();
         self.end_comparison(cx);
         self.closing = None;
         self.dismiss_transfer();
