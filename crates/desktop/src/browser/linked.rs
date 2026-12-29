@@ -2,7 +2,7 @@
 //! split and engine profiles remain intact until the comparison is closed.
 use super::*;
 mod inspect;
-use mellow_desktop::page::comparison::{Comparison, Pane};
+use mellow_desktop::page::comparison::{Comparison, PageSize, Pane};
 use mellow_host::compare::{Key, Reason};
 
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +13,7 @@ pub(super) enum Control {
     Reset(bool),
     End(bool),
     Scale(i16),
+    Viewport(i8),
     Inspect,
     Originals,
     Tolerance,
@@ -171,6 +172,11 @@ impl Browser {
             Control::Reset(_) => scene.restart(self.content, w.scale_factor(), cx),
             Control::End(_) => self.end_comparison(cx),
             Control::Scale(delta) => scene.change_zoom(delta),
+            Control::Viewport(direction) => {
+                if let Some(size) = scene.page_size() {
+                    scene.set_page_size(size.cycle(direction));
+                }
+            }
         }
         cx.notify();
     }
@@ -243,6 +249,61 @@ impl Browser {
             );
         }
         row
+    }
+
+    fn size_picker(&self, size: PageSize, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let (label, action, step) = match size.dimensions() {
+            Some((w, h)) => (format!("{w} × {h}"), "Fit pages to panes", 0),
+            None => ("Fit pane".into(), "Try a fixed viewport", 1),
+        };
+        vbox()
+            .w_full()
+            .flex_none()
+            .gap(px(2.))
+            .pt(px(6.))
+            .child(caption("Viewport", p.sub).px(px(10.)))
+            .child(
+                hbox()
+                    .justify_center()
+                    .w_full()
+                    .h(px(34.))
+                    .gap(px(3.))
+                    .child(self.tool(
+                        "pair-prev-size",
+                        "arrow-left",
+                        "Previous viewport size",
+                        Op::Linked(Control::Viewport(-1)),
+                        cx,
+                    ))
+                    .child(
+                        center()
+                            .id("pair-size")
+                            .min_w_0()
+                            .max_w(px(100.))
+                            .flex_1()
+                            .h(px(30.))
+                            .rounded(px(7.))
+                            .bg(p.field)
+                            .text_size(px(12.))
+                            .cursor_pointer()
+                            .role(Role::Button)
+                            .aria_label(format!("{label}. {action}"))
+                            .tooltip(hint(action))
+                            .hover(move |d| d.bg(p.hover))
+                            .child(ellipsis(label))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.run(Op::Linked(Control::Viewport(step)), w, cx)
+                            })),
+                    )
+                    .child(self.tool(
+                        "pair-next-size",
+                        "arrow-right",
+                        "Next viewport size",
+                        Op::Linked(Control::Viewport(1)),
+                        cx,
+                    )),
+            )
     }
 
     fn comparison_sidebar(&self, scene: &Comparison, w: &Window, cx: &mut Cx) -> Stateful<Div> {
@@ -365,6 +426,11 @@ impl Browser {
                 self.comparison_button("layers", "Compare pixels", Control::Inspect, cx)
                     .when(!scene.can_inspect(), |el| el.opacity(0.5).cursor_default()),
             );
+        }
+        if !scene.inspecting()
+            && let Some(size) = scene.page_size()
+        {
+            content = content.child(self.size_picker(size, cx));
         }
         if scene.capture_failed() {
             content = content.child(
@@ -549,7 +615,8 @@ impl Browser {
         let p = self.theme;
         for (i, pane) in scene.panes.iter().enumerate() {
             let interactive = scene.interactive(i);
-            let radius = px(if self.full { 0. } else { 10. });
+            let fixed = scene.page_size().and_then(PageSize::dimensions).is_some();
+            let radius = px(if self.full || fixed { 0. } else { 10. });
             let mut card = place(pane.bounds)
                 .id(("test-view", i))
                 .role(Role::Document)
@@ -737,6 +804,10 @@ impl Browser {
                     if pane < scene.panes.len() && pane != scene.leader() {
                         scene.resume(pane);
                     }
+                }
+                "m" if k.modifiers.shift && !e.is_held => {
+                    self.run(Op::Linked(Control::Viewport(1)), w, cx);
+                    return;
                 }
                 "=" | "+" => scene.change_zoom(10),
                 "-" => scene.change_zoom(-10),
