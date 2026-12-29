@@ -16,7 +16,7 @@ class StorageTrialTest {
 
     private fun checkAssignments(engine: Engine) = runBlocking {
         Session.open(folder.newFolder().path, null).use { session ->
-            val known = mutableSetOf<String>()
+            val known = mutableMapOf<String, String>()
             val visits = mutableSetOf<String>()
             val retired = mutableSetOf<String>()
             StorageTrial(
@@ -45,10 +45,14 @@ class StorageTrialTest {
                                     ?: checkNotNull(sites).webView
                             }
                         }
-                    assertEquals(restored, !known.add(store))
+                    val marker = page.url.substringAfterLast("/")
+                    val previous = known.put(store, marker)
+                    assertEquals(restored, previous != null)
+                    if (restored) assertEquals(previous, marker)
                 }
                 .run()
             assertEquals(16, visits.size)
+            assertEquals(4, known.values.toSet().size)
             assertEquals(if (engine == Engine.Gecko) 2 else 3, retired.size)
         }
     }

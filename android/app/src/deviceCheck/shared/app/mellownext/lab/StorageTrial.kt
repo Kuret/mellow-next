@@ -20,9 +20,9 @@ internal class StorageTrial(
     private val root = BrowserState(session, profiles = profiles)
     private val spaces = BrowserPartitions(root)
 
-    private suspend fun visit(restored: Boolean) {
+    private suspend fun visit(slot: UByte, restored: Boolean) {
         val state = spaces.current
-        val probe = session.page(state.separate)
+        val probe = session.storagePage(slot)
         val space = state.side.spaceId
         val id =
             withContext(Dispatchers.IO) {
@@ -77,51 +77,51 @@ internal class StorageTrial(
         return checkNotNull(state.sitePartition).id
     }
 
-    private suspend fun clear() {
+    private suspend fun clear(slot: UByte) {
         val state = spaces.current
         state.clearSites()
         state.drain()
         state.removeRetiredSites(erase)
-        visit(restored = false)
+        visit(slot, restored = false)
     }
 
     suspend fun run() {
         try {
-            visit(restored = false)
+            visit(0u, restored = false)
             val second = withContext(Dispatchers.IO) { session.createSpace("Plans") }
             root.changeSpace(second)
             check(root.side.spaceId == second)
-            visit(restored = true)
+            visit(0u, restored = true)
 
             val a = isolated()
-            visit(restored = false)
-            visit(restored = true)
+            visit(1u, restored = false)
+            visit(1u, restored = true)
             val b = isolated()
             check(b != a)
-            visit(restored = false)
+            visit(2u, restored = false)
             isolated(a)
-            visit(restored = true)
+            visit(1u, restored = true)
             spaces.lock(spaces.current)
             isolated(a)
             // Only named WebView profiles should survive an explicit lock.
-            visit(restored = profiles)
-            clear()
+            visit(1u, restored = profiles)
+            clear(1u)
             isolated(b)
-            visit(restored = true)
+            visit(2u, restored = true)
 
             val secret = protected()
-            visit(restored = false)
-            visit(restored = true)
+            visit(3u, restored = false)
+            visit(3u, restored = true)
             spaces.lock(spaces.current)
             check(protected(secret) == secret)
-            visit(restored = profiles)
-            clear()
+            visit(3u, restored = profiles)
+            clear(3u)
 
             spaces.main()
-            visit(restored = true)
-            clear()
+            visit(0u, restored = true)
+            clear(0u)
             isolated(b)
-            visit(restored = true)
+            visit(2u, restored = true)
         } finally {
             spaces.close()
         }
