@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import app.mellownext.core.Session
 import java.io.File
 import kotlinx.coroutines.*
@@ -69,13 +70,15 @@ internal suspend fun checkRestart(
             }
         if (engine == Engine.Chromium && previous == null) {
             check(touched.size == 4)
-            val manager = ProfileStore.getInstance()
-            for (name in touched) {
-                val profile = checkNotNull(manager.getProfile(name))
-                check(profile.name == name)
-                val cookies = profile.cookieManager
-                withContext(Dispatchers.IO) { cookies.flush() }
-            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val manager = ProfileStore.getInstance()
+                for (name in touched) {
+                    val profile = checkNotNull(manager.getProfile(name))
+                    check(profile.name == name)
+                    val cookies = profile.cookieManager
+                    withContext(Dispatchers.IO) { cookies.flush() }
+                }
+            } else throw StorageFailure(StorageIssue.Setup)
         }
         result
     }
