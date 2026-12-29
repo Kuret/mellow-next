@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import app.mellownext.core.webAddress
+import kotlinx.coroutines.Job
 import org.mozilla.geckoview.*
 
 /** A session remains alive when its TextureView leaves the composition. */
@@ -35,7 +36,15 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private var opened = false
     private var active = false
     private var focused = false
-    private val navigation = GeckoLocation(page.url)
+    private val navigation = GeckoLocation()
+    private var protection: Job? = null
+    private val firstLoad =
+        GeckoFirstLoad(page.url) { url ->
+            if (session.valid() && session.isOpen) {
+                navigation.typed = url
+                session.loadUri(url)
+            }
+        }
     private var success = false
     private var name: String? = null
 
@@ -256,7 +265,22 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         session.setActive(active)
         muteOutput(!page.visible || page.muted)
         if (focused && privateContext == null) blocker.activate(session)
-        session.loadUri(navigation.typed ?: page.url)
+        if (privateContext != null) {
+            firstLoad.allow()
+        } else {
+            protection = blocker.beforeFirstRequest { permitted ->
+                if (!session.valid()) return@beforeFirstRequest
+                if (permitted) firstLoad.allow()
+                else {
+                    page.failure =
+                        if (blocker.inspectionFailed || !blocker.inspected)
+                            "Couldn’t check installed extensions. Close and reopen Mellow Next."
+                        else "uBlock Origin didn’t start. Check Page protections, then reload."
+                    page.finished(false)
+                    close()
+                }
+            }
+        }
     }
 
     override fun attach(context: Context): View {
@@ -325,11 +349,11 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     override fun go(url: String) {
         val dest = webAddress(url) ?: return
         page.access.invalidate()
-        navigation.typed = dest.url
-        if (session.isOpen) session.loadUri(dest.url)
+        firstLoad.go(dest.url)
     }
 
     override fun stop() {
+        firstLoad.stop()
         navigation.typed = null
         if (session.isOpen) session.stop()
         page.loading = false
@@ -337,7 +361,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
 
     override fun reload() {
         page.access.invalidate()
-        if (session.isOpen) session.reload()
+        firstLoad.reload(page.url) { if (session.isOpen) session.reload() }
     }
 
     override fun back() {
@@ -369,6 +393,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.fullscreenEnded(this)
         page.comparison?.close()
         closed = true
+        protection?.cancel()
+        protection = null
+        firstLoad.stop()
         page.links.reset()
         page.questions.cancel()
         page.uploads.close()

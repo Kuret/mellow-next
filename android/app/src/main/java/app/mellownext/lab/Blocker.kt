@@ -154,7 +154,16 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         message = "Restarting extensions…"
     }
 
+    fun beforeFirstRequest(complete: (Boolean) -> Unit): Job = scope.launch {
+        val permitted = awaitGeckoProtection {
+            geckoProtection(inspected, inspectionFailed, running, ready)
+        }
+        ensureActive()
+        complete(permitted)
+    }
+
     fun attach(tab: GeckoSession) {
+        tab.settings.useTrackingProtection = !(running && ready)
         tabs.add(tab)
         if (running) extension?.let { bind(tab, it) }
         if (active == null) activate(tab)
