@@ -1160,7 +1160,7 @@ impl Browser {
                 }
                 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
                 if engines.supports("WebKit") {
-                    return (names, "Use test data. Clicks can change real sites. WebKit only follows same-origin GET links. Typing is disabled there.".into());
+                    return (names, "Use a test site. Clicks can make real changes in every pane. WebKit allows only same-origin GET navigation. Typing is disabled in WebKit.".into());
                 }
                 return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
             }

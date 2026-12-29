@@ -44,7 +44,7 @@ pub(crate) fn guide(args: Vec<String>) -> Result<()> {
 #[cfg(feature = "mac-webkit")]
 pub(crate) fn webkit(args: Vec<String>) -> Result<()> {
     let [names, zoom] = args.as_slice() else {
-        anyhow::bail!("Run --check-webkit-comparison Chromium,WebKit 100 to test linked input.");
+        anyhow::bail!("Start this check with --check-webkit-comparison Chromium,WebKit 100.");
     };
     built_in(names, zoom, "WebKit")
 }
