@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from wayland_test import ROOT, headless_display
 
 
-def test_binary():
+def test_binary(suite="web"):
     target = "x86_64-pc-windows-gnullvm"
     result = sp.check_output(
         [
@@ -27,7 +27,7 @@ def test_binary():
             "-p",
             "mellow-host",
             "--test",
-            "web",
+            suite,
             "--message-format=json",
         ],
         cwd=ROOT,
@@ -43,7 +43,7 @@ def test_binary():
         Path(event["executable"])
         for event in map(json.loads, result.splitlines())
         if event["reason"] == "compiler-artifact"
-        and event["target"]["name"] == "web"
+        and event["target"]["name"] == suite
         and event.get("executable")
     ]
     return exe
@@ -72,7 +72,7 @@ def extract(archive, folder, compositor=False):
             raise ValueError(f"The Windows ZIP is missing {helper}.")
 
 
-def run(archive, executable, directory, pattern, compositor):
+def run(archive, executable, directory, pattern, compositor, starts=None):
     home = directory / "home"
     home.mkdir(mode=0o700)
     prefix = directory / "wine"
@@ -94,6 +94,8 @@ def run(archive, executable, directory, pattern, compositor):
     }
     if compositor:
         env["MELLOW_GECKO_COMPOSITOR"] = "1"
+    if starts is not None:
+        env["MELLOW_TEST_STARTS"] = str(starts)
     if "MELLOW_GECKO_LOG" in os.environ:
         env["MELLOW_GECKO_LOG"] = "1"
     if "VK_DRIVER_FILES" in os.environ:
@@ -122,7 +124,7 @@ def run(archive, executable, directory, pattern, compositor):
             cwd=folder,
             env=env,
             check=True,
-            timeout=720,
+            timeout=720 if starts is None else 60 + starts * 45,
         )
     finally:
         if prefix.is_dir():
@@ -133,15 +135,32 @@ def run(archive, executable, directory, pattern, compositor):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--filter", default="", help="match part of a Rust test name")
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument("--filter", default="", help="match part of a Rust test name")
+    tests.add_argument(
+        "--starts",
+        type=int,
+        help="Record the first page in this many Chromium launches.",
+    )
     parser.add_argument(
         "--gecko-compositor",
         action="store_true",
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
     )
     args = parser.parse_args()
-    binary = test_binary()
+    if args.starts is not None and (
+        not 1 <= args.starts <= 1000 or args.gecko_compositor
+    ):
+        parser.error("Use --starts with 1 to 1000 launches and the packaged helpers.")
+    binary = test_binary("startup" if args.starts is not None else "web")
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
         with headless_display(root, 1280, 800):
-            run(args.archive, binary, root, args.filter, args.gecko_compositor)
+            run(
+                args.archive,
+                binary,
+                root,
+                args.filter,
+                args.gecko_compositor,
+                args.starts,
+            )

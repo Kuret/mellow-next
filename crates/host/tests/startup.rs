@@ -1,0 +1,144 @@
+//! Record the last working stage on intermittent cold starts. Each sample
+//! gets a separate helper process, including any sample after a timeout.
+use anyhow::{Result, ensure};
+use mellow_host::{Host, SiteData, Size, WebEvent};
+use mellow_probe::Probe;
+use std::{
+    env,
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
+
+const COLD_LIMIT: Duration = Duration::from_secs(8);
+const DEADLINE: Duration = Duration::from_secs(30);
+
+#[derive(Default, Debug)]
+struct Evidence {
+    version: Option<u128>,
+    request: Option<u128>,
+    navigation: Option<u128>,
+    title: Option<u128>,
+    pixels: Option<u128>,
+    ready: Option<u128>,
+    host_reply: Option<u128>,
+    document_reply: Option<u128>,
+    error: Option<i32>,
+}
+
+impl Evidence {
+    fn loaded(&self) -> bool {
+        self.version.is_some()
+            && self.request.is_some()
+            && self.navigation.is_some()
+            && self.title.is_some()
+            && self.pixels.is_some()
+            && self.ready.is_some()
+    }
+
+    fn observe(&mut self, host: &dyn Host, url: &str, now: u128) {
+        for event in host.events() {
+            match event {
+                WebEvent::Version(_) => {
+                    self.version.get_or_insert(now);
+                }
+                WebEvent::Address { url: address, .. } if address == url => {
+                    self.navigation.get_or_insert(now);
+                }
+                WebEvent::Title { title, .. } if title == "Mellow test page" => {
+                    self.title.get_or_insert(now);
+                }
+                WebEvent::Pulse(id) if id.get() % 2 == 1 => self.host_reply = Some(now),
+                WebEvent::Pulse(_) => self.document_reply = Some(now),
+                WebEvent::Failure { code, .. } => self.error = Some(code),
+                _ => {}
+            }
+        }
+        if self.pixels.is_none()
+            && host
+                .take_frame()
+                .is_some_and(|frame| frame.pixels.starts_with(&[0xf6, 0xfc, 0xff, 0xff]))
+        {
+            self.pixels = Some(now);
+        }
+    }
+}
+
+async fn attempt(site: &Probe, index: usize, profile: &mut SiteData) -> Result<bool> {
+    let (id, url) = site.open(false);
+    let start = Instant::now();
+    let host = profile.chromium(
+        env::var("MELLOW_CEF_OSR")?.into(),
+        url.clone(),
+        Size::new(720, 460),
+        true,
+    )?;
+    let mut seen = Evidence::default();
+    let mut next = Duration::from_secs(2);
+    let mut id_pulse = NonZeroU32::MIN;
+    let mut slow = false;
+    loop {
+        let age = start.elapsed();
+        let now = age.as_millis();
+        seen.observe(&*host, &url, now);
+        let counts = site.counters(id).unwrap();
+        if counts.page > 0 {
+            seen.request.get_or_insert(now);
+        }
+        if counts.ready > 0 {
+            seen.ready.get_or_insert(now);
+        }
+        if !slow && age >= COLD_LIMIT {
+            eprintln!("Slow start {index} at {now} ms {seen:?}");
+            slow = true;
+        }
+        if let Some(reason) = host.error() {
+            eprintln!("Host failure at {now} ms {seen:?} {reason}");
+            return Ok(false);
+        }
+        if seen.loaded() || age >= DEADLINE || seen.error.is_some() {
+            println!("Start {index} at {now} ms {seen:?}");
+            return Ok(!slow && seen.loaded() && seen.error.is_none());
+        }
+        if age >= next {
+            // Differentiate the helper's UI thread from the renderer. These
+            // messages never trigger a reload or retry of the navigation.
+            host.pulse(id_pulse, false);
+            host.pulse(id_pulse.checked_add(1).unwrap(), true);
+            id_pulse = id_pulse.checked_add(2).unwrap();
+            next = age + Duration::from_secs(2);
+        }
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a packaged Chromium helper"]
+async fn chromium_starts() -> Result<()> {
+    let n: usize = env::var("MELLOW_TEST_STARTS")
+        .unwrap_or_else(|_| "2".into())
+        .parse()?;
+    ensure!((1..=1000).contains(&n));
+    let site = Probe::start().await?;
+    let dir = tempfile::tempdir()?;
+    let mut missed = 0;
+    for index in 1..=n {
+        let mut profile = if index % 2 == 1 {
+            SiteData::default()
+        } else {
+            SiteData::saved(mellow_sites::Store::reserve(
+                dir.path(),
+                mellow_model::Id::new_v4(),
+            )?)
+        };
+        if !attempt(&site, index, &mut profile).await? {
+            missed += 1;
+        }
+        drop(profile.retire());
+        site.clear();
+    }
+    ensure!(
+        missed == 0,
+        "{missed}/{n} Chromium starts missed the local page deadline"
+    );
+    Ok(())
+}
