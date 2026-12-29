@@ -18,6 +18,7 @@ internal enum class GestureStage(val task: String) {
     Frames("Comparing the button and field colors"),
     Up("Scrolling up in GeckoView"),
     SecondField("Checking that GeckoView pauses at a text field"),
+    Toggle("Checking that the engines pause at buttons with different pressed states"),
 }
 
 internal enum class GestureIssue(val explanation: String) {
@@ -31,6 +32,7 @@ internal enum class GestureIssue(val explanation: String) {
     Scroll("The lists didn’t reach the expected end."),
     Frames("The capture didn’t show the expected button and field colors."),
     Guard("Input reached the text field or didn’t pause before it."),
+    Toggle("The engines didn’t pause before a tap on buttons with different pressed states."),
 }
 
 internal class GestureFailure(val issue: GestureIssue) : IllegalStateException(issue.explanation)
@@ -49,14 +51,15 @@ internal class GestureTrial(
 ) {
     private val pages = pair.pages
 
-    private suspend fun advance(ms: Long, field: Boolean = false) {
+    private suspend fun advance(ms: Long, expected: ComparisonPause? = null) {
         pause(ms)
         currentCoroutineContext().ensureActive()
         pair.tick()
         if (pair.closed || pages.any { !it.alive || it.failure != null || it.url != pair.row.url })
             throw GestureFailure(GestureIssue.Page)
         if (pages.any { it.title == "Field touched" }) throw GestureFailure(GestureIssue.Guard)
-        if (pair.reason != null && !(field && pair.reason == ComparisonPause.SENSITIVE))
+        if (pages.any { it.title == "Button touched" }) throw GestureFailure(GestureIssue.Toggle)
+        if (pair.reason != null && pair.reason != expected)
             throw GestureFailure(GestureIssue.Stopped)
     }
 
@@ -136,11 +139,11 @@ internal class GestureTrial(
         }
     }
 
-    private suspend fun tap(field: Boolean) {
+    private suspend fun tap(expected: ComparisonPause? = null) {
         val start = SystemClock.uptimeMillis()
-        val x = if (field) .75f else .25f
+        val x = if (expected == ComparisonPause.SENSITIVE) .75f else .25f
         touch(MotionEvent.ACTION_DOWN, x, .2f, start)
-        advance(60, field)
+        advance(60, expected)
         touch(MotionEvent.ACTION_UP, x, .2f, start)
     }
 
@@ -156,20 +159,22 @@ internal class GestureTrial(
         touch(MotionEvent.ACTION_UP, .5f, y(9), start)
     }
 
-    private suspend fun guard(taps: Int, edge: String) {
-        tap(field = true)
+    private suspend fun guard(taps: Int, edge: String, toggle: Boolean = false) {
+        val expected = if (toggle) ComparisonPause.CONTROL else ComparisonPause.SENSITIVE
+        val pane = if (toggle) 1 - pair.leader else pair.leader
+        tap(expected)
         for (i in 1..40) {
-            advance(25, field = true)
-            if (pair.reason == ComparisonPause.SENSITIVE) break
+            advance(25, expected)
+            if (pair.reason == expected) break
         }
-        advance(180, field = true)
+        advance(180, expected)
         if (
-            pair.reason != ComparisonPause.SENSITIVE ||
-                pair.problem != pair.leader ||
+            pair.reason != expected ||
+                pair.problem != pane ||
                 !matches(taps, edge) ||
                 panes.any { it.pressing }
         )
-            throw GestureFailure(GestureIssue.Guard)
+            throw GestureFailure(if (toggle) GestureIssue.Toggle else GestureIssue.Guard)
     }
 
     suspend fun run() {
@@ -177,7 +182,7 @@ internal class GestureTrial(
         awaitResult(0, "top", GestureIssue.Timeout)
         check(pair.leader == 0)
         progress(GestureStage.FirstTap)
-        tap(field = false)
+        tap()
         awaitResult(1, "top", GestureIssue.Tap)
         progress(GestureStage.Viewport)
         checkViewports()
@@ -190,7 +195,7 @@ internal class GestureTrial(
         check(pair.leader == 1 && pair.reason == null)
         pages.forEachIndexed { index, page -> page.lifecycle(true, index == pair.leader) }
         progress(GestureStage.SecondTap)
-        tap(field = false)
+        tap()
         awaitResult(2, "bottom", GestureIssue.Tap)
         progress(GestureStage.Frames)
         if (!inspect()) throw GestureFailure(GestureIssue.Frames)
@@ -199,5 +204,9 @@ internal class GestureTrial(
         awaitResult(2, "top", GestureIssue.Scroll)
         progress(GestureStage.SecondField)
         guard(2, "top")
+        progress(GestureStage.Toggle)
+        pair.link(1)
+        check(pair.leader == 1 && pair.reason == null)
+        guard(2, "top", toggle = true)
     }
 }

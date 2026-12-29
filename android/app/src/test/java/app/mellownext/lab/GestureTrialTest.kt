@@ -30,6 +30,9 @@ class GestureTrialTest {
         Stuck,
         IgnoredGuard,
         FieldTouch,
+        MissingToggle,
+        WrongTogglePane,
+        ToggleTouch,
         Capture,
         Navigation,
         Cancel,
@@ -79,9 +82,15 @@ class GestureTrialTest {
                     val field = at.getInt("x") > 39000
                     if (field) led.add(i)
                     val result =
-                        if (field && fault != Fault.IgnoredGuard) """{"Err":"Sensitive"}"""
-                        else
-                            """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
+                        when {
+                            field && fault != Fault.IgnoredGuard -> """{"Err":"Sensitive"}"""
+                            stages.lastOrNull() == GestureStage.Toggle &&
+                                fault != Fault.MissingToggle &&
+                                (i != pair.leader || fault == Fault.WrongTogglePane) ->
+                                """{"Err":"Control"}"""
+                            else ->
+                                """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
+                        }
                     channel.receive(engine, """{"id":${question.getLong("id")},"result":$result}""")
                 }
                 ComparisonView(RuntimeEnvironment.getApplication(), pair, i, engine).apply {
@@ -128,7 +137,14 @@ class GestureTrialTest {
                                 }
                             pair.pages[i].named(
                                 row.url,
-                                if (field) "Field touched" else "Linked $taps $edge",
+                                when {
+                                    field -> "Field touched"
+                                    i == 0 &&
+                                        fault == Fault.ToggleTouch &&
+                                        stages.lastOrNull() == GestureStage.Toggle ->
+                                        "Button touched"
+                                    else -> "Linked $taps $edge"
+                                },
                             )
                         }
                     }
@@ -166,6 +182,9 @@ class GestureTrialTest {
                 Fault.Stuck to GestureIssue.Scroll,
                 Fault.IgnoredGuard to GestureIssue.Guard,
                 Fault.FieldTouch to GestureIssue.Guard,
+                Fault.MissingToggle to GestureIssue.Toggle,
+                Fault.WrongTogglePane to GestureIssue.Toggle,
+                Fault.ToggleTouch to GestureIssue.Toggle,
                 Fault.Capture to GestureIssue.Frames,
                 Fault.Navigation to GestureIssue.Page,
             )) {
