@@ -129,5 +129,45 @@ struct BindingSmoke {
     try session.forgetBeforeImport()
     print("Swift session checks passed")
     try await exerciseBrowser()
+    #if MELLOW_SITE_CHECK
+      try await checkSiteVisits()
+    #endif
   }
 }
+
+#if MELLOW_SITE_CHECK
+  @MainActor
+  private func checkSiteVisits() async throws {
+    var removed = Set<UUID>()
+    var observed = Set<UUID>()
+    var pages = Set<String>()
+    var markers: [String] = []
+    try await SiteDataCheck.run { id in
+      precondition(removed.insert(id).inserted && observed.contains(id))
+    } load: { visit in
+      let store = visit.browser.dataStore!
+      precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
+      precondition(observed.insert(store).inserted != visit.restored)
+      precondition(!removed.contains(store))
+      markers.append(visit.probe.url.components(separatedBy: "/").last!)
+      var evidence = visit.origin.evidence(id: visit.probe.id)!
+      for n: UInt32 in [1, 2] {
+        evidence.ready = n
+        evidence.stored = n
+        evidence.fresh = visit.restored ? 0 : 1
+        evidence.restored = n - evidence.fresh
+        evidence.reusedTab = n - 1
+        precondition(visit.accepts(evidence, requests: n))
+        evidence.leaks = 1
+        precondition(!visit.accepts(evidence, requests: n))
+        evidence.leaks = 0
+        evidence.reusedTab = 1 - evidence.reusedTab
+        precondition(!visit.accepts(evidence, requests: n))
+      }
+    }
+    precondition(removed == observed && removed.count == 7)
+    precondition(markers == [0, 0, 1, 1, 2, 1, 1, 1, 2, 3, 3, 3, 3, 0, 0, 2].map { "store-\($0)" })
+    print(
+      "Swift selected the expected stores across 16 visits and retired all seven test profiles.")
+  }
+#endif
