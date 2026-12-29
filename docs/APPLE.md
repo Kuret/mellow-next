@@ -19,9 +19,9 @@ Keep the app in the foreground. It opens a local page in 16 new tabs, one at a t
 
 Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the storage checks.
 
-To check what survives a restart, tap **Save test data**. Wait until Mellow Checks reports that it saved data in five Spaces. Close the test app in the app switcher on your [iPhone](https://support.apple.com/en-us/109359) or [iPad](https://support.apple.com/guide/ipad/quit-and-reopen-an-app-ipad79518d15/ipados). Reopen it from the Home Screen within 30 minutes and tap **Check saved data**. Returning from the background leaves the same app running and won’t start the check.
+To check what survives a restart, tap **Save test data**. Wait until Mellow Checks reports that it saved data in five Spaces. Close Mellow Checks in the app switcher on your [iPhone](https://support.apple.com/en-us/109359) or [iPad](https://support.apple.com/guide/ipad/quit-and-reopen-an-app-ipad79518d15/ipados). Reopen it from the Home Screen within 30 minutes and tap **Check saved data**. Returning to the same running app doesn’t count as a restart.
 
-Both ordinary Spaces should still share one store. Each of the two isolated Spaces and the protected Space should have its own. Saved cookies, local storage and IndexedDB should survive in the right stores. Session cookies and tab storage should be empty when each store first reopens. If the check expires or gets interrupted, tap **Clear test data** before trying again.
+Both ordinary Spaces should still share one store. Each of the two isolated Spaces and the protected Space should have its own store. Saved cookies, local storage and IndexedDB should survive in the right stores. Session cookies and session storage should be empty when each store first reopens. If the check expires or gets interrupted, tap **Clear test data** before trying again.
 
 The test uses temporary browser data and no relay. Wait for the result on screen. If a check fails, note the visit number and message. Remove **Mellow Checks** to discard any remaining test data. Choose **MellowNext** again to run the browser.
 

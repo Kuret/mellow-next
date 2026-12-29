@@ -371,13 +371,13 @@
         )
       case .ready:
         Text(
-          "WebKit should keep saved cookies, local storage and IndexedDB in the same Spaces. Session cookies and tab storage should be gone."
+          "WebKit should keep saved cookies, local storage and IndexedDB in the same Spaces. Session cookies and session storage should be gone."
         )
         Button("Check saved data") { Task { await run(.verify) } }.buttonStyle(.borderedProminent)
       case .interrupted:
         Text("The last check didn’t finish. Clear its test data before starting over.")
       case .expired:
-        Text("The 30-minute window has passed. Clear the saved test data and start again.")
+        Text("The 30-minute limit has passed. Clear the saved test data and start again.")
       case nil:
         EmptyView()
       }
