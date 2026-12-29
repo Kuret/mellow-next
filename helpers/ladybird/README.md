@@ -11,7 +11,10 @@ Try the included trail guide, then replace `./example` with the directory contai
 ```sh
 ./Mellow-Ladybird --site ./example --save ./engines.png
 ./Mellow-Ladybird --site ./example --engines Gecko Ladybird --zoom 125 --save ./pair.png
+./Mellow-Ladybird --site ./example --step click 280 340 --step scroll 145 595 720 --save ./ridge.png
 ```
+
+The last command selects **Ridge** and scrolls the list. Count CSS pixels from the top left of the page in the leading pane. Repeat `--step` for up to 32 actions. Run `./Mellow-Ladybird --help` for the list. If linked input pauses, the launcher saves the paused view, reports the step and engine and exits with status 1.
 
 The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. You can follow links to other pages in that directory. For a single-page app, add `--spa` to start at `/` and load `index.html` for routes such as `/walks/ridge`. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
 

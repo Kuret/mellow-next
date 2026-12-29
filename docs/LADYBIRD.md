@@ -136,6 +136,29 @@ For a single-page app, add `--spa`. The lab starts at `/` and serves `index.html
 
 The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display. The window check then separates the panes and types a [sample word](../crates/wayland/examples/smoke-keys.rs). The Ladybird field receives it once. The password field and the three other engines receive no text.
 
+### Repeat a comparison over SSH
+
+Add one `--step` per action before `--save`. In the [standalone lab](#build-the-standalone-linux-lab), this example selects **Ridge** in all four panes and scrolls the list of stops.
+
+```sh
+./Mellow-Ladybird --site ./example --step hover 280 340 --step click 280 340 \
+  --step scroll 145 595 720 --save ./ridge.png
+```
+
+Count CSS pixels from the top left of the page in the leading pane. Leave out the sidebar and the window frame. Save a first screenshot and check the viewport sizes. Keep the same window size and zoom for the next run.
+
+| Step | What it does |
+|---|---|
+| `hover X Y` or `click X Y` | Move to a point or click it once. |
+| `drag X Y END_X END_Y` | Press, move to the second point and release. |
+| `scroll X Y DY` | Scroll at this point. Use 1 to 720 to go down or −1 to −720 to go up. |
+| `lead Gecko` | Make one of the selected engines lead the remaining steps. |
+| `zoom 125` | Change page zoom in all panes. Use 50% to 200%. |
+| `key Tab` | Send a navigation key. Other choices are `BackTab`, `Left`, `Right`, `Up`, `Down`, `Home` and `End`. |
+| `wait 400` | Wait at least this many milliseconds. Use 1 to 5000 per step and up to 15 seconds in total. |
+
+Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. Linked input pauses if the engines disagree on a control, a point falls outside the page or a field needs independent input. The launcher saves the paused view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
+
 ## Build the standalone Linux lab
 
 After [building the snapshot](#run-the-experiment), keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory with Chromium, Gecko and WebKit. Install zstd. The [packaging script](../scripts/ladybird-package.sh) puts all four engines and [a trail guide](../helpers/ladybird/example.html) in a separate archive. The archive includes the [runtime requirements](../helpers/ladybird/README.md) and license notices.
