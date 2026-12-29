@@ -379,9 +379,17 @@ impl Client {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
-        let envelope = edit(&mut db)?;
+        self.commit_locked(&mut db, edit)
+    }
+
+    fn commit_locked(
+        &self,
+        db: &mut Replica,
+        edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,
+    ) -> Result<Id> {
+        let envelope = edit(db)?;
         let op = envelope.header.op;
-        self.shared.publish(&db)?;
+        self.shared.publish(db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);
         Ok(op)
     }
