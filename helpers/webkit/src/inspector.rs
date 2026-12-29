@@ -12,6 +12,7 @@ pub struct Inspector {
     settings: Settings,
     request: Cell<Option<u32>>,
     focused: Cell<bool>,
+    presenting: Cell<bool>,
 }
 
 impl Inspector {
@@ -40,6 +41,7 @@ impl Inspector {
             settings: settings.clone(),
             request: Cell::new(None),
             focused: Cell::new(false),
+            presenting: Cell::new(false),
         });
         // WebKit can request a new window instead of an attachment when
         // the pane is narrow. Handle both callbacks before enabling tools.
@@ -59,6 +61,20 @@ impl Inspector {
             if let Some(view) = weak.upgrade() {
                 view.retire(Event::Closed);
             }
+        });
+        let weak = Rc::downgrade(&this);
+        web.connect_enter_fullscreen(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.present(true);
+            }
+            false
+        });
+        let weak = Rc::downgrade(&this);
+        web.connect_leave_fullscreen(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.present(false);
+            }
+            false
         });
         Some(this)
     }
@@ -91,8 +107,17 @@ impl Inspector {
         let height = self.pane.height();
         self.pane.set_position(height - (height / 2).min(320));
         self.pane.set_end_child(Some(&widget));
-        widget.set_visible(true);
+        widget.set_visible(!self.presenting.get());
         self.emit(id, Event::Ready);
+    }
+
+    // Preserve the console and breakpoints across DOM fullscreen.
+    // An invisible end child gives the entire paned widget to the page.
+    fn present(&self, active: bool) {
+        self.presenting.set(active);
+        if let Some(widget) = self.pane.end_child() {
+            widget.set_visible(!active);
+        }
     }
 
     pub fn command(self: &Rc<Self>, id: u32, action: Command) {
