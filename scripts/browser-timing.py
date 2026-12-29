@@ -428,6 +428,44 @@ def seed_folder(root, relay, pointer, focus, templates, tabs, detach):
     return round(time.monotonic() - start, 2)
 
 
+def split_sample(actor):
+    # Stay well away from text, the pointer and the drag ghost. The article
+    # has a uniform blue background on both sides of the proposed divider.
+    x = actor * WIDTH + 792
+    ppm = checked("grim", "-g", f"{x},120 1x500", "-t", "ppm", "-")
+    magic, size, maximum, rgb = ppm.split(b"\n", 3)
+    if (magic, size, maximum, len(rgb)) != (b"P6", b"1 500", b"255", 1500):
+        raise RuntimeError("Unexpected split preview capture size.")
+    return tuple(rgb[y * 3 : y * 3 + 3] for y in (45, 196, 335, 479))
+
+
+def split_ready(colors, preview):
+    upper, first, lower, last = colors
+    plain = bytes.fromhex("4476ab")
+    if upper != first or lower != last:
+        return False
+    if max(abs(x - y) for x, y in zip(upper, plain, strict=True)) > 2:
+        return False
+    delta = max(abs(x - y) for x, y in zip(upper, lower, strict=True))
+    return delta >= 4 if preview else delta <= 1
+
+
+def split_frame(actor, preview):
+    start = time.monotonic_ns()
+    while True:
+        colors = split_sample(actor)
+        elapsed = (time.monotonic_ns() - start) // 1000
+        if split_ready(colors, preview):
+            return elapsed
+        if elapsed > TIMEOUT_US:
+            state = "lower split preview" if preview else "article"
+            raise TimeoutError(
+                f"Window {actor + 1} never showed the {state}.",
+                [c.hex() for c in colors],
+            )
+        time.sleep(0.01)
+
+
 def mixed_trials(
     trace, rounds, templates, focus, title, pointer, articles, metadata, stall=None, offset=0
 ):
@@ -455,7 +493,7 @@ def mixed_trials(
     def confirm(*expected):
         wait_for(lambda: all(snapshot(expected)[2]))
 
-    def record(actor, kind, send, *expected):
+    def record(actor, kind, send, *expected, **extra):
         results.append(
             measure_visible(
                 trace,
@@ -464,7 +502,7 @@ def mixed_trials(
                 kind,
                 count,
                 send,
-                dict(metadata, rows=expected, **paused),
+                dict(metadata, rows=expected, **paused, **extra),
                 lambda: snapshot(expected),
             )
         )
@@ -485,8 +523,11 @@ def mixed_trials(
         for step in range(1, 9):
             move(actor, 85 + (x - 85) * step // 8, origin + (y - origin) * step // 8)
             time.sleep(0.009)
-        time.sleep(0.07)
-        record(actor, kind, lambda: control(pointer, "release"), *expected)
+        extra = {}
+        if kind == "split":
+            extra["preview_us"] = split_frame(actor, True)
+        time.sleep(max(0, 0.07 - extra.get("preview_us", 0) / 1e6))
+        record(actor, kind, lambda: control(pointer, "release"), *expected, **extra)
 
     focus(0)
     prepare("n", "Routes")
@@ -534,6 +575,8 @@ def mixed_trials(
             prepare("F2", name)
             record(author, "rename", enter, *previous, name)
 
+        # A committed title is not proof that the live target has painted.
+        split_frame(author, False)
         if stall:
             paused = {"suspended_helper_peer": author + 1}
         with stall(author) if stall else nullcontext():
@@ -1012,6 +1055,8 @@ def main():
         )
         for kind in dict.fromkeys(r["kind"] for r in rows):
             summary[kind] = describe([r for r in rows if r["kind"] == kind])
+    if args.mix:
+        summary["split_preview"] = describe([r for r in rows if "preview_us" in r], "preview_us")
     if args.stall_renderer is not None:
         summary["seconds_before_edit"] = args.stall_renderer
         summary.update(suspended_stats(rows))

@@ -171,6 +171,18 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertTrue(shows(["nested Bay"], nested[1], new, set()))
         self.assertTrue(shows([], new, set(), set()))
 
+    def test_preview_requires_the_lower_half_of_a_painted_article(self):
+        ready = timing["split_ready"]
+        plain = bytes.fromhex("4476ab")
+        tint = bytes.fromhex("456fa6")
+        self.assertTrue(ready((plain,) * 4, False))
+        self.assertTrue(ready((plain, plain, tint, tint), True))
+        self.assertFalse(ready((tint, tint, plain, plain), True))
+        self.assertFalse(ready((plain, plain, tint, plain), True))
+        self.assertFalse(ready((plain, plain, tint, tint), False))
+        self.assertFalse(ready((plain,) * 4, True))
+        self.assertFalse(ready((tint,) * 4, False))
+
     def test_folder_setup_requires_both_roots_before_the_empty_insert_position(self):
         ready = timing["seeded_view"]
         root = self.inserted[0]
