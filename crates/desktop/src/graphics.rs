@@ -19,7 +19,7 @@ use std::sync::Arc;
 mod trace;
 
 pub fn install() {
-    if std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared") {
+    if mellow_host::acceleration::shared() {
         external::set_device_factory(open_device);
     }
 }

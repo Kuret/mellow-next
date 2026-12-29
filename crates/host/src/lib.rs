@@ -1,4 +1,6 @@
 //! Local, per-generation host handles used by the desktop lab.
+#[cfg(any(windows, target_os = "linux"))]
+pub mod acceleration;
 mod comparison;
 #[cfg(feature = "ladybird-guide")]
 pub mod guide;

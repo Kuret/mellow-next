@@ -146,7 +146,7 @@ pub(super) fn connect(
         Mode::Profile { graphics, .. }
             if !native
                 && compositor_requested()
-                && (std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared")
+                && (crate::acceleration::shared()
                     || std::env::var("MELLOW_GECKO_D3D11").as_deref() == Ok("1")) =>
         {
             graphics.filter(|_| super::texture_probe::available())

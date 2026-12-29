@@ -807,13 +807,7 @@ fn command(
         child.env("MELLOW_INSPECTABLE", "1");
     }
     #[cfg(target_os = "windows")]
-    if !inspector
-        || probe.is_some()
-        || !matches!(
-            std::env::var("MELLOW_ACCELERATED").as_deref(),
-            Ok("1" | "shared")
-        )
-    {
+    if !inspector || probe.is_some() || !crate::acceleration::chromium() {
         child.arg("--disable-gpu");
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -826,10 +820,7 @@ fn command(
         {
             // Let Chromium check the driver and create its own sandboxed
             // GPU process. Never force a blocked driver or a software GL API.
-            if !matches!(
-                std::env::var("MELLOW_ACCELERATED").as_deref(),
-                Ok("1" | "shared")
-            ) {
+            if !crate::acceleration::chromium() {
                 child.arg("--disable-gpu");
             }
             child

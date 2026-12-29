@@ -391,9 +391,7 @@ impl Route {
 impl Hub {
     #[cfg(target_os = "windows")]
     fn chromium(&self, process: &mut Command) -> Result<Connection> {
-        if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("shared")
-            || process.get_args().any(|arg| arg == "--disable-gpu")
-        {
+        if !crate::acceleration::shared() || process.get_args().any(|arg| arg == "--disable-gpu") {
             return Connection::piped(process);
         }
         if !texture_probe::available() {
@@ -409,7 +407,7 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn chromium(&self, process: &mut Command) -> Result<Connection> {
-        if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("shared")
+        if !crate::acceleration::shared()
             || !process
                 .get_args()
                 .any(|arg| arg == "--ozone-platform=wayland")
@@ -1138,10 +1136,8 @@ fn supervise(
     #[cfg(target_os = "linux")]
     let mut display = if let Some(key) = &namespace {
         let _ = hub.supervisor.set(thread::current());
-        let render_node = if matches!(backend, Backend::Gecko { inspector: true })
-            && std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared")
-        {
-            std::env::var_os("MELLOW_GECKO_RENDER_NODE").map(PathBuf::from)
+        let render_node = if matches!(backend, Backend::Gecko { inspector: true }) {
+            crate::acceleration::render_node()
         } else {
             None
         };
