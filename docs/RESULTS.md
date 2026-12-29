@@ -212,7 +212,9 @@ With all five windows connected at the same simulated delay, 100 opens and 100 c
 
 ### Camera tool check
 
-The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals with a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.
+The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals and a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.
+
+The [suggested frame numbers](HARDWARE.md#suggest-frame-numbers-for-repeated-edits) matched all 80 observations in a clip made from five Hyprland windows. The windows took turns opening and closing a tab. An independent check looked for the **New tab** label before encoding. The first run left five marks unclear when Finder dimmed a sidebar after a close. The tool now accepts a uniform dimming after three matching frames. The same 80 frame numbers matched in a rotated MOV. These clips checked the matching logic only.
 
 ## Original sync lab timing
 

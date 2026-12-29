@@ -175,3 +175,31 @@ python3 scripts/camera-timing.py score --edits 3 --clip run.mp4 run.csv --margin
 Repeat `--clip` for more recordings from the same run. Give the expected total with `--edits`. Choose `--margin-us` for the combined uncertainty beyond frame timing, such as the camera’s rolling shutter. The example allows an extra 2 ms.
 
 The report gives lower and upper bounds for the time to the last peer, in microseconds. Use `confirmed` to count edits definitely within a target. Check `possible_one_second_misses` against the recording. If an observation is missing, the upper bound for that edit is `null` and the command exits with status 1. Bad inputs exit with status 2. The viewer writes no video files. Keep recordings and notes private.
+### Suggest frame numbers for repeated edits
+
+For a fixed camera shot, `suggest` can mark when each sidebar reaches a state you recorded earlier. You still mark the initiating gesture. Use the manual method above for one-off changes.
+
+1. Before the timed edits, record each expected result for at least three steady frames on every device. For example, open a tab, wait, then close it and wait again. Pick a reference frame at the end of each pause. Repeat the same actions for the timed run. Keep the camera and screens still.
+2. Choose a small area on each device where the result will appear. For an open and close test, use the row where **New tab** appears only while the test tab is open. Avoid pointers, moving images and the sender’s finger. Matching uses brightness, so pick a change in text or shape that is visible in grayscale.
+3. Check the yellow boxes with `view`. Give each area in device order as the left edge, top edge, width and height in video pixels. Use at least 32 × 12 pixels per area. Each area must be inside the picture and separate from the others.
+
+```sh
+python3 scripts/camera-timing.py view run.mp4 --area 42 310 96 24 --area 880 285 110 28
+```
+
+Write one line per timed edit in `gestures.csv`. In this example, the tab was open on all screens in frames 15–17 and closed in frames 29–31. The first timed gesture opens it again in frame 43. The second closes it on device 2.
+
+```csv
+edit,sender,gesture,reference
+1,1,43,17
+2,2,94:96,31
+```
+
+```sh
+python3 scripts/camera-timing.py suggest run.mp4 gestures.csv \
+  --area 42 310 96 24 --area 880 285 110 28 --out review.csv
+```
+
+The tool compares each peer’s area with that peer’s area in the reference frame. It looks for three consecutive matches and marks the first of those frames. A range runs from the last clear view of the old state to the first match. Leave at least three steady frames before each gesture. Poor contrast, movement or a disappearing result can mark a peer `unclear`. The command exits with status 1 if any marks are unclear.
+
+**Review every mark against the original recording.** Check that the entire change reached the right row. Correct any errors and keep failures in the CSV. Then run `python3 scripts/camera-timing.py score --edits 2 --clip run.mp4 review.csv --margin-us 2000 --events` and set `--margin-us` for your camera. Only `suggest` writes a file. It won’t overwrite an existing CSV.
