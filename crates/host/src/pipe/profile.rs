@@ -208,6 +208,8 @@ impl SiteData {
             Backend::LadybirdProfile { .. } => (&mut self.ladybird, Engine::LadybirdLab, true),
             #[cfg(target_os = "linux")]
             Backend::LadybirdProbe { .. } => bail!("Probe pages require separate storage."),
+            #[cfg(feature = "ladybird-guide")]
+            Backend::LadybirdGuide => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -1090,6 +1092,8 @@ fn supervise(
         }
         #[cfg(target_os = "linux")]
         Backend::LadybirdProbe { .. } => unreachable!(),
+        #[cfg(feature = "ladybird-guide")]
+        Backend::LadybirdGuide => unreachable!(),
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();

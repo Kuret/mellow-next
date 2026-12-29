@@ -13,6 +13,8 @@ patch-tests = []
 ladybird-tests = []
 # Only for the offline UI experiment using the pinned source snapshot.
 ladybird-comparison = []
+# A distinct native helper draws just the embedded trail guide.
+ladybird-guide = []
 # A separate offline probe uses temporary generations of the real store.
 ladybird-profiles = ["mellow-sites/ladybird-profiles", "rustix/param"]
 webkit-tests = []

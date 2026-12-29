@@ -1,5 +1,7 @@
 //! Local, per-generation host handles used by the desktop lab.
 mod comparison;
+#[cfg(feature = "ladybird-guide")]
+pub mod guide;
 mod pipe;
 pub use comparison::ComparisonPort;
 

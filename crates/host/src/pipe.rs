@@ -170,6 +170,8 @@ impl Pending {
 
 #[derive(Clone, Copy)]
 pub enum Backend {
+    #[cfg(feature = "ladybird-guide")]
+    LadybirdGuide,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     LadybirdProfile {
         filter: Option<&'static str>,
@@ -203,12 +205,16 @@ impl Backend {
         match self {
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { linked, .. } => cfg!(feature = "ladybird-comparison") && linked,
+            #[cfg(feature = "ladybird-guide")]
+            Self::LadybirdGuide => true,
             _ => !self.probe(),
         }
     }
 
     fn probe(self) -> bool {
         match self {
+            #[cfg(feature = "ladybird-guide")]
+            Self::LadybirdGuide => true,
             Self::Probe { .. } => true,
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { .. } => true,
@@ -242,6 +248,8 @@ impl Backend {
             Self::LadybirdProbe { .. } => "Ladybird",
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
             Self::LadybirdProfile { .. } => "Ladybird",
+            #[cfg(feature = "ladybird-guide")]
+            Self::LadybirdGuide => "Ladybird",
             Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
             #[cfg(target_os = "linux")]
@@ -263,6 +271,19 @@ impl Backend {
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
             Self::LadybirdProfile { .. } => {
                 bail!("Ladybird profile tests need a separate lab store.")
+            }
+            #[cfg(feature = "ladybird-guide")]
+            Self::LadybirdGuide => {
+                let port = probe
+                    .and_then(crate::guide::port)
+                    .context("Choose the built-in trail guide.")?;
+                let mut child = isolated(binary, home);
+                child
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .env("MELLOW_MODE", "ladybird-guide-1")
+                    .env("MELLOW_GUIDE_PORT", port.to_string());
+                Connection::piped(&mut child)
             }
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { filter, .. } => {
