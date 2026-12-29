@@ -492,7 +492,13 @@ def check_window(options, start, env, root):
                     for x in (0.4, 0.8)
                 )
 
-            wait_for(both_ready, 25)
+            try:
+                wait_for(both_ready, 25)
+            except TimeoutError as error:
+                image = snapshot()
+                colors = [pixel(image, width * x, height * 0.06) for x in (0.4, 0.8)]
+                error.add_note(f"Comparison pane samples at {width}×{height}: {colors}")
+                raise
 
         check_linked(
             key,
@@ -718,6 +724,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument(
+        "--failure-frame",
+        type=Path,
+        help="Save a PNG of the private test display if the window test fails",
+    )
+    parser.add_argument(
         "--gecko-compositor",
         action="store_true",
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
@@ -835,7 +846,19 @@ if __name__ == "__main__":
                 if args.engine_checks:
                     check_engines(root, env)
                 else:
-                    check_window(args, start, env, root)
+                    try:
+                        check_window(args, start, env, root)
+                    except Exception as error:
+                        if args.failure_frame is not None:
+                            try:
+                                frame = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+                                with args.failure_frame.open("xb") as file:
+                                    frame.save(file, format="PNG")
+                            except (OSError, KeyError) as capture_error:
+                                error.add_note(
+                                    f"Could not save the test display capture ({capture_error})."
+                                )
+                        raise
                 if measure:
                     check_imports(
                         (root / "peer-1").read_text(errors="replace"),
