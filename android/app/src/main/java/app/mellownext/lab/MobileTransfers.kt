@@ -18,7 +18,6 @@ internal class MobileTransfers(
     }
 
     fun refresh() {
-        if (state.protectedSpace) return
         queue {
             val previous = pending
             reload()
@@ -35,7 +34,12 @@ internal class MobileTransfers(
     }
 
     private fun eligible(request: AddressMove): Boolean {
-        if (state.protectedSpace || state.side.locked || state.replacement?.id == request.tab)
+        if (
+            !request.available ||
+                !state.foreground ||
+                state.side.locked ||
+                state.replacement?.id == request.tab
+        )
             return false
         val page = state.tabs[request.tab] ?: return true
         return page.canReplace && !page.recovered && page.url == request.url
@@ -58,7 +62,7 @@ internal class MobileTransfers(
     }
 
     fun confirm(request: AddressMove) {
-        if (state.sheet?.move != request) return
+        if (!state.foreground || state.side.locked || state.sheet?.move != request) return
         state.dismiss()
         queue {
             if (!eligible(request)) {
@@ -70,11 +74,13 @@ internal class MobileTransfers(
                 withContext(io) { state.core.confirmAddressMove(request) }
                 // Follow normal remote-close handling so an edited form stays in Recovered.
                 state.observe()
+                if (!state.foreground || state.side.locked) return@queue
                 state.message =
                     if (original?.recovered == true)
                         "Address moved. Your draft is in Recovered on this device."
                     else "Address moved to ${request.target.label}."
             } catch (e: LabException) {
+                if (!state.foreground || state.side.locked) return@queue
                 reload()
                 if (pending.none { it.tab == request.tab }) throw e
                 state.message =
@@ -85,7 +91,7 @@ internal class MobileTransfers(
 
     fun stop(request: AddressMove) {
         val receipt = request.receipt ?: return
-        if (state.sheet?.move != request) return
+        if (!state.foreground || state.side.locked || state.sheet?.move != request) return
         state.dismiss()
         queue {
             withContext(io) { state.core.stopAddressMove(request.tab, receipt) }

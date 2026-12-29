@@ -142,7 +142,11 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.ConfirmClose -> sheet.close?.title.orEmpty()
         Card.Move -> "Move to"
         Card.ConfirmMove ->
-            if (sheet.move?.receipt != null) "Finish this move?" else "Move only the address?"
+            when {
+                sheet.move?.available == false -> "Move paused"
+                sheet.move?.receipt != null -> "Finish this move?"
+                else -> "Move only the address?"
+            }
         Card.Unfinished -> "Unfinished moves"
         Card.Split -> "Split with"
         Card.Sync -> "Sync"
@@ -479,19 +483,18 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                                 state.mutate { relocate(id, DropTarget.SPACE, space.id) }
                             }
                     }
-                    if (item?.folder == false && !state.protectedSpace) {
+                    if (item?.folder == false) {
                         val targets = remember(side, sheet) { state.core.addressTargets() }
                         if (targets.isNotEmpty()) {
-                            Note(
-                                if (state.partition == null) "Move address to an isolated Space"
-                                else "Move address to an ordinary Space"
-                            )
-                            for (target in targets) {
-                                Option(
-                                    if (target.kind == SpaceKind.ISOLATED) R.drawable.ic_box
-                                    else R.drawable.ic_layers,
-                                    target.label,
-                                ) {
+                            Note("Move only the address")
+                            targets.forEachIndexed { index, target ->
+                                val kind =
+                                    when (target.kind) {
+                                        SpaceKind.ORDINARY -> "Ordinary"
+                                        SpaceKind.ISOLATED -> "Isolated"
+                                        SpaceKind.PROTECTED -> "Protected"
+                                    }
+                                Option(target.markerAt(index), target.label, kind) {
                                     state.transfers.review(id, target.id)
                                 }
                             }
@@ -511,21 +514,38 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.ConfirmMove ->
                     sheet.move?.let { request ->
-                        val kind = if (request.target.kind == SpaceKind.ISOLATED) "isolated" else "ordinary"
-                        Note(
-                            "A new tab in the $kind Space “${request.target.label}” will save the full address, including any query or fragment."
-                        )
-                        Note(request.url)
-                        Note(
-                            "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
-                        )
-                        Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
-                        Option(
-                            R.drawable.ic_folder_input,
-                            if (request.receipt == null) "Move address" else "Finish move",
-                        ) {
-                            state.transfers.confirm(request)
+                        val label = request.target.label
+                        val destination =
+                            when (request.target.kind) {
+                                SpaceKind.ORDINARY -> "the ordinary Space “$label”"
+                                SpaceKind.ISOLATED -> "the isolated Space “$label”"
+                                SpaceKind.PROTECTED -> label
+                            }
+                        if (request.available) {
+                            Note(
+                                "A new tab in $destination will save the full address, including any query or fragment."
+                            )
+                            if (state.protectedSpace && request.target.kind != SpaceKind.PROTECTED)
+                                Note(
+                                    "Anyone with access to that Space can read the address without this Space’s password."
+                                )
+                            Note(
+                                "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
+                            )
+                        } else {
+                            Note(
+                                "Unlock the destination Space first. Then review the move to $destination again."
+                            )
                         }
+                        Note(request.url)
+                        Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
+                        if (request.available)
+                            Option(
+                                R.drawable.ic_folder_input,
+                                if (request.receipt == null) "Move address" else "Finish move",
+                            ) {
+                                state.transfers.confirm(request)
+                            }
                         if (request.receipt != null) {
                             Divider()
                             Note("Stopping keeps the original tab and any copy already saved.")
