@@ -346,6 +346,36 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_for(lambda: visits["/compare"] == 3, 25)
             wait_page()
             time.sleep(0.75)
+
+            def highlights(follower):
+                image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+
+                def color(pane, x, y):
+                    return image.getpixel((
+                        round(left + scale * (232 + pane * (w + 6) + x * w)),
+                        round(top + scale * (7 + y * h)),
+                    ))
+
+                return (
+                    matches(color(follower, 0.75, 0.05), (55, 55, 55))
+                    and matches(color(follower, 0.19, 0.15), (255, 162, 66))
+                    and matches(color(1 - follower, 0.75, 0.05), (20, 112, 208))
+                )
+
+            key("ctrl+d")
+            wait_for(lambda: highlights(1))
+            point(0, 0.19, 0.15)
+            click()
+            key("space")
+            wait_page()
+            key("ctrl+2")
+            key("space")
+            wait_for(lambda: highlights(0))
+            move(110, 67)
+            assert not any(path.endswith(("/hover", "/click")) for path in visits)
+            key("Escape")
+            wait_page()
+            print("Pixel inspection highlighted the moved button without clicking it.")
             point(0, 0.19, 0.15)
             both("hover")
             click()
