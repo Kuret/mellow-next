@@ -381,10 +381,15 @@ impl Session {
     }
 
     pub fn set_online(&self, online: bool) {
-        if self.paired {
-            self.client.set_online(online);
-            self.set_children_online(online);
-        }
+        self.for_each_stream(|client| client.set_online(online));
+    }
+
+    pub fn network_changed(&self) {
+        self.for_each_stream(Client::network_changed);
+    }
+
+    pub fn resume_sync(&self) {
+        self.for_each_stream(Client::resume_sync);
     }
 
     pub fn lock(&self) -> Result<(), LabError> {

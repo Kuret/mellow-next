@@ -76,10 +76,14 @@ impl Session {
         mutex.lock().map_err(|_| LabError::Save)
     }
 
-    pub(super) fn set_children_online(&self, online: bool) {
+    pub(super) fn for_each_stream(&self, signal: impl Fn(&Client)) {
+        if !self.paired {
+            return;
+        }
+        signal(&self.client);
         if let Ok(dir) = self.directory() {
             for child in dir.children.values() {
-                child.client.set_online(online);
+                signal(&child.client);
             }
         }
     }

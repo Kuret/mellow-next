@@ -135,6 +135,41 @@ fn one_time_tickets_and_separate_storage_survive_restart_without_a_password_bypa
 }
 
 #[test]
+fn handoff_notifies_locked_streams_without_changing_their_access() {
+    let dir = tempdir().unwrap();
+    let (_service, task, a, _b) = paired(dir.path());
+    let child = new_space(&a);
+    child.lock().unwrap();
+    wait_for("the locked stream", || {
+        a.sidebar().connected
+            && child.client.snapshot().connection == mellow_sync::Connection::Connected
+    });
+    let parent_changes = a.client.subscribe();
+    let child_changes = child.client.subscribe();
+    a.network_changed();
+    wait_for("both streams to reconnect", || {
+        parent_changes.has_changed().unwrap()
+            && child_changes.has_changed().unwrap()
+            && a.sidebar().connected
+            && child.client.snapshot().connection == mellow_sync::Connection::Connected
+    });
+    a.resume_sync();
+    assert!(child.client.snapshot().model.is_none());
+    assert!(!child.protected_active());
+
+    a.set_online(false);
+    wait_for("both streams to disconnect", || {
+        !a.sidebar().connected
+            && child.client.snapshot().connection == mellow_sync::Connection::Offline
+    });
+    a.network_changed();
+    a.resume_sync();
+    assert!(!a.client.network_enabled() && !child.client.network_enabled());
+    assert!(child.client.snapshot().model.is_none());
+    task.abort();
+}
+
+#[test]
 fn two_paired_devices_keep_locked_pages_out_of_the_ordinary_model() {
     let dir = tempdir().unwrap();
     let (service, task, a, b) = paired(dir.path());
