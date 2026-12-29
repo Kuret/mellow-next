@@ -116,7 +116,8 @@ impl Pane {
 }
 
 impl Model {
-    pub(crate) fn check_grid(&self, id: Id, space: Id, tree: &Pane) -> Result<(), Conflict> {
+    /// Validate a proposed layout without changing the model or its revisions.
+    pub fn check_grid(&self, id: Id, space: Id, tree: &Pane) -> Result<(), Conflict> {
         let mut tabs = BTreeSet::new();
         if !matches!(tree, Pane::Split { .. })
             || !tree.valid(&mut BTreeSet::new(), &mut tabs, 0)
