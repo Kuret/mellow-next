@@ -11,7 +11,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
     tungstenite::{
         Error, Message, client::IntoClientRequest, http::header::AUTHORIZATION,
         protocol::WebSocketConfig,
@@ -19,6 +19,7 @@ use tokio_tungstenite::{
 };
 
 mod checkpoint;
+mod dial;
 mod join;
 mod upload;
 pub use join::join_trial;
@@ -200,17 +201,17 @@ async fn connect(
         .max_frame_size(Some(MAX_FRAME))
         .write_buffer_size(0);
 
-    match timeout(
-        IO,
-        connect_async_tls_with_config(
+    let handshake = async {
+        let stream = dial::tcp(request.uri()).await?;
+        client_async_tls_with_config(
             request,
+            stream,
             Some(config),
-            true,
             Some(Connector::Rustls(Arc::new(tls))),
-        ),
-    )
-    .await?
-    {
+        )
+        .await
+    };
+    match timeout(IO, handshake).await? {
         Ok((socket, _)) => Ok(Some(socket)),
         Err(Error::Http(response)) if matches!(response.status().as_u16(), 401 | 403) => Ok(None),
         Err(error) => Err(error.into()),
