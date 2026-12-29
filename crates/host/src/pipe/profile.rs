@@ -970,7 +970,18 @@ fn supervise(
     #[cfg(target_os = "linux")]
     let mut display = if let Some(key) = &namespace {
         let _ = hub.supervisor.set(thread::current());
-        Some(mellow_wayland::Profile::attach(dir.path(), key.clone())?)
+        let render_node = if matches!(backend, Backend::Gecko { inspector: true })
+            && std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared")
+        {
+            std::env::var_os("MELLOW_GECKO_RENDER_NODE").map(PathBuf::from)
+        } else {
+            None
+        };
+        Some(mellow_wayland::Profile::attach_with_render_node(
+            dir.path(),
+            key.clone(),
+            render_node,
+        )?)
     } else {
         None
     };

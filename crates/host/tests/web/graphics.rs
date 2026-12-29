@@ -74,6 +74,35 @@ fn gecko_animation() -> Result<()> {
     measure_animation(host, size, false, launch)
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "Requires the Linux Gecko helper"]
+fn gecko_restricted_frames() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::restricted(None);
+    let host = profile.gecko(
+        env::var("MELLOW_GECKO")?.into(),
+        format!("{}/animation", site.origin),
+        Size::new(519, 335),
+    )?;
+    let start = Instant::now();
+    loop {
+        if let Some(reason) = host.error() {
+            bail!("{reason}");
+        }
+        if let Some(surface) = host.take_surface() {
+            let mellow_host::Surface::Pixels(frame) = surface else {
+                bail!("Unexpected hardware frame in a restricted profile");
+            };
+            if frame.pixels[0].abs_diff(191) <= 1 && frame.pixels[2].abs_diff(64) <= 1 {
+                return Ok(());
+            }
+        }
+        ensure!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
@@ -200,6 +229,8 @@ fn measure_animation(
                 && env::var_os("MELLOW_TEST_RENDER_NODE").is_some();
             ensure!(required || textures == 0, "Unexpected texture at {scale}x");
             required
+        } else if cfg!(target_os = "linux") {
+            shared && env::var_os("MELLOW_GECKO_RENDER_NODE").is_some()
         } else {
             cfg!(windows)
                 && env::var("MELLOW_GECKO_COMPOSITOR").as_deref() == Ok("1")
