@@ -1,0 +1,54 @@
+import importlib.util
+import runpy
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+scripts = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(
+    importlib.util.find_spec("Xlib") and importlib.util.find_spec("PIL"),
+    "Install python-xlib and Pillow for the mixed desktop driver.",
+)
+class TestCrossTiming(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, "path", [str(scripts), *sys.path]):
+            cls.driver = runpy.run_path(str(scripts / "cross-timing.py"))
+
+    def test_pairs_cross_platforms_in_both_directions(self):
+        for count in (2, 5):
+            links = set()
+            for i in range(count * (count - 1)):
+                source = i % count
+                links.add((source, self.driver["destination"](i, source, count)))
+            self.assertEqual(
+                links,
+                {(0, n) for n in range(1, count)} | {(n, 0) for n in range(1, count)},
+            )
+
+    def test_one_capture_compensates_for_the_two_frame_heights(self):
+        shot = Mock()
+        connection = Mock()
+        connection.screen.return_value.root.get_image = shot
+        positions = [(3, 10), (200, 21)]
+        capture = self.driver["sampler"](connection, positions)
+        height = 11 + self.driver["STEP"] + self.driver["ROWS"]
+        data = bytearray(height * 300 * 4)
+        for x, y in positions:
+            for j in range(10):
+                for i in range(30, 40):
+                    data[4 * ((y - 10 + j) * 300 + x + i) + 1] = 250
+        shot.return_value = SimpleNamespace(data=bytes(data), depth=24)
+        with patch("time.monotonic_ns", side_effect=[1000, 12000]):
+            end, cost, frames = capture(2)
+        shot.assert_called_once()
+        self.assertEqual((end, cost), (12000, 11))
+        self.assertEqual(frames[0], frames[1])
+        self.assertEqual(tuple(map(len, frames[0])), (100, 0))
+        shot.return_value.depth = 16
+        with self.assertRaises(RuntimeError):
+            capture(2)
