@@ -119,11 +119,12 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     val checks = file("src/deviceCheck/shared").absolutePath
-    sourceSets["test"].kotlin.directories.add(checks)
     if (deviceTests) {
-        sourceSets["androidTest"].kotlin.directories.add(checks)
+        sourceSets["main"].kotlin.directories.add(checks)
         sourceSets["debug"].manifest.srcFile("src/deviceCheck/AndroidManifest.xml")
         sourceSets["androidTest"].kotlin.directories.add(file("src/deviceCheck/kotlin").absolutePath)
+    } else {
+        sourceSets["test"].kotlin.directories.add(checks)
     }
     sourceSets["main"].apply {
         res.directories.add(art.resolve("res").absolutePath)
