@@ -156,9 +156,10 @@ impl Replay {
     /// authorize a click in the replacement document or viewport.
     pub fn invalidate(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
         if self.down
-            || self
-                .pending
-                .is_some_and(|p| p.step.gesture.is_some_and(|g| g.action != Action::Motion))
+            || self.pending.is_some_and(|p| {
+                matches!(p.step.purpose, Purpose::SampleField | Purpose::InsertSample)
+                    || p.step.gesture.is_some_and(|g| g.action != Action::Motion)
+            })
             || self.queue.iter().any(|(_, g)| g.action != Action::Motion)
         {
             return self.stop(pane, reason);
@@ -219,6 +220,29 @@ impl Replay {
         }
         self.queue.push_back((now, gesture));
         self.tick(now)
+    }
+
+    /// One explicit action from the comparison UI. Discard a pending
+    /// hover, but never let a sample overtake a click or an earlier edit.
+    pub fn sample_text(&mut self, now: u64, pane: usize, at: Point) -> Vec<Instruction> {
+        if self.stopped.is_some() || pane != self.leader {
+            return Vec::new();
+        }
+        let cancel = self.invalidate(pane, Reason::Interrupted);
+        if self.stopped.is_some() {
+            return cancel;
+        }
+        self.inspect(
+            Step {
+                entered: now,
+                at,
+                purpose: Purpose::SampleField,
+                gesture: None,
+                previous: None,
+                recheck_scroll: false,
+            },
+            None,
+        )
     }
 
     /// A native swipe can keep scrolling after the finger has lifted.
@@ -349,6 +373,39 @@ impl Replay {
         vec![wait.request(self.leader, None)]
     }
 
+    // All panes agreed on an empty field. Recheck each pane at its
+    // own measured position, with a new ticket, in the same renderer
+    // task that applies the fixed sample. Never resend an insertion.
+    fn insert_sample(&mut self, checked: Waiting, source: Target) -> Vec<Instruction> {
+        let Some(id) = self.next_id() else {
+            return self.stop(self.leader, Reason::Interrupted);
+        };
+        self.pending = Some(Waiting {
+            step: Step {
+                purpose: Purpose::InsertSample,
+                previous: Some(source),
+                ..checked.step
+            },
+            id,
+            hits: [None; LIMIT],
+            settling: None,
+        });
+        (0..self.count)
+            .map(|pane| {
+                let hit = checked.hits[pane].unwrap();
+                Instruction {
+                    pane,
+                    command: Command::Inspect(Probe {
+                        id,
+                        purpose: Purpose::InsertSample,
+                        at: hit.at,
+                        expected: Some(hit.target),
+                    }),
+                }
+            })
+            .collect()
+    }
+
     pub fn answer(&mut self, now: u64, pane: usize, reply: Reply) -> Vec<Instruction> {
         let Some(wait) = self.pending.as_mut() else {
             return Vec::new();
@@ -356,7 +413,9 @@ impl Replay {
         if pane >= self.count
             || reply.id() != wait.id
             || wait.hits[pane].is_some()
-            || (pane != self.leader && wait.hits[self.leader].is_none())
+            || (wait.step.purpose != Purpose::InsertSample
+                && pane != self.leader
+                && wait.hits[self.leader].is_none())
         {
             return Vec::new();
         }
@@ -383,6 +442,18 @@ impl Replay {
             Ok(sample) => sample,
         };
         wait.hits[pane] = Some(sample);
+        if wait.step.purpose == Purpose::InsertSample {
+            // Insertion runs in parallel. A follower can acknowledge it
+            // before the leader. A timeout or refusal ends replay.
+            if let Err(why) = wait.step.previous.unwrap().matches(sample.target) {
+                return self.stop(pane, why);
+            }
+            if wait.hits[..self.count].iter().any(Option::is_none) {
+                return Vec::new();
+            }
+            self.pending = None;
+            return self.tick(now);
+        }
         if pane == self.leader {
             if wait.step.purpose != Purpose::Keyboard && sample.at != wait.step.at {
                 return self.stop(pane, Reason::Layout);
@@ -413,6 +484,9 @@ impl Replay {
             return Vec::new();
         }
         let wait = self.pending.take().unwrap();
+        if wait.step.purpose == Purpose::SampleField {
+            return self.insert_sample(wait, source);
+        }
         let mut out = Vec::new();
         if let Some(gesture) = wait.step.gesture {
             match wait.step.purpose {

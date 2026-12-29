@@ -445,3 +445,85 @@ fn measurements_never_authorize_an_input() {
         assert_eq!(Reply::parse(s), None);
     }
 }
+#[test]
+fn sample_text_checks_every_pane_before_one_fixed_insertion() {
+    let mut r = Replay::new(3, 1).unwrap();
+    assert!(r.sample_text(0, 0, HERE).is_empty());
+    let ask = inspect(&r.sample_text(1, 1, HERE), 1);
+    assert_eq!(ask.purpose, Purpose::SampleField);
+    let peers = r.answer(3, 1, ok(ask, HERE));
+    let follower = inspect(&peers[..1], 0);
+    assert_eq!(follower.expected, Some(MARK));
+    assert_eq!(follower.purpose, Purpose::SampleField);
+    assert!(r.answer(4, 2, ok(follower, THERE)).is_empty());
+    let commands = r.answer(6, 0, ok(follower, THERE));
+    assert_eq!(commands.len(), 3);
+    for (i, cmd) in commands.iter().enumerate() {
+        let q = inspect(std::slice::from_ref(cmd), i);
+        assert_ne!(q.id, ask.id);
+        assert_eq!(q.purpose, Purpose::InsertSample);
+        assert_eq!(q.at, if i == 1 { HERE } else { THERE });
+        assert_eq!(q.expected, Some(MARK));
+        assert!(!q.json().contains("Café"));
+    }
+    let apply = inspect(&commands[..1], 0);
+    assert!(r.answer(7, 0, ok(ask, THERE)).is_empty());
+    for i in [2, 0, 0] {
+        assert!(r.answer(8, i, ok(apply, THERE)).is_empty());
+    }
+    assert!(!r.settled());
+    assert!(r.answer(10, 1, ok(apply, HERE)).is_empty());
+    assert!(r.settled());
+    assert_eq!(r.stopped(), None);
+    assert!(r.answer(11, 1, ok(apply, HERE)).is_empty());
+}
+
+#[test]
+fn a_sample_can_never_be_retried_after_refusal_timeout_or_navigation() {
+    for reason in [
+        Reason::Sensitive,
+        Reason::Timeout,
+        Reason::Page,
+        Reason::Control,
+    ] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let hover = inspect(&r.input(0, 0, action(Action::Motion)), 0);
+        let ask = inspect(&r.sample_text(1, 0, HERE), 0);
+        assert!(r.answer(2, 0, ok(hover, HERE)).is_empty());
+        let next = inspect(&r.answer(3, 0, ok(ask, HERE)), 1);
+        let commands = match reason {
+            Reason::Page => r.invalidate(1, reason),
+            Reason::Timeout => r.tick(800),
+            Reason::Control => {
+                let mut other = ok(next, THERE);
+                sample(&mut other).target.node = [87, 47];
+                r.answer(4, 1, other)
+            }
+            _ => r.answer(4, 1, Reply::stopped(next.id, reason)),
+        };
+        assert!(commands.is_empty());
+        assert_eq!(r.stopped(), Some(Stopped { pane: 1, reason }));
+        assert!(r.sample_text(801, 0, HERE).is_empty());
+        assert!(r.resume(1));
+        assert!(r.answer(802, 1, ok(next, THERE)).is_empty());
+        assert!(r.settled());
+    }
+}
+
+#[test]
+fn a_late_rejection_during_sample_insertion_blocks_the_next_gesture() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let a = inspect(&r.sample_text(0, 0, HERE), 0);
+    let b = inspect(&r.answer(1, 0, ok(a, HERE)), 1);
+    let commits = r.answer(2, 1, ok(b, THERE));
+    let apply = inspect(&commits[..1], 0);
+    assert!(r.input(3, 0, action(Action::Press)).is_empty());
+    assert!(
+        r.answer(4, 1, Reply::stopped(apply.id, Reason::Sensitive))
+            .is_empty()
+    );
+    assert!(r.answer(5, 0, ok(apply, HERE)).is_empty());
+    assert!(r.needs_decision());
+    assert!(r.resume(0));
+    assert!(r.settled());
+}

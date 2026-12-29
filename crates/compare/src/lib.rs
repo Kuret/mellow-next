@@ -62,6 +62,10 @@ pub enum Purpose {
     AlignY,
     Keyboard,
     Viewport,
+    // Inspect an empty text control, then insert only the renderer's
+    // fixed sample. Neither request carries text or keyboard input.
+    SampleField,
+    InsertSample,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
