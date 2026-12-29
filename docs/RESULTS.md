@@ -171,6 +171,23 @@ A [private Hyprland session](BUILD.md#run-on-hyprland) used a virtual output wit
 
 In the two-window run, the relay counted [TCP payloads](BUILD.md#time-the-browser-sidebar) in both directions after both clients connected. The relay received 8,500,464 bytes and sent 19,064,448 bytes, about 2.76 kB per action in total. Neither client reconnected. This includes heartbeats and WebSocket framing. Article loads, IP and TCP headers and the initial handshakes are excluded. The test ran for 3,029 seconds and used 627 CPU seconds across its child processes. The five-window run took 3,269 seconds and used 1,099 CPU seconds. These results cover one Linux host. The next check is the same workload on separate devices.
 
+#### Mixed edits on Hyprland
+
+Each run included 2,000 opens, 2,000 renames, 2,000 moves into nested folders, 1,000 changes to tab order, 1,000 splits and 2,000 closes. Each window sent the same number of edits. The test stopped the clock at the first screen capture that showed the change on every other sidebar. Split timing covers the sidebar icons. The pages can finish loading later.
+
+| Windows | p50 | p95 | p99 | Slowest | Over 100 ms | At least 1 s | Relay traffic per edit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 37.38 ms | 58.33 ms | 65.36 ms | 306.11 ms | 2 | 0 | 2.43 kB |
+| 5 | 53.48 ms | 77.64 ms | 99.12 ms | 389.54 ms | 92 | 0 | 4.82 kB |
+
+Both runs used Chromium with no added delay. Neither needed a reconnect. Moving a tab into a subfolder took the longest in the two-window test. A split took the longest with five windows. The two-window run took 3,159 seconds and used 612 CPU seconds. The five-window run took 3,338 seconds and used 1,016 CPU seconds. The runner stopped an earlier five-window attempt after 3,892 edits. The table excludes that partial run.
+
+#### Simulated network delay
+
+With a simulated 150 ms round trip from each of five windows to the relay, one window missed 200 edits while offline. The test measured from **Resume sync** to the first capture of the updated sidebar. Each window took 20 turns as the receiver. Across 100 trials, the median was 375.41 ms, p95 was 407.61 ms, p99 was 409.56 ms and the slowest resume took 422.17 ms. Relay traffic averaged 981 kB per trial, including the edits while offline. This measures a warm resume on a single Linux host. It excludes OS wake-up time.
+
+With all five windows connected at the same simulated delay, 100 opens and 100 closes had a median of 190.62 ms, p95 of 223.03 ms and p99 of 232.03 ms. The slowest took 245.60 ms. Each window sent 40 edits. The relay counted 5.46 kB per edit. There were no reconnects.
+
 ### Camera tool check
 
 The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals with a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.
