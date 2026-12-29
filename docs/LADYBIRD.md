@@ -39,6 +39,30 @@ Each successful run prints a JSON line with the revision, operating system, CPU 
 
 On x86-64 Linux, 25 runs of each revision passed. With the newer snapshot, the median time from starting the test program to the first frame that showed the button was 356 ms. The median time from the first click until the button changed color was 15 ms. These timings exclude process creation and display presentation. macOS and Windows runs are still pending.
 
+### Compare the built-in trail guide
+
+The [Ladybird guide helper](../helpers/ladybird/guide.cpp) can run in a Mellow Next window with Chromium, Gecko or WebKit. Use the newer snapshot with Rust and the [desktop build tools](BUILD.md). To check the helper without opening a window, run `python3 scripts/ladybird-local.py --check-guide`. Use `py -3` and add `--root C:\lb` in a Visual Studio developer shell.
+
+For a side-by-side comparison with Chromium, run the command for your platform. Building CEF and Ladybird for the first time requires internet access.
+
+```sh
+# macOS or Linux
+scripts/desktop-lab.sh python3 scripts/ladybird-local.py --guide
+```
+
+```powershell
+# Windows x64
+.\scripts\desktop-lab.ps1 py -3 scripts\ladybird-local.py --root C:\lb --guide
+```
+
+Choose **Ridge** in the Ladybird pane. Check that the other panes switch walks too. Scroll the list to the last stop and back. Press **Escape** to close the window. To lead with Chromium at 125% zoom, add `--engines Chromium Ladybird --zoom 125`. To include Gecko, set `MELLOW_GECKO` to the Mellow Next Gecko helper and use `--engines Ladybird Chromium Gecko`. On Linux you can also include `WebKit` after setting `MELLOW_WEBKIT` to the Mellow Next WebKit helper.
+
+Ladybird renders a compiled copy of the trail guide and photo. The other panes load the same trail guide from a temporary loopback server. The helper uses that server’s port to identify the comparison. It accepts no address, site files, extensions or saved profile.
+
+On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
+
+The Rust code passed type checks for Windows and macOS. The native Ladybird build and the window still need testing on those systems. The guide does not add Ladybird to the browser’s saved engine choices.
+
 ## Run the experiment
 
 Use the [upstream Linux build dependencies](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md) plus Rustup, bubblewrap, jq, patchelf and util-linux. The test machine used Qt 6.12, Clang 23 and Rust 1.98.0. Enable unprivileged user namespaces for the test account. The first run downloads build dependencies. Allow space for a separate build tree for each revision.

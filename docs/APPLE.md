@@ -27,7 +27,7 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
 3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
 
-The Mac source archive also includes an optional [Ladybird native check](LADYBIRD.md#native-check) for Xcode 26 or newer. It runs separately from Mellow Next.
+With Xcode 26 or newer, the source archive also lets you try the [Ladybird native check](LADYBIRD.md#native-check) and [compare the built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium. The comparison uses a separate build and a temporary profile. Both tests still need a native Mac run.
 
 ## Check the connection
 
