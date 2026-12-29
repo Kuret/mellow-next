@@ -713,7 +713,7 @@ fn webkit_mobile_icon() -> Result<()> {
 // Exercise the exact inline document and native guide's scroll routine in
 // a real WebKit process. This cannot check AppKit focus or view attachment.
 pub(super) fn guide_scroll_check() -> Vec<u8> {
-    let scroll = include_str!("../../../desktop/src/page/comparison/guide-scroll.js");
+    let scroll = include_str!("../../../desktop/src/page/comparison/native-scroll.js");
     let html = mellow_probe::guide::inline_document().unwrap();
     let script = r#"
         window.addEventListener('error', () => document.title = 'Guide script failed')
@@ -727,7 +727,7 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
             const box = list.getBoundingClientRect()
             const x = Math.round((box.x + 35) / innerWidth * 65535)
             const y = Math.round((box.y + 24) / innerHeight * 65535)
-            const drive = dy => guideScroll(document, x, y, 0, dy)
+            const drive = dy => nativeScroll(document, x, y, 0, dy)
             // CSSOM rounds the two integer extents separately at fractional scale.
             if (!drive(800) || list.scrollTop <= 0 ||
                 Math.abs(list.scrollTop + list.clientHeight - list.scrollHeight) > 1 || scrollY)
@@ -738,8 +738,21 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
                 return document.title = 'List end did not match'
             if (!drive(-800) || list.scrollTop || scrollY)
                 return document.title = 'List did not scroll up'
-            if (!guideScroll(document, 60, 60, 0, 100) || !scrollY || list.scrollTop)
+            if (!nativeScroll(document, 60, 60, 0, 100) || !scrollY || list.scrollTop)
                 return document.title = 'Page did not scroll'
+            // A horizontal scroller inside an independent vertical div.
+            const outer = document.createElement('div')
+            const inner = document.createElement('div')
+            outer.style.cssText = 'position:fixed;left:0;top:0;width:230px;height:110px;overflow:auto;z-index:9999'
+            inner.style.cssText = 'width:180px;height:410px;overflow-x:auto;overflow-y:hidden'
+            inner.innerHTML = '<div style="width:700px;height:400px"></div>'
+            outer.append(inner)
+            document.body.append(outer)
+            const pageTop = scrollY
+            if (!nativeScroll(document, 1400, 1400, 65, 0) || Math.abs(inner.scrollLeft - 65) > 1 || outer.scrollTop)
+                return document.title = 'Wrong horizontal scroller'
+            if (!nativeScroll(document, 1400, 1400, 0, 60) || Math.abs(outer.scrollTop - 60) > 1 || inner.scrollTop || scrollY !== pageTop)
+                return document.title = `Wrong vertical scroller ${inner.scrollTop} ${outer.scrollTop} ${scrollY - pageTop}`
             document.title = 'Guide scroll passed'
         })
     "#;

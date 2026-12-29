@@ -368,3 +368,41 @@ test("the native guide only matches the same run of the bundled page", () => {
   doc.defaultView.top = {};
   assert.equal(measure(9922).result.Err, "Page");
 });
+const scrollNative = new Function(
+  "return (" +
+    fs.readFileSync(
+      path.resolve(__dirname, "../../crates/desktop/src/page/comparison/native-scroll.js"),
+      "utf8",
+    ) +
+    ");",
+)();
+
+test("native WebKit sends each axis to the scroller chosen for replay", () => {
+  const { doc, make } = page();
+  const panel = make("section", "vertical");
+  const carousel = make("div", "horizontal");
+  carousel.parentElement = panel;
+  const label = make("span", "label");
+  label.parentElement = carousel;
+  panel.scrollHeight = carousel.scrollWidth = 900;
+  label.scrollHeight = 600;
+  doc.defaultView.getComputedStyle = (el) => ({
+    overflowX: "auto",
+    overflowY: el === label ? "hidden" : "scroll",
+  });
+  const calls = [];
+  for (const el of [doc.body, panel, carousel, label]) {
+    el.scrollBy = (step) => calls.push([el.id, step]);
+  }
+  assert.equal(scrollNative(doc, 6500, 19661, 0, 73), true);
+  assert.equal(scrollNative(doc, 6500, 19661, -91, 0), true);
+  assert.equal(scrollNative(doc, 44000, 64000, 0, -30), true);
+  assert.deepEqual(calls, [
+    ["vertical", { left: 0, top: 73, behavior: "instant" }],
+    ["horizontal", { left: -91, top: 0, behavior: "instant" }],
+    ["root", { left: 0, top: -30, behavior: "instant" }],
+  ]);
+  doc.readyState = "loading";
+  assert.equal(scrollNative(doc, 0, 0, 0, 60), false);
+  assert.equal(calls.length, 3);
+});

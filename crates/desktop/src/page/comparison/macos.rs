@@ -307,7 +307,7 @@ impl Guide {
             Action::Wheel { dx, dy } => {
                 let script = format!(
                     "String(({})(document,{},{},{dx},{dy}))",
-                    include_str!("guide-scroll.js"),
+                    include_str!("native-scroll.js"),
                     at.x,
                     at.y
                 );
