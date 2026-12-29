@@ -4199,9 +4199,40 @@ def exercise_stall(root, mixed):
         second.wait(timeout=8)
 
 
-def exercise_tools(root, mixed):
+def exercise_web_inspector(left, right, base, visits):
+    def inspector():
+        # Require text in the live Elements and Styles panels, rather
+        # than accepting an empty GTK split or the loading background.
+        x = left.get()["rect"]["x"] + 251
+        ppm = checked("grim", "-g", f"{x},465 607x198", "-t", "ppm", "-")
+        pixels = ppm.split(b"\n", 3)[3]
+        return sum(1 for c in pixels[2::3] if c < 120) > 400
+
+    def full_height():
+        left.pixel(BLUE, x=701, y=586)
+
+    full_height()
+    checked("wtype", "-s", "180", "-k", "F12")
+    wait("docked Web Inspector", inspector)
+    assert not tools_windows()
+    key("i", shift=True)
+    full_height()
+    key("t", value="> developer tools")
+    wait("Web Inspector from Finder", inspector)
+    key("t", value=base + "/ridge")
+    left.title("Marble Ridge · Mellow Next")
+    left.pixel(PLUM)
+    key("1")
+    left.title("Lake journal · Mellow Next")
+    full_height()
+    assert visits == {"/lake": 1, "/ridge": 1}, visits
+    right.title(EMPTY)
+    print("Web Inspector closed on a tab switch. The other window never loaded the page.")
+
+
+def exercise_tools(root, mixed, *, webkit=False):
     with (
-        site() as (base, visits, _requests),
+        site(webkit=webkit) as (base, visits, _requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
 
@@ -4243,10 +4274,14 @@ def exercise_tools(root, mixed):
         left, right = Window(first), Window(second)
         time.sleep(0.35)
         left.focus()
+        if webkit:
+            default_engine(False, webkit=True)
         key("t", value=base + "/lake")
         left.title("Lake journal · Mellow Next")
         left.pixel(BLUE)
         time.sleep(0.25)
+        if webkit:
+            return exercise_web_inspector(left, right, base, visits)
         checked("wtype", "-k", "F12")
         wait("native developer tools frontend", ready)
         tool_id = tools_windows()[0]["id"]
@@ -5581,10 +5616,10 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.webkit and (
         args.mixed or not any(
-            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads)
+            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools)
         )
     ):
-        cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads or --device-sites.")
+        cli.error("Use --webkit with --preedit, --fullscreen, --downloads, --uploads, --tools or --device-sites.")
     if args.ladybird and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/ladybird-window.sh --sites to test Secure cookies over HTTPS.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
@@ -5660,7 +5695,7 @@ if __name__ == "__main__":
             if args.persistent
             else partial(exercise_storage, packaged_ubo=args.packaged_ubo)
             if args.storage or args.packaged_ubo
-            else exercise_tools
+            else partial(exercise_tools, webkit=args.webkit)
             if args.tools
             else exercise_isolated
             if args.isolated
