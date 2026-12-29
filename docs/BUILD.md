@@ -480,7 +480,7 @@ The script packages the current commit. It compiles each static library from tha
 
 ### Check both bindings on one host
 
-With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses Kotlin and Swift clients to check pairing, offline edits and split changes. A [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt) starts a separate relay over direct TLS and simulates a 100–150 ms round trip for each client. It checks that edits still arrive while a protected Space is locked and after it is unlocked. These tests exercise the language bindings separately from the native views.
+With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses Kotlin and Swift clients to check pairing, offline edits and split changes. A [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt) starts a separate relay over direct TLS and simulates a 100–150 ms round trip for each client. It checks that edits still arrive while a protected Space is locked and after it is unlocked. It also checks both choices for conflicting tab names. The Kotlin client keeps the current name in an ordinary Space. The Swift client reapplies its own name in an isolated Space. These tests exercise the language bindings separately from the native views.
 
 ## Signed releases
 
@@ -538,7 +538,7 @@ The `--groups` runs select nonadjacent tabs and move them into a nested folder. 
 
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes.
 
-The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address.
+The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address. They then rename the same tab in both windows, cancel the first review and apply the local name on the second attempt. Both windows must update without fetching another page.
 
 The Android checks exercise the [WebView navigation callbacks](https://developer.android.com/reference/androidx/webkit/Navigation) and controlled [Activity recreation](https://developer.android.com/guide/topics/resources/runtime-changes). The iOS app checks [WebKit’s current URL](https://developer.apple.com/documentation/webkit/wkwebview/url) against the live document before sharing a change within that document. Verify the Android and iOS behavior on real devices, including a form that changes its address after a POST.
 
