@@ -497,6 +497,9 @@ impl PipeHost {
 }
 
 impl Host for PipeHost {
+    fn opening_status(&self) -> Option<crate::OpeningStatus> {
+        self.profile.as_ref()?.upgrade()?.opening_status(self.view?)
+    }
     fn web(&self, action: WebAction) {
         // Only dedicated, disposable views can take part in linked input.
         if matches!(action, WebAction::Compare(_))

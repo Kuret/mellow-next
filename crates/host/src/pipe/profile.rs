@@ -480,6 +480,18 @@ impl Hub {
         Ok(())
     }
 
+    pub(super) fn opening_status(&self, id: ViewId) -> Option<crate::OpeningStatus> {
+        use crate::OpeningStatus;
+        let routes = self.routes.lock().unwrap();
+        let route = routes.get(&id)?;
+        Some(match route.open.as_ref().map(|opening| opening.phase) {
+            Some(Phase::Queued) => OpeningStatus::Queued,
+            Some(Phase::Waiting) => OpeningStatus::WaitingForHelper,
+            Some(Phase::Ready) => OpeningStatus::Prepared,
+            None => OpeningStatus::Dispatched,
+        })
+    }
+
     pub(super) fn restart_stalled(&self) -> bool {
         if self.retired.load(Ordering::Acquire) {
             return true;
@@ -1424,6 +1436,26 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         assert!(hub.receive(bytes.as_slice(), sender).is_err()); // EOF
         assert_eq!(receiver.try_recv().is_ok(), wake);
+    }
+
+    #[test]
+    fn opening_progress_follows_the_matching_helper_receipt() {
+        use crate::OpeningStatus::*;
+        let hub = Hub::default();
+        let id = ViewId::MIN;
+        let (_, control) = insert(&hub, id);
+        assert_eq!(hub.opening_status(id), Some(Queued));
+        assert_eq!(hub.next(), [ProfileCommand::Prepare(id)]);
+        assert_eq!(hub.opening_status(id), Some(WaitingForHelper));
+        prepared(&hub, ViewId::MAX, false);
+        assert_eq!(hub.opening_status(id), Some(WaitingForHelper));
+        prepared(&hub, id, true);
+        assert_eq!(hub.opening_status(id), Some(Prepared));
+        assert_eq!(hub.next().len(), 1);
+        assert_eq!(hub.opening_status(id), Some(Dispatched));
+        control.push(Control::Close);
+        assert_eq!(hub.next().len(), 1);
+        assert_eq!(hub.opening_status(id), None);
     }
 
     #[test]

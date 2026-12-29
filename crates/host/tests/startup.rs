@@ -1,7 +1,7 @@
 //! Record the last working stage on intermittent cold starts. Each sample
 //! gets a separate helper process, including any sample after a timeout.
 use anyhow::{Result, ensure};
-use mellow_host::{Host, SiteData, Size, WebEvent};
+use mellow_host::{Host, OpeningStatus, SiteData, Size, WebEvent};
 use mellow_probe::Probe;
 use std::{
     env,
@@ -14,6 +14,9 @@ const DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Default, Debug)]
 struct Evidence {
+    preparing: Option<u128>,
+    prepared: Option<u128>,
+    dispatched: Option<u128>,
     version: Option<u128>,
     request: Option<u128>,
     navigation: Option<u128>,
@@ -27,7 +30,8 @@ struct Evidence {
 
 impl Evidence {
     fn loaded(&self) -> bool {
-        self.version.is_some()
+        self.dispatched.is_some()
+            && self.version.is_some()
             && self.request.is_some()
             && self.navigation.is_some()
             && self.title.is_some()
@@ -36,6 +40,21 @@ impl Evidence {
     }
 
     fn observe(&mut self, host: &dyn Host, url: &str, now: u128) {
+        // Polling can miss intermediate states. A later one bounds the
+        // earlier steps, since Open must wait for this specific Prepare.
+        if self.dispatched.is_none()
+            && let Some(stage) = host.opening_status()
+        {
+            if stage != OpeningStatus::Queued {
+                self.preparing.get_or_insert(now);
+            }
+            if matches!(stage, OpeningStatus::Prepared | OpeningStatus::Dispatched) {
+                self.prepared.get_or_insert(now);
+            }
+            if stage == OpeningStatus::Dispatched {
+                self.dispatched = Some(now);
+            }
+        }
         for event in host.events() {
             match event {
                 WebEvent::Version(_) => {

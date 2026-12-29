@@ -34,7 +34,20 @@ pub use pipe::{
 };
 use std::path::PathBuf;
 
+/// Progress of the per-view handshake, without recording an address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpeningStatus {
+    Queued,
+    WaitingForHelper,
+    Prepared,
+    Dispatched,
+}
+
 pub trait Host: Send {
+    /// A snapshot for diagnostics only. A dispatch can race the caller.
+    fn opening_status(&self) -> Option<OpeningStatus> {
+        None
+    }
     fn web(&self, _action: WebAction) {}
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
