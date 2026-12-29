@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.graphics.Bitmap
+import androidx.core.graphics.scale
 import app.mellownext.core.SiteIcon
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -27,7 +28,7 @@ internal class SitePixels(val width: Int, val height: Int, val bgra: ByteArray) 
                 val ratio = (48f / maxOf(software.width, software.height)).coerceAtMost(1f)
                 val width = (software.width * ratio).roundToInt().coerceAtLeast(1)
                 val height = (software.height * ratio).roundToInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(software, width, height, true)
+                val scaled = software.scale(width, height, filter = true)
                 val pixels = IntArray(width * height)
                 scaled.getPixels(pixels, 0, width, 0, 0, width, height)
                 val bytes = ByteArray(width * height * 4)
