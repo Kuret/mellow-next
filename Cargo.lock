@@ -4155,6 +4155,7 @@ dependencies = [
  "mellow-downloads",
  "mellow-host",
  "mellow-model",
+ "mellow-probe",
  "mellow-session",
  "mellow-update",
  "naga",
