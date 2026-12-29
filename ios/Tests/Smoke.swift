@@ -39,20 +39,20 @@ struct BindingSmoke {
   #if MELLOW_SITE_CHECK
     @MainActor
     private static func checkSiteRestart(_ directory: URL, reopen: Bool) async throws {
-      let path = directory.appendingPathComponent("stores.plist")
-      let prior =
-        reopen
-        ? try PropertyListDecoder().decode(SiteFixtures.self, from: Data(contentsOf: path)) : nil
+      let path = directory.appendingPathComponent("expected.plist")
+      let store = SiteCheckStore(parent: directory)
+      let phase = try store.phase()
+      precondition(phase == (reopen ? .ready : .start))
       var ids: [UUID] = []
+      var erased: [UUID] = []
       var steps = 0
       var ports = Set<Int>()
-      let fixtures = try await SiteDataCheck.restart(
-        directory: directory.appendingPathComponent("launch"), saved: prior,
-        record: { id in
-          precondition(!ids.contains(id))
-          ids.append(id)
-        }
-      ) { sample in
+      try await store.run(reopen ? .verify : .save, erase: { erased.append($0) }) { sample in
+        do {
+          _ = try SiteCheckStore(parent: directory).phase()
+          preconditionFailure("A second test window accessed a running check")
+        } catch SiteCheckError.busy {}
+        if !ids.contains(sample.browser.dataStore!) { ids.append(sample.browser.dataStore!) }
         let slot = [0, 0, 1, 2, 3][steps]
         precondition(sample.number == steps + 1)
         precondition(sample.restored == (reopen || steps == 1))
@@ -81,13 +81,82 @@ struct BindingSmoke {
         }
         steps += 1
       }
-      precondition(steps == 5 && ids == fixtures.stores && ports == [Int(fixtures.port)])
-      if let prior {
-        precondition(prior == fixtures)
+      precondition(steps == 5 && ids.count == 4 && ports.count == 1)
+      let observed = [String(ports.first!)] + ids.map(\.uuidString)
+      let after = try store.phase()
+      if reopen {
+        let expected = try PropertyListDecoder().decode([String].self, from: Data(contentsOf: path))
+        precondition(expected == observed && after == .start && erased == ids)
         print("Swift reopened five Spaces on the same origin with the four expected data stores.")
+        try await checkInterruptedSiteTest(directory)
       } else {
-        try PropertyListEncoder().encode(fixtures).write(to: path, options: .atomic)
+        try PropertyListEncoder().encode(observed).write(to: path, options: .atomic)
+        precondition(after == .closeApp && erased.isEmpty)
+        let fresh = SiteCheckStore(parent: directory)
+        let old = SiteCheckStore(
+          parent: directory, process: UUID(), now: { Date().addingTimeInterval(1801) })
+        let ahead = SiteCheckStore(
+          parent: directory, process: UUID(), now: { Date().addingTimeInterval(-60) })
+        for (check, expected) in [
+          (fresh, SiteCheckPhase.closeApp), (old, .expired), (ahead, .expired),
+        ] {
+          let current = try check.phase()
+          precondition(current == expected)
+          do {
+            try await check.run(.verify, erase: { _ in preconditionFailure() }) { _ in
+              preconditionFailure()
+            }
+            preconditionFailure("An invalid launch was accepted")
+          } catch SiteCheckError.restart {}
+        }
       }
+    }
+
+    @MainActor
+    private static func checkInterruptedSiteTest(_ directory: URL) async throws {
+      let store = SiteCheckStore(parent: directory)
+      let other = SiteCheckStore(parent: directory, process: UUID())
+      var interrupted: UUID?
+      do {
+        try await store.run(.save, erase: { _ in throw SiteCheckError.cleanup }) { sample in
+          interrupted = sample.browser.dataStore
+          throw SiteCheckError.page
+        }
+        preconditionFailure("An interrupted write left a valid ticket")
+      } catch SiteCheckError.cleanup {}
+      let stale = try other.phase()
+      precondition(stale == .interrupted && interrupted != nil)
+      var cleaned: [UUID] = []
+      try await other.run(.discard, erase: { cleaned.append($0) }) { _ in preconditionFailure() }
+      let cleared = try other.phase()
+      precondition(cleared == .start && cleaned == [interrupted!])
+      // A load failure after reopening must invalidate all replay evidence,
+      // including when the platform refuses to delete one store.
+      var ids = Set<UUID>()
+      try await store.run(.save, erase: { _ in preconditionFailure() }) { sample in
+        ids.insert(sample.browser.dataStore!)
+      }
+      var failed: UUID?
+      do {
+        try await other.run(
+          .verify,
+          erase: { id in
+            precondition(ids.remove(id) != nil)
+            if failed == nil {
+              failed = id
+              throw SiteCheckError.cleanup
+            }
+          }
+        ) { _ in throw SiteCheckError.mismatch }
+        preconditionFailure("A failed read passed verification")
+      } catch SiteCheckError.cleanup {}
+      let retry = try other.phase()
+      precondition(retry == .interrupted && ids.isEmpty && failed != nil)
+      try await other.run(.discard, erase: { precondition($0 == failed) }) { _ in
+        preconditionFailure()
+      }
+      let final = try other.phase()
+      precondition(final == .start)
     }
   #endif
 
@@ -207,7 +276,9 @@ struct BindingSmoke {
     var observed = Set<UUID>()
     var pages = Set<String>()
     var markers: [String] = []
-    try await SiteDataCheck.run { id in
+    let check = SiteCheckStore(
+      parent: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    try await check.run(.regular) { id in
       precondition(removed.insert(id).inserted && observed.contains(id))
     } load: { visit in
       let store = visit.browser.dataStore!

@@ -32,7 +32,7 @@
   }
 
   enum SiteCheckError: Error {
-    case space, store, tab, page, timeout, mismatch, cleanup, origin
+    case space, store, tab, page, timeout, mismatch, cleanup, origin, busy, restart
   }
 
   struct SiteFixtures: Codable, Equatable {
@@ -80,6 +80,7 @@
     }
 
     static func run(
+      record: ((UUID) throws -> Void)? = nil,
       erase: @escaping (UUID) async throws -> Void,
       load: @escaping (SiteVisit) async throws -> Void
     ) async throws {
@@ -88,6 +89,7 @@
       defer { try? FileManager.default.removeItem(at: directory) }
       let root = try Session.open(directory: directory.path, profile: nil)
       let test = try SiteDataCheck(root: root, erase: erase, load: load)
+      test.record = record
       let result: Result<Void, Error>
       do {
         try await test.exercise()
@@ -407,6 +409,9 @@
       case .mismatch: return "The site data did not match the expected values."
       case .cleanup: return "WebKit couldn’t remove a test store."
       case .origin: return "The local test site couldn’t reopen on the same port."
+      case .busy: return "A check is already running in another window."
+      case .restart:
+        return "Close Mellow Checks in the app switcher and reopen it within 30 minutes."
       }
     }
   }
