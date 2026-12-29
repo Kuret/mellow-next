@@ -100,6 +100,8 @@ On desktop, **Tab** moves through the prompt controls and **Escape** cancels. A 
 
 Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. The requested engine syncs even when the device uses a fallback. Changing a default or receiving a peer’s preference leaves live pages running. On desktop and Android the next deliberate reload or address entry uses the new preference. An unsuccessful engine switch leaves the original page available.
 
+Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or iPad, to check which engine runs the page. If this device uses a different engine, the menu also shows the requested engine. On Android, **On reload** appears when the next reload will switch engines. **Page protections** shows the current engine and, when available, the GeckoView version, Android System WebView version or WebKit build.
+
 | Build | Local engines and filtering |
 |---|---|
 | Linux and Windows | Chromium through CEF by default. If Gecko is installed, choose it for full uBlock Origin. The [optional engines on Linux](#optional-engines-on-linux) include Chromium with full uBlock Origin and WebKit when available. |
