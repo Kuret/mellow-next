@@ -154,6 +154,53 @@ class MobileComparisonTest {
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
     }
 
+    @Test
+    fun onlyAGuardedPairCanFreezeWhileTheUnderlyingInputRemainsUntouched() = exercise { pair ->
+        pair.inspect()
+        val attempt = requireNotNull(pair.inspection)
+        assertEquals(1, attempt.leader)
+        pair.chooseLeader(0)
+        pair.useSeparately()
+        pair.requestRestart()
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.afterSwipe(1, .2, .5, false)
+        assertEquals(1, pair.leader)
+        assertNull(pair.reason)
+        assertFalse(pair.confirming)
+        assertFalse(pair.ticking)
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+        assertFalse(pair.requestClose())
+        assertNull(pair.inspection)
+        pair.interrupt(1, ComparisonPause.CONTROL)
+        pair.inspect()
+        assertNotNull(pair.inspection)
+        pair.invalidate(0, true)
+        assertNull(pair.inspection)
+        assertEquals(ComparisonPause.CONTROL, pair.reason)
+        pair.inspect()
+        assertNotSame(attempt, pair.inspection)
+        pair.hide()
+        assertNull(pair.inspection)
+        pair.useSeparately()
+        pair.inspect()
+        assertNull(pair.inspection)
+        pair.link(0)
+        pair.pages[1].userInput()
+        assertFalse(pair.canInspect)
+    }
+
+    @Test
+    fun anUnansweredInputBlocksCapture() = exercise { pair ->
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.inspect()
+        assertNull(pair.inspection)
+        pair.interrupt(1)
+        pair.inspect()
+        assertNotNull(pair.inspection)
+        pair.close()
+        assertNull(pair.inspection)
+    }
+
     private var now = 100L
     private val receivers = List(2) { Receiver() }
 

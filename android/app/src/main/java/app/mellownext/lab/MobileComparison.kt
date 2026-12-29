@@ -11,6 +11,8 @@ internal interface ComparisonOutput {
 
     fun takeKeyFocus() = Unit
 
+    fun region(window: android.view.Window): android.graphics.Rect? = null
+
     val pressing: Boolean
         get() = false
 
@@ -28,7 +30,7 @@ internal class MobileComparison(
     private val time: () -> Long = SystemClock::uptimeMillis,
 ) {
     private val input = ComparisonInput(lead == Engine.Gecko)
-    private val outputs = arrayOfNulls<ComparisonOutput>(2)
+    private val outputs = mutableStateListOf<ComparisonOutput?>(null, null)
     private var generation = 0L
     var closed = false
         private set
@@ -47,6 +49,9 @@ internal class MobileComparison(
 
     var resetError by mutableStateOf(false)
     var confirming by mutableStateOf(false)
+        private set
+
+    var inspection by mutableStateOf<FrameRequest?>(null)
         private set
 
     private var until = 0L
@@ -86,6 +91,31 @@ internal class MobileComparison(
                 } &&
                 pages.first().url == pages.last().url
 
+    // Never capture an independent pane or a pending local form. A
+    // request belongs to these views and this layout only.
+    val canInspect
+        get() =
+            ready &&
+                !confirming &&
+                !separate &&
+                !ticking &&
+                pages.none { it.edited } &&
+                outputs.all { it != null && !it.pressing } &&
+                input.settled()
+
+    fun inspect() {
+        if (inspection == null && canInspect) inspection = FrameRequest(leader)
+    }
+
+    fun stopInspection() {
+        inspection = null
+    }
+
+    fun regions(window: android.view.Window, request: FrameRequest): List<android.graphics.Rect>? {
+        if (inspection !== request || !canInspect) return null
+        return outputs.map { it?.region(window) ?: return null }
+    }
+
     fun attach(i: Int, output: ComparisonOutput) {
         if (closed) return
         if (outputs[i] !== output) {
@@ -102,25 +132,32 @@ internal class MobileComparison(
     }
 
     fun invalidate(i: Int, layout: Boolean) {
+        stopInspection()
         if (closed) return
         reset()
         apply(input.invalidate(i, layout))
     }
 
     fun interrupt(i: Int, why: ComparisonPause = ComparisonPause.INTERRUPTED) {
+        stopInspection()
         if (closed || reason != null) return
         reset()
         apply(input.interrupt(i, why))
     }
 
     fun useSeparately() {
-        if (closed) return
+        if (closed || inspection != null) return
         reset()
         apply(input.pause())
     }
 
     fun canLead(i: Int) =
-        i in pages.indices && i != leader && ready && reason == null && !confirming
+        i in pages.indices &&
+            i != leader &&
+            ready &&
+            reason == null &&
+            !confirming &&
+            inspection == null
 
     fun chooseLeader(i: Int) {
         if (!canLead(i) || outputs.any { it?.pressing == true }) return
@@ -130,7 +167,7 @@ internal class MobileComparison(
     }
 
     fun link(i: Int) {
-        if (!ready || i !in pages.indices || confirming) return
+        if (!ready || i !in pages.indices || confirming || inspection != null) return
         reset()
         apply(input.resume(i))
     }
@@ -171,6 +208,7 @@ internal class MobileComparison(
         if (
             closed ||
                 confirming ||
+                inspection != null ||
                 i != leader ||
                 reason != null ||
                 !ready ||
@@ -183,7 +221,7 @@ internal class MobileComparison(
     }
 
     fun afterSwipe(i: Int, x: Double, y: Double, horizontal: Boolean) {
-        if (i == leader && !closed && reason == null) {
+        if (i == leader && !closed && reason == null && inspection == null) {
             align = Alignment(time() + 680, x, y, horizontal)
             pulse()
         }
@@ -249,7 +287,7 @@ internal class MobileComparison(
     }
 
     fun requestRestart() {
-        if (closed || confirming) return
+        if (closed || confirming || inspection != null) return
         interrupt(leader)
         confirming = true
         restarting = true
@@ -257,6 +295,10 @@ internal class MobileComparison(
     }
 
     fun requestClose(): Boolean {
+        if (inspection != null) {
+            stopInspection()
+            return false
+        }
         if (confirming) {
             confirming = false
             restarting = false
@@ -277,6 +319,7 @@ internal class MobileComparison(
     fun close() {
         if (closed) return
         closed = true
+        stopInspection()
         reset()
         outputs.forEach { it?.cancel() }
         outputs.fill(null)

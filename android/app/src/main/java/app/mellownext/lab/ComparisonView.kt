@@ -27,7 +27,12 @@ internal class ComparisonView(
     private var touching = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val blocked
-        get() = pair.closed || pair.confirming
+        get() = pair.closed || pair.confirming || pair.inspection != null
+
+    override fun region(window: Window) =
+        if (child.parent === this && child.width == width && child.height == height)
+            child.paneBounds(window)
+        else null
 
     override val hasKeyFocus
         get() = hasFocus()
