@@ -35,13 +35,25 @@ class Samples(unittest.TestCase):
         (self.site / "views" / "sample tile.svg").write_bytes(b"<svg/>")
         self.stream = io.BytesIO()
 
-    def request(self, path, status=200, method="GET", host="127.0.0.1:8123"):
-        sock = Socket(f"{method} {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+    def request(
+        self,
+        path,
+        status=200,
+        method="GET",
+        host="127.0.0.1:8123",
+        spa=False,
+        accept="text/html, image/png, */*;q=0.1",
+        extra="",
+    ):
+        sock = Socket(
+            f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\n{extra}\r\n".encode()
+        )
         with ZipFile(self.stream) as archive:
             server = SimpleNamespace(
                 archive=archive,
                 items={item.filename: item for item in archive.infolist()},
                 server_port=8123,
+                spa=spa,
             )
             driver["Handler"](sock, ("127.0.0.1", 42), server)
         headers, body = sock.response.getvalue().split(b"\r\n\r\n", 1)
@@ -69,8 +81,9 @@ class Samples(unittest.TestCase):
     def test_query_cannot_name_another_file(self):
         snapshot(self.site, self.stream)
         for path in [
-            "/",
             "/views/",
+            "/hidden/%FF.html",
+            "/sub//index.html",
             "/case/../index.html",
             "/%2e./index.html",
             "/case/..%2findex.html",
@@ -84,6 +97,47 @@ class Samples(unittest.TestCase):
         for host in ["other.test", "127.0.0.1:8124", "127.0.0.1:8123\r\nHost: other"]:
             self.request("/case/compare", 404, host=host)
         self.request("/case/compare", 501, method="POST")
+
+    def test_indexes_in_the_site_are_still_snapshots(self):
+        (self.site / "views" / "index.html").write_bytes(b"second")
+        snapshot(self.site, self.stream)
+        (self.site / "views" / "index.html").unlink()
+        for spa in (True, False):
+            self.assertIn(b"Lake trail", self.request("/", spa=spa)[1])
+            for path in ("/views/", "/case/views/?walk=1", "/views/index.html"):
+                self.assertEqual(self.request(path, spa=spa)[1], b"second")
+
+    def test_single_page_app_mode_opens_at_root_and_falls_back_only_for_pages(self):
+        snapshot(self.site, self.stream)
+        headers, body = self.request("/case/compare", 302, spa=True)
+        self.assertIn(b"Location: /\r\n", headers)
+        self.assertEqual(body, b"")
+        for path in ("/walks/ridge?ref=view", "/user/one/", "/tr%C3%A8s"):
+            self.request(path, 404)
+            self.assertIn(b"Lake trail", self.request(path, spa=True)[1])
+            headers, body = self.request(path, spa=True, method="HEAD")
+            self.assertIn(b"Content-Type: text/html", headers)
+            self.assertEqual(body, b"")
+        self.request("/walks/ridge", 501, spa=True, method="POST")
+        for path in (
+            "/missing.png",
+            "/missing.js?as=route",
+            "/.hidden",
+            "/../views",
+            "/case/%2e%2e/foo",
+            "/%00",
+            "/%F1",
+            "/.secret/new/",
+            "/missing.json/",
+        ):
+            with self.subTest(path=path):
+                self.request(path, 404, spa=True)
+        for accept in ("*/*", "text/html;q=0", "application/json"):
+            self.request("/api", 404, spa=True, accept=accept)
+        for extra in ("Sec-Fetch-Mode: cors\r\n", "Sec-Fetch-Dest: script\r\n"):
+            self.request("/api", 404, spa=True, extra=extra)
+        self.request("/case/compare", 404, spa=True, host="other.test")
+        self.request("/missing", 404, spa=True, host="127.0.0.1:8123\r\nHost: other")
 
     def test_rejects_non_assets_before_starting_the_browser(self):
         for name in (".env", "private.key", "source.rs", "hidden\n.css", ".git"):

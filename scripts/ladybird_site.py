@@ -108,32 +108,59 @@ def open_at(parent, name):
     return os.fdopen(os.open(name, flags, dir_fd=parent), "rb")
 
 
-def resource(path):
-    # The helper accepts just this document. Accommodate bundles built
-    # with both root-relative and document-relative asset URLs.
-    path = unquote(path.partition("?")[0])
-    if path == "/case/compare":
-        return "index.html"
+def resource(path, items, app_route):
+    # The first document uses a fixed URL for the lab handshake. Resolve
+    # both root-relative and document-relative assets in the archive.
+    try:
+        path = unquote(path.partition("?")[0], errors="strict")
+    except UnicodeError:
+        return None
     if not path.startswith("/") or "\\" in path or not path.isprintable():
         return None
+    if path == "/case/compare":
+        return "index.html"
     key = path.removeprefix("/")
-    if not mime(key) or any(
-        not part or part.startswith(".") for part in key.split("/")
-    ):
+    if key.endswith("/") or not key:
+        key += "index.html"
+    if any(not part or part.startswith(".") for part in key.split("/")):
         return None
-    return key
+    for name in (key, key.removeprefix("case/")):
+        if name in items and mime(name):
+            return name
+    # A missing script, image or API response must never become HTML.
+    if app_route and "." not in path.rstrip("/").rsplit("/", 1)[-1]:
+        return "index.html"
+    return None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def wants_page(self):
+        if self.headers.get("Sec-Fetch-Mode", "navigate") != "navigate":
+            return False
+        if self.headers.get("Sec-Fetch-Dest", "document") != "document":
+            return False
+        accept = self.headers.get("Accept", "")
+        return any(item.strip().lower() == "text/html" for item in accept.split(","))
+
     def do_GET(self):
-        item = resource(self.path)
         host = f"127.0.0.1:{self.server.server_port}"
-        if item and item not in self.server.items:
-            item = item.removeprefix("case/")
-        if self.headers.get_all("Host") != [host] or item not in self.server.items:
+        if self.headers.get_all("Host") != [host]:
+            self.send_error(404)
+            return
+        if self.server.spa and self.path == "/case/compare":
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        item = resource(
+            self.path, self.server.items, self.server.spa and self.wants_page()
+        )
+        if not item:
             self.send_error(404)
             return
         entry = self.server.items[item]
@@ -150,7 +177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
-def serve(engines, zoom):
+def serve(engines, zoom, spa):
     # Reached only in the second process, after bubblewrap unshares the network.
     devices = Path("/proc/net/dev").read_text().splitlines()[2:]
     if [dev.split(":")[0].strip() for dev in devices] != ["lo"]:
@@ -161,6 +188,7 @@ def serve(engines, zoom):
     ):
         server.items = {entry.filename: entry for entry in archive.infolist()}
         server.archive = archive
+        server.spa = spa
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             return sp.call(
@@ -172,6 +200,10 @@ def serve(engines, zoom):
                     zoom,
                 ],
                 stdin=sp.DEVNULL,
+                env=dict(
+                    os.environ,
+                    MELLOW_STATIC_ENTRY=f"http://127.0.0.1:{server.server_port}/case/compare",
+                ),
             )
         finally:
             server.shutdown()
@@ -308,6 +340,7 @@ def run(args, sandbox):
                 "--serve",
                 ",".join(args.engines),
                 str(args.zoom),
+                "spa" if args.spa else "files",
             ]
             with process(
                 *command,
@@ -337,12 +370,17 @@ def run(args, sandbox):
 
 
 def main(argv):
-    if len(argv) == 3 and argv[0] == "--serve":
-        return serve(argv[1], argv[2])
+    if len(argv) == 4 and argv[0] == "--serve" and argv[3] in ("files", "spa"):
+        return serve(argv[1], argv[2], argv[3] == "spa")
     launcher = os.environ.get("MELLOW_SITE_LAUNCHER", "scripts/ladybird-window.sh")
     parser = argparse.ArgumentParser(prog=launcher)
     parser.add_argument(
         "--site", type=Path, required=True, help="directory with index.html"
+    )
+    parser.add_argument(
+        "--spa",
+        action="store_true",
+        help="start at / and serve index.html for unmatched single-page app routes",
     )
     parser.add_argument(
         "--engines",
