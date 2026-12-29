@@ -3,6 +3,8 @@ package app.mellownext.lab
 import app.mellownext.core.Action
 import app.mellownext.core.Page
 import app.mellownext.core.Session
+import java.net.URI
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,6 +27,32 @@ internal enum class StorageStep(val slot: UByte, val description: String) {
     Last(2u, "Second isolated Space after clearing ordinary site data"),
 }
 
+internal val restartVisits =
+    listOf(
+        StorageStep.First,
+        StorageStep.Another,
+        StorageStep.Separate,
+        StorageStep.Second,
+        StorageStep.Password,
+    )
+
+internal data class RestartFixtures(
+    val port: UShort,
+    val ordinary: String,
+    val another: String,
+    val first: String,
+    val second: String,
+    val secret: String,
+) {
+    val spaces
+        get() = listOf(ordinary, another, first, second, secret)
+
+    init {
+        require(port.toInt() >= 1024)
+        require(spaces.distinct().size == 5 && spaces.all { UUID.fromString(it).toString() == it })
+    }
+}
+
 /**
  * Use one origin for every Space. The JVM checks the actual profile choices. On a device the site
  * also checks cookies, local storage and IndexedDB through each real renderer.
@@ -40,11 +68,24 @@ internal class StorageTrial(
     private val profiles = engine == Engine.Chromium
     private val root = BrowserState(session, profiles = profiles)
     private val spaces = BrowserPartitions(root)
+    private var restartPort: UShort? = null
 
     private suspend fun visit(step: StorageStep, restored: Boolean) {
         onVisit(step)
         val state = spaces.current
-        val probe = session.storagePage(step.slot)
+        val probe =
+            withContext(Dispatchers.IO) {
+                val port = restartPort
+                if (port == null) session.storagePage(step.slot)
+                else
+                    session.restartPage(step.slot, port).also {
+                        val actual = URI(it.url).port
+                        check(
+                            actual in 1024..65535 && (port.toInt() == 0 || port.toInt() == actual)
+                        )
+                        restartPort = actual.toUShort()
+                    }
+            }
         val space = state.side.spaceId
         val id =
             withContext(Dispatchers.IO) {
@@ -113,6 +154,39 @@ internal class StorageTrial(
         state.drain()
         state.removeRetiredSites(erase)
         visit(step, restored = false)
+    }
+
+    // Reopen the same five Spaces, on the same origin. The test visits each page only
+    // once before a reload so a first failed read cannot be hidden by a second write.
+    suspend fun restart(saved: RestartFixtures?): RestartFixtures {
+        restartPort = saved?.port ?: 0u
+        try {
+            val ordinary = saved?.ordinary ?: root.side.spaceId
+            root.changeSpace(ordinary)
+            check(root.side.spaceId == ordinary)
+            visit(StorageStep.First, restored = saved != null)
+
+            val another =
+                saved?.another ?: withContext(Dispatchers.IO) { session.createSpace("Plans") }
+            root.changeSpace(another)
+            check(root.side.spaceId == another && another != ordinary)
+            visit(StorageStep.Another, restored = true)
+
+            val persistent = profiles && saved != null
+            val a = isolated(saved?.first)
+            visit(StorageStep.Separate, restored = persistent)
+            val b = isolated(saved?.second)
+            check(a != b)
+            visit(StorageStep.Second, restored = persistent)
+            val secret = protected(saved?.secret)
+            visit(StorageStep.Password, restored = persistent)
+            val fixtures =
+                RestartFixtures(checkNotNull(restartPort), ordinary, another, a, b, secret)
+            check(saved == null || saved == fixtures)
+            return fixtures
+        } finally {
+            spaces.close()
+        }
     }
 
     suspend fun run() {
