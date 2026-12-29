@@ -76,14 +76,12 @@ pub(super) fn closed(tab: &mut Tab, ticket: UploadId, accepted: bool) -> Result<
     Ok(())
 }
 
-pub(super) fn exercise(
-    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
-    single: fn(&str) -> Result<Tab>,
+pub(super) fn selections(
+    tab: &mut Tab,
+    sibling: &mut Tab,
+    origin: &str,
+    reports_refusals: bool,
 ) -> Result<()> {
-    let other = Site::new(String::new())?;
-    let site = Site::new(other.origin.clone())?;
-    let origin = &site.origin;
-    let url = format!("{origin}/uploads");
     let scratch = tempfile::tempdir()?;
     let data = scratch.path().join("hidden-directory");
     std::fs::create_dir(&data)?;
@@ -91,19 +89,7 @@ pub(super) fn exercise(
     let two = scratch.path().join("Düne.txt");
     std::fs::write(&one, "ridge")?;
     std::fs::write(&two, "clouds")?;
-    let store = mellow_sites::Store::reserve(scratch.path(), mellow_model::Id::new_v4())?;
-    let mut profile = SiteData::saved(store);
-    let mut open = || -> Result<Tab> {
-        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
-        tab.title("Pick")?;
-        tab.address(&url, true)?;
-        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
-        Ok(tab)
-    };
-    let mut tab = open()?;
-    let mut sibling = open()?;
-    let first = ask(&mut tab, 22., origin, false)?;
+    let first = ask(tab, 22., origin, false)?;
     assert!(sibling.host.upload_target(first.id).is_none());
     assert!(!sibling.host.answer_upload(first.id, None));
     assert!(
@@ -114,8 +100,8 @@ pub(super) fn exercise(
             .is_err()
     );
     assert!(tab.host.answer_upload(first.id, None));
-    closed(&mut tab, first.id, false)?;
-    let button = ask(&mut tab, 122., origin, false)?;
+    closed(tab, first.id, false)?;
+    let button = ask(tab, 122., origin, false)?;
     assert!(button.id > first.id);
     let selection = tab
         .host
@@ -134,17 +120,24 @@ pub(super) fn exercise(
     })?;
     sibling.click(272.);
     sibling.title("Frame clicked")?;
-    sibling.wait(|e| matches!(e, E::Refused))?;
+    if reports_refusals {
+        sibling.wait(|e| matches!(e, E::Refused))?;
+    }
     sibling.click(174.);
-    sibling.wait(|e| matches!(e, E::Refused))?;
+    if reports_refusals {
+        sibling.wait(|e| matches!(e, E::Refused))?;
+    }
+    // Some engines reject unsupported controls inside the renderer.
+    sibling.click(225.);
+    sibling.title("Responsive")?;
     assert!(!sibling.seen.iter().any(|e| matches!(e, E::Upload(_))));
     assert!(tab.host.answer_upload(button.id, Some(prepared)));
-    closed(&mut tab, button.id, true)?;
+    closed(tab, button.id, true)?;
     tab.title("Single copy")?;
     tab.wait(|e| matches!(e, E::Edited))?;
     std::fs::write(&one, "ridge")?;
 
-    let multiple = ask(&mut tab, 72., origin, true)?;
+    let multiple = ask(tab, 72., origin, true)?;
     let choices = tab
         .host
         .upload_target(multiple.id)
@@ -154,23 +147,91 @@ pub(super) fn exercise(
         tab.host
             .answer_upload(multiple.id, Some(choices.prepare()?))
     );
-    closed(&mut tab, multiple.id, true)?;
+    closed(tab, multiple.id, true)?;
     tab.title("Received both")?;
     assert!(
         !tab.seen
             .iter()
             .any(|e| matches!(e, E::Address { .. } | E::Open { .. } | E::Dialog(_)))
     );
-    let interrupted = ask(&mut tab, 22., origin, false)?;
+    let interrupted = ask(tab, 22., origin, false)?;
     let choice = tab
         .host
         .upload_target(interrupted.id)
         .unwrap()
         .choose(vec![one.clone()])?;
     tab.host.freeze(true);
-    closed(&mut tab, interrupted.id, false)?;
+    closed(tab, interrupted.id, false)?;
     tab.host.freeze(false);
     assert!(choice.prepare().is_err());
+    Ok(())
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(feature = "webkit-tests", feature = "ladybird-profiles")
+))]
+pub(super) fn late_reply(tab: &mut Tab, origin: &str) -> Result<()> {
+    tab.title("Pick")?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    let dir = tempfile::tempdir()?;
+    let one = dir.path().join("Düne.txt");
+    std::fs::write(&one, "ridge")?;
+    let ticket = ask(tab, 22., origin, false)?;
+    let selection = tab
+        .host
+        .upload_target(ticket.id)
+        .unwrap()
+        .choose(vec![one.clone()])?
+        .prepare()?;
+    // A site may replace the field while the user is in the picker.
+    tab.click(340.);
+    tab.title("Replaced")?;
+    assert!(tab.host.answer_upload(ticket.id, Some(selection)));
+    closed(tab, ticket.id, false)?;
+    let fresh = ask(tab, 22., origin, false)?;
+    let selection = tab
+        .host
+        .upload_target(fresh.id)
+        .unwrap()
+        .choose(vec![one])?
+        .prepare()?;
+    tab.click(405.);
+    tab.title("Next")?;
+    closed(tab, fresh.id, false)?;
+    assert!(!tab.host.answer_upload(fresh.id, Some(selection)));
+    assert!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e, E::Edited | E::Upload(_)))
+    );
+    Ok(())
+}
+
+pub(super) fn exercise(
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+    single: fn(&str) -> Result<Tab>,
+) -> Result<()> {
+    let other = Site::new(String::new())?;
+    let site = Site::new(other.origin.clone())?;
+    let origin = &site.origin;
+    let url = format!("{origin}/uploads");
+    let scratch = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(scratch.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store);
+    let mut open = || -> Result<Tab> {
+        let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("Pick")?;
+        tab.address(&url, true)?;
+        tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+        Ok(tab)
+    };
+    let mut tab = open()?;
+    let mut sibling = open()?;
+    selections(&mut tab, &mut sibling, origin, true)?;
+    let two = scratch.path().join("Düne.txt");
+    std::fs::write(&two, "clouds")?;
     let last = ask(&mut tab, 72., origin, true)?;
     let choice = tab
         .host

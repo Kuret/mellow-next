@@ -446,40 +446,7 @@ fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {
         )?,
         seen: vec![],
     };
-    tab.title("Pick")?;
-    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
-    let dir = tempfile::tempdir()?;
-    let one = dir.path().join("Düne.txt");
-    std::fs::write(&one, "ridge")?;
-    let ticket = uploads::ask(&mut tab, 22., &site.origin, false)?;
-    let selection = tab
-        .host
-        .upload_target(ticket.id)
-        .unwrap()
-        .choose(vec![one.clone()])?
-        .prepare()?;
-    // A site may replace the field while the user is in the picker.
-    tab.click(340.);
-    tab.title("Replaced")?;
-    assert!(tab.host.answer_upload(ticket.id, Some(selection)));
-    uploads::closed(&mut tab, ticket.id, false)?;
-    let fresh = uploads::ask(&mut tab, 22., &site.origin, false)?;
-    let selection = tab
-        .host
-        .upload_target(fresh.id)
-        .unwrap()
-        .choose(vec![one])?
-        .prepare()?;
-    tab.click(405.);
-    tab.title("Next")?;
-    uploads::closed(&mut tab, fresh.id, false)?;
-    assert!(!tab.host.answer_upload(fresh.id, Some(selection)));
-    assert!(
-        !tab.seen
-            .iter()
-            .any(|e| matches!(e, E::Edited | E::Upload(_)))
-    );
-    Ok(())
+    uploads::late_reply(&mut tab, &site.origin)
 }
 
 #[test]
