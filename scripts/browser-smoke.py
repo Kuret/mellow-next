@@ -1559,7 +1559,7 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     print("Changing the document address closed its old link menu.")
 
 
-def exercise_fullscreen(left, right, send, base, visits):
+def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
     def tap(x):
         bounds = left.get()["rect"]
         send(f"move {bounds['x'] + x} 275 {2 * WIDTH} {bounds['height']}")
@@ -1581,6 +1581,7 @@ def exercise_fullscreen(left, right, send, base, visits):
         # One pixel in the old sidebar and one well beyond the old window.
         left.pixel("f01e72", x=75, tolerance=7)
         left.pixel("12d4e5", x=2 * WIDTH - 90, tolerance=7)
+        left.pixel("12d4e5", x=630, y=left.get()["rect"]["height"] - 84, tolerance=7)
 
     def split():
         left.title("Lookout · Mellow Next")
@@ -1593,17 +1594,31 @@ def exercise_fullscreen(left, right, send, base, visits):
     left.pixel("12d4e5", tolerance=7)
     key("s", shift=True, value="ridge")
     split()
+    if docked:
+        # The video must also fill the strip occupied by a docked inspector.
+        def inspector():
+            x = left.get()["rect"]["x"] + 254
+            ppm = checked("grim", "-g", f"{x},525 225x120", "-t", "ppm", "-")
+            pixels = iter(ppm.split(b"\n", 3)[3])
+            return sum(max(rgb) < 120 for rgb in zip(pixels, pixels, pixels)) > 220
+
+        checked("wtype", "-s", "180", "-k", "F12")
+        wait("inspector below the video", inspector)
     tap(390)
     verify()
     checked("wtype", "-k", "Escape")
     native(False)
     split()
+    if docked:
+        wait("inspector below the video after Esc", inspector)
     print("Esc restored the split and sidebar after video filled the display.")
     tap(390)
     verify()
     tap(560)
     native(False)
     split()
+    if docked:
+        wait("inspector after leaving full screen", inspector)
     print("The page's exit control restored the original split.")
     checked("wtype", "-k", "F11")
     native(True)
@@ -2230,7 +2245,7 @@ def exercise_pointer(
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed)
         if fullscreen:
-            exercise_fullscreen(left, right, send, base, visits)
+            exercise_fullscreen(left, right, send, base, visits, docked=mixed or webkit)
             if ladybird:
                 binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
                 assert len(renderer_children(clients[0], binary)) == 1
