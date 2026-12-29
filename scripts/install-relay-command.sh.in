@@ -1,0 +1,1 @@
+sh -c 'set -e; f=$(mktemp); cleanup() { rm -f -- "$f"; }; trap cleanup EXIT; if command -v curl >/dev/null; then curl -qfsS -o "$f" "$1"; else wget -q -O "$f" "$1"; fi; h=$(sha256sum <"$f"); [ "${h%% *}" = "$2" ] || { echo "Installer checksum mismatch." >&2; exit 1; }; sh -s <"$f"' sh @BASE_URL@/install.sh @SHA256@

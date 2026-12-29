@@ -45,14 +45,29 @@ def installer(directory, url):
     return script.encode()
 
 
+def bootstrap(directory, url):
+    body = installer(directory, url)
+    command = (
+        TEMPLATE.with_name("install-relay-command.sh.in")
+        .read_text()
+        .strip()
+        .replace("@BASE_URL@", url.rstrip("/"))
+        .replace("@SHA256@", hashlib.sha256(body).hexdigest())
+    )
+    return body, command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--command", action="store_true", help="Print the install command."
+    )
     parser.add_argument("directory", type=Path)
     parser.add_argument("url")
     args = parser.parse_args()
     output = args.directory / "install.sh"
     try:
-        body = installer(args.directory, args.url)
+        body, command = bootstrap(args.directory, args.url)
         with tempfile.TemporaryDirectory(dir=args.directory) as stage:
             path = Path(stage) / output.name
             path.write_bytes(body)
@@ -60,7 +75,7 @@ def main():
             path.replace(output)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(f"{sha256(output)}  {output}")
+    print(command if args.command else f"{sha256(output)}  {output}")
 
 
 if __name__ == "__main__":

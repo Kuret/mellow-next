@@ -51,7 +51,7 @@ cp "$TEST_ARCHIVES/${{3##*/}}" "$2" """,
                     archive.addfile(info, io.BytesIO(data))
         self.script = builder["installer"](self.release, BASE + "/")
 
-    def install(self, *args, cpu="x86_64", success=True, **extra):
+    def install(self, *args, cpu="x86_64", success=True, path=None, **extra):
         result = subprocess.run(
             ["sh", "-s", "--", *args],
             check=False,
@@ -59,7 +59,7 @@ cp "$TEST_ARCHIVES/${{3##*/}}" "$2" """,
                 HOME=str(self.home),
                 CPU=cpu,
                 TEST_ARCHIVES=str(self.release),
-                PATH=str(self.root) + os.pathsep + os.defpath,
+                PATH=path or str(self.root) + os.pathsep + os.defpath,
                 **extra,
             ),
             cwd=self.root,
@@ -75,6 +75,59 @@ cp "$TEST_ARCHIVES/${{3##*/}}" "$2" """,
             self.assertEqual(
                 subprocess.check_output([self.dest / tool], text=True).strip(), expected
             )
+
+    def command(self):
+        script, command = builder["bootstrap"](self.release, BASE + "/")
+        self.assertEqual(self.script, script)
+        self.assertEqual(len(command.splitlines()), 1)
+        self.assertNotIn("@", command)
+        installer = self.release / "install.sh"
+        installer.write_bytes(script)
+        self.script = (command + "\n").encode()
+        return installer
+
+    def test_command_verifies_the_script_before_running_it(self):
+        installer = self.command()
+        folder = self.root / "temp with ' $HOME"
+        folder.mkdir()
+        original = installer.read_bytes()
+        installer.write_bytes(b"echo unverified > unverified\n")
+        result = self.install(TMPDIR=folder, success=False)
+        self.assertIn(b"checksum mismatch", result.stderr)
+        self.assertFalse((self.root / "unverified").exists())
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertFalse(self.dest.exists())
+        installer.write_bytes(original)
+        self.install(TMPDIR=folder)
+        self.assertEqual(list(folder.iterdir()), [])
+        self.version("X64-v1")
+
+    def test_command_rejects_an_interrupted_download(self):
+        self.command()
+        self.mock("curl", 'cp "$TEST_ARCHIVES/install.sh" "$3"; exit 18')
+        folder = self.root / "temp"
+        folder.mkdir()
+        self.install(TMPDIR=folder, success=False)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_command_runs_with_wget_in_a_small_shell_environment(self):
+        import shutil
+
+        self.command()
+        (self.root / "curl").unlink()
+        for tool in [
+            "sh", "sha256sum", "mktemp", "mkdir", "pwd", "stat", "id",
+            "tar", "gzip", "ln", "mv", "cmp", "readlink", "rm", "cp",
+        ]:
+            (self.root / tool).symlink_to(shutil.which(tool, path=os.defpath))
+        self.mock(
+            "wget",
+            f"""[ "$1" = -q ] && [ "$2" = -O ] && [ "$4" = "{BASE}/${{4##*/}}" ] || exit 1
+cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
+        )
+        self.install(cpu="aarch64", path=str(self.root))
+        self.version("ARM64-v1")
 
     def test_upgrades_all_three_tools_together_without_touching_data(self):
         self.install()

@@ -52,8 +52,10 @@ done
 To build the one-line installer, substitute the HTTPS URL of the directory that will serve both Linux archives. The [builder](../scripts/relay-installer.py) embeds the two SHA-256 digests and the download URL. Run it again for every release.
 
 ```sh
-scripts/relay-installer.py "$MELLOW_DIST" https://downloads.example.org/relay
+scripts/relay-installer.py --command "$MELLOW_DIST" https://downloads.example.org/relay
 ```
+
+Publish `install.sh` beside the two archives. Give users the printed command through a channel they trust. The command uses `curl` or `wget` and `sha256sum` to check the installer’s SHA-256 checksum before running it. A saved command fails if the installer changes. Get a fresh command from the same trusted channel. Anyone who can replace the command can also change the checksum.
 
 To add the two archives, two images, installer and checksums to a [private preview](TWO-DEVICE.md), run `scripts/prepare-server.py TRIAL_ROOT "$MELLOW_DIST"` after `scripts/prepare-personal.sh`. It checks each release against the local binaries and creates the installer with the host’s configured HTTPS address. Restart the preview once to enable the new routes. Later updates replace the files together. Nothing is uploaded to a public host.
 
