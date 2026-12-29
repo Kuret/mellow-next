@@ -1,0 +1,51 @@
+<!-- Compiled into the native window test only. Keep both walks and a
+     scrollable list in view in a quarter-window at high display scale. -->
+<style>
+  @media (max-height: 610px) {
+    main { padding: 8px }
+    header { height: 24vh; min-height: 24px }
+    .choices { margin: 8px 0 }
+    .cover { padding: 8px }
+    .label, section p, section h2 { display: none }
+    h1 { font-size: 20px }
+    ol { height: clamp(30px, 60vh - 60px, 200px) }
+  }
+</style>
+<script>
+  (() => {
+    const buttons = Array.from(document.querySelectorAll("button"))
+    const lists = Array.from(document.querySelectorAll("ol"))
+    let clicks = 0
+    function report() {
+      if (!document.images[0]?.naturalWidth) return
+      const selected = buttons.findIndex(button => button.getAttribute("aria-pressed") === "true")
+      const list = lists[selected]
+      if (!list || !list.clientHeight || lists[1 - selected].clientHeight) return
+      const end = list.scrollHeight - list.clientHeight
+      const progress = end > 0 ? Math.round(1000 * list.scrollTop / end) : -1
+      const hover = buttons.findIndex(button => button.matches(":hover")) + 1
+      const center = element => {
+        const box = element.getBoundingClientRect()
+        return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)]
+      }
+      // Only counters and fixed guide geometry leave this test document.
+      // No page script, input text or CSS selectors cross the host boundary.
+      const fields = [clicks, selected, hover, progress, innerWidth, innerHeight,
+                      ...center(buttons[0]), ...center(buttons[1]), ...center(list)]
+      const next = "Guide " + fields.join(" ")
+      if (next !== document.title) document.title = next
+    }
+    for (const button of buttons) {
+      button.addEventListener("mouseenter", report)
+      button.addEventListener("mouseleave", report)
+      button.addEventListener("click", event => {
+        if (event.isTrusted) ++clicks
+        report()
+      })
+    }
+    for (const list of lists) list.addEventListener("scroll", report)
+    window.addEventListener("load", report)
+    window.addEventListener("resize", report)
+    new ResizeObserver(report).observe(document.querySelector("main"))
+  })()
+</script>

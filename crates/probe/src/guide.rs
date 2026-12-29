@@ -17,10 +17,10 @@ pub struct Guide {
 }
 
 impl Guide {
-    pub async fn start() -> anyhow::Result<Self> {
+    pub async fn start(check: bool) -> anyhow::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = NonZeroU16::try_from(listener.local_addr()?.port())?;
-        let app = routes(port);
+        let app = routes(port, check);
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
@@ -40,6 +40,10 @@ const PHOTO: &[u8] = include_bytes!("../../../artwork/stillwater.jpg");
 /// Build the same self-contained document as the native C++ helper. No
 /// URL or file name supplied by the user reaches the native web view.
 pub fn inline_document() -> Option<String> {
+    embed(false)
+}
+
+pub fn embed(check: bool) -> Option<String> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     const POLICY: &str = include_str!("../../../helpers/ladybird/guide-policy.txt");
     const META: &str = r#"<meta charset="utf-8">"#;
@@ -52,13 +56,21 @@ pub fn inline_document() -> Option<String> {
         POLICY.trim()
     );
     let src = format!(r#""data:image/jpeg;base64,{}""#, STANDARD.encode(PHOTO));
-    Some(DOCUMENT.replace(META, &head).replace(IMAGE, &src))
+    Some(document(check).replace(META, &head).replace(IMAGE, &src))
 }
 
-fn routes(port: NonZeroU16) -> Router {
+fn document(check: bool) -> String {
+    if !check {
+        return DOCUMENT.into();
+    }
+    const STATUS: &str = include_str!("../../../helpers/ladybird/guide-check.html");
+    DOCUMENT.replace("</html>", &format!("{STATUS}</html>"))
+}
+
+fn routes(port: NonZeroU16, check: bool) -> Router {
     let host = HeaderValue::try_from(format!("127.0.0.1:{port}")).unwrap();
     Router::new()
-        .route("/case/guide", get(|| async { Html(DOCUMENT) }))
+        .route("/case/guide", get(move || async move { Html(document(check)) }))
         .route(
             "/stillwater.jpg",
             get(|| async { ([(header::CONTENT_TYPE, "image/jpeg")], PHOTO) }),
@@ -101,8 +113,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_automated_comparison_reports_its_button_positions() {
+        let marker = "const next = \"Guide \"";
+        assert!(!inline_document().unwrap().contains(marker));
+        assert!(embed(true).unwrap().contains(marker));
+        let app = routes(NonZeroU16::new(8531).unwrap(), true);
+        let request = Request::builder()
+            .uri("/case/guide")
+            .header(header::HOST, "127.0.0.1:8531")
+            .body(Body::empty())
+            .unwrap();
+        let reply = app.oneshot(request).await.unwrap();
+        let html = to_bytes(reply.into_body(), 32000).await.unwrap();
+        assert_eq!(html, document(true));
+        assert!(document(true).contains(marker));
+        assert!(!document(false).contains(marker));
+    }
+
+    #[tokio::test]
     async fn only_two_built_in_assets_are_available_on_this_origin() {
-        let app = routes(NonZeroU16::new(8531).unwrap());
+        let app = routes(NonZeroU16::new(8531).unwrap(), false);
         let origin = "127.0.0.1:8531";
         let request = |path: &str| Request::builder().uri(path).header(header::HOST, origin);
         for (path, expected) in [

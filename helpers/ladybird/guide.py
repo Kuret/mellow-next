@@ -21,19 +21,25 @@ def document(directory):
     )
 
 
-def generate(html):
-    if ')MLB_GUIDE"' in html:
+def generate(html, check=""):
+    if ')MLB_GUIDE"' in html + check:
         raise ValueError("The trail guide contains the C++ string delimiter.")
+    prefix, end, suffix = html.rpartition("</html>")
+    if not end or suffix.strip() or len(check.encode("utf-8")) > 16000:
+        raise ValueError("Check the trail guide markup before embedding it.")
     # Keep each literal short enough for Clang-CL. Build one UTF-8 document.
-    yield "static String guide_document() {"
+    yield "static String guide_document(bool verify) {"
     yield "    StringBuilder guide;"
-    for offset in range(0, len(html), 16000):
-        chunk = html[offset : offset + 16000]
+    for offset in range(0, len(prefix), 16000):
+        chunk = prefix[offset : offset + 16000]
         yield f'    guide.append(R"MLB_GUIDE({chunk})MLB_GUIDE"sv);'
+    yield f'    if (verify) guide.append(R"MLB_GUIDE({check})MLB_GUIDE"sv);'
+    yield '    guide.append("</html>"sv);'
     yield "    return guide.to_string_without_validation();"
     yield "}"
 
 
 if __name__ == "__main__":
     data = document(Path(__file__).resolve().parent)
-    Path(sys.argv[1]).write_text("\n".join(generate(data)) + "\n", encoding="utf-8")
+    watch = Path(__file__).with_name("guide-check.html").read_text(encoding="utf-8")
+    Path(sys.argv[1]).write_text("\n".join(generate(data, watch)) + "\n", encoding="utf-8")

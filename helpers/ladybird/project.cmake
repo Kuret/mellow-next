@@ -24,7 +24,7 @@ function(mellow_probe_target)
     set(asset "${CMAKE_CURRENT_BINARY_DIR}/mellow_guide.h")
     add_custom_command(OUTPUT "${asset}"
         COMMAND "${Python3_EXECUTABLE}" "${root}/guide.py" "${asset}"
-        DEPENDS "${root}/guide.py" "${root}/guide-policy.txt" "${root}/example.html" "${root}/../../artwork/stillwater.jpg" VERBATIM)
+        DEPENDS "${root}/guide.py" "${root}/guide-policy.txt" "${root}/guide-check.html" "${root}/example.html" "${root}/../../artwork/stillwater.jpg" VERBATIM)
     mellow_native_helper(mellow-ladybird-guide guide.cpp "${asset}")
     set_target_properties(mellow-ladybird-guide PROPERTIES EXCLUDE_FROM_ALL TRUE)
     target_include_directories(mellow-ladybird-guide PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

@@ -184,6 +184,18 @@ class LadybirdNative(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(assets["generate"](')MLB_GUIDE"'))
 
+    def test_guide_observer_is_separate_from_the_manual_page(self):
+        assets = runpy.run_path(str(driver["HELPER"] / "guide.py"))
+        html = assets["document"](driver["HELPER"])
+        check = (driver["HELPER"] / "guide-check.html").read_text(encoding="utf-8")
+        self.assertNotIn("event.isTrusted", html)
+        self.assertIn("event.isTrusted", check)
+        generated = "\n".join(assets["generate"](html, check))
+        self.assertIn('if (verify) guide.append(R"MLB_GUIDE(' + check, generated)
+        for invalid in [')MLB_GUIDE"', "ä" * 8001]:
+            with self.assertRaises(ValueError):
+                list(assets["generate"](html, invalid))
+
     def test_no_mobile_fallback(self):
         for system in ("Android", "iOS"):
             with self.assertRaises(ValueError):

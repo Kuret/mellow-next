@@ -42,7 +42,9 @@ pub(crate) fn guide(args: Vec<String>) -> Result<()> {
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let guide = runtime.block_on(mellow_probe::guide::Guide::start())?;
+    let guide = runtime.block_on(mellow_probe::guide::Guide::start(
+        mellow_host::guide::verifying(),
+    ))?;
     let url = format!("http://127.0.0.1:{}/case/guide", guide.port);
     show(Adapters::installed().for_guide(), url, names, zoom)
 }

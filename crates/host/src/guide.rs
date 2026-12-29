@@ -16,6 +16,11 @@ pub fn port(url: &str) -> Option<NonZeroU16> {
     (port.to_string() == value && mellow_surface::validate(url).is_ok()).then_some(port)
 }
 
+/// Only the dedicated guide build and the fixed guide document use this.
+pub fn verifying() -> bool {
+    env::var("MELLOW_GUIDE_VERIFY").as_deref() == Ok("1")
+}
+
 pub fn helper() -> Option<PathBuf> {
     let path = PathBuf::from(env::var_os("MELLOW_LADYBIRD_GUIDE")?);
     (path.is_absolute() && path.is_file()).then_some(path)

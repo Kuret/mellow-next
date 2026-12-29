@@ -283,6 +283,9 @@ impl Backend {
                     .stdout(Stdio::piped())
                     .env("MELLOW_MODE", "ladybird-guide-1")
                     .env("MELLOW_GUIDE_PORT", port.to_string());
+                if crate::guide::verifying() {
+                    child.env("MELLOW_GUIDE_VERIFY", "1");
+                }
                 Connection::piped(&mut child)
             }
             #[cfg(target_os = "linux")]

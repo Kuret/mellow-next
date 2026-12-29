@@ -39,6 +39,7 @@ pub(super) struct Guide {
     measuring: bool,
     visible: bool,
     reported: bool,
+    check_title: Option<String>,
     down: Cell<bool>,
     serial: Cell<isize>,
 }
@@ -50,7 +51,8 @@ impl Guide {
         mellow_host::guide::port(address)?;
         let mtm = MainThreadMarker::new()?;
         let base = NSURL::URLWithString(&NSString::from_str(address))?;
-        let html = NSString::from_str(&mellow_probe::guide::inline_document()?);
+        let html =
+            NSString::from_str(&mellow_probe::guide::embed(mellow_host::guide::verifying())?);
         // SAFETY: Create an unattached view on the main thread. The private
         // data store and the immutable built-in document outlive these calls.
         let view = unsafe {
@@ -76,6 +78,7 @@ impl Guide {
             measuring: false,
             visible: false,
             reported: false,
+            check_title: mellow_host::guide::verifying().then(String::new),
             down: Cell::new(false),
             serial: Cell::new(0),
         })
@@ -188,6 +191,24 @@ impl Guide {
                 },
             ));
             return false;
+        }
+        if self.visible
+            && let Some(last) = &mut self.check_title
+        {
+            // SAFETY: this is our own main-thread, embedded guide.
+            if let Some(title) = unsafe { self.view.title() }
+                && title.length() <= 256
+                && *last != title.to_string()
+            {
+                *last = title.to_string();
+                events.push((
+                    lane,
+                    Event::Title {
+                        url: self.address.clone(),
+                        title: last.clone(),
+                    },
+                ));
+            }
         }
         if self.visible
             || self.measuring

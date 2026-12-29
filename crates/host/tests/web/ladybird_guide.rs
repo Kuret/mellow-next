@@ -28,6 +28,12 @@ fn compiled_page_needs_no_origin() -> Result<()> {
             f.size == size.pixels() && f.pixels[at..].starts_with(&[0x4b, 0x59, 0x20, 0xff])
         };
         tab.paint(|f| selected(f, 120))?;
+        if guide::verifying() {
+            tab.wait(|e| {
+                matches!(e, E::Title { url: page, title }
+                if page == &url && title.starts_with("Guide 0 0 "))
+            })?;
+        }
         let mut port = ComparisonPort::default();
         let at = Point::from_ratio(420. / 720., 310. / 840.).unwrap();
         let id = NonZeroU32::new(5).unwrap();
@@ -50,6 +56,12 @@ fn compiled_page_needs_no_origin() -> Result<()> {
             );
         }
         tab.paint(|f| selected(f, 420) && !selected(f, 120))?;
+        if guide::verifying() {
+            tab.wait(|e| {
+                matches!(e, E::Title { url: page, title }
+                if page == &url && title.starts_with("Guide 1 1 "))
+            })?;
+        }
         for action in [A::Load(url.clone()), A::Back, A::Text("sample".into())] {
             tab.host.web(action);
             tab.wait(|e| *e == E::Refused)?;

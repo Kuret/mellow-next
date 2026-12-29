@@ -93,7 +93,14 @@ ErrorOr<int> ladybird_main(Main::Arguments supplied)
     };
     Controls controls { *page };
     controls.linked_output = stream;
-    page->load_html(guide_document());
+    bool verify = Core::Environment::get("MELLOW_GUIDE_VERIFY"sv) == "1"sv;
+    if (verify) {
+        page->on_title_change = [&](auto const& title) {
+            if (!Comparison::title(stream, *label, title))
+                loop.quit(4);
+        };
+    }
+    page->load_html(guide_document(verify));
     return run_commands(loop, input, [&](StringView command) {
         if (command == "\"Close\""sv) {
             loop.quit(0);
