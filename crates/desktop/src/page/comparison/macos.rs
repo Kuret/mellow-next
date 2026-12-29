@@ -9,7 +9,7 @@ use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{
     MainThreadMarker, NSBundle, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
 };
-use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use objc2_web_kit::{WKContentWorld, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use std::{
     cell::{Cell, OnceCell},
     num::NonZeroU32,
@@ -104,7 +104,7 @@ impl Guide {
         self.visible = false;
     }
 
-    // Only the fixed guide and typed, local input queries reach this view.
+    // The local DOM query runs outside the page’s JavaScript world.
     // The callback owns its channel, never the view or its parent window.
     fn evaluate(&self, script: &str, then: impl Fn(&str) -> Note + Send + Sync + 'static) {
         let send = self.send.clone();
@@ -124,10 +124,14 @@ impl Guide {
         });
         // SAFETY: WKWebView retains the completion handler while pending.
         unsafe {
-            self.view.evaluateJavaScript_completionHandler(
-                &NSString::from_str(script),
-                Some(&completion),
-            );
+            let world = WKContentWorld::defaultClientWorld(self.view.mtm());
+            self.view
+                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                    &NSString::from_str(script),
+                    None,
+                    &world,
+                    Some(&completion),
+                );
         }
     }
 
