@@ -115,6 +115,14 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
 }
 
 fn main() -> std::process::ExitCode {
+    // The portable comparison has no browser CLI, even if launched directly.
+    #[cfg(all(feature = "ladybird-site", not(feature = "ladybird-lab")))]
+    if !cfg!(target_os = "linux")
+        || std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--compare-fixture"))
+    {
+        eprintln!("Use Mellow-Ladybird --site DIR to compare a static site.");
+        return std::process::ExitCode::FAILURE;
+    }
     if std::env::args_os().skip(1).any(|s| s == "--check-engines") {
         if !std::env::args_os().skip(1).eq(["--check-engines"]) {
             eprintln!("Run --check-engines on its own.");
@@ -153,7 +161,7 @@ fn start_session(options: &Options) -> Result<Session> {
 }
 
 fn run() -> Result<()> {
-    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     if std::env::args().nth(1).as_deref() == Some("--compare-fixture") {
         return browser::sample::run(std::env::args().skip(2).collect());
     }

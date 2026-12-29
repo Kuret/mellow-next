@@ -1140,7 +1140,7 @@ impl Browser {
             ),
             LinkedSetup(_, _, engines) => {
                 let names = engines.available().collect::<Vec<_>>().join(" · ");
-                #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+                #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
                 if engines.supports("Ladybird") {
                     return (names, "Ladybird opens only the local test page. In its pane, use the pointer and navigation keys. Typing is disabled.".into());
                 }

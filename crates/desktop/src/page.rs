@@ -208,13 +208,13 @@ impl Adapters {
     const CHROMIUM: u8 = 1;
     const GECKO: u8 = 2;
     const WEBKIT: u8 = 4;
-    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     const LADYBIRD: u8 = 8;
     const NAMES: &'static [(u8, &'static str)] = &[
         (Self::CHROMIUM, "Chromium"),
         (Self::GECKO, "Gecko"),
         (Self::WEBKIT, "WebKit"),
-        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
         (Self::LADYBIRD, "Ladybird"),
     ];
 
@@ -233,7 +233,7 @@ impl Adapters {
     }
 
     pub fn for_comparison(self, _url: &str) -> Self {
-        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
         if mellow_host::ladybird_fixture(_url).is_some() {
             return Self(self.0 | Self::LADYBIRD);
         }
@@ -264,7 +264,7 @@ impl Adapters {
         choices
     }
 
-    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     pub fn fixture_group(self, list: &str) -> Option<(Self, usize)> {
         let names = list.split(',').collect::<Vec<_>>();
         if !names.contains(&"Ladybird") {
@@ -1108,7 +1108,7 @@ mod tests {
         assert!(!eligible("https://127.0.0.1:7890/field-check?save#x"));
     }
 
-    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     #[test]
     fn fixture_groups_require_named_peers_and_resolve_the_first_leader() {
         let all = Adapters(15);

@@ -33,7 +33,7 @@ fn check_status(scene: &Comparison) -> &'static str {
 
 pub(crate) fn run(args: Vec<String>) -> Result<()> {
     let [port, names, zoom] = args.as_slice() else {
-        anyhow::bail!("Start the comparison with scripts/ladybird-window.sh --site DIR.");
+        anyhow::bail!("Start the comparison with --site DIR in the lab launcher.");
     };
     let port = port.parse::<NonZeroU16>()?;
     let zoom = zoom.parse::<u16>()?;

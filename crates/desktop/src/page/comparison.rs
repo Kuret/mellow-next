@@ -110,7 +110,7 @@ impl Pane {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
             "Chromium" => mellow_host::compare_chromium(url.into(), size).ok(),
-            #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+            #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
             "Ladybird" => mellow_host::compare_ladybird(url.into(), size).ok(),
             #[cfg(target_os = "linux")]
             "WebKit" => mellow_host::webkit_helper()
