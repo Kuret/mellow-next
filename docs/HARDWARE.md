@@ -53,6 +53,12 @@ Each engine makes 16 visits and reloads every page. The checks cover two ordinar
 - Isolated GeckoView tabs should share site data until you lock their Space. Chromium should keep that site data after unlocking when the Space keeps site data. **Unavailable** means this System WebView cannot keep separate profiles.
 - **Copy results** copies the Android API level, engine names, reported major versions and outcomes. If a check fails, the report includes the last visit and the reason. Keep the report with the device and build details. Uninstall Mellow Checks after testing to remove its local data.
 
+## Check Android linked input
+
+Open **Mellow Checks** and select **Linked input**. Tap **Run checks** and leave the phone in the foreground. Chromium taps a button and scrolls a list to the bottom. GeckoView then taps the same button and scrolls back to the top. Both engines must reach each end of the list and report exactly two taps by the end of the check. After each scroll, the app also tries to tap a read-only text field. Input must pause before either page receives the touch.
+
+The pages and profiles belong to the checks app. **Unavailable** means this version of System WebView lacks separate profiles or isolated scripts. **Copy results** copies the Android API level, the two engine names and the outcome. A failure includes the step and the reason. The report excludes page titles and addresses. Switching back to **Site data** shows its own result.
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.
