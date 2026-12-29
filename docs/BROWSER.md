@@ -243,9 +243,11 @@ Open the **practice login** from the two-device test in an ordinary Space. Use m
 
 1. Choose **Page protections → Password manager** or press **Ctrl+Shift+P** (**⌘⇧P** on Mac). Check the site, including the port, against your test login. Choose **Start sign-in mode**.
 2. Select the username field. If you use 1Password, open [Quick Access](https://support.1password.com/quick-access/) with **Ctrl+Shift+Space** on Windows or Linux. On Windows, [Auto-Type](https://support.1password.com/windows-auto-type/) is optional. Leave automatic submission off for this test.
-3. Check the window and field again before typing or pasting. Mellow checks the top-level page. It can’t check individual fields or embedded frames. Choose **Done** or press **Escape** when you finish.
+3. Check the window and field again before typing or pasting. Use **Tab** or click to move to the next field. Choose **Done** or press **Escape** when you finish.
 
-You can switch to your manager and back. If Mellow detects a reload or a change to the page during sign-in mode, it pauses keyboard input. End sign-in mode and check the new page before continuing. Anything already sent to a page stays with that page. Other browser commands, such as opening Finder, end sign-in mode.
+**Select a field** means Mellow is waiting for an editable text, email, telephone, number or password field on the main page. Sign-in mode doesn’t type into embedded frames or text areas. Mellow can check which field has focus, but it can’t tell whether the site is trustworthy or what the field is for.
+
+If the page reloads, a different page opens, or focus moves unexpectedly while you type, Mellow can pause keyboard input. When you see **Typing paused**, press **Escape** and check the page before starting again. Anything already sent to a page stays with that page. Other browser commands, such as opening Finder, end sign-in mode.
 
 Mellow doesn’t open the manager or read your vault. The preview has no 1Password extension. Leave the preview out of [1Password’s trusted browsers](https://support.1password.com/additional-browsers/).
 

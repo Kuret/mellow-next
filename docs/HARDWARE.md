@@ -105,6 +105,8 @@ Try the same page in a protected Space with made-up form data. Switch Spaces, co
 
 Follow [Try a desktop password manager](BROWSER.md#try-a-desktop-password-manager) with a disposable test item. Compare the exact site shown in the manager and in Mellow. Return to the same window and check that each sample value reaches the intended field. Try Chromium and Gecko separately. Reload during sign-in mode, then repeat with a navigation from a second device. After each change, check that Mellow pauses typing before the new page receives any text. End sign-in mode before trying again.
 
+On a local test page, try moving from a sign-in field into an embedded frame or a notes box. Type a made-up value. The frame or notes box should stay empty and Mellow should show **Typing paused**. Press **Escape** and type again to confirm that the field has focus. Repeat after changing the page’s zoom.
+
 On the Fold, run the [Android Autofill check](BROWSER.md#try-android-autofill). Record the engine, Android version, provider and whether the provider identifies the exact site. Keep real logins, clipboard contents and screen recordings of the manager out of the test.
 
 ## Check file downloads
