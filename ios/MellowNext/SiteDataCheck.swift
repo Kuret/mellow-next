@@ -66,7 +66,7 @@
       }
       test.ordinary.dispose()
       // Only remove IDs we allocated in this run. The default WebKit
-      // store and every pre-existing named profile are out of scope.
+      // store and every pre-existing named store are out of scope.
       var clean = true
       for id in test.stores.keys where !test.retired.contains(id) {
         do { try await erase(id) } catch { clean = false }
@@ -224,7 +224,7 @@
               .foregroundStyle(.orange)
           } else if complete {
             Label(
-              "All 16 visits passed. The test profiles were removed.",
+              "All 16 visits passed. The test stores were removed.",
               systemImage: "checkmark.circle"
             )
             .foregroundStyle(.green)
@@ -259,7 +259,7 @@
           visit = sample.number
           active = sample
           defer { active = nil }
-          let expected = sample.restored ? "Saved site data" : "Empty store"
+          let expected = sample.restored ? "Saved site data" : "No saved site data"
           status = "Visit \(visit) of 16 · \(expected)"
           try await verify(sample, requests: 1)
           status = "Visit \(visit) of 16 · Reload"
@@ -296,12 +296,12 @@
       guard let error = error as? SiteCheckError else { return "The test could not finish." }
       switch error {
       case .space: return "The browser could not switch Spaces."
-      case .store: return "The browser chose an unexpected site data store."
+      case .store: return "The browser used an unexpected site data store."
       case .tab: return "A tab did not open or close as expected."
       case .page: return "WebKit could not load the test page."
       case .timeout: return "The page did not report its results within 45 seconds."
       case .mismatch: return "The site data did not match the expected values."
-      case .cleanup: return "WebKit could not remove a test profile."
+      case .cleanup: return "WebKit could not remove a test store."
       }
     }
   }
