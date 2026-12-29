@@ -130,7 +130,7 @@ impl Browser {
         let Some(scene) = &mut self.linked else {
             return;
         };
-        if scene.inspection().is_some()
+        if scene.inspecting()
             && !matches!(
                 control,
                 Control::End(_)
@@ -357,10 +357,24 @@ impl Browser {
                 Control::Reset(false),
                 cx,
             ));
-        if scene.panes.iter().all(|pane| pane.image.is_some()) {
+        if scene.inspecting() {
+            content =
+                content.child(self.comparison_button("x", "Cancel capture", Control::Live, cx));
+        } else if scene.panes.iter().all(Pane::has_content) {
             content = content.child(
                 self.comparison_button("layers", "Compare pixels", Control::Inspect, cx)
                     .when(!scene.can_inspect(), |el| el.opacity(0.5).cursor_default()),
+            );
+        }
+        if scene.capture_failed() {
+            content = content.child(
+                div()
+                    .px(px(10.))
+                    .text_size(px(12.))
+                    .text_color(p.danger)
+                    .child(
+                        "Couldn’t compare these frames. Try again after both panes finish loading.",
+                    ),
             );
         }
         if !short {
@@ -672,7 +686,7 @@ impl Browser {
         };
         if cmd && name == "d" && !k.modifiers.shift {
             if !e.is_held {
-                if scene.inspection().is_some() {
+                if scene.inspecting() {
                     scene.exit_inspection(cx);
                 } else {
                     scene.inspect(false);
@@ -698,6 +712,16 @@ impl Browser {
                 && let Some(control) = action
             {
                 self.run(Op::Linked(control), w, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if scene.inspecting() {
+            if !e.is_held && name == "escape" {
+                scene.exit_inspection(cx);
+                cx.notify();
+            } else if !e.is_held && cmd && name == "w" {
+                self.run(Op::Linked(Control::End(false)), w, cx);
             }
             cx.stop_propagation();
             return;

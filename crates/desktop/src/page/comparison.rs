@@ -350,6 +350,8 @@ pub struct Comparison {
     pub edited: bool,
     pub site_input: bool,
     inspection: Option<Inspection>,
+    gathering: Option<difference::Gathering>,
+    capture_failed: bool,
     original: String,
     start: Instant,
     mismatch: Option<Instant>,
@@ -391,6 +393,8 @@ impl Comparison {
             panes,
             site_input,
             inspection: None,
+            gathering: None,
+            capture_failed: false,
             original: url,
             start: Instant::now(),
             focus: leader,
@@ -435,7 +439,7 @@ impl Comparison {
         self.panes.iter().all(Pane::ready) && self.diverged().is_none()
     }
     pub fn interactive(&self, pane: usize) -> bool {
-        if self.inspection.is_some() {
+        if self.inspecting() {
             return false;
         }
         if self.linked() {
@@ -475,7 +479,7 @@ impl Comparison {
         self.replay.separate();
     }
     pub fn resume(&mut self, leader: usize) {
-        if self.inspection.is_some() || self.pressed.is_some() || !self.can_link() {
+        if self.inspecting() || self.pressed.is_some() || !self.can_link() {
             return;
         }
         self.pause(self.leader(), Reason::Paused);
@@ -490,6 +494,8 @@ impl Comparison {
         }
     }
     fn invalidate(&mut self, pane: usize, reason: Reason) {
+        self.gathering = None;
+        self.capture_failed = false;
         if !self.linked() {
             if let Some(pressed) = self.pressed.take() {
                 self.panes[pressed].send(Command::Cancel);
@@ -523,7 +529,7 @@ impl Comparison {
 
     pub fn set_zoom(&mut self, percent: u16) {
         let zoom = percent.clamp(50, 200);
-        if self.inspection.is_some() || zoom == self.zoom {
+        if self.inspecting() || zoom == self.zoom {
             return;
         }
         self.invalidate(self.leader(), Reason::Layout);
@@ -643,6 +649,7 @@ impl Comparison {
             let commands = self.replay.tick(self.now());
             self.apply(commands);
         }
+        changed |= self.poll_capture(now);
         if self.stopped() != before {
             self.pressed = None;
             self.pointer = None;
@@ -672,7 +679,7 @@ impl Comparison {
     }
 
     pub fn navigate_key(&mut self, key: Key) {
-        if self.inspection.is_none() && self.linked() {
+        if !self.inspecting() && self.linked() {
             self.gesture(self.leader(), Point::default(), Action::Navigation(key));
         }
     }
@@ -684,7 +691,7 @@ impl Comparison {
             // The input overlay only supplies checked gestures to AppKit.
             return None;
         }
-        (self.inspection.is_none()
+        (!self.inspecting()
             && !self.linked()
             && !self.waiting()
             && (pane.engine != "Ladybird" || self.site_input)
@@ -702,7 +709,7 @@ impl Comparison {
     }
 
     pub fn independent(&self, action: Web) {
-        if self.inspection.is_some() || self.linked() || self.waiting() {
+        if self.inspecting() || self.linked() || self.waiting() {
             return;
         }
         let pane = &self.panes[self.focus];
@@ -722,7 +729,7 @@ impl Comparison {
     }
 
     pub fn motion(&mut self, pos: Pos) {
-        if self.waiting() {
+        if self.waiting() || self.inspecting() {
             return;
         }
         let next = self.panes.iter().position(|p| p.bounds.contains(&pos));

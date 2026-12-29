@@ -4,6 +4,7 @@
 mod navigation;
 #[cfg(feature = "mac-webkit")]
 mod rules;
+mod snapshot;
 use super::{Action, Command, Event, Key, Point, Reason, Web};
 use block2::RcBlock;
 use gpui::{App, NativeView, Window};
