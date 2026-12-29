@@ -97,7 +97,6 @@ class LadybirdNative(unittest.TestCase):
             ["--guide", "--engines", "Chromium", "Gecko"],
             ["--guide", "--engines", "Ladybird", "Ladybird"],
             ["--guide", "--engines", "Ladybird", "https://invalid.test"],
-            ["--guide", "--engines", "Ladybird", "WebKit"],
             ["--guide", "--profile", "other"],
         ]:
             with (
@@ -165,7 +164,13 @@ class LadybirdNative(unittest.TestCase):
         self.assertEqual(
             options(parser, defaults, "Linux"), ["Gecko,Ladybird,WebKit", "125"]
         )
+        defaults.engines = ["Ladybird", "WebKit"]
+        self.assertEqual(
+            options(parser, defaults, "Darwin"), ["Ladybird,WebKit", "125"]
+        )
         parser.error.assert_not_called()
+        options(parser, defaults, "Windows")
+        parser.error.assert_called_once()
 
     def test_guide_is_a_compiled_document_with_no_external_resources(self):
         assets = runpy.run_path(str(driver["HELPER"] / "guide.py"))

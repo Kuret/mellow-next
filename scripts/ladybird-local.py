@@ -312,8 +312,8 @@ def guide_options(parser, args, system):
         parser.error(
             "Choose Ladybird and at least one other engine. List each engine once."
         )
-    if system != "Linux" and "WebKit" in names:
-        parser.error("This comparison can include WebKit only on Linux.")
+    if system not in ("Linux", "Darwin") and "WebKit" in names:
+        parser.error("The WebKit comparison requires Linux or macOS.")
     zoom = args.zoom if args.zoom is not None else 100
     if not 50 <= zoom <= 200:
         parser.error("Choose a zoom level from 50% to 200%.")
