@@ -36,16 +36,17 @@ async function installBlocker() {
     throw new Error("uBlock Origin could not start.");
   const action =
     ExtensionParent.apiManager.global.browserActionFor(extension).action;
-  // This version changes its global icon to -loading while it compiles
-  // its rules. It restores the normal icon after starting network observers.
-  // Never confuse the manifest icon before startup with the ready state.
-  let loading = false;
+  // Gecko inherits the manifest icon from action.defaults. The pinned
+  // uBO sets an own global icon to -loading, then sets the normal one only
+  // after webRequest.start(). Both writes can precede this first poll.
+  const icon = extension.getURL("img/icon_16.png");
   for (let i = 0; i < 900 && !closed; ++i) {
-    const path = action.getIcon()?.[16];
-    if (path?.endsWith("/icon_16-loading.png")) loading = true;
-    else if (loading && path?.endsWith("/icon_16.png")) {
+    const live = WebExtensionPolicy.getByID(id);
+    if (!live?.active || live.extension !== extension || extension.hasShutdown)
+      throw new Error("uBlock Origin stopped.");
+    const global = action.getContextData(null);
+    if (Object.hasOwn(global, "icon") && global.icon?.[16] === icon)
       return { extension, action };
-    }
     await pause(13);
   }
   throw new Error("uBlock Origin did not finish loading its filters.");
