@@ -100,6 +100,7 @@ async fn active_network(
             }
             _ => (),
         }
+        let mut route = shared.route.subscribe();
         shared.status(Connection::Connecting);
         if let Some(account) = shared.account.get() {
             profile.endpoint = account.endpoint();
@@ -109,6 +110,10 @@ async fn active_network(
             biased;
             _ = changes.wait_for(|state| matches!(state, Check::Paused(_))) => continue,
             _ = online.changed() => {
+                wait = 100;
+                continue;
+            }
+            _ = route.changed() => {
                 wait = 100;
                 continue;
             }
@@ -139,6 +144,7 @@ async fn active_network(
                     _ = changes.wait_for(|state| matches!(state, Check::Paused(_))) => continue,
                     _ = sleep(Duration::from_millis(wait + jitter)) => wait = (wait * 2).min(10_000),
                     _ = online.changed() => wait = 100,
+                    _ = route.changed() => wait = 100,
                 }
             }
         }
@@ -269,6 +275,7 @@ async fn connected(
     let mut can_join = known.and_then(|_| checkpoint::capability(shared, cursor));
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
+    let mut resumed = shared.resumed.subscribe();
     let stream = profile.binding.stream;
     let positions = shared.continuity().siblings(stream.scope);
     let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
@@ -312,6 +319,17 @@ async fn connected(
     loop {
         let messages = tokio::select! {
             _ = &mut deadline => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
+            _ = resumed.changed(), if ready => {
+                // A suspended client can have an apparently open but dead
+                // socket. Ask for the current watermark without waiting for
+                // the next three-second heartbeat. Never extend a pending
+                // deadline if the OS delivers several foreground events.
+                let by = (tokio::time::Instant::now() + Duration::from_millis(350))
+                    .min(deadline.deadline());
+                deadline.as_mut().reset(by);
+                tokio::time::timeout_at(by, send(socket.get_mut(), Request::Ping)).await??;
+                continue;
+            }
             _ = outgoing.changed(), if ready => {
                 upload.pump(socket.get_mut(), shared).await?;
                 continue;

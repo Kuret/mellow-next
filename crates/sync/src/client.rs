@@ -93,6 +93,8 @@ pub(crate) struct Shared {
     pub snapshot_work: Mutex<()>,
     pub view: watch::Sender<Arc<Snapshot>>,
     pub outgoing: watch::Sender<u64>,
+    pub route: watch::Sender<()>,
+    pub resumed: watch::Sender<()>,
 }
 
 impl Shared {
@@ -252,6 +254,8 @@ impl Client {
             snapshot_work: Mutex::new(()),
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
+            route: watch::channel(()).0,
+            resumed: watch::channel(()).0,
         });
         if parent.is_none() {
             shared.continuity().load(&shared.db.lock().unwrap())?;
@@ -283,6 +287,22 @@ impl Client {
     }
     pub fn set_online(&self, enabled: bool) {
         self.online.send_replace(enabled);
+    }
+
+    /// A path change invalidates the old TCP connection. This signal is
+    /// separate from set_online so it cannot enable a paused stream.
+    pub fn network_changed(&self) {
+        self.shared.route.send_replace(());
+    }
+
+    /// Keep a working socket on a warm resume. A pending handshake or
+    /// retry may predate sleep, so let it try the current route at once.
+    pub fn resume_sync(&self) {
+        match self.snapshot().connection {
+            Connection::Connected => self.shared.resumed.send_replace(()),
+            Connection::Connecting | Connection::Retrying => self.network_changed(),
+            Connection::Offline | Connection::Paused(_) => (),
+        }
     }
 
     pub fn edit(&self, command: Command) -> Result<Id> {

@@ -7,6 +7,9 @@ use std::time::Duration;
 use tempfile::tempdir;
 use tokio::{net::TcpListener, time::timeout};
 
+#[path = "network/handoff.rs"]
+mod handoff;
+
 async fn until(client: &Client, test: impl Fn(&Snapshot) -> bool) {
     let mut changes = client.subscribe();
     timeout(Duration::from_secs(12), changes.wait_for(|s| test(s)))
