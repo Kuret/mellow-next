@@ -1,0 +1,22 @@
+# Mellow Next · Offline Ladybird comparison
+
+Try a trusted, static copy of a site with Ladybird, Chromium, Gecko and WebKit. Each run starts with temporary profiles on a private loopback network. Use test data and remove keys and private files before you start. The lab works without a browser account, sync server or source checkout.
+
+Use x86-64 Linux with Bash, Python 3.12 or later, bubblewrap, Sway, swaymsg, grim, a software Vulkan driver such as Mesa Lavapipe and the usual Firefox and Chromium runtime libraries. For WebKit, install WebKitGTK 6.0 version 2.54.6 or later. Keep the whole folder together. Run `sha256sum --check --quiet SHA256SUMS` in this folder to check the extracted files.
+
+## Save a comparison over SSH
+
+Try the included trail guide, then replace `./example` with the directory containing your own `index.html`. Choose a new PNG file for each run.
+
+```sh
+./Mellow-Ladybird --site ./example --save ./engines.png
+./Mellow-Ladybird --site ./example --engines Gecko Ladybird --zoom 125 --save ./pair.png
+```
+
+The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
+
+## Try linked input
+
+In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders or pause linked input. In the Ladybird pane, use the pointer and navigation keys. Typing is disabled. Press Escape to close.
+
+The `credits` folder contains the pinned versions, the Ladybird text input patch and license notices.
