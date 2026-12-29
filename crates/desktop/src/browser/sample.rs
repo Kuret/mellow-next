@@ -61,7 +61,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     );
     let url = format!("http://127.0.0.1:{port}/case/compare");
     show(
-        Adapters::installed().for_comparison(&url),
+        Adapters::installed().for_comparison(&url, false),
         url,
         names,
         zoom,

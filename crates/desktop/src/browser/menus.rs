@@ -49,6 +49,11 @@ impl Browser {
         entries
     }
 
+    pub(super) fn comparison_adapters(&self, address: &str) -> Adapters {
+        Adapters::installed()
+            .for_comparison(address, self.core.is_isolated() || self.preview.is_some())
+    }
+
     pub(super) fn comparison_source(&self, id: &str) -> Option<(&Row, &'static str)> {
         let row = self.sidebar.rows.iter().find(|r| r.id == id)?;
         let p = self.pages.get(id)?;
@@ -60,7 +65,7 @@ impl Browser {
         {
             return None;
         }
-        let installed = Adapters::installed().for_comparison(&row.url);
+        let installed = self.comparison_adapters(&row.url);
         (installed.supports(p.engine) && installed.available().count() > 1)
             .then_some((row, p.engine))
     }
@@ -597,7 +602,7 @@ impl Browser {
                         );
                         v.push(if n == 0 { entry.gap() } else { entry });
                     }
-                    let linked = adapters.for_comparison(&row.url);
+                    let linked = self.comparison_adapters(&row.url);
                     v.push(Item::new(
                         "link-2",
                         "Compare with linked input…",
@@ -996,7 +1001,7 @@ impl Browser {
                 let Some(row) = self.row(id).filter(|r| r.navigation_id == *revision) else {
                     return v;
                 };
-                for engines in Adapters::installed().for_comparison(&row.url).comparisons() {
+                for engines in self.comparison_adapters(&row.url).comparisons() {
                     let names = engines.available().collect::<Vec<_>>().join(" · ");
                     v.push(Item::new(
                         "columns-2",
@@ -1152,6 +1157,10 @@ impl Browser {
                 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
                 if engines.supports("Ladybird") {
                     return (names, "Ladybird opens only the local test page. In its pane, use the pointer and navigation keys. Typing is disabled.".into());
+                }
+                #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+                if engines.supports("WebKit") {
+                    return (names, "Use test data. Clicks can change real sites. WebKit only follows same-origin GET links. Typing is disabled there.".into());
                 }
                 return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
             }

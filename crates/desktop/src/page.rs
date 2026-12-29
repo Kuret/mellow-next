@@ -240,7 +240,14 @@ impl Adapters {
         adapters
     }
 
-    pub fn for_comparison(self, _url: &str) -> Self {
+    pub fn for_comparison(self, _url: &str, private: bool) -> Self {
+        if private {
+            return self;
+        }
+        #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+        if comparison::allows_webkit(_url) {
+            return Self(self.0 | Self::WEBKIT);
+        }
         #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
         if mellow_host::ladybird_fixture(_url).is_some() {
             return Self(self.0 | Self::LADYBIRD);
@@ -1162,7 +1169,7 @@ mod tests {
         let local = Adapters::installed();
         assert!(!local.supports("Ladybird"));
         assert_eq!(
-            local.for_comparison("http://127.0.0.1:8080/case/guide"),
+            local.for_comparison("http://127.0.0.1:8080/case/guide", true),
             local
         );
         #[cfg(feature = "ladybird-guide")]
@@ -1174,9 +1181,25 @@ mod tests {
             );
         }
         assert_eq!(
-            local.for_comparison("https://example.test/case/compare"),
+            local.for_comparison("https://example.test/case/compare", true),
             local
         );
+    }
+
+    #[test]
+    fn native_webkit_is_a_local_choice_for_eligible_ordinary_comparisons_only() {
+        let local = Adapters(3);
+        for address in ["https://example.test/", "http://127.0.0.1:8000/dev"] {
+            assert_eq!(local.for_comparison(address, true), local);
+            let comparison = local.for_comparison(address, false);
+            assert_eq!(
+                comparison.supports("WebKit"),
+                cfg!(all(target_os = "macos", feature = "mac-webkit"))
+            );
+            assert!(!comparison.supports("Ladybird"));
+        }
+        assert_eq!(local.for_comparison("http://example.test/", false), local);
+        assert_eq!(local.resolve("WebKit"), "Chromium");
     }
 
     #[test]

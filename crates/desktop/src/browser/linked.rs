@@ -61,8 +61,7 @@ impl Browser {
         cx: &mut Cx,
     ) {
         let Some((row, _)) = self.comparison_source(&id).filter(|(row, _)| {
-            Adapters::installed()
-                .for_comparison(&row.url)
+            self.comparison_adapters(&row.url)
                 .comparisons()
                 .contains(&engines)
                 && pane < engines.available().count()

@@ -27,6 +27,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+pub(super) fn allows_webkit(address: &str) -> bool {
+    web_policy::Site::from_url(address).is_some()
+}
+
 pub struct Pane {
     pub engine: &'static str,
     #[cfg(feature = "ladybird-guide")]
