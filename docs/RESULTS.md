@@ -108,6 +108,12 @@ In [the busy form test](../crates/host/tests/web/input_order.rs), a script delay
 
 A refused download could erase the next edit. In two of 40 [Gecko link tests](../crates/host/tests/web.rs) on Linux, Gecko reported the start of the blocked request after the user had clicked a field and typed. A trace showed the helper discarding the text while it waited for the click to reach the field. The [Gecko helper](../helpers/gecko/host.js) now keeps edits with the current document. A page change still cancels pending edits. The link test and a [new test after a refused download](../crates/host/tests/web/input_order.rs) each passed 40 times with tracing on and 40 more times with the packaged Linux helper. The second test also checked that no pending text reached the next page’s autofocus field.
 
+### Pixel differences
+
+In the [four-engine test](../scripts/ladybird-site-smoke.py), Ladybird showed a 50 × 60 rectangle and a one-level change to the blue background. Chromium, Gecko and WebKit showed the original background. Each [comparison](BROWSER.md#compare-pixels) counted 3,000 pixels that differed from Ladybird. With Chromium as the reference and **Include small changes** on, the test counted all 358,800 pixels in Ladybird and zero in Gecko and WebKit.
+
+On Hyprland and Sway, the highlight covered both positions of a button that moved between Chromium and Gecko. A click on a captured frame never reached the page. Switching the reference and returning to the live pages left the original engine in control. The [X11 test](../scripts/x11_test.py) repeated the check at 100%, 125%, 150% and 200% display scaling.
+
 ### Comparison at different zoom levels
 
 In the [Linux window test](../scripts/browser-smoke.py), a 390 × 720 pane at 125% page zoom gave a viewport of 312 × 576 CSS pixels. Ladybird led all four engines through a hover and click. After the page changed the address, Chromium led a drag and two scrolls in a nested list. Each pane received one click and one drag. The lists stopped within 0.1 percentage points of each other. A button with different text paused input.

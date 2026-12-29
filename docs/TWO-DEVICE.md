@@ -25,6 +25,8 @@ Open **Lake trail** from the download page in an ordinary Space. On the PC press
 
 Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll inside the trail list and compare the two percentages. Select Chromium to lead and try again. Finally, try the ferry or bridge button. The labels differ between engines. The browser should pause before either page records a choice. The other device should still have only the original tab.
 
+On the PC, choose [**Compare pixels**](BROWSER.md#compare-pixels). Look for both positions of **Pass** in orange. Press **Space** to see the original frames. Change the reference by selecting an engine in the sidebar. Press **Escape** to return to the live pages. If the ferry or bridge button paused input, the comparison should still be paused.
+
 ## Prepare a new test over SSH
 
 Skip this section if you already have a link. Use a private, untagged Tailscale host with HTTPS enabled, `jq` and the [Android and Windows cross-build tools](BUILD.md). Check `tailscale serve status` and pick an unused port. Run these commands from the repository root on Linux. Use a fresh directory for each test. Keep older builds on their own streams.

@@ -153,6 +153,16 @@ On a [Mac build that includes WebKit](APPLE.md#compare-webkit-with-chromium-or-g
 
 Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
 
+### Compare pixels
+
+In a desktop comparison, choose **Compare pixels** or press **Ctrl+D**. Mellow captures one frame from each pane. The pages keep running in the background. Pointer input and typing do not reach the pages until you return to them. This option needs a frame from every engine. It’s unavailable with native WebKit on Mac.
+
+The leading pane starts as the reference. Choose another engine in the sidebar or press **Ctrl** and its pane number to change the reference. The other panes mark differences in orange. The labels under those panes count the pixels that differ. The sidebar shows the same result as a percentage. A shifted button can leave two marks, one at each position. Font smoothing, scrollbars and animation can also change the count.
+
+By default, Mellow counts a pixel if any color or alpha channel differs by 16 or more on a scale of 0 to 255. **Include small changes** counts every difference. A row or column that appears in only one frame always counts.
+
+Press **Space** to switch between the original frames and the highlights. Press **Escape** to return to the live pages. The original leader stays in control. If input had paused, it stays paused. Closing the comparison or locking the Space discards the frames. On macOS, use **Command** instead of Ctrl.
+
 ## Check the site and control sound
 
 Open **Page protections** from the shield in the sidebar. On a loaded page, check the engine and the full origin, including the protocol and any non-default port. **Copy origin** leaves out the path, query and fragment. For example, `https://dev.test:9000/app?step=3` becomes `https://dev.test:9000`.
