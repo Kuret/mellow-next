@@ -334,14 +334,21 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             both("hover")
             click()
             both("click")
+            # Wine's top-level window includes resize borders. Measure the
+            # renderer viewport itself while the page is still at 100%.
+            before = wait_for(lambda: next((
+                tuple(map(int, path.split("/")[-2:]))
+                for path in visits.copy()
+                if path.startswith("/observe/0/clicked-at/")
+            ), None))
             move(232 + 6 + 1.5 * w, 7 + h + 13)
             for _ in range(3):
                 key("ctrl+equal")
             # Gecko quantizes the composition of display and page zoom
             # to whole app units. At 1.25x this can change the CSS extent.
-            tolerance = max(2, round(max(w, h) * 0.015)) if scale == 1.25 else 2
+            tolerance = max(2, round(max(before) * 0.015)) if scale == 1.25 else 2
             sizes = wait_for(
-                lambda: checks["at_comparison_zoom"](visits, 2, w, h, tolerance)
+                lambda: checks["at_comparison_zoom"](visits, 2, *before, tolerance)
             )
             print("CSS viewports at 125% zoom", sizes)
             time.sleep(0.3)

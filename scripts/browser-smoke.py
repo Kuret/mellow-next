@@ -328,7 +328,10 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                   });
                   document.getElementById("secret").oninput=()=>signal("typed");
                   next.addEventListener("mouseenter",()=>signal("hover"));
-                  next.addEventListener("click",()=>signal("click"));
+                  next.addEventListener("click",()=>{
+                    signal("clicked-at/"+innerWidth+"/"+innerHeight);
+                    signal("click");
+                  });
                   rail.addEventListener("pointerup",()=>{if(dragging)signal("drag")});
                   const list=document.getElementById("list");
                   let eventId=0;
