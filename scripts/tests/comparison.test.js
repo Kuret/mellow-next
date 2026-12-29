@@ -5,12 +5,13 @@ const path = require("node:path");
 const evaluate = new Function(
   "document",
   "probe",
+  "guide",
   "return JSON.stringify((" +
     fs.readFileSync(
       path.resolve(__dirname, "../../crates/compare/src/target.js"),
       "utf8",
     ) +
-    ")(document,probe));",
+    ")(document,probe,guide));",
 );
 
 function page() {
@@ -307,4 +308,19 @@ test("viewport reports the layout size without a hit test", () => {
   assert.deepEqual(measure(), { id: 8, result: { Err: "Layout" } });
   doc.readyState = "loading";
   assert.deepEqual(measure(), { id: 8, result: { Err: "Page" } });
+});
+test("the native guide accepts only its top-level compiled document", () => {
+  const { doc } = page();
+  const probe = { id: 8, purpose: "Viewport", builtInGuide: true };
+  const measure = (guide) => JSON.parse(evaluate(doc, probe, guide));
+  assert.equal(measure(true).result.Err, "Page");
+  doc.URL = "about:srcdoc";
+  assert.equal(measure().result.Err, "Page");
+  assert.equal(measure(1).result.Err, "Page");
+  assert.equal(measure(true).viewport.width, 1000);
+  doc.URL = "about:blank";
+  assert.equal(measure(true).result.Err, "Page");
+  doc.URL = "about:srcdoc";
+  doc.defaultView.top = {};
+  assert.equal(measure(true).result.Err, "Page");
 });

@@ -1,6 +1,6 @@
 // Also embedded in the CEF renderer and the Gecko content actor. Keep the
 // input numeric and the result free of page text, URLs and DOM references.
-function mellowTarget(doc, query) {
+function mellowTarget(doc, query, builtInGuide = false) {
   const { id, purpose, at, expected } = query;
   const fail = (Err) => ({ id, result: { Err } });
   try {
@@ -9,7 +9,11 @@ function mellowTarget(doc, query) {
       !view ||
       view.top !== view ||
       doc.readyState === "loading" ||
-      !/^https?:/.test(doc.URL)
+      // Only the native Ladybird test helper supplies this third argument.
+      // Its entire document is compiled into the binary.
+      (builtInGuide === true
+        ? doc.URL !== "about:srcdoc"
+        : !/^https?:/.test(doc.URL))
     )
       return fail("Page");
 
