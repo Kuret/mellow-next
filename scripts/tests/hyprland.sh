@@ -3,18 +3,15 @@
 # compositor needs a display connector, input device or host session bus.
 bind_test_hyprland() {
     local -n options=$1
-    local node=${MELLOW_TEST_RENDER_NODE:?Set MELLOW_TEST_RENDER_NODE to a DRM render node.}
     local keyboard account identity
-    if [[ ! $node =~ ^/dev/dri/renderD[0-9]+$ || ! -c $node || -L $node || ! -w $node ]]; then
-        printf 'Cannot use the requested render node.\n' >&2
-        return 1
-    fi
+    # shellcheck source=scripts/tests/render-node.sh
+    source scripts/tests/render-node.sh
+    bind_test_render_node "$1"
     keyboard=$(type -P wtype)
     exec {account}<<<"lab:x:$(id -u):$(id -g):Lab:/tmp/home:/bin/sh"
     exec {identity}<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
     options+=(
-        --setenv MELLOW_TEST_HYPRLAND 1 --setenv MELLOW_TEST_RENDER_NODE "$node"
-        --ro-bind /sys /sys --dev-bind "$node" "$node"
+        --setenv MELLOW_TEST_HYPRLAND 1
         --dir /tmp/home --setenv HOME /tmp/home
         --ro-bind "$keyboard" /tmp/tools/wtype --setenv PATH /tmp/tools:/usr/bin:/bin
         --ro-bind-data "$account" /etc/passwd --ro-bind-data "$identity" /etc/machine-id
