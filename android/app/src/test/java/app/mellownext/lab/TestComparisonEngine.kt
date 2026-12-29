@@ -3,7 +3,7 @@ package app.mellownext.lab
 import android.content.Context
 import android.view.*
 
-internal class TestComparisonEngine : NativePage {
+internal class TestComparisonEngine(private val mark: Boolean = false) : NativePage {
     val touches = mutableListOf<Pair<Int, Float>>()
     val generic = mutableListOf<Int>()
     val keys = mutableListOf<Int>()
@@ -12,6 +12,15 @@ internal class TestComparisonEngine : NativePage {
 
     override fun attach(context: Context): View =
         object : View(context) {
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val paint = android.graphics.Paint()
+                canvas.drawRGB(20, 112, if (mark) 209 else 208)
+                if (mark) {
+                    paint.color = android.graphics.Color.RED
+                    canvas.drawRect(40f, 100f, 90f, 160f, paint)
+                }
+            }
+
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 touches += event.actionMasked to event.x
                 return true

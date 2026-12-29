@@ -29,6 +29,8 @@ class ComparisonScreenTest {
 
     @Test @Config(qualifiers = "w876dp-h640dp-mdpi") fun unfolded() = show("compare-fold")
 
+    @Test @Config(qualifiers = "w320dp-h720dp-mdpi") fun narrow() = show("compare-narrow")
+
     private fun show(screen: String) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val mounts = mutableMapOf<MobileTab, TestComparisonEngine>()
@@ -53,7 +55,9 @@ class ComparisonScreenTest {
                             page.committed(page.url, true)
                             page.finished(true)
                             page.comparison?.connect(page) {}
-                            TestComparisonEngine().also { mounts[page] = it }
+                            TestComparisonEngine(page.engine == Engine.Gecko).also {
+                                mounts[page] = it
+                            }
                         },
                     )
                 activity.get().setContent {
@@ -75,6 +79,43 @@ class ComparisonScreenTest {
                 assertTrue(pair.pages.all { it.sites?.testing == true && it.muted })
                 assertSame(original, state.current)
                 compose.onRoot().saveScreen(screen)
+                activity.windowFocusChanged(true)
+                compose
+                    .onNodeWithContentDescription("Compare pixels")
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(4000) {
+                    compose
+                        .onAllNodesWithText("pixels differ", substring = true)
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                compose.onNodeWithContentDescription("Differences in orange").assertIsDisplayed()
+                compose.onNode(isDialog()).saveScreen("$screen-pixels")
+                compose.onNodeWithText("3,000 of", substring = true).assertIsDisplayed()
+                compose.onNodeWithText("Include small changes").performClick()
+                compose.waitUntil(4000) {
+                    compose
+                        .onAllNodesWithText("pixels differ", substring = true)
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                compose.onNodeWithText("3,000 of", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("Include small changes").assertIsOn()
+                compose.onNode(hasText("Chromium") and hasAnyAncestor(isDialog())).performClick()
+                compose
+                    .onNodeWithContentDescription("Captured Chromium page")
+                    .assertIsDisplayed()
+                    .performTouchInput { doubleClick() }
+                compose.onNode(hasText("Gecko") and hasAnyAncestor(isDialog())).performClick()
+                compose.onNodeWithContentDescription("Captured Gecko page").assertIsDisplayed()
+                compose.onNodeWithText("Back to pages").performClick()
+                compose.runOnIdle {
+                    assertNull(pair.inspection)
+                    assertEquals(1, pair.leader)
+                    assertNull(pair.reason)
+                    assertTrue(mounts.values.all { it.touches.isEmpty() })
+                }
                 compose.onNodeWithText("Chromium").performClick()
                 compose.runOnIdle {
                     assertEquals(0, pair.leader)
@@ -89,6 +130,25 @@ class ComparisonScreenTest {
                 }
                 compose.runOnIdle { pair.interrupt(1, ComparisonPause.CONTROL) }
                 compose.onNodeWithText("Input paused").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertTrue(
+                        state.shortcut(
+                            KeyEvent(
+                                3L,
+                                4L,
+                                KeyEvent.ACTION_DOWN,
+                                KeyEvent.KEYCODE_D,
+                                0,
+                                KeyEvent.META_CTRL_ON,
+                            )
+                        )
+                    )
+                }
+                compose.onNodeWithText("Back to pages").performClick()
+                compose.runOnIdle {
+                    assertEquals(ComparisonPause.CONTROL, pair.reason)
+                    assertNull(pair.inspection)
+                }
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 fun option(label: String, status: String) {
                     if (compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty())
@@ -97,6 +157,7 @@ class ComparisonScreenTest {
                 }
                 option("Use separately", "Input paused")
                 compose.onNodeWithText("Independent").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Compare pixels").assertDoesNotExist()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.runOnIdle { pair.pages[1].userInput() }
                 option("Link", "Independent")

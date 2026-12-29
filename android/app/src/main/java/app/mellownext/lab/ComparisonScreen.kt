@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +138,13 @@ internal fun ComparisonScreen(
                     }
                 }
             }
+            if (!pair.separate)
+                Tool(
+                    R.drawable.ic_layers,
+                    "Compare pixels",
+                    enabled = pair.canInspect && pair.inspection == null,
+                    click = pair::inspect,
+                )
             if (stores != null)
                 Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
             Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
@@ -172,6 +181,10 @@ internal fun ComparisonScreen(
                     )
                 }
         }
+    }
+    pair.inspection?.let { request ->
+        if (working && pair.canInspect) key(request) { ComparisonInspection(pair, request) }
+        else SideEffect { if (pair.inspection === request) pair.stopInspection() }
     }
     if (pair.confirming)
         AlertDialog(
@@ -236,13 +249,19 @@ private fun ComparisonPane(
             driving -> p.accent
             else -> p.sub
         }
-    val shape = RoundedCornerShape(14.dp)
+    val inspecting = pair.inspection != null
+    val shape = if (inspecting) RectangleShape else RoundedCornerShape(14.dp)
     val choose = pair.canLead(i)
     Column(
         modifier
             .clip(shape)
             .background(p.panel)
-            .border(1.dp, if (driving) p.accent.copy(alpha = .65f) else p.edge, shape)
+            .border(
+                1.dp,
+                if (inspecting) Color.Transparent
+                else if (driving) p.accent.copy(alpha = .65f) else p.edge,
+                shape,
+            )
     ) {
         Row(
             Modifier.fillMaxWidth()
@@ -316,7 +335,7 @@ private fun ComparisonPane(
                             modifier =
                                 Modifier.fillMaxSize()
                                     .then(
-                                        if (pair.reason != null && !pair.separate)
+                                        if (inspecting || (pair.reason != null && !pair.separate))
                                             Modifier.clearAndSetSemantics {}
                                         else Modifier
                                     ),

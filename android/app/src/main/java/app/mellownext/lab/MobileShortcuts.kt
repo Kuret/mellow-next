@@ -4,6 +4,10 @@ import android.view.KeyEvent
 
 internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
     if (separate || confirming || !event.hasModifiers(KeyEvent.META_CTRL_ON)) return false
+    if (event.keyCode == KeyEvent.KEYCODE_D) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) inspect()
+        return true
+    }
     val pane =
         when (event.keyCode) {
             KeyEvent.KEYCODE_1 -> 0
