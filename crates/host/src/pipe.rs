@@ -295,10 +295,12 @@ impl Backend {
                     .stdout(Stdio::piped())
                     .env(
                         "MELLOW_MODE",
-                        if self.web_channel() {
-                            "ladybird-compare-1"
-                        } else {
+                        if !self.web_channel() {
                             "ladybird-probe-1"
+                        } else if std::env::var("MELLOW_STATIC_ENTRY").as_deref() == Ok(address) {
+                            "ladybird-site-1"
+                        } else {
+                            "ladybird-compare-1"
                         },
                     )
                     .env("MELLOW_PROBE", address)

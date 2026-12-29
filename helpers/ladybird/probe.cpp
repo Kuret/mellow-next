@@ -159,7 +159,8 @@ ErrorOr<int> ladybird_main(Main::Arguments)
 #ifdef MELLOW_LADYBIRD_LINKED
     if (mode == "ladybird-profile-2"sv)
         return run_profile_probe();
-    linked = mode == "ladybird-compare-1"sv;
+    bool site = mode == "ladybird-site-1"sv;
+    linked = site || mode == "ladybird-compare-1"sv;
 #endif
     if (!address.has_value() || (mode != "ladybird-probe-1"sv && !linked) || !loopback_only())
         return 2;
@@ -199,6 +200,7 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     if (extension && !blocker.start())
         return 7;
     bool ready = false;
+    Optional<HistoryProbe> history;
 #endif
     auto page = TRY(WebView::HeadlessWebView::try_create(TRY(Gfx::load_system_theme(theme.string())), { 480, 760 }, extension ? WebView::IsPrivate::No : WebView::IsPrivate::Yes));
     page->set_presents_from_cpu_memory(true);
@@ -213,6 +215,15 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     if (linked) {
         controls.linked_output = stream;
         page->set_page_mute_state(Web::HTML::MuteState::Muted);
+        page->on_request_permission = [&](auto const&, auto respond) {
+            respond(Web::Permissions::PromptOutcome::Block);
+            if (!Comparison::emit(stream, "Refused"sv, JsonValue {}))
+                loop.quit(4);
+        };
+    }
+    if (site) {
+        history.emplace(*page, loop, stream, 0, *url, HistoryProbe::Mode::StaticSite);
+    } else if (linked) {
         page->on_load_finish = [&](auto const& loaded) {
             if (loaded == *url && !ready) {
                 ready = Comparison::loaded(stream, loaded);

@@ -10,19 +10,21 @@ namespace {
 class HistoryProbe {
 public:
     using Page = WebView::HeadlessWebView;
-    HistoryProbe(Page& page, Core::EventLoop& loop, FILE* stream, u32 id, URL::URL const& start)
+    enum class Mode { ProfileTest, StaticSite };
+    HistoryProbe(Page& page, Core::EventLoop& loop, FILE* stream, u32 id, URL::URL const& start, Mode mode = Mode::ProfileTest)
         : m_page(page)
         , m_loop(loop)
         , m_stream(stream)
         , m_id(id)
         , m_start(start)
+        , m_mode(mode)
     {
         m_page.on_top_level_navigation_commit = [this] { report(); };
         m_page.on_browser_history_traversal_complete = [this] { report(); };
         m_page.on_loading_state_change = [this](bool) { report(); };
         m_page.on_load_finish = [this](auto const&) { report(); };
         m_page.on_url_change = [this](auto const& url) {
-            if (url.serialize() == "about:blank"sv)
+            if (url == URL::about_blank() && (m_mode == Mode::ProfileTest || !m_document.has_value()))
                 return;
             if (!allowed(url)) {
                 m_loop.quit(8);
@@ -66,6 +68,10 @@ private:
         if (url.scheme() != "http"sv || url.serialized_host() != "127.0.0.1"sv
             || !url.username().is_empty() || !url.password().is_empty() || !url.port().value_or(0))
             return false;
+        // The offline site launcher has no relay. Its one HTTP origin
+        // serves a read-only archive, including client-side routes.
+        if (m_mode == Mode::StaticSite)
+            return url.port() == m_start.port() && url.serialize().bytes().size() <= 2048;
         auto path = url.serialize_path();
         if (m_start.serialize_path() == "/picker"sv || m_start.serialize_path() == "/write-filter"sv
             || m_start.serialize_path() == "/dynamic"sv)
@@ -121,6 +127,7 @@ private:
     FILE* m_stream;
     u32 m_id;
     URL::URL m_start;
+    Mode m_mode;
     Optional<URL::URL> m_url;
     Optional<Web::HTML::CrossProcessId> m_document;
     bool m_share { false };
