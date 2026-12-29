@@ -1,9 +1,12 @@
 use super::*;
 
 // Tiling compositors own window placement. Leave the utility row to navigation.
-pub(super) fn captions() -> bool {
+pub(super) fn captions(w: &Window) -> bool {
     if !cfg!(target_os = "linux") {
         return cfg!(target_os = "windows");
+    }
+    if matches!(w.window_decorations(), Decorations::Server) {
+        return false;
     }
     static SHOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SHOW.get_or_init(|| {

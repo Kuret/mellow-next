@@ -106,7 +106,7 @@ impl Browser {
             }))
     }
     pub(super) fn top(&self, window: &Window, cx: &mut Cx) -> Div {
-        let controls = super::frame::captions() && !self.full;
+        let controls = super::frame::captions(window) && !self.full;
         let mac = cfg!(target_os = "macos") && !self.full && !self.prefs.right_side;
         let p = self.theme;
         let back = self.page().is_some_and(|p| p.back);
@@ -620,7 +620,7 @@ impl Browser {
         self.movable(elem, row, false, cx)
     }
 
-    fn footer(&self, cx: &mut Cx) -> Div {
+    fn footer(&self, w: &Window, cx: &mut Cx) -> Div {
         let p = self.theme;
         let s = &self.sidebar;
         let mut row = hbox()
@@ -724,7 +724,7 @@ impl Browser {
                         .border_color(p.bottom),
                 )
             });
-        let menu = if super::frame::captions() && !self.full {
+        let menu = if super::frame::captions(w) && !self.full {
             self.tool(
                 "main-menu",
                 "ellipsis",
@@ -958,6 +958,6 @@ impl Browser {
                     .on_click(cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Sync), w, cx))),
             );
         }
-        rail.child(self.footer(cx))
+        rail.child(self.footer(w, cx))
     }
 }
