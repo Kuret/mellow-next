@@ -2518,6 +2518,46 @@ def exercise_offline(root, mixed):
             "Restoring the final offline address made a fresh tab. The winning address is still open."
         )
 
+        before = visits.copy()
+        key("2")
+        right.title("West shore · Mellow Next")
+
+        def rename(window, name):
+            window.focus()
+            checked(
+                "wtype", "-s", "150", "-k", "F2", "-s", "170",
+                "-d", "20", name, "-s", "90", "-k", "Return",
+            )
+            window.title(name + " · Mellow Next")
+
+        def review(action):
+            key("t", value="> review conflicts")
+            checked(
+                "wtype", "-s", "180", "-k", "Return", "-s", "160",
+                "-k", action, "-s", "160",
+            )
+
+        left.focus()
+        key("t", value="> work offline")
+        time.sleep(0.35)
+        rename(left, "Moon tide")
+        rename(right, "High tide")
+        time.sleep(0.4)
+        left.focus()
+        key("t", value="> resume sync")
+        left.title("High tide · Mellow Next")
+        review("Escape")
+        right.title("High tide · Mellow Next")
+        review("Down")
+        checked("wtype", "-k", "Return")
+        left.title("Moon tide · Mellow Next")
+        right.title("Moon tide · Mellow Next")
+        assert visits == before, visits
+        print(
+            "Reviewing a conflicting name kept both pages live and applied the "
+            "chosen name on both devices."
+        )
+
 
 def exercise_history(root, mixed):
     with (
