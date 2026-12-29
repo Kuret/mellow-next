@@ -221,20 +221,35 @@ impl SiteData {
                 .is_none_or(|pool| pool.stopped() || pool.engine == engine),
             "Restart Mellow Next to change the Chromium build."
         );
-        if slot.as_ref().is_none_or(Pool::stopped) {
-            if let Some(old) = slot.take() {
-                self.draining.push(old);
+        if slot.as_ref().is_some_and(Pool::stopped) {
+            self.draining.push(slot.take().unwrap());
+        }
+        let mut store = self.saved.clone();
+        if store.is_some() && slot.as_ref().is_none_or(|pool| !pool.hub.saved) {
+            // A confirmed restart may have needed a temporary profile.
+            // New tabs should go back to the saved one as soon as possible.
+            let mut resumed = None;
+            for (index, old) in self.draining.iter().enumerate() {
+                if old.engine != engine {
+                    continue;
+                }
+                match old.hub.resume_saved() {
+                    SavedProfile::Gone => continue,
+                    SavedProfile::Busy => store = None,
+                    SavedProfile::Ready => resumed = Some(index),
+                }
+                break;
             }
-            // A stalled process can still own the profile on behalf of
-            // another tab. The explicit fresh-session restart must not
-            // open a second writer or interrupt that sibling.
-            let suspended = self.draining.iter().any(|old| {
-                old.engine == engine
-                    && old.hub.saved
-                    && old.hub.retired.load(Ordering::Acquire)
-                    && old.running()
-            });
-            let store = self.saved.clone().filter(|_| !suspended);
+            if store.is_some() {
+                let ready = resumed.map(|index| self.draining.swap_remove(index));
+                if let Some(temporary) = std::mem::replace(slot, ready) {
+                    // A temporary tab may now contain a draft of its own.
+                    temporary.hub.retired.store(true, Ordering::Release);
+                    self.draining.push(temporary);
+                }
+            }
+        }
+        if slot.is_none() {
             *slot = Some(Pool::start(
                 binary,
                 backend,
@@ -269,13 +284,19 @@ struct Route {
     control: Arc<Pending>,
 }
 
+enum SavedProfile {
+    Gone,
+    Busy,
+    Ready,
+}
+
 #[derive(Default)]
 pub(super) struct Hub {
     pub(super) renderer: std::sync::OnceLock<renderer::Check>,
     pub(super) capture: capture::Watch,
     can_capture: bool,
     can_transfer_files: bool,
-    saved: bool,
+    pub(super) saved: bool,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     test_files: bool,
     pub(super) staging: std::sync::OnceLock<PathBuf>,
@@ -497,16 +518,37 @@ impl Hub {
         self.stop.load(Ordering::Acquire)
     }
 
+    fn responding(&self) -> bool {
+        self.last_heartbeat
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+    }
+
+    fn resume_saved(&self) -> SavedProfile {
+        if !self.saved || !self.retired.load(Ordering::Acquire) {
+            return SavedProfile::Gone;
+        }
+        let routes = self.routes.lock().unwrap();
+        if self.stopping()
+            || routes
+                .values()
+                .all(|route| route.state.stop.load(Ordering::Acquire))
+        {
+            return SavedProfile::Gone;
+        }
+        if !self.responding() {
+            return SavedProfile::Busy;
+        }
+        self.retired.store(false, Ordering::Release);
+        SavedProfile::Ready
+    }
+
     pub(super) fn restart_stalled(&self, current: ViewId) -> bool {
         if self.retired.load(Ordering::Acquire) {
             return true;
         }
-        if self
-            .last_heartbeat
-            .lock()
-            .unwrap()
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
-        {
+        if self.responding() {
             return false;
         }
         // A confirmed restart can close a saved helper if the caller is its
@@ -530,11 +572,13 @@ impl Hub {
     }
 
     fn drained(&self) -> bool {
+        if !self.retired.load(Ordering::Acquire) {
+            return false;
+        }
+        // resume_saved can reclaim this profile for new tabs under this lock.
+        let routes = self.routes.lock().unwrap();
         self.retired.load(Ordering::Acquire)
-            && self
-                .routes
-                .lock()
-                .unwrap()
+            && routes
                 .values()
                 .all(|route| route.state.stop.load(Ordering::Acquire))
     }
@@ -1650,6 +1694,31 @@ mod tests {
             assert_eq!(hub.retired.load(Ordering::Acquire), active);
             assert!(!current.stop.load(Ordering::Acquire));
             assert_eq!(sibling.stop.load(Ordering::Acquire), !active);
+        }
+    }
+
+    #[test]
+    fn resuming_needs_a_live_owner_that_has_answered_since_the_stall() {
+        for active in [true, false] {
+            let hub = Hub {
+                saved: true,
+                ..Hub::default()
+            };
+            let (current, _) = insert(&hub, ViewId::MIN);
+            let (sibling, _) = insert(&hub, ViewId::MAX);
+            assert!(hub.restart_stalled(ViewId::MIN));
+            current.stop.store(true, Ordering::Release);
+            assert!(matches!(hub.resume_saved(), SavedProfile::Busy));
+            sibling.stop.store(!active, Ordering::Release);
+            *hub.last_heartbeat.lock().unwrap() = Some(Instant::now());
+            if active {
+                assert!(matches!(hub.resume_saved(), SavedProfile::Ready));
+                sibling.stop.store(true, Ordering::Release);
+                assert!(!hub.drained());
+            } else {
+                assert!(matches!(hub.resume_saved(), SavedProfile::Gone));
+                assert!(hub.drained());
+            }
         }
     }
 

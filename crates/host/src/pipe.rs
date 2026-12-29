@@ -712,6 +712,12 @@ impl Host for PipeHost {
     fn frozen(&self) -> bool {
         self.state.frozen.load(Ordering::Acquire)
     }
+    fn uses_saved_site_data(&self) -> bool {
+        self.profile
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|hub| hub.saved)
+    }
     fn restart_stalled(&self) -> bool {
         self.profile
             .as_ref()

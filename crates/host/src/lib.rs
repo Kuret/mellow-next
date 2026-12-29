@@ -81,6 +81,10 @@ pub trait Host: Send {
     fn can_inspect(&self) -> bool {
         false
     }
+    /// True only when this view uses the Space's saved engine profile.
+    fn uses_saved_site_data(&self) -> bool {
+        false
+    }
     /// A remote edit can arrive just before the shell drains renderer events.
     fn has_pending_edit(&self) -> bool {
         false

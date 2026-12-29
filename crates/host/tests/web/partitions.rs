@@ -356,6 +356,40 @@ pub(super) fn stalled_restart(
         drop(lease);
         retry.title("Ready cookie local - index cache worker")?;
     }
+    for resume in [false, true] {
+        // A second tab owns the profile too. Confirm a fresh start for
+        // just one tab, then let its sibling recover or close. Later tabs
+        // must find the saved sign-in without reloading the fresh tab.
+        let lease = store.claim(engine)?;
+        let mut profile = SiteData::saved(store.clone());
+        let blocked = open(&mut profile, "write-state")?;
+        let mut sibling = open(&mut profile, "read-state")?;
+        assert!(blocked.host.restart_stalled());
+        blocked.host.stop();
+        let mut retry = open(&mut profile, "read-state")?;
+        if !resume {
+            sibling.host.stop();
+        }
+        drop(lease);
+        assert!(!retry.host.uses_saved_site_data());
+        retry.title("Ready guest - - - - -")?;
+        retry.host.web(A::Focus(true));
+        retry.host.web(A::Text("one".into()));
+        retry.title("Typed one")?;
+        if resume {
+            sibling.title("Ready cookie local - index cache worker")?;
+            let pulse = std::num::NonZeroU32::new(89).unwrap();
+            sibling.host.pulse(pulse, true);
+            sibling.wait(|e| *e == E::Pulse(pulse))?;
+        }
+        let mut next = open(&mut profile, "read-state")?;
+        assert!(next.host.uses_saved_site_data());
+        next.title("Ready cookie local - index cache worker")?;
+        assert!(!retry.host.uses_saved_site_data());
+        retry.host.web(A::Focus(true));
+        retry.host.web(A::Text("more".into()));
+        retry.title("Typed onemore")?;
+    }
     store.erase()?;
     Ok(())
 }
