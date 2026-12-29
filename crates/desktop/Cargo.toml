@@ -29,6 +29,8 @@ objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-util.workspace = true
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 gpui_renderer_wgpu = "=0.3.0"
 ash = { version = "0.38", default-features = false }

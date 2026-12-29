@@ -4143,6 +4143,7 @@ dependencies = [
  "arboard",
  "ash",
  "embed-resource",
+ "futures-util",
  "gpui",
  "gpui_platform",
  "gpui_renderer_d3d11",
@@ -4166,6 +4167,7 @@ dependencies = [
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "winreg",
+ "zbus 5.19.0",
  "zeroize",
 ]
 
