@@ -6,7 +6,10 @@ mod grid;
 pub use engine::*;
 pub use grid::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use thiserror::Error;
 pub use uuid::Uuid as Id;
 pub type Revision = Id;
@@ -250,7 +253,9 @@ pub struct Model {
     pub space_order: Vec<Id>,
     #[serde(default)]
     pub protected: Vec<ProtectedSpace>,
-    pub nodes: BTreeMap<Id, Node>,
+    // Replicas publish immutable snapshots while accepting local edits.
+    // Share unmodified rows between them, including their titles and URLs.
+    pub nodes: BTreeMap<Id, Arc<Node>>,
     pub grids: BTreeMap<Id, Grid>,
     pub closed: BTreeSet<Id>,
 }
@@ -296,12 +301,16 @@ impl Model {
         .unwrap_or_default()
     }
 
+    fn node_mut(&mut self, id: &Id) -> Option<&mut Node> {
+        self.nodes.get_mut(id).map(Arc::make_mut)
+    }
+
     fn children_mut(&mut self, parent: Parent) -> &mut Vec<Id> {
         match parent {
             Parent::Essentials => &mut self.essentials,
             Parent::Root(id) => &mut self.spaces.get_mut(&id).unwrap().roots,
             Parent::Recovered(id) => &mut self.spaces.get_mut(&id).unwrap().recovered,
-            Parent::Folder(id) => match &mut self.nodes.get_mut(&id).unwrap().item {
+            Parent::Folder(id) => match &mut self.node_mut(&id).unwrap().item {
                 Item::Folder(children) => children,
                 _ => unreachable!("checked folder"),
             },
@@ -352,7 +361,7 @@ impl Model {
     }
 
     fn tab_mut(&mut self, id: Id) -> Result<&mut Tab, Conflict> {
-        match &mut self.nodes.get_mut(&id).ok_or(Conflict::Missing)?.item {
+        match &mut self.node_mut(&id).ok_or(Conflict::Missing)?.item {
             Item::Tab(tab) => Ok(tab),
             _ => Err(Conflict::Invalid),
         }
@@ -417,11 +426,11 @@ impl Model {
         let parent = self.destination(at)?;
         self.nodes.insert(
             id,
-            Node {
+            Arc::new(Node {
                 title: Field::new(title.into(), rev),
                 parent: Field::new(parent, rev),
                 item,
-            },
+            }),
         );
         self.link(id, parent, at);
         Ok(())
@@ -452,7 +461,7 @@ impl Model {
         }
         self.children_mut(from).retain(|v| *v != id);
         self.link(id, parent, at);
-        self.nodes.get_mut(&id).unwrap().parent = Field::new(parent, rev);
+        self.node_mut(&id).unwrap().parent = Field::new(parent, rev);
         Ok(())
     }
 
@@ -461,12 +470,11 @@ impl Model {
             return Ok(());
         }
         let space = self.space_of(id).ok_or(Conflict::Missing)?;
-        let node = self.nodes.remove(&id).unwrap();
+        let node = Arc::unwrap_or_clone(self.nodes.remove(&id).unwrap());
         self.children_mut(node.parent.value).retain(|v| *v != id);
         if let Item::Folder(children) = node.item {
             for child in &children {
-                self.nodes.get_mut(child).unwrap().parent =
-                    Field::new(Parent::Recovered(space), rev);
+                self.node_mut(child).unwrap().parent = Field::new(Parent::Recovered(space), rev);
             }
             self.children_mut(Parent::Recovered(space)).extend(children);
         }
@@ -574,7 +582,7 @@ impl Model {
                 if !valid_title(title) {
                     return Err(Conflict::Invalid);
                 }
-                let node = self.nodes.get_mut(&id).ok_or(Conflict::Missing)?;
+                let node = self.node_mut(&id).ok_or(Conflict::Missing)?;
                 node.title.replace(title.clone(), prior, rev)?;
                 if let Item::Tab(tab) = &mut node.item {
                     tab.renamed = true;

@@ -318,3 +318,35 @@ fn page_titles_follow_the_navigation_and_never_undo_a_rename() {
     edit(&mut m, 9, Command::Close { id: id(1) });
     reject(&mut m, title(7), Conflict::Missing);
 }
+#[test]
+fn snapshots_share_unchanged_tabs_without_changing_their_wire_format() {
+    use std::sync::Arc;
+    let mut model = Model::default();
+    edit(&mut model, 1, new(1));
+    edit(&mut model, 2, new(2));
+    let before = model.clone();
+    let first = Arc::downgrade(&before.nodes[&id(1)]);
+    assert!(Arc::ptr_eq(&before.nodes[&id(1)], &model.nodes[&id(1)]));
+    edit(
+        &mut model,
+        3,
+        Command::DocumentTitle {
+            id: id(2),
+            title: "Revision".into(),
+            navigation: id(2),
+        },
+    );
+    assert!(Arc::ptr_eq(&before.nodes[&id(1)], &model.nodes[&id(1)]));
+    assert!(!Arc::ptr_eq(&before.nodes[&id(2)], &model.nodes[&id(2)]));
+    assert_ne!(before.label(id(2)), model.label(id(2)));
+    let encoded = serde_json::to_value(&model).unwrap();
+    // Check compatibility with the earlier mapping of IDs directly to nodes.
+    let nodes: std::collections::BTreeMap<Id, Node> =
+        serde_json::from_value(encoded["nodes"].clone()).unwrap();
+    assert_eq!(&nodes[&id(2)], model.nodes[&id(2)].as_ref());
+    let restored: Model = serde_json::from_value(encoded).unwrap();
+    assert_eq!(restored, model);
+    drop(before);
+    edit(&mut model, 4, Command::Close { id: id(1) });
+    assert!(first.upgrade().is_none());
+}
