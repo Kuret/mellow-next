@@ -349,6 +349,11 @@ impl Browser {
                     ),
             );
         }
+        self.comparison_rail(content, w, cx)
+    }
+
+    fn comparison_rail(&self, content: Div, w: &Window, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
         let mut rail = vbox()
             .absolute()
             .top_0()
