@@ -1,0 +1,115 @@
+--- a/Libraries/LibWebView/NavigationLoader.cpp
++++ b/Libraries/LibWebView/NavigationLoader.cpp
+@@ -825,4 +825,5 @@
+         .owner_client_id = m_response_body_request->request_server_client_id(),
+         .request_context = DownloadRequestContext { *m_navigation_request },
++        .top_level_get = m_navigable && m_navigable->is_top_level_traversable() && m_navigation_request->method() == "GET"sv,
+     };
+ }
+--- a/Libraries/LibWebView/NavigationLoader.h
++++ b/Libraries/LibWebView/NavigationLoader.h
+@@ -11,4 +11,5 @@
+ #include <AK/Function.h>
+ #include <AK/JsonObject.h>
++#include <AK/LexicalPath.h>
+ #include <AK/Optional.h>
+ #include <AK/OwnPtr.h>
+@@ -42,4 +43,12 @@
+ namespace WebView {
+
++// Optional shell handoff for a response the request server is already holding.
++// A null destination releases the lease without saving or making another request.
++struct WEBVIEW_API MellowDownload {
++    using Decision = Function<Optional<u64>(Optional<LexicalPath>)>;
++    using Handler = Function<void(u64, URL::URL const&, ByteString const&, Optional<u64>, Decision)>;
++    static void set_handler(Handler);
++};
++
+ using NavigationResponseViolationReporter = Function<void(Web::ContentSecurityPolicy::Policy const&, Utf16FlyString const& directive_name, URL::URL const& resource)>;
+
+@@ -107,4 +116,5 @@
+         int owner_client_id { -1 };
+         DownloadRequestContext request_context;
++        bool top_level_get { false };
+     };
+     Optional<ResponseBodyForDownload> response_body_for_a_download() const;
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -10,4 +10,5 @@
+ #include <AK/JsonObject.h>
+ #include <AK/JsonValue.h>
++#include <AK/NeverDestroyed.h>
+ #include <AK/Random.h>
+ #include <AK/ScopeGuard.h>
+@@ -148,4 +149,31 @@
+ }
+
++static NeverDestroyed<MellowDownload::Handler> s_mellow_download_handler;
++
++void MellowDownload::set_handler(Handler handler)
++{
++    *s_mellow_download_handler = move(handler);
++}
++
++template<typename KeepAlive>
++static void offer_mellow_download(u64 view_id, BrowsingSession& session, URL::URL const& url, HTTP::HeaderList const& headers, Optional<ByteString> const& proposed_filename, Optional<URL::Origin> const& origin, NavigationLoader::ResponseBodyForDownload body, KeepAlive keep_alive, FileDownloader::ResponseFinished report)
++{
++    auto filename = Web::suggested_download_filename(url, headers, proposed_filename, origin);
++    // Only a top-level GET with a known size can receive a destination.
++    auto size = body.top_level_get ? Web::response_content_length(headers) : Optional<u64> {};
++    (*s_mellow_download_handler)(view_id, url, filename, size, [session = NonnullRefPtr { session }, url, size, body = move(body), keep_alive = move(keep_alive), report = move(report)](Optional<LexicalPath> destination) mutable -> Optional<u64> {
++        (void)keep_alive;
++        if (!report)
++            return {};
++        auto finish = move(report);
++        if (!destination.has_value() || !size.has_value() || !session->may_start_download()) {
++            finish(0, nullptr, "Download cancelled"sv);
++            return {};
++        }
++        auto& lease = body.transfer_lease;
++        return Application::the().file_downloader().adopt_download(*session, url, destination.release_value(), size, move(body.request_context), lease.source_client_id, lease.source_request_id, body.owner_client_id, FileDownloader::MayIssueOwnRequests::No, {}, move(finish), FileDownloader::MayReplaceDestination::No);
++    });
++}
++
+ static bool is_download_in_progress(FileDownloader const& file_downloader, u64 download_id)
+ {
+@@ -4320,4 +4348,5 @@
+     auto& downloader = Application::the().file_downloader();
+     auto const& navigable_id = *source.client_context->navigable_id;
++    Optional<u64> download_view;
+     ViewImplementation const* view = nullptr;
+     // NB: The download is a request of the frame that the hyperlink is in.
+@@ -4328,4 +4357,6 @@
+         if (auto source_navigable = traversable->find(navigable_id); source_navigable.has_value()) {
+             frame = source_navigable->navigation_frame();
++            if (view && source_navigable->is_top_level_traversable())
++                download_view = view->view_id();
+             webdriver_bidi_context = WebDriverBiDi::navigable_id(*source_navigable);
+         }
+@@ -4336,5 +4367,5 @@
+     auto fetch_controller = WebView::fetch(*session, request, move(network_loader), FetchController::ResponseBody::LeftInRequestServer, FetchController::ManualRedirects::NotProcessed,
+         {
+-            .process_response = [downloader = downloader.make_weak_ptr(), pending_download_id, request, proposed_filename = move(proposed_filename), started_in_browser_ui, chosen_destination = move(chosen_destination), interface_origin = source.client_context->origin, webdriver_bidi_context = move(webdriver_bidi_context)](NonnullRefPtr<Web::Fetch::Infrastructure::Response const> response, Web::Fetch::Engine::LocalBodyPresentation body) {
++            .process_response = [download_view, downloader = downloader.make_weak_ptr(), pending_download_id, request, proposed_filename = move(proposed_filename), started_in_browser_ui, chosen_destination = move(chosen_destination), interface_origin = source.client_context->origin, webdriver_bidi_context = move(webdriver_bidi_context)](NonnullRefPtr<Web::Fetch::Infrastructure::Response const> response, Web::Fetch::Engine::LocalBodyPresentation body) {
+                 if (!downloader)
+                     return;
+@@ -4391,4 +4422,9 @@
+                             report(decoded_size, timing, error);
+                         };
++                        if (*s_mellow_download_handler && download_view.has_value() && started_in_browser_ui == StartedInBrowserUI::No && !chosen_destination.has_value()) {
++                            lease_body.top_level_get = request->method() == "GET"sv;
++                            offer_mellow_download(*download_view, *session, response_url, *header_list, proposed_filename, interface_origin, move(lease_body), handle, move(stop_source_and_report));
++                            return;
++                        }
+                         auto may_issue_own_requests = request->credentials_mode() == Web::Fetch::Infrastructure::Request::CredentialsMode::Include
+                             ? FileDownloader::MayIssueOwnRequests::Yes
+@@ -4503,4 +4539,9 @@
+     };
+     // NB: A retry sends a GET request, which would not repeat a form submission.
++    if (*s_mellow_download_handler) {
++        loader.did_hand_response_body_to_a_download();
++        offer_mellow_download(view().view_id(), client().session(), response_url, *header_list, {}, loader.source_origin(), body.release_value(), NonnullRefPtr { loader }, move(stop_source_and_report));
++        return;
++    }
+     Optional<FileDownloader::RequestCredentials> retry_credentials;
+     if (body->request_context.same_site_context().is_safe_method)

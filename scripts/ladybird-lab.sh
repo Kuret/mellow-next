@@ -77,10 +77,10 @@ source scripts/tests/ladybird-skia.sh
 (
     cd "$root/src"
     export CC=clang CXX=clang++ GIT_CEILING_DIRECTORIES=$root GIT_TERMINAL_PROMPT=0
-    # Only the Linux snapshot accepts editor input or test file selections.
-    # Both operations must still target the original control in WebContent.
+    # The Linux snapshot checks the original input in WebContent and can
+    # hold an attachment response until its own view approves the transfer.
     if [[ $linked == ON ]]; then
-        for patch in "$repo"/helpers/ladybird/{ime,file}-target.patch; do
+        for patch in "$repo"/helpers/ladybird/{ime,file,download}-target.patch; do
             if ! git apply --no-index --reverse --check "$patch" 2>/dev/null; then
                 git apply --no-index "$patch"
             fi
