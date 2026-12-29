@@ -23,16 +23,19 @@ pub struct EditReview {
 // Select a stable window before filtering by Space or decision. A hidden
 // item must not reappear when a newer one is resolved or a tab moves.
 fn candidates(lost: &[LostEdit]) -> impl Iterator<Item = &LostEdit> {
+    let mut seen = BTreeSet::new();
     lost.iter()
         .rev()
-        .filter(|entry| {
-            entry.reason == Conflict::Stale
-                && matches!(
-                    entry.command,
-                    Command::Rename { .. } | Command::RenameSpace { .. }
-                )
+        .filter(|entry| entry.reason == Conflict::Stale)
+        .filter_map(|entry| match entry.command {
+            Command::Rename { id, .. } => Some(((false, id), entry)),
+            Command::RenameSpace { id, .. } => Some(((true, id), entry)),
+            _ => None,
         })
         .take(LIMIT)
+        // Keep only the last name typed for each item. Filter before
+        // applying decisions so resolving it cannot reveal earlier drafts.
+        .filter_map(move |(key, entry)| seen.insert(key).then_some(entry))
 }
 
 fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Command)> {

@@ -89,6 +89,31 @@ fn the_other_name_survives_restart_but_only_its_device_can_apply_it() {
 }
 
 #[test]
+fn an_offline_rename_chain_only_offers_the_final_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let (tab, old) = race(&a, &b);
+    b.set_online(false);
+    wait_for("second disconnection", || !b.sidebar().connected);
+    rename(&b, &tab, "Midway");
+    rename(&b, &tab, "Final choice");
+    rename(&a, &tab, "New destination");
+    settle(&a);
+    b.set_online(true);
+    wait_for("competing changes", || b.sidebar().conflicts == 3);
+    settle(&b);
+    let list = b.edit_reviews(String::new());
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].mine, "Final choice");
+    assert_eq!(list[0].current, "New destination");
+    assert!(matches!(b.resolve_edit(old, true), Err(LabError::Changed)));
+    b.resolve_edit(list[0].clone(), false).unwrap();
+    assert!(b.edit_reviews(String::new()).is_empty());
+    assert_eq!(b.sidebar().pending, 0);
+    task.abort();
+}
+
+#[test]
 fn an_old_review_cannot_overwrite_a_newer_revision_or_reopen_a_closed_tab() {
     let dir = tempfile::tempdir().unwrap();
     let (_runtime, task, a, b) = paired(dir.path());
