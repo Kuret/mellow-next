@@ -78,6 +78,10 @@ async fn offline_edits_and_locked_receivers_follow_a_confirmed_server_key() {
     a.edit(page()).unwrap();
     current(&phone.client, 1).await;
     current(&b, 1).await;
+    // A receiving peer may paint before the writer gets its own echo.
+    // Start the one-offline-edit case with both writers caught up too.
+    current(&owner.client, 1).await;
+    current(&a, 1).await;
     b.lock().unwrap();
     owner.client.set_online(false);
     a.set_online(false);
