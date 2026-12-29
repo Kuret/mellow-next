@@ -251,6 +251,43 @@ fn unsafe_or_mismatched_target_stops_both_panes() -> Result<()> {
 }
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_checks_live_toggle_state_before_dispatching_a_press() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/compare#states", site.origin))?;
+    for leader in 0..2 {
+        // A checkbox, an expander and a button inside a disabled fieldset
+        // all have the same IDs and labels in the two panes.
+        for x in [0.23, 0.52, 0.84] {
+            pair.change_leader(leader);
+            let at = Point::from_ratio(x, 0.9).unwrap();
+            pair.send(at, Action::Press)?;
+            assert_eq!(
+                pair.replay.stopped(),
+                Some(Stopped {
+                    pane: 1 - leader,
+                    reason: Reason::Control,
+                }),
+                "x={x} leader={leader}"
+            );
+            pair.send(at, Action::Release)?;
+        }
+    }
+    pair.change_leader(0);
+    pair.apply(0.2, 0.15, Action::Press)?;
+    pair.apply(0.2, 0.15, Action::Release)?;
+    pair.title("Clicked 1")?;
+    for tab in &pair.tabs {
+        assert!(
+            !tab.seen
+                .iter()
+                .any(|e| { matches!(e, E::Title { title, .. } if title == "Wrong control") })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut pair = Pair::new(&format!("{}/compare#coast", site.origin))?;

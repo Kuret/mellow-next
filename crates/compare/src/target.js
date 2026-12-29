@@ -159,6 +159,31 @@ function mellowTarget(doc, query, guidePort) {
           el.getAttribute("type"),
           el.hasAttribute("disabled"),
         );
+        // A matched toggle can still perform opposite actions. Compare
+        // live state before a press or keyboard action, never on release
+        // after a page may already have reacted to pointer down. Leave
+        // slider values and other form contents in the individual panes.
+        if (keyboard || (purpose === "Press" && !isControl)) {
+          if (el.matches(":disabled")) parts.push(":disabled");
+          for (const name of [
+            "aria-expanded",
+            "aria-pressed",
+            "aria-checked",
+            "aria-selected",
+          ]) {
+            if (el.hasAttribute(name)) parts.push(name, el.getAttribute(name));
+          }
+          if (
+            el.localName === "input" &&
+            ["checkbox", "radio"].includes(el.type)
+          )
+            parts.push(el.checked, el.indeterminate);
+          if (
+            el.localName === "summary" &&
+            el.parentElement?.localName === "details"
+          )
+            parts.push(el.parentElement.open);
+        }
         if (el.localName === "a" || el.localName === "area")
           parts.push(String(el.href));
         if (

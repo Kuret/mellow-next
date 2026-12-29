@@ -135,6 +135,74 @@ test("differing controls, pages and focus stop replay", () => {
   assert.equal(b.sample("Press", expected).Err, "Page");
 });
 
+test("a press stops before it would switch matching controls in opposite directions", () => {
+  for (const [type, field] of [
+    ["checkbox", "checked"],
+    ["checkbox", "indeterminate"],
+    ["radio", "checked"],
+  ]) {
+    const a = page(),
+      b = page();
+    const pair = [a, b].map((app, index) => {
+      const field = app.make("input", "option", index * 400, { type });
+      Object.assign(field, { type, checked: false, indeterminate: false });
+      Object.defineProperty(field, "value", {
+        get() {
+          throw Error("field read");
+        },
+      });
+      return field;
+    });
+    const target = a.sample("Press").Ok.target;
+    assert.ok(b.sample("Press", target).Ok);
+    pair[1][field] = true;
+    assert.equal(b.sample("Press", target).Err, "Control", type + " " + field);
+    a.doc.activeElement = pair[0];
+    b.doc.activeElement = pair[1];
+    const focused = a.sample("Keyboard").Ok.target;
+    assert.equal(b.sample("Keyboard", focused).Err, "Focus");
+    pair[0][field] = true;
+    assert.ok(b.sample("Keyboard", a.sample("Keyboard").Ok.target).Ok);
+  }
+});
+
+test("disclosure and ARIA state are checked at the start of an action", () => {
+  for (const attribute of [
+    "aria-expanded",
+    "aria-pressed",
+    "aria-checked",
+    "aria-selected",
+  ]) {
+    const a = page(),
+      b = page();
+    a.make("button", "show", 0, { [attribute]: "true" });
+    b.make("button", "show", 0, { [attribute]: "false" });
+    assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Control");
+    // A prior pointer down or hover can itself change a control. Let the
+    // normal checks finish an in-flight gesture and compare again on press.
+    for (const purpose of ["Hover", "Drag", "Release"])
+      assert.ok(b.sample(purpose, a.sample(purpose).Ok.target).Ok);
+  }
+  const a = page(),
+    b = page();
+  for (const app of [a, b]) {
+    const details = app.make("details", "section");
+    details.open = app === b;
+    app.make("summary", "summary").parentElement = details;
+  }
+  assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Control");
+});
+
+test("a disabled fieldset changes which button can receive a press", () => {
+  const a = page(),
+    b = page();
+  a.make("button", "ok");
+  const button = b.make("button", "ok");
+  const matches = button.matches.bind(button);
+  button.matches = (selector) => selector === ":disabled" || matches(selector);
+  assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Control");
+});
+
 test("neither side can direct mirrored clicks into sensitive controls", () => {
   const safe = page();
   safe.make("button", "ok");

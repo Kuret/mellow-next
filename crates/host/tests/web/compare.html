@@ -58,6 +58,24 @@
         setTimeout(() => list.scrollTop = extent * 0.4, 340);
     }, { passive: false });
   }
+  if (location.hash === "#states") {
+    const gecko = CSS.supports("-moz-appearance", "none");
+    const toggle = document.getElementById("other");
+    toggle.textContent = "More";
+    toggle.setAttribute("aria-expanded", String(gecko));
+    const option = document.getElementById("secret");
+    option.type = "checkbox";
+    option.checked = gecko;
+    option.onclick = () => document.title = "Wrong control";
+    const fieldset = document.createElement("fieldset");
+    fieldset.disabled = gecko;
+    fieldset.style.cssText = "border:0;padding:0;margin:0;height:100%";
+    const button = document.forms[0].querySelector("button");
+    button.type = "button";
+    button.onclick = () => document.title = "Wrong control";
+    document.forms[0].appendChild(fieldset).appendChild(button);
+    next.setAttribute("aria-pressed", "true");
+  }
   document.getElementById("other").onclick=()=>document.title="Wrong control";
   document.forms[0].onsubmit=e=>{e.preventDefault();document.title="Submitted";};
   window.onresize=()=>document.title="Resized";
