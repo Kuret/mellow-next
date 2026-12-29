@@ -232,3 +232,40 @@ fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()>
     pair.title("Wheel 1")?;
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn comparison_checks_the_control_under_the_pointer_next_to_a_scrollbar() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/gutter", site.origin))?;
+    let mut clicks = 0;
+    for percent in [100, 125] {
+        if percent != 100 {
+            for tab in &mut pair.tabs {
+                tab.host.web(A::Zoom(percent));
+            }
+            pair.title("Resized")?;
+            thread::sleep(Duration::from_millis(150));
+        }
+        for lane in 0..2 {
+            for (x, y) in [(0.825, 0.32), (0.32, 0.825)] {
+                pair.change_leader(lane);
+                pair.send(Point::from_ratio(x, y).unwrap(), Action::Press)?;
+                assert_eq!(
+                    pair.replay.stopped(),
+                    Some(Stopped {
+                        pane: lane,
+                        reason: Reason::Sensitive
+                    }),
+                    "pane {lane} at {percent}% over {x},{y}"
+                );
+            }
+            pair.change_leader(lane);
+            pair.apply(0.78, 0.32, Action::Press)?;
+            pair.apply(0.78, 0.32, Action::Release)?;
+            clicks += 1;
+            pair.title(&format!("Clicked {clicks}"))?;
+        }
+    }
+    Ok(())
+}

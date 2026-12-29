@@ -268,3 +268,30 @@ test("a hover stays in the visible part of a long nested list", () => {
   tall.make("div", "overlay");
   assert.equal(tall.sample("Hover", expected, 0.1, 0.35).Err, "Layout");
 });
+test("a classic scrollbar never shifts a press onto a neighboring control", () => {
+  const app = page();
+  const view = app.doc.defaultView;
+  view.visualViewport = { width: 950, height: 950, scale: 1 };
+  app.make("button", "safe", 610);
+  const input = app.make("input", "private", 810);
+  input.type = "password";
+  assert.equal(app.sample("Press", null, 0.825).Err, "Sensitive");
+  assert.equal(app.sample("Press", null, 0.98).Err, "Layout");
+  assert.equal(app.sample("Press", null, 0.15, 0.96).Err, "Layout");
+  const lead = page();
+  lead.make("button", "safe", 0);
+  const target = lead.sample("Press").Ok.target;
+  const peer = app.sample("Press", target).Ok;
+  assert.ok(Math.abs(peer.at.x / 65535 - 0.71) < 0.001);
+  assert.ok(Math.abs(peer.at.y / 65535 - 0.3) < 0.001);
+});
+
+test("pinching a page still maps into the smaller visible area", () => {
+  const app = page();
+  const view = app.doc.defaultView;
+  view.visualViewport = { width: 500, height: 500, scale: 2 };
+  app.make("input", "private", 360).type = "password";
+  assert.equal(app.sample("Press", null, 0.85, 0.6).Err, "Sensitive");
+  Object.assign(view.visualViewport, { offsetLeft: 200, offsetTop: 140 });
+  assert.equal(app.sample("Press", null, 0.44, 0.3).Err, "Sensitive");
+});

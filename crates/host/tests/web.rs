@@ -149,6 +149,7 @@ impl Site {
                             <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
                             <input id=one><input id=two>
                             <script>oninput=()=>document.title=one.value+'/'+two.value</script>"#.to_vec(),
+                        "/gutter" => include_bytes!("web/gutter.html").to_vec(),
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),
                         "/movie" => video::PAGE.as_bytes().to_vec(),
                         "/luma.webm" => {

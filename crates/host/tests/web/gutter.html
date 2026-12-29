@@ -1,0 +1,18 @@
+<!doctype html>
+<title>Gutters</title>
+<style>
+  html { overflow: scroll; background: #1470d0 }
+  body { margin: 0; width: 130vw; height: 130vh }
+  ::-webkit-scrollbar { width: 48px; height: 48px }
+  button, input { position: fixed; top: 20vh; height: 25vh }
+  button { left: 64vw; width: 18vw }
+  input { left: 82vw; width: 9vw }
+  #lower { left: 20vw; width: 25vw; top: 82vh; height: 7vh }
+</style>
+<button type="button" id="safe">Count</button><input type="password">
+<input type="password" id="lower">
+<script>
+  let n = 0;
+  document.querySelector("button").onclick = () => document.title = "Clicked " + (++n);
+  window.onresize = () => document.title = "Resized";
+</script>

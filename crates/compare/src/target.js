@@ -41,8 +41,16 @@ function mellowTarget(doc, query) {
       top = viewport?.offsetTop || 0;
     if (!(width > 0 && height > 0)) return fail("Layout");
     const fraction = (v) => Math.round(Math.max(0, Math.min(1, v)) * 65535);
-    const xs = (v) => left + Math.min(width - 0.5, (v / 65535) * width);
-    const ys = (v) => top + Math.min(height - 0.5, (v / 65535) * height);
+    // Input covers the whole pane, including any classic scrollbars. The
+    // visual viewport excludes those gutters. Keep fractional CSS extents
+    // and a pinched viewport intact, and never map a gutter onto a control.
+    const unpinched = viewport?.scale === 1 && !left && !top;
+    const span = (visible, full) =>
+      unpinched && full > visible + 1 ? full : visible;
+    const paneWidth = span(width, view.innerWidth);
+    const paneHeight = span(height, view.innerHeight);
+    const xs = (v) => left + Math.min(paneWidth - 0.5, (v / 65535) * paneWidth);
+    const ys = (v) => top + Math.min(paneHeight - 0.5, (v / 65535) * paneHeight);
     const blocked =
       "iframe,frame,embed,object,portal,textarea,select,option,dialog,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=dialog],[role=alertdialog],[aria-disabled=true],[inert]";
     const control =
@@ -260,7 +268,7 @@ function mellowTarget(doc, query) {
         };
     const position =
       expected && !keyboard
-        ? { x: fraction((x - left) / width), y: fraction((y - top) / height) }
+        ? { x: fraction((x - left) / paneWidth), y: fraction((y - top) / paneHeight) }
         : at;
     return {
       id,
