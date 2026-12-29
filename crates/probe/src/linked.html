@@ -23,7 +23,7 @@ span:last-child{background:#f7e6c6;color:#604016}
 </style>
 <header>
 <button id="tap" type="button">Tap</button>
-<input id="field" aria-label="Test field" autocomplete="off" readonly value="Field">
+<input id="field" aria-label="Test field" autocomplete="off" placeholder="Field">
 </header>
 <section id="list"><main id="steps">
 <span>↑</span><span id="count">0</span><span>·</span><span>↓</span>
@@ -33,12 +33,12 @@ const list = document.getElementById("list")
 const field = document.getElementById("field")
 const count = document.getElementById("count")
 const tap = document.getElementById("tap")
-let taps = 0, touched = ""
+let taps = 0, touched = "", edits = 0
 function report() {
   const max = list.scrollHeight - list.clientHeight
   const edge = max < 3 ? "empty" : list.scrollTop <= 1 ? "top"
     : list.scrollTop >= max - 1 ? "bottom" : "moving"
-  document.title = touched || ("Linked " + taps + " " + edge)
+  document.title = touched || (edits === 2 ? "Sample inserted" : "Linked " + taps + " " + edge)
 }
 tap.onclick = () => {
   count.textContent = String(++taps)
@@ -54,6 +54,16 @@ tap.onclick = () => {
 }
 for (const name of ["pointerdown", "touchstart", "focus", "click"]) {
   field.addEventListener(name, () => { touched = "Field touched"; report() })
+}
+for (const name of ["beforeinput", "input"]) {
+  field.addEventListener(name, e => {
+    const expected = edits === 0 ? "beforeinput" : "input"
+    if (edits >= 2 || taps !== 2 || name !== expected || e.data !== "Café 42" ||
+        e.inputType !== "insertText" || field.value !== (edits === 0 ? "" : "Café 42"))
+      touched ||= "Wrong sample"
+    edits++
+    report()
+  })
 }
 list.onscroll = report
 window.onresize = report

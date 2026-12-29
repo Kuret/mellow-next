@@ -185,11 +185,17 @@ async fn mobile_linked_input() -> Result<()> {
             })
         );
     }
+    pair.change_leader(0);
+    let at = Point::from_ratio(0.75, 0.2).unwrap();
+    let requests = pair.replay.sample_text(pair.now(), 0, at);
+    pair.perform(requests)?;
+    assert!(pair.replay.stopped().is_none());
+    pair.title("Sample inserted")?;
     thread::sleep(Duration::from_millis(180));
     for tab in &mut pair.tabs {
         tab.seen.extend(tab.host.events());
         assert!(!tab.seen.iter().any(|e| {
-            matches!(e, E::Title { title, .. } if title == "Field touched" || title == "Button touched")
+            matches!(e, E::Title { title, .. } if title == "Field touched" || title == "Button touched" || title == "Wrong sample")
         }));
     }
     Ok(())
