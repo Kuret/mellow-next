@@ -15,7 +15,7 @@ Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Lin
 
 The [Elaris bridge](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/bridge/README.md) keeps Ladybird as the top-level CMake project. It exposes a C interface, maps the browser’s tabs to engine views and decides which sessions can access extensions. It can also keep an optional spare renderer.
 
-Mellow adds its own [build target](../helpers/ladybird/project.cmake) to an unmodified source tree. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Only the helper needs to follow Ladybird's changing C++ API. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
+Mellow adds a [build target](../helpers/ladybird/project.cmake) to Ladybird’s CMake project. The native check can build from unpatched upstream sources. The Linux snapshot lab applies a [text input patch](../helpers/ladybird/ime-target.patch) to its cached Ladybird sources. The [helper](../helpers/ladybird/probe.cpp) uses [HeadlessWebView](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/HeadlessWebView.h). The helper communicates over the same pipes as other engine experiments. Recheck the helper and the patch at every Ladybird upgrade. The browser never hands it sync keys or a personal profile. No Elaris code is bundled.
 
 ## Native check
 
@@ -26,6 +26,8 @@ Use Python 3.12 or later and the [Ladybird build tools](https://github.com/Ladyb
 ```sh
 python3 scripts/ladybird-local.py --repeat 3
 ```
+
+The native check and the snapshot lab can reuse the same Linux build. For a separate copy without the snapshot lab’s patch, run `python3 scripts/ladybird-local.py --root target/ladybird-native`.
 
 On Windows x64, use a short build path in a Visual Studio developer shell with Clang-CL.
 
@@ -172,6 +174,12 @@ In the Linux window, video in the Ladybird pane filled the display. Escape and t
 
 The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. Linked comparisons still exclude typing.
 
+### Text input on long pages
+
+The [test form](../crates/host/tests/web/ladybird_profiles.rs) sends 24 Japanese composition updates and commits the final text. It checks every intermediate value. The same test then adds 4,000 list items below the form and repeats the conversion. After the patch, the median time for the whole sequence on the long list fell from 340 ms to 16 ms. The short form took 16 ms before and after the patch. Each median covers ten runs on one Linux machine. The test checks for the final title every 8 ms.
+
+[Ladybird defers accessibility focus notifications](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Services/WebContent/PageClient.cpp#L1330-L1348). To avoid sending a late conversion to another field, the first prototype requested the entire accessibility tree after each update. The [text input patch](../helpers/ladybird/ime-target.patch) records the focused field in the renderer and drops later updates if that field loses focus. Moving away cancels the conversion even when the page immediately restores focus to that field. The tests cover the short form and the form with 4,000 list items. Embedded frames, physical keyboards and other platforms still need testing.
+
 ## Site data and crash recovery
 
 The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separate mode of the snapshot helper. They run in a private network namespace with temporary empty directories. The tests do not use the browser’s own Spaces or profiles.
@@ -184,7 +192,7 @@ The [profile tests](../crates/host/tests/web/ladybird_profiles.rs) use a separat
 - **Permissions.** The helper refuses site permission prompts. The [test page](../crates/host/tests/web/permissions.rs) received no access to notifications, location, microphone or camera. The test machine supplied no audio or video devices. Repeat with working devices before drawing conclusions about capture.
 - **Files and external links.** The first [file test](../crates/host/tests/web/ladybird_process.rs) saved a file from a download link and an HTTP attachment in the temporary home’s Downloads folder without a prompt. Ladybird [chooses a default download path](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/WebContentPage.cpp#L138-L149) even when the shell has no save dialog. [Mellow now refuses that default](../helpers/ladybird/view.h). In ten consecutive runs with temporary and saved profiles, neither file appeared. The file picker returned a cancellation with no selection. A link to an external app left the test page open and responsive. The network namespace contained only the test server. The test environment had no external app for that link.
 - **Display scaling.** With [device pixel ratios](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWebView/ViewImplementation.cpp#L4877-L4880) of 1, 1.25, 1.5 and 2, the same control received clicks, drags and scrolling. Across 14 runs, we changed one tab’s scale while keeping its pixel dimensions constant. A second tab kept its original scale.
-- **Text input.** The [composition test](../crates/host/tests/web/composition.rs) covered Japanese text conversion, cancellation, repeating a conversion candidate and typing two conversions in a row. A site moved focus during input or a composition update. The next field received only the new typing. The helper checks the focused node after each update because [Ladybird defers focus notifications](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Services/WebContent/PageClient.cpp#L1330-L1348). It currently requests an accessibility tree for this check. Measure the cost on large documents before enabling it in the browser.
+- **Text input.** The [composition test](../crates/host/tests/web/composition.rs) covered Japanese text conversion, cancellation, repeating a conversion candidate and typing two conversions in a row. A site moved focus during input or a composition update. The next field received only the new typing. The [long page check](#text-input-on-long-pages) also covers a delayed change of focus.
 - **Process isolation.** The [Linux test](../crates/host/tests/web/ladybird_process.rs) identified the process rendering the page. It had no effective capabilities, could not gain privileges on exec and had more [seccomp filters](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Services/RendererSandboxLinux.cpp#L16-L52) than its parent. This check covers one renderer in a private test environment.
 - **Busy page.** The helper answered while a page was busy. The [renderer check](../helpers/ladybird/comparison.h) waited for the page itself to respond without running JavaScript in the tab.
 - **Stalled helper.** With the profile process suspended, the host discarded its frames and events immediately. A second profile still accepted typing. Reopening the first waited for the old writer to stop and restored the last saved sign-in. The old helper, its observed children and its temporary directory were gone. Three consecutive runs passed.
