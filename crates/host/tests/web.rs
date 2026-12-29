@@ -70,6 +70,9 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[cfg(all(target_os = "linux", feature = "audio-tests"))]
+#[path = "web/sound.rs"]
+mod sound;
 #[path = "web/storage_probe.rs"]
 mod storage_probe;
 #[cfg(all(
@@ -161,6 +164,13 @@ impl Site {
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),
                         "/movie" if !remote.is_empty() => video::embed(&remote),
                         "/movie" => video::PAGE.as_bytes().to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "audio-tests"))]
+                        "/tone-a" | "/tone-b" => sound::PAGE.as_bytes().to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "audio-tests"))]
+                        path @ ("/tone-a.webm" | "/tone-b.webm") => {
+                            mime = "video/webm";
+                            std::fs::read(format!("/tmp{path}")).unwrap()
+                        }
                         "/luma.webm" => {
                             mime = "video/webm";
                             include_bytes!("web/luma.webm").to_vec()
