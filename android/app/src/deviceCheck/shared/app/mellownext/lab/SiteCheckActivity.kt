@@ -11,6 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +34,7 @@ class SiteCheckActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val checks = SiteChecks()
+        val checks = DeviceChecks()
         val host =
             object : FrameLayout(this) {
                     // Let the renderer paint without giving taps or keys to the test page.
@@ -52,9 +54,7 @@ class SiteCheckActivity : ComponentActivity() {
                             active = lifecycleScope.launch {
                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                                 try {
-                                    checks.run(::canCheck) { engine, next ->
-                                        checkSiteData(host, engine, next)
-                                    }
+                                    checks.run(host)
                                 } finally {
                                     window.clearFlags(
                                         WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -80,14 +80,14 @@ class SiteCheckActivity : ComponentActivity() {
 
 @Composable
 internal fun CheckScreen(
-    checks: SiteChecks,
+    checks: DeviceChecks,
     start: () -> Unit,
     stop: () -> Unit,
     copy: () -> Unit,
     page: @Composable () -> Unit = {},
 ) {
     val p = LocalShades.current
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(checks.selected) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxSize().background(p.wash).safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter,
@@ -101,21 +101,65 @@ internal fun CheckScreen(
         ) {
             Text(
                 "Mellow Checks",
-                color = p.accent,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-            )
-            Text(
-                "Site data",
-                fontSize = 30.sp,
+                color = p.ink,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
             )
-            Text(
-                "Check that ordinary Spaces share cookies, local storage and IndexedDB, and that each isolated Space keeps its own site data.",
-                color = p.sub,
-            )
-            for (row in checks.rows) CheckCard(row)
+            Row(
+                Modifier.fillMaxWidth()
+                    .selectableGroup()
+                    .background(p.edge, RoundedCornerShape(14.dp))
+                    .padding(4.dp)
+            ) {
+                for (kind in CheckKind.entries) {
+                    val chosen = checks.selected == kind
+                    Box(
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .then(if (chosen) Modifier.background(p.panel) else Modifier)
+                            .selectable(chosen, enabled = !checks.running, role = Role.Tab) {
+                                checks.select(kind)
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            kind.title,
+                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (chosen) p.ink else p.sub,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+            }
+            if (checks.selected == CheckKind.Sites) {
+                Text(
+                    "Check that ordinary Spaces share cookies, local storage and IndexedDB, and that each isolated Space keeps its own site data.",
+                    color = p.sub,
+                )
+                for (row in checks.sites.rows) CheckCard(
+                    row.name,
+                    row.status,
+                    row.detail,
+                    row.issue?.explanation,
+                    (row.progress.visit - 1).coerceAtLeast(0).toFloat() / visitCount,
+                )
+            } else {
+                Text(
+                    "Check that taps and swipes reach both engines and that linked input pauses before a text field gets focus.",
+                    color = p.sub,
+                )
+                val run = checks.gestures
+                CheckCard(
+                    run.name,
+                    run.status,
+                    run.detail,
+                    run.issue?.explanation,
+                    (run.stage?.ordinal ?: 0).toFloat() / GestureStage.entries.size,
+                )
+            }
             if (checks.running) {
                 Text("Keep this app open. Leaving it stops the checks.", color = p.sub)
                 OutlinedButton(onClick = stop, modifier = Modifier.fillMaxWidth()) {
@@ -123,7 +167,7 @@ internal fun CheckScreen(
                 }
                 Box(
                     Modifier.fillMaxWidth()
-                        .height(160.dp)
+                        .height(if (checks.selected == CheckKind.Input) 210.dp else 160.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(p.panel)
                 ) {
@@ -132,7 +176,10 @@ internal fun CheckScreen(
             } else {
                 if (!checks.hasReport)
                     Text(
-                        "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile.",
+                        if (checks.selected == CheckKind.Sites)
+                            "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
+                        else
+                            "Both engines use a local test page and temporary profiles. No typing is needed.",
                         color = p.sub,
                     )
                 Button(
@@ -161,7 +208,13 @@ internal fun CheckScreen(
 }
 
 @Composable
-private fun CheckCard(row: CheckLine) {
+private fun CheckCard(
+    name: String,
+    status: CheckStatus,
+    detail: String,
+    issue: String?,
+    progress: Float,
+) {
     val p = LocalShades.current
     Column(
         Modifier.fillMaxWidth()
@@ -172,23 +225,23 @@ private fun CheckCard(row: CheckLine) {
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                row.name,
+                name,
                 modifier = Modifier.weight(1f),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 17.sp,
             )
             Text(
-                row.status.label,
+                status.label,
                 fontWeight = FontWeight.Medium,
-                color = if (row.issue != null) p.error else p.accent,
+                color = if (issue != null) p.error else p.accent,
                 fontSize = 14.sp,
             )
         }
-        Text(row.detail, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp)
-        row.issue?.let { Text(it.explanation, color = p.error) }
-        if (row.status == CheckStatus.Running)
+        Text(detail, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp)
+        issue?.let { Text(it, color = p.error) }
+        if (status == CheckStatus.Running)
             LinearProgressIndicator(
-                progress = { (row.progress.visit - 1).coerceAtLeast(0).toFloat() / visitCount },
+                progress = { progress },
                 modifier = Modifier.fillMaxWidth(),
             )
     }

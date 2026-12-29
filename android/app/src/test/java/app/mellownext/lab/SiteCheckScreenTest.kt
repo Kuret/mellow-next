@@ -23,7 +23,7 @@ class SiteCheckScreenTest {
     @Test
     fun storageScreenCanStopThenCopyOnlyTheSecondReport() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        val checks = SiteChecks()
+        val checks = DeviceChecks()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var attempt = 0
         var job: Job? = null
@@ -36,7 +36,7 @@ class SiteCheckScreenTest {
                         start = {
                             attempt++
                             job = scope.launch {
-                                checks.run({ true }) { engine, next ->
+                                checks.sites.run({ true }) { engine, next ->
                                     if (attempt == 1) {
                                         next(StorageProgress(StorageStep.Password, 162u))
                                         awaitCancellation()
@@ -84,12 +84,71 @@ class SiteCheckScreenTest {
 
     @Test
     @Config(qualifiers = "w320dp-h570dp-mdpi")
+    fun switchingChecksKeepsOutcomesSeparate() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val checks = DeviceChecks()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var attempt = 0
+        var job: Job? = null
+        var copied = ""
+        try {
+            screen.get().setContent {
+                MellowTheme("Dusk") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            attempt++
+                            job = scope.launch {
+                                checks.gestures.run({ true }) { next ->
+                                    for (stage in GestureStage.entries) {
+                                        next(stage)
+                                        if (attempt == 1 && stage == GestureStage.FirstField)
+                                            awaitCancellation()
+                                    }
+                                }
+                            }
+                        },
+                        stop = { job?.cancel() },
+                        copy = { copied = checks.report(35) },
+                    ) {
+                        Text("Local pair")
+                    }
+                }
+            }
+            compose.onNodeWithText("Linked input").performClick().assertIsSelected()
+            compose.onNodeWithText("Run checks").performScrollTo().performClick()
+            compose.onNodeWithText("Site data").assertIsNotEnabled()
+            compose.onNodeWithText("Step 4 of 7", substring = true).assertExists()
+            compose.onNodeWithText("Local pair").assertExists()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+            compose.onNodeWithText("Stop checks").performScrollTo().performClick()
+            compose.onNodeWithText("Stopped").assertExists()
+            compose.onNodeWithText("Run again").performScrollTo().performClick()
+            compose.onNodeWithText("Passed").assertExists()
+            compose.onNodeWithText("Copy results").performScrollTo().performClick()
+            compose.onNodeWithText("Results copied").assertExists()
+            assertTrue(copied.contains("Linked input"))
+            assertTrue(copied.contains("Passed"))
+            compose.onRoot().saveScreen("checks-input")
+            compose.onNodeWithText("Site data").performScrollTo().performClick().assertIsSelected()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+            compose.onAllNodesWithText("Ready").assertCountEquals(2)
+            compose.onNodeWithText("Linked input").performClick()
+            compose.onNodeWithText("Copy results").assertExists()
+        } finally {
+            scope.cancel()
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h570dp-mdpi")
     fun anUnavailableEngineIsNotAPassOnASmallScreen() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
-            val checks = SiteChecks()
+            val checks = DeviceChecks()
             runBlocking {
-                checks.run({ it == Engine.Gecko }) { _, next ->
+                checks.sites.run({ it == Engine.Gecko }) { _, next ->
                     next(StorageProgress(StorageStep.Last, 162u))
                 }
             }
