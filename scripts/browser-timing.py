@@ -6,6 +6,7 @@ import json
 import math
 import os
 import resource
+import socket
 import subprocess as sp
 import tempfile
 import threading
@@ -13,6 +14,7 @@ import time
 from contextlib import ExitStack, contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from wayland_test import (
     BIN,
@@ -147,6 +149,44 @@ def measure_action(
     return measure_visible(
         trace, number, source, kind, len(templates), send, metadata, read, finish
     )
+
+
+def route_control(profiles, count):
+    peer = json.loads((profiles / "peer-1.mellow.json").read_bytes())
+    endpoint = urlsplit(peer["endpoint"])
+    if endpoint.hostname != "127.0.0.1" or not endpoint.port:
+        raise RuntimeError("The handoff test needs a local relay.")
+    port = endpoint.port
+
+    def change(action):
+        with socket.socket(socket.AF_UNIX) as control:
+            control.settimeout(4)
+            control.connect("/results/route.sock")
+            control.sendall(f"{action} {port} {count}\n".encode("ascii"))
+            if control.recv(2, socket.MSG_WAITALL) != b"ok":
+                raise RuntimeError("The test network did not confirm the change.")
+
+    return change
+
+
+def handoff_action(trace, number, source, kind, templates, send, metadata, *, sample, route):
+    count = len(templates)
+    route("hold")
+    send()
+    time.sleep(0.33)
+    # The sender has saved a visible edit while every receiver is stale.
+    # No manual pause, resume, or close is sent to any sync client.
+    before = sample(count)[2]
+    if not prepared(templates, before, source, kind == "close"):
+        raise RuntimeError("The edit must be visible only on the sending window before handoff.")
+    result = measure_action(
+        trace, number, source, kind, templates, lambda: route("change"),
+        dict(metadata, handoff=True), sample=sample,
+    )
+    route("restore")
+    # Let queued title updates drain and the desktop debounce interval expire.
+    time.sleep(0.65)
+    return result
 
 
 def measure_visible(trace, number, source, kind, count, send, metadata, read, finish=None):
@@ -835,6 +875,7 @@ def trial(
             ),
             middle=lambda: control(pointer, "middle"),
             toggle=wayland_toggle if hidden else None,
+            route=route_control(profiles, count) if os.getenv("MELLOW_TEST_HANDOFF") else None,
         )
 
 
@@ -940,13 +981,16 @@ def pair_trials(
     position,
     middle,
     toggle=None,
+    route=None,
 ):
     count = len(templates)
     base, loads = article
     engine = metadata["engine"]
     results = []
 
-    def hide(peer):
+    def prepare(peer):
+        if route is not None:
+            return {"route": route}
         if toggle is None:
             return {}
         focus(peer)
@@ -954,11 +998,11 @@ def pair_trials(
         wait_for(lambda: collapsed(sample(count)[2][peer]))
         return {"hidden": peer, "focus": focus, "toggle": toggle}
 
-    measure = reveal_action if toggle is not None else measure_action
+    measure = handoff_action if route else reveal_action if toggle else measure_action
     for i in range(pairs):
         source = i % count
         closer = destination(i, source, count)
-        receiver = hide(closer)
+        receiver = prepare(closer)
         focus(source)
         # Prepare the text before starting the timer. The measured
         # command is Enter, including launching the virtual input tool.
@@ -985,7 +1029,7 @@ def pair_trials(
         )
         if len(loads) != i + 1 or loads[-1] != (i + 1, engine):
             raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
-        receiver = hide(source)
+        receiver = prepare(source)
         focus(closer)
         position(closer)
         time.sleep(0.075)
@@ -1096,6 +1140,11 @@ def main():
     )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
+    handoff = bool(os.getenv("MELLOW_TEST_HANDOFF"))
+    if handoff and any(v is not None for v in (
+        args.hidden, args.mix, args.resume, args.upload, args.folder_tabs,
+    )):
+        parser.error("Use --handoff with --pairs in a fresh browser profile.")
     if args.folder_tabs is not None and not 2 <= args.folder_tabs <= 10_000:
         parser.error("Choose between 2 and 10,000 tabs for the test folder.")
     if args.stall_renderer is not None and (
@@ -1170,6 +1219,8 @@ def main():
             summary["accepted"] = describe(rows, "accept_us")
     elif args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
+    elif handoff:
+        summary.update(engine=args.engine, handoff=describe(rows, "remote_us"))
     elif args.hidden:
         summary.update(
             engine=args.engine,

@@ -35,7 +35,8 @@ elif [[ ${1:-} == --timing ]]; then
     shift
     trace=${1:?Choose a new JSONL file for the timing trace.}
     shift
-    if [[ ${1:-} == --netem ]]; then
+    mode=${1:-}
+    if [[ $mode == --netem ]]; then
         shift
         # The outer command creates a new network namespace and checks it
         # has only loopback. Keep that network while dropping its privileges
@@ -59,6 +60,11 @@ elif [[ ${1:-} == --timing ]]; then
         rm -rf -- "$stage"
     }
     trap preserve_trace EXIT
+    if [[ $mode == --handoff ]]; then
+        shift
+        launcher=(python3 scripts/with-handoff.py "$stage" setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "${launcher[@]}" --share-net)
+        runtime+=(--setenv MELLOW_TEST_HANDOFF 1)
+    fi
     runtime+=(--bind "$stage" /results)
     test_case=(scripts/browser-timing.py --trace /results/trace.jsonl --failure-frame /results/failure.png)
 fi

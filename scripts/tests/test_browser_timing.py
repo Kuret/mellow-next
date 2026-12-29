@@ -88,6 +88,37 @@ class TestBrowserTiming(unittest.TestCase):
             self.reveal(trace, [(20000, self.inserted)], peer=self.empty)
         self.assertEqual(json.loads(trace.getvalue())["other_windows_behind"], [1])
 
+    def test_handoff_starts_after_local_input_and_requires_all_stale_peers(self):
+        measure = timing["handoff_action"]
+        for opening in (True, False):
+            with self.subTest(opening=opening):
+                trace = io.StringIO()
+                clock = Mock()
+                clock.monotonic_ns.return_value = 2500000000
+                changes = []
+                shown, prior = (self.inserted, self.empty) if opening else (self.empty, self.inserted)
+                sample = Mock(side_effect=[
+                    (2400000000, 1000, [prior, shown]),
+                    (2550000000, 1000, [prior, shown]),
+                    (3150000000, 1000, [shown, shown]),
+                ])
+                with patch.dict(measure.__globals__, time=clock):
+                    row = measure(
+                        trace, 1, 1, "open" if opening else "close", [self.label, self.label],
+                        lambda c=changes: c.append("edit"), {}, sample=sample, route=changes.append,
+                    )
+                self.assertEqual(changes, ["hold", "edit", "change", "restore"])
+                self.assertEqual(row["remote_us"], 650000)
+                self.assertTrue(row["handoff"])
+
+    def test_handoff_refuses_to_time_an_edit_that_arrived_before_the_change(self):
+        measure = timing["handoff_action"]
+        with patch.dict(measure.__globals__, time=Mock()), self.assertRaises(RuntimeError):
+            measure(
+                io.StringIO(), 1, 1, "open", [self.label, self.label], Mock(), {},
+                sample=lambda _: (0, 0, [self.inserted, self.inserted]), route=Mock(),
+            )
+
     def test_preserve_first_failed_frame_only_inside_a_failing_trial(self):
         observe = timing["observe_failure"]
         calls = Mock(return_value=b"first")
