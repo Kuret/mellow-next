@@ -16,6 +16,13 @@ cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-i
 source scripts/tests/hyprland.sh
 runtime=()
 bind_test_hyprland runtime
+if [[ ${MELLOW_ACCELERATED:-} == shared ]]; then
+    runtime+=(--setenv MELLOW_ACCELERATED shared)
+    if [[ -n ${MELLOW_GECKO_RENDER_NODE:-} ]]; then
+        [[ $MELLOW_GECKO_RENDER_NODE == "$MELLOW_TEST_RENDER_NODE" ]]
+        runtime+=(--setenv MELLOW_GECKO_RENDER_NODE "$MELLOW_TEST_RENDER_NODE")
+    fi
+fi
 if [[ -x "$bin/webkit/mellow-webkit" ]]; then
     runtime+=(--setenv MELLOW_WEBKIT /app/webkit/mellow-webkit)
 fi

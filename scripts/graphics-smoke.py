@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from wayland_test import (
     BIN,
     checked,
+    default_engine,
     private_display,
     renderer_children,
     sway,
@@ -101,6 +102,8 @@ def animate(root, options):
                 MELLOW_LADYBIRD_SITE_PORT=str(urlsplit(url).port),
                 MELLOW_LADYBIRD_TEXTURES="1",
             )
+        if options.gecko:
+            env.update(MELLOW_GECKO_RENDER_NODE=env["MELLOW_TEST_RENDER_NODE"])
         if options.validate:
             env.update(VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation")
         if options.window_icd:
@@ -116,6 +119,8 @@ def animate(root, options):
             env=env,
         )
         wait_for(window)
+        if options.gecko:
+            default_engine(True)
         checked(
             "wtype",
             "-s",
@@ -142,6 +147,13 @@ def animate(root, options):
             helper = Path(env["MELLOW_LADYBIRD"]).resolve(strict=True)
             assert len(renderer_children(process, helper)) == 1
             assert env["MELLOW_RENDERER_MATCH"] in window()["name"]
+        if options.gecko:
+            helper = Path(env.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve(strict=True)
+            if helper.with_name("firefox-bin").exists():
+                helper = helper.with_name("firefox-bin")
+            assert len(renderer_children(process, helper)) == 1
+            assert "llvmpipe" not in window()["name"].lower()
+            wait_for(lambda: "Wayland client DMA-BUF imported" in inspect(log))
         mode = "Readback" if options.expect_readback else "Vulkan"
         wait_for(lambda: mode + " texture " in inspect(log))
         counts = []
@@ -171,7 +183,9 @@ if __name__ == "__main__":
     parser.add_argument("--expect-readback", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--timings", action="store_true")
-    parser.add_argument("--ladybird", action="store_true")
+    engine = parser.add_mutually_exclusive_group()
+    engine.add_argument("--ladybird", action="store_true")
+    engine.add_argument("--gecko", action="store_true")
     args = parser.parse_args()
     if not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
