@@ -441,6 +441,16 @@ def check_window(options, start, env, root):
         wait_closed(12)
         return
 
+    if options.video:
+        from video_test import windows_playback
+
+        windows_playback(options, root, key, window, snapshot)
+        if gpu and "Direct3D imports " not in log.read_text(errors="replace"):
+            raise RuntimeError("The test did not use Direct3D imports.")
+        key("alt+F4")
+        wait_closed(12)
+        return
+
     if options.fullscreen:
         check_fullscreen(
             options.fullscreen, key, window, left, top, width, height, scale, snapshot
@@ -730,6 +740,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
     mode.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
+    mode.add_argument("--video", choices=("Chromium", "Gecko"))
+    parser.add_argument("--fps", type=int, choices=[24, 30, 60], default=30)
+    parser.add_argument("--seconds", type=int, choices=range(5, 31), default=8)
     mode.add_argument("--sound", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
@@ -750,6 +763,8 @@ if __name__ == "__main__":
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
+    if args.video == "Gecko" and args.proton:
+        parser.error("Use --video Gecko with system Wine.")
     if args.graphics and not args.proton:
         parser.error("Use --graphics with --proton.")
     if args.sound and (
@@ -790,7 +805,10 @@ if __name__ == "__main__":
     measure = args.gecko_textures or args.expect_pixels
     if measure:
         binary = runpy.run_path(ROOT / "scripts/windows-smoke.py")["test_binary"]()
-    w, h = round(1440 * args.scale), round(918 * args.scale)
+    if args.video:
+        w, h = 1920, 1080
+    else:
+        w, h = round(1440 * args.scale), round(918 * args.scale)
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
         (root / "home").mkdir(mode=0o700)
