@@ -1790,25 +1790,25 @@ def exercise_groups(left, right, send, base, visits, mixed):
     )
 
 
-def zoom_comparison(visits, panes, width, height, capture):
+def at_comparison_zoom(visits, panes, width, height, tolerance=1):
     # The layout viewport can differ by a CSS pixel between engines.
     # Require each page to observe 125%, including the one with focus.
+    target, tall = round(width / 1.25), round(height / 1.25)
+    sizes = {}
+    for path in visits.copy():
+        match = re.fullmatch(r"/observe/(\d+)/viewport/(\d+)/(\d+)", path)
+        if match:
+            lane, w, h = map(int, match.groups())
+            if abs(w - target) <= tolerance and abs(h - tall) <= tolerance:
+                sizes[lane] = (w, h)
+    return sizes if len(sizes) == panes else None
+
+
+def zoom_comparison(visits, panes, width, height, capture):
     for _ in range(3):
         key("equal")
-    target = round(((width - 239 - 6 * (panes - 1)) // panes) / 1.25)
-    tall = round((height - 40) / 1.25)
-
-    def resized():
-        sizes = {}
-        for path in visits.copy():
-            match = re.fullmatch(r"/observe/(\d+)/viewport/(\d+)/(\d+)", path)
-            if match:
-                lane, w, h = map(int, match.groups())
-                if abs(w - target) <= 1 and abs(h - tall) <= 1:
-                    sizes[lane] = (w, h)
-        return len(sizes) == panes
-
-    wait("125% zoom in every pane", resized)
+    w = (width - 239 - 6 * (panes - 1)) // panes
+    wait("125% zoom in every pane", lambda: at_comparison_zoom(visits, panes, w, height - 40))
     time.sleep(0.3)
     capture("zoomed")
 

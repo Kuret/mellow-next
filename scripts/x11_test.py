@@ -335,6 +335,16 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             click()
             both("click")
             move(232 + 6 + 1.5 * w, 7 + h + 13)
+            for _ in range(3):
+                key("ctrl+equal")
+            # Gecko quantizes the composition of display and page zoom
+            # to whole app units. At 1.25x this can change the CSS extent.
+            tolerance = max(2, round(max(w, h) * 0.015)) if scale == 1.25 else 2
+            sizes = wait_for(
+                lambda: checks["at_comparison_zoom"](visits, 2, w, h, tolerance)
+            )
+            print("CSS viewports at 125% zoom", sizes)
+            time.sleep(0.3)
             click()
             point(1, 0.17, 0.36)
             checked("xdotool", "mousedown", "1")
