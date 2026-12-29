@@ -10,6 +10,7 @@ publish.workspace = true
 ladybird-guide = ["native-webkit"]
 # Compile only the macOS UI bindings used by the built-in guide.
 native-webkit = [
+  "dep:objc2-core-graphics", "objc2-web-kit/WKSnapshotConfiguration", "objc2-app-kit/NSImage", "objc2-app-kit/NSImageRep", "objc2-app-kit/objc2-core-graphics",
   "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
 ]
@@ -47,6 +48,9 @@ block2 = "0.6.2"
 mellow-blocking = { workspace = true, features = ["webkit"], optional = true }
 objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
   "std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKContentWorld", "WKFrameInfo"
+] }
+objc2-core-graphics = { version = "0.3.2", optional = true, default-features = false, features = [
+  "std", "CGBitmapContext", "CGContext", "CGColorSpace", "CGImage"
 ] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }
