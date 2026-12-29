@@ -1,5 +1,5 @@
-//! Local Linux frame transport. The helper owns each texture independently
-//! of CEF. A successful send creates a new file descriptor in the receiver.
+//! Local Linux frame transport. Each allocation is independent of the
+//! source view. A successful send creates a new descriptor in the receiver.
 //! The sole writer sends this fixed record before the matching stdout marker.
 use crate::{Size, ViewId};
 use anyhow::{Context as _, Result, ensure};

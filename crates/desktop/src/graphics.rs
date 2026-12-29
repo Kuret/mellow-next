@@ -1,7 +1,7 @@
-//! Local Wayland Chromium images. CEF's pixmaps never enter this process.
-//! The trusted helper sends new, immutable, linear GBM allocations after
-//! completing its blit. A GPU import failure keeps the original descriptor
-//! available for the same frame's readback, including after device loss.
+//! Linux engines supply independent linear images after composition. CEF
+//! and GTK can reuse their buffers as soon as the copy completes. A GPU
+//! import failure leaves the original descriptor available for readback,
+//! including after device loss.
 use anyhow::{Context as _, Result, ensure};
 use ash::{ext, khr, vk};
 use gpui::ImageId;
@@ -100,7 +100,7 @@ impl ImageSource for Frame {
 
 fn descriptor(layout: Layout) -> wgpu::TextureDescriptor<'static> {
     wgpu::TextureDescriptor {
-        label: Some("Chromium page"),
+        label: Some("Browser page"),
         size: wgpu::Extent3d {
             width: layout.size.width(),
             height: layout.size.height(),
@@ -139,7 +139,7 @@ impl Frame {
         let mut encoder = device.create_command_encoder(&Default::default());
         let image = {
             // SAFETY: only borrow this device. The layout and FD are from
-            // the trusted GBM allocator on the profile's inherited socket.
+            // the profile compositor or a trusted graphics helper.
             // Check support before transferring a duplicate, not our only FD.
             let vk =
                 unsafe { device.as_hal::<Vulkan>() }.context("The window is not using Vulkan.")?;
