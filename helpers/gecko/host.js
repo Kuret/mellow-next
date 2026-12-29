@@ -321,7 +321,8 @@ function startView({ extension, action }, owners) {
         current
       );
       // Cancel the old document's input before awaiting the channel check.
-      if (!sameDocument || flags & wp.LOCATION_CHANGE_ERROR_PAGE) input.cancel();
+      if (!sameDocument || flags & wp.LOCATION_CHANGE_ERROR_PAGE)
+        input.cancel();
       if (!web(uri?.spec)) return;
       media?.cancel();
       const observed = ++navigation;
@@ -394,7 +395,7 @@ function startView({ extension, action }, owners) {
   // replaces it, only a new request can certify the live document. Keep at
   // most one outstanding query per window, even during a very long stall.
   let pulsing;
-  async function pulse({ id, document }) {
+  async function pulse({ id, document, renderer }) {
     const source = browser.browsingContext?.currentWindowGlobal;
     if (!document || !source || !web(source.documentURI?.spec)) {
       emit({ Pulse: id });
@@ -406,8 +407,15 @@ function startView({ extension, action }, owners) {
       if (
         (await source.getActor("Mellow").sendQuery("Pulse")) === true &&
         source === browser.browsingContext?.currentWindowGlobal
-      )
-        emit({ Pulse: id });
+      ) {
+        // Only chrome can ask for this. A page actor never supplies a
+        // process identifier. The shell still verifies OS ownership.
+        if (renderer === true) {
+          const pid = source.osPid;
+          if (attached && Number.isInteger(pid) && pid > 0 && pid <= 0xffffffff)
+            emit({ RendererProcess: pid });
+        } else emit({ Pulse: id });
+      }
     } catch {
       // The next pulse will target the replacement window.
     } finally {
