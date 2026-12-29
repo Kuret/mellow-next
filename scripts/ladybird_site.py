@@ -5,6 +5,7 @@ import contextlib
 import http.server
 import json
 import os
+import re
 import selectors
 import signal
 import stat
@@ -177,7 +178,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
-def serve(engines, zoom, spa):
+def serve(engines, zoom, spa, steps):
     # Reached only in the second process, after bubblewrap unshares the network.
     devices = Path("/proc/net/dev").read_text().splitlines()[2:]
     if [dev.split(":")[0].strip() for dev in devices] != ["lo"]:
@@ -198,6 +199,7 @@ def serve(engines, zoom, spa):
                     str(server.server_port),
                     engines,
                     zoom,
+                    *steps,
                 ],
                 stdin=sp.DEVNULL,
                 env=dict(
@@ -287,9 +289,100 @@ def display(headless, width, height):
             yield env, compositor
 
 
-def first_frame(child, compositor, delay):
-    until = time.monotonic() + 45
-    ready = None
+STOPS = {
+    "Page": "The pages went to different addresses.",
+    "Focus": "Different controls have focus.",
+    "Layout": "The target is outside the pane, covered or has moved.",
+    "Control": "The controls don’t match.",
+    "Sensitive": "Forms and sensitive controls stay in one pane.",
+    "Prompt": "The page requested a dialog, file or new window.",
+    "Interrupted": "The engine stopped accepting input.",
+    "Timeout": "The engine took too long to respond.",
+    "Paused": "Linked input is off.",
+}
+
+
+def steps_for_capture(steps, engines):
+    """Send only a fixed vocabulary and decimal numbers to the offline app."""
+    if len(steps) > 32:
+        raise ValueError("Use up to 32 steps per comparison.")
+    result = []
+    waiting = 0
+
+    def number(token, low=0, high=65535):
+        return (
+            re.fullmatch(r"-?[0-9]{1,5}" if low < 0 else r"[0-9]{1,5}", token)
+            is not None
+            and low <= int(token) <= high
+        )
+
+    for index, words in enumerate(steps, 1):
+        match words:
+            case ["click" | "hover", x, y]:
+                valid = number(x) and number(y)
+            case ["drag", x, y, x2, y2]:
+                valid = all(number(value) for value in (x, y, x2, y2))
+            case ["scroll", x, y, delta]:
+                valid = (
+                    number(x)
+                    and number(y)
+                    and number(delta, -720, 720)
+                    and int(delta) != 0
+                )
+            case ["key", key]:
+                valid = key in (
+                    "Tab",
+                    "BackTab",
+                    "Left",
+                    "Right",
+                    "Up",
+                    "Down",
+                    "Home",
+                    "End",
+                )
+            case ["lead", engine]:
+                valid = engine in engines
+            case ["zoom", percent]:
+                valid = number(percent, 50, 200)
+            case ["wait", ms]:
+                valid = number(ms, 1, 5000)
+                if valid:
+                    waiting += int(ms)
+            case _:
+                valid = False
+        if not valid:
+            raise ValueError(
+                f"Check the arguments to step {index}. See --help for the available steps."
+            )
+        if waiting > 15_000:
+            raise ValueError("Keep the total wait time to 15 seconds or less.")
+        result.append(" ".join(words))
+    return result
+
+
+def sample_status(line, count):
+    """None means waiting, an empty string means success. Stop messages
+    never include a page title, URL, log line or caller-provided string.
+    """
+    if line == b"MELLOW_SAMPLE failed\n":
+        raise RuntimeError("An engine stopped before the comparison was ready.")
+    if not count:
+        return "" if line == b"MELLOW_SAMPLE ready\n" else None
+    if line == f"MELLOW_SAMPLE complete {count}\n".encode():
+        return ""
+    stop = re.fullmatch(
+        rb"MELLOW_SAMPLE stopped ([0-9]{1,2}) ([A-Za-z]+) ([A-Za-z]+)\n", line
+    )
+    if stop:
+        index, engine, reason = [word.decode("ascii") for word in stop.groups()]
+        if engine in ENGINES and 1 <= int(index) <= count and reason in STOPS:
+            return f"Stopped at step {index} in {engine}. {STOPS[reason]}"
+    return None
+
+
+def first_frame(child, compositor, delay, count=0):
+    until = time.monotonic() + (90 if count else 45)
+    ready = status = None
     with selectors.DefaultSelector() as selector:
         selector.register(child.stdout, selectors.EVENT_READ)
         while (
@@ -298,20 +391,19 @@ def first_frame(child, compositor, delay):
             and time.monotonic() < until
         ):
             if selector.select(timeout=0.1):
-                line = child.stdout.readline()
+                line = child.stdout.readline(1024)
                 if not line:
                     break
-                if line == b"MELLOW_SAMPLE ready\n":
-                    ready = time.monotonic()
-                elif line == b"MELLOW_SAMPLE failed\n":
-                    raise RuntimeError(
-                        "An engine stopped before the comparison was ready."
-                    )
-                elif line == b"MELLOW_SAMPLE loading\n":
-                    ready = None
-            if ready is not None and time.monotonic() >= ready + delay:
-                return
-    raise RuntimeError("Some panes did not load. Use --verbose to see the engine logs.")
+                if line.startswith(b"MELLOW_SAMPLE "):
+                    status = sample_status(line, count)
+                    ready = time.monotonic() if status is not None else None
+            if ready is not None and time.monotonic() >= ready + (
+                0.3 if status else delay
+            ):
+                return status
+    raise RuntimeError(
+        "The comparison didn’t finish. Use --verbose to see the engine logs."
+    )
 
 
 def run(args, sandbox):
@@ -341,6 +433,7 @@ def run(args, sandbox):
                 ",".join(args.engines),
                 str(args.zoom),
                 "spa" if args.spa else "files",
+                *args.step,
             ]
             with process(
                 *command,
@@ -349,7 +442,9 @@ def run(args, sandbox):
                 bufsize=0,
                 stderr=None if args.verbose else sp.DEVNULL,
             ) as browser:
-                first_frame(browser, compositor, args.delay if args.save else 0)
+                stopped = first_frame(
+                    browser, compositor, args.delay if args.save else 0, len(args.step)
+                )
                 if args.save:
                     frame = sp.check_output(
                         ["grim", "-o", "HEADLESS-1", "-"], env=env, timeout=8
@@ -362,6 +457,9 @@ def run(args, sandbox):
                     with args.save.open("xb") as output:
                         output.write(frame)
                     print(f"Saved {', '.join(args.engines)} to {args.save}")
+                    if stopped:
+                        print(stopped, file=sys.stderr)
+                        return 1
                     return 0
                 print(f"{args.engines[0]} leads. Press Escape to close.", flush=True)
                 while compositor.poll() is None and browser.poll() is None:
@@ -370,10 +468,22 @@ def run(args, sandbox):
 
 
 def main(argv):
-    if len(argv) == 4 and argv[0] == "--serve" and argv[3] in ("files", "spa"):
-        return serve(argv[1], argv[2], argv[3] == "spa")
+    if len(argv) >= 4 and argv[0] == "--serve" and argv[3] in ("files", "spa"):
+        return serve(argv[1], argv[2], argv[3] == "spa", argv[4:])
     launcher = os.environ.get("MELLOW_SITE_LAUNCHER", "scripts/ladybird-window.sh")
-    parser = argparse.ArgumentParser(prog=launcher)
+    parser = argparse.ArgumentParser(
+        prog=launcher,
+        allow_abbrev=False,
+        epilog="""With --save, repeat --step to run up to 32 actions before the screenshot.
+Use CSS pixels from the top left of the page in the leading pane.
+  hover X Y       click X Y      drag X Y END_X END_Y
+  scroll X Y DY   Scroll down with 1 to 720, up with -1 to -720.
+  key NAME        Tab, BackTab, Left, Right, Up, Down, Home or End
+  lead ENGINE     Choose one of the selected engines.
+  zoom PERCENT    50 to 200
+  wait MS         1 to 5000 milliseconds, up to 15 seconds in total""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--site", type=Path, required=True, help="directory with index.html"
     )
@@ -393,6 +503,14 @@ def main(argv):
         "--save", type=Path, help="save a PNG on a private headless display"
     )
     parser.add_argument(
+        "--step",
+        nargs="+",
+        action="append",
+        default=[],
+        metavar="ACTION",
+        help="apply an action to all linked panes before saving the PNG",
+    )
+    parser.add_argument(
         "--verbose", action="store_true", help="show the engines’ diagnostic output"
     )
     parser.add_argument("--width", type=int, default=1820)
@@ -401,7 +519,10 @@ def main(argv):
         "--zoom", type=int, default=100, help="initial page zoom in percent (50 to 200)"
     )
     parser.add_argument(
-        "--delay", type=float, default=0.75, help="seconds to wait after all panes load"
+        "--delay",
+        type=float,
+        default=0.75,
+        help="seconds to wait after loading or the final step",
     )
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -425,6 +546,12 @@ def main(argv):
         parser.error("Choose a zoom level from 50% to 200%.")
     if argv.count("--") != 1 or argv[split : split + 2] != ["--", "bwrap"]:
         parser.error(f"Use {launcher} to start the lab.")
+    if args.step and not args.save:
+        parser.error("Use --step with --save.")
+    try:
+        args.step = steps_for_capture(args.step, args.engines)
+    except ValueError as error:
+        parser.error(str(error))
     return run(args, argv[split + 1 :])
 
 

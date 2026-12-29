@@ -224,3 +224,84 @@ class Samples(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "Wayland"),
         ):
             driver["parent_socket"]()
+
+    def test_only_the_requested_engines_and_bounded_steps_reach_the_app(self):
+        main = driver["main"]
+        capture = [
+            "--site",
+            str(self.site),
+            "--save",
+            "check.png",
+            "--engines",
+            "Gecko",
+            "Ladybird",
+        ]
+        steps = [
+            "zoom 125",
+            "lead Gecko",
+            "hover 4 5",
+            "click 12 300",
+            "key BackTab",
+            "drag 1 5 24 99",
+            "scroll 1 5 -720",
+            "wait 200",
+        ]
+
+        def args(steps):
+            return [arg for step in steps for arg in ("--step", *step.split(" "))]
+
+        with patch.dict(main.__globals__, run=lambda args, cmd: args.step):
+            self.assertEqual(main([*capture, *args(steps), "--", "bwrap"]), steps)
+            for bad in [
+                ["lead Chromium"],
+                ["key Enter"],
+                ["key Ctrl+C"],
+                ["key V"],
+                ["wait 0"],
+                ["zoom 201"],
+                ["zoom 49"],
+                ["scroll 1 2 -721"],
+                ["scroll 1 2 0"],
+                ["click -0 1"],
+                ["hover 1 6\nz"],
+                ["click 0 65536"],
+                ["click 1 ２"],
+                ["lead Gecko;"],
+                ["drag 4 5 6"],
+                ["wait 5000"] * 4,
+                ["key Left"] * 33,
+                ["wait 20\nclick 1 5"],
+                ["hover 1 2", "type hello"],
+            ]:
+                with (
+                    self.subTest(bad=bad),
+                    patch("sys.stderr", io.StringIO()),
+                    self.assertRaises(SystemExit),
+                ):
+                    main([*capture, *args(bad), "--", "bwrap"])
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                main(["--site", str(self.site), "--step", "key", "Up", "--", "bwrap"])
+
+    def test_wait_for_the_whole_run_and_only_report_known_reasons(self):
+        status = driver["sample_status"]
+        self.assertEqual(status(b"MELLOW_SAMPLE ready\n", 0), "")
+        self.assertEqual(status(b"MELLOW_SAMPLE complete 2\n", 2), "")
+        for line in [
+            b"MELLOW_SAMPLE ready\n",
+            b"MELLOW_SAMPLE loading\n",
+            b"MELLOW_SAMPLE progress 2\n",
+            b"MELLOW_SAMPLE complete 1\n",
+            b"MELLOW_SAMPLE complete 3\n",
+            b"MELLOW_SAMPLE stopped 1 Secret Control\n",
+            b"MELLOW_SAMPLE stopped 1 Gecko Unknown\n",
+            b"MELLOW_SAMPLE stopped 1 Gecko Layout private\n",
+            b"MELLOW_SAMPLE stopped 3 Gecko Layout\n",
+        ]:
+            with self.subTest(line=line):
+                self.assertIsNone(status(line, 2))
+        self.assertIn(
+            "step 2 in Ladybird",
+            status(b"MELLOW_SAMPLE stopped 2 Ladybird Sensitive\n", 2),
+        )
+        with self.assertRaises(RuntimeError):
+            status(b"MELLOW_SAMPLE failed\n", 2)
