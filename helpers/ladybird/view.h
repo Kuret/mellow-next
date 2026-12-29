@@ -39,7 +39,11 @@ class ProbeApp final : public WebView::Application {
             options.disable_sql_database = WebView::DisableSQLDatabase::No;
             return;
         }
-        options.headless_mode = WebView::HeadlessMode::Manual;
+        // Upstream's headless mode sends AudioServer output to a null sink.
+        // The isolated sound test still uses a headless view, but allows the
+        // sandboxed AudioServer to reach the private test mixer.
+        if (!audio_test())
+            options.headless_mode = WebView::HeadlessMode::Manual;
         options.disable_sql_database = WebView::DisableSQLDatabase::Yes;
     }
     Core::EventLoop& create_platform_event_loop() override { return Core::EventLoop::current(); }
@@ -91,7 +95,20 @@ class ProbeApp final : public WebView::Application {
 public:
     Function<Optional<WebView::ViewImplementation&>(WebView::ViewImplementation const&)> open_tool;
     void begin_extension_window() { m_place_tabs = true; }
+#else
+public:
 #endif
+    static bool audio_test()
+    {
+#if defined(MELLOW_LADYBIRD_LINKED) && !defined(MELLOW_LADYBIRD_GUIDE)
+        return Core::Environment::get("MELLOW_MODE"sv) == "ladybird-profile-2"sv
+            && Core::Environment::get("MELLOW_LADYBIRD_SOUND_TEST"sv) == "1"sv
+            && Core::Environment::get("PULSE_SERVER"sv) == "unix:/run/sound/pulse/native"sv
+            && !Core::Environment::get("MELLOW_FILTER"sv).has_value() && !owns_profile();
+#else
+        return false;
+#endif
+    }
 };
 
 // The host uses logical pixels and a 10-bit fractional scale. Keep page

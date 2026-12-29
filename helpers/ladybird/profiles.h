@@ -29,6 +29,8 @@ bool profile_fixture(URL::URL const& url)
         || url.fragment().has_value())
         return false;
     auto path = url.serialize_path();
+    if (ProbeApp::audio_test())
+        return url.scheme() == "http"sv && !url.query().has_value() && (path == "/tone-a"sv || path == "/tone-b"sv);
     if (path == "/field-check"sv)
         return url.scheme() == "https"sv && (!url.query().has_value() || *url.query() == "save"sv);
     if (url.scheme() != "http"sv || url.query().has_value())
@@ -54,6 +56,15 @@ public:
 
     Gfx::IntSize bounds;
     bool form { false };
+    bool muted { false };
+    bool frozen { false };
+
+    void set_output()
+    {
+        using Mute = Web::HTML::MuteState;
+        view->set_page_mute_state(ProbeApp::audio_test() && !muted && !frozen ? Mute::Unmuted : Mute::Muted);
+    }
+
     NonnullOwnPtr<WebView::HeadlessWebView> view;
     Controls controls;
     MarkedText composition;
@@ -182,7 +193,6 @@ struct ProfileTest {
         auto& page = *view;
         viewport->apply(page);
         page.set_presents_from_cpu_memory(!frames.uses_textures());
-        page.set_page_mute_state(Web::HTML::MuteState::Muted);
         page.on_new_web_view = nullptr;
         page.on_request_file_picker = nullptr;
         page.on_request_external_url_confirmation = nullptr;
@@ -252,6 +262,7 @@ struct ProfileTest {
                 loop.quit(8);
         };
         auto pane = make<ProfilePane>(move(view));
+        pane->set_output();
         pane->bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
         if (url->serialize_path() == "/reader"sv)
@@ -310,6 +321,8 @@ struct ProfileTest {
             return true;
         }
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
+            pane.frozen = *hidden;
+            pane.set_output();
             if (pane.picker.has_value())
                 pane.picker->hide(*hidden);
             if (pane.download.has_value())
@@ -397,8 +410,11 @@ struct ProfileTest {
                 page.set_zoom(*zoom / 100.);
                 return true;
             }
-            if (event->get_bool("Mute"sv).has_value())
+            if (auto muted = event->get_bool("Mute"sv); muted.has_value()) {
+                pane.muted = *muted;
+                pane.set_output();
                 return true;
+            }
             if (auto compose = event->get_object("Compose"sv); compose.has_value())
                 return (pane.form && pane.composition.compose(*compose, stream, id))
                     || Comparison::emit(stream, "Refused"sv, JsonValue {}, id);

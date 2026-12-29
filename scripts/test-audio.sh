@@ -12,15 +12,29 @@ if [[ ${1:-} == --windows ]]; then
         mounts+=(--ro-bind "$MELLOW_TEST_X11" /x11)
     fi
 else
-    test -x "$bin/cef/mellowcef"
-    test -x "$bin/gecko/firefox"
-    test -x "$bin/webkit/mellow-webkit"
+    features=audio-tests
+    if [[ ${1:-} == --ladybird ]]; then
+        test -x "$bin/bin/mellow-ladybird"
+        features+=,ladybird-profiles
+        mounts=(--setenv MELLOW_LADYBIRD "$bin/bin/mellow-ladybird"
+            --ro-bind "$bin/../../../ublock.xpi" /mellow-fixture/ublock.xpi
+            --ro-bind "$PWD/helpers/ladybird/fonts.conf" /etc/fonts/fonts.conf)
+        # Run against the local build tree, without mounting the sources,
+        # developer home or the rest of the checkout.
+        for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
+            mounts+=(--ro-bind "$bin/$sub" "$bin/$sub")
+        done
+    else
+        test -x "$bin/cef/mellowcef"
+        test -x "$bin/gecko/firefox"
+        test -x "$bin/webkit/mellow-webkit"
+    fi
     if [[ ${1:-} == --window ]]; then
         cargo build --locked -p mellow-wayland --example smoke-pointer
         mounts+=(--ro-bind "$PWD/scripts" /project/scripts
             --ro-bind "$PWD/target/debug/examples/smoke-pointer" /project/target/debug/examples/smoke-pointer)
     else
-        runner=$(cargo test --locked -p mellow-host --test web --features audio-tests \
+        runner=$(cargo test --locked -p mellow-host --test web --features "$features" \
             --no-run --message-format=json | python3 -c '
 import json,sys
 print(next(obj["executable"] for obj in map(json.loads,sys.stdin)
@@ -72,7 +86,12 @@ for n in a b; do
         -c:v libvpx -threads 1 -c:a libopus "tone-$n.webm"
 done
 pactl list sources short
-export MELLOW_NULL_SINK=check MELLOW_CEF_OSR=/kit/cef/mellowcef
+export MELLOW_NULL_SINK=check
+if [[ ${1:-} == --ladybird ]]; then
+    /test --ignored --nocapture --exact sound::ladybird
+    exit
+fi
+export MELLOW_CEF_OSR=/kit/cef/mellowcef
 export MELLOW_GECKO=/kit/gecko/firefox MELLOW_WEBKIT=/kit/webkit/mellow-webkit
 if [[ ${1:-} == --window || ${1:-} == --windows ]]; then
     if [[ -d /display ]]; then

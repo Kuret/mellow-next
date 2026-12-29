@@ -339,6 +339,8 @@ fn ladybird_filter(url: &str) -> Result<Option<&'static str>> {
         return Ok(None);
     }
     match path {
+        #[cfg(feature = "audio-tests")]
+        "tone-a" | "tone-b" if super::audio::private_lab() => Ok(None),
         "editor" | "corner" | "write-state" | "read-state" | "write-saved" | "crash-view"
         | "permissions" | "observe" | "screen" | "ime" | "busy" | "cinema" | "movie"
         | "lookout" | "preedit" | "animation" | "uploads" | "files" | "reader" => Ok(None),
@@ -1235,6 +1237,11 @@ fn supervise(
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .env("MELLOW_MODE", "ladybird-profile-2");
+            #[cfg(feature = "audio-tests")]
+            if lease.is_none() && filter.is_none() && super::audio::private_lab() {
+                super::audio::configure(&mut process, false);
+                process.env("MELLOW_LADYBIRD_SOUND_TEST", "1");
+            }
             if hub.test_files {
                 process.env("MELLOW_DOWNLOAD_FIXTURE", "1");
             }

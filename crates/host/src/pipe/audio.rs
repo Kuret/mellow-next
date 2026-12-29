@@ -108,6 +108,15 @@ pub(super) fn configure(command: &mut Command, gecko: bool) {
         attach(command, Path::new(&dir), gecko);
     }
 }
+
+#[cfg(all(feature = "audio-tests", feature = "ladybird-profiles"))]
+pub(super) fn private_lab() -> bool {
+    env::var("MELLOW_NULL_SINK").as_deref() == Ok("check")
+        && env::var("XDG_RUNTIME_DIR").as_deref() == Ok("/run/sound")
+        && !Path::new("/dev/snd").exists()
+        && address(Path::new("/run/sound")).as_deref() == Some("unix:/run/sound/pulse/native")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -123,7 +123,7 @@ impl Monitor {
     }
 }
 
-fn check_labels() -> Result<()> {
+fn check_labels(application: &str) -> Result<()> {
     let list = Command::new("pactl")
         .args(["--format=json", "list", "sink-inputs"])
         .output()?;
@@ -140,7 +140,7 @@ fn check_labels() -> Result<()> {
             "A page title or URL reached the mixer"
         );
         ensure!(
-            properties["application.name"] == "Mellow Next",
+            properties["application.name"] == application,
             "Unexpected application name {}",
             properties["application.name"]
         );
@@ -148,14 +148,18 @@ fn check_labels() -> Result<()> {
     Ok(())
 }
 
-fn play(launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+fn play(
+    application: &str,
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
     for profile in [SiteData::default(), SiteData::restricted(None)] {
-        playback(profile, &launch)?;
+        playback(application, profile, &launch)?;
     }
     Ok(())
 }
 
 fn playback(
+    application: &str,
     mut profile: SiteData,
     launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
@@ -178,11 +182,11 @@ fn playback(
     sink.expect("first page", [true, false])?;
     let b = open("b")?;
     sink.expect("two pages", [true, true])?;
-    check_labels()?;
+    check_labels(application)?;
     a.click(45.);
     a.title("Audio case renamed")?;
     sink.expect("rename", [true, true])?;
-    check_labels()?;
+    check_labels(application)?;
     a.host.web(A::Mute(true));
     sink.expect("mute first", [false, true])?;
     b.host.freeze(true);
@@ -197,7 +201,7 @@ fn playback(
     a.click(45.);
     a.title("Audio case oscillator")?;
     sink.expect("Web Audio", [true, true])?;
-    check_labels()?;
+    check_labels(application)?;
     a.host.web(A::Mute(true));
     sink.expect("mute Web Audio", [false, true])?;
     a.host.web(A::Mute(false));
@@ -211,23 +215,37 @@ fn playback(
 #[test]
 #[ignore = "scripts/test-audio.sh"]
 fn chromium() -> Result<()> {
-    play(|profile, url, size| profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true))
+    play("Mellow Next", |profile, url, size| {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
+    })
 }
 #[test]
 #[ignore = "scripts/test-audio.sh"]
 fn chromium_with_ublock() -> Result<()> {
     let binary = env::var("MELLOW_CEF_UBO")?;
-    playback(SiteData::default(), |profile, url, size| {
+    playback("Mellow Next", SiteData::default(), |profile, url, size| {
         profile.chromium_ubo(binary.clone().into(), url, size)
     })
 }
 #[test]
 #[ignore = "scripts/test-audio.sh"]
 fn gecko() -> Result<()> {
-    play(|profile, url, size| profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
+    play("Mellow Next", |profile, url, size| {
+        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)
+    })
 }
 #[test]
 #[ignore = "scripts/test-audio.sh"]
 fn webkit() -> Result<()> {
-    play(|profile, url, size| profile.webkit(env::var("MELLOW_WEBKIT")?.into(), url, size, true))
+    play("Mellow Next", |profile, url, size| {
+        profile.webkit(env::var("MELLOW_WEBKIT")?.into(), url, size, true)
+    })
+}
+#[cfg(feature = "ladybird-profiles")]
+#[test]
+#[ignore = "scripts/test-audio.sh"]
+fn ladybird() -> Result<()> {
+    play("Ladybird", |profile, url, size| {
+        profile.ladybird_probe(env::var("MELLOW_LADYBIRD")?.into(), url, size)
+    })
 }
