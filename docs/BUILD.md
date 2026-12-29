@@ -282,6 +282,22 @@ codesign --verify --deep --strict "$app"
 
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. Native signing, sandbox behavior and rendering still need a Mac.
 
+### Mac WebKit comparison
+
+On macOS 14 or newer, add the experimental WebKit pane to a local Mac build. The following example includes Gecko. Leave out `MELLOW_WITH_GECKO=1` for Chromium and WebKit only.
+
+```sh
+MELLOW_WITH_WEBKIT=1 MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
+app="/path/to/Mellow Next.app"
+for zoom in 100 125 200; do
+    "$app/Contents/MacOS/mellow-desktop" --check-webkit-comparison Chromium,WebKit "$zoom" || exit 1
+done
+```
+
+If the build includes Gecko, repeat with `WebKit,Gecko` and `WebKit,Chromium,Gecko`. The first engine listed starts the test. Each pane must record exactly one click per round and agree on the list’s scroll position. The test stops on a mismatch. Use a display wide enough to see the guide in each pane. This command accepts only the built-in page.
+
+On a Mac, also check the pointer and trackpad by hand. Verify that one click on each control counts once, the sidebar can cover the page and a second comparison starts with no cookies from the first. Check that the page stays blank until WebKit installs the content rules. Test both a fresh build and a second launch with cached content rules.
+
 ## Mobile
 
 **Android** · On Linux or macOS use JDK 21, the Android SDK platform 37.2, build tools and NDK 29.0.14206865. Set `ANDROID_HOME` to the SDK root. Gradle generates the Kotlin bindings and packages the shared Rust core for each supported architecture.

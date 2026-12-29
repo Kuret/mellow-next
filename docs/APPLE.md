@@ -29,6 +29,19 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 
 With Xcode 26 or newer, the source archive also lets you try the [Ladybird native check](LADYBIRD.md#native-check) and [compare the built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium. For a comparison with the system WebKit, run `python3 scripts/ladybird-local.py --guide --engines Ladybird WebKit`. The Chromium and WebKit comparisons use a separate build and temporary profiles. The native check and both comparisons still need a native Mac run.
 
+### Compare WebKit with Chromium or Gecko
+
+Add `MELLOW_WITH_WEBKIT=1` to the Mac build command. You can leave out Gecko. In Terminal, set `app` to the path the builder printed and run the [Mac WebKit comparison](BUILD.md#mac-webkit-comparison).
+
+```sh
+app="/path/to/Mellow Next.app"
+"$app/Contents/MacOS/mellow-desktop" --check-webkit-comparison Chromium,WebKit 100
+```
+
+A successful run prints one line per engine after it leads a hover, a click and scrolling in both directions. The window closes automatically. The check uses a local page, a temporary profile and no relay.
+
+To test your own page, open it in an ordinary Space. Press **⌘E** and choose **Compare with linked input…**. [Check the limits](BROWSER.md#compare-with-linked-input) first. Use a test site you control. Native Mac testing is still pending.
+
 ## Check the connection
 
 Use the personal relay setup guide on the download page. The Windows and Android two-device test uses its own relay. To sync a Mac, iPhone or iPad with the other devices, use the personal builds on every device. Open a tab on one, verify the other sidebar changes without fetching the page, then select that tab on the other device. Try closing it, going offline and reconnecting.

@@ -103,7 +103,7 @@ Mellow checks for a tab override first. It then tries the Space default, the glo
 | Build | Local engines and filtering |
 |---|---|
 | Linux and Windows | Chromium through CEF by default. If Gecko is installed, choose it for full uBlock Origin. Some Linux packages also let you [enable WebKit](#try-webkit-on-linux). |
-| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Both engines still need native Mac testing. |
+| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. A [separate build option](APPLE.md#compare-webkit-with-chromium-or-gecko) adds WebKit for linked input only. All three need native Mac testing. |
 | Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
@@ -148,6 +148,8 @@ Use this to test a site you control. **A click can make a real change in every p
 5. If input pauses, check the page in each engine. Choose **Use separately** to work in just one pane. Once the pages agree again, choose **Link input** on desktop or **Link** on Android. Choose **Restart comparison** on desktop or **Restart both** on Android to reload the starting address in fresh profiles. Closing the comparison discards all test pages.
 
 A match can’t predict what a site’s code will do. Mellow pauses at known sensitive controls, including password fields and submit buttons. It also pauses at embedded frames and some custom controls. Choose **Compare with Chromium**, **Compare with Gecko** or **Compare with WebKit** for two independent tabs you want to keep.
+
+On a [Mac build that includes WebKit](APPLE.md#compare-webkit-with-chromium-or-gecko), use an ordinary Space and an HTTPS test page. For local HTTP, use `127.0.0.1` or `[::1]`. WebKit limits navigation to GET requests on the original scheme, host and port. It blocks form submissions, file pickers, downloads and new windows. Scripts can still send requests or change data. The WebKit pane supports pointer input and navigation keys. Typing is disabled in the WebKit pane. Scrolling uses JavaScript to move the target region without generating a wheel event.
 
 Android needs GeckoView and a System WebView that supports both named profiles and [isolated scripts](https://developer.android.com/reference/androidx/webkit/WebViewCompat#getExecutionWorld(android.webkit.WebView,java.lang.String)). Linked input is available only in ordinary Spaces on Android. iPhone and iPad have one local engine.
 

@@ -17,6 +17,12 @@ The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions 
 - In the [separate Ladybird lab](UPDATES.md#check-the-offline-ladybird-lab), the 29 December snapshot and uBlock Origin 1.78.2 reopened a saved test profile. The saved profile kept its sign-in and filter rules on the first page. A second profile started clean.
 - These tests use private test keys. Production signing, a release mirror and native operating system update checks remain open.
 
+## Mac WebKit comparison
+
+The [optional Mac build](BUILD.md#mac-webkit-comparison) passed Rust type checks for Apple Silicon and Intel using staged headers and the generated GPUI shader source on Linux. The app still needs a native Mac run to check AppKit event delivery, content rule compilation, focus, page layout and the temporary data store.
+
+The same linked input check passed on Linux with WebKitGTK. It tested WebKit with Chromium, with Gecko and with both engines at 100%, 125% and 200% zoom on Sway and Hyprland. Each engine took a turn as leader. All 42 turns passed. The separate [four-engine guide](LADYBIRD.md#compare-the-built-in-trail-guide) passed another 24 turns with Ladybird. A WebKitGTK test of the [Mac scroll script](../crates/desktop/src/page/comparison/native-scroll.js) checked the whole page, a nested list and horizontal and vertical scrolling inside a panel.
+
 ## Linux WebKit
 
 The [optional Linux helper](BUILD.md#webkitgtk-on-linux) ran with WebKitGTK 2.54.6 on a private Wayland display. The test host loaded the libraries from a separate staging directory. The Linux package relies on the target distribution to supply them.
