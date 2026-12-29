@@ -26,7 +26,11 @@ extension Panel {
     case .move: "Move to"
     case .unfinished: "Unfinished moves"
     case .confirmMove(let request):
-      request.receipt == nil ? "Move only the address?" : "Finish this move?"
+      if !request.available {
+        "Move paused"
+      } else {
+        request.receipt == nil ? "Move only the address?" : "Finish this move?"
+      }
     case .split: "Split with"
     case .close: "Unsaved changes"
     case .confirmClose(let request): request.title
@@ -625,17 +629,12 @@ struct BrowserPanels: View {
         ForEach(browser.side.spaces, id: \.id) { space in
           Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
         }
-        if browser.side.item(source)?.folder == false, !browser.protectedSpace {
+        if browser.side.item(source)?.folder == false {
           let targets = browser.session.addressTargets()
           if !targets.isEmpty {
-            Section(
-              browser.isolatedID == nil
-                ? "Move address to an isolated Space" : "Move address to an ordinary Space"
-            ) {
+            Section("Move only the address") {
               ForEach(targets, id: \.id) { target in
-                Button(
-                  target.label, systemImage: target.kind == .isolated ? "shippingbox" : "square.stack.3d.up"
-                ) {
+                Button(target.label, systemImage: target.symbol) {
                   browser.reviewAddress(source, to: target.id)
                 }
               }
@@ -647,20 +646,34 @@ struct BrowserPanels: View {
   }
 
   private func review(_ request: AddressMove) -> some View {
-    let kind = request.target.kind == .isolated ? "isolated" : "ordinary"
+    let destination =
+      switch request.target.kind {
+      case .ordinary: "the ordinary Space “\(request.target.label)”"
+      case .isolated: "the isolated Space “\(request.target.label)”"
+      case .protected: request.target.label
+      }
     return Form {
       Section {
-        Text(
-          "A new tab in the \(kind) Space “\(request.target.label)” will save the full address, including any query or fragment."
-        )
+        if request.available {
+          Text(
+            "A new tab in \(destination) will save the full address, including any query or fragment."
+          )
+          if browser.protectedSpace && request.target.kind != .protected {
+            Text("Anyone with access to that Space can read the address without this Space’s password.")
+          }
+          Text(
+            "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
+          )
+        } else {
+          Text("Unlock the destination Space first. Then review the move to \(destination) again.")
+        }
         Text(verbatim: request.url).textSelection(.enabled)
-        Text(
-          "Sign-ins, page history and unsaved edits stay in this Space. The original tab closes after the new tab is saved."
-        )
       }
       Button("Cancel", role: .cancel) { browser.sheet = nil }
-      Button(request.receipt == nil ? "Move address" : "Finish move", systemImage: "arrow.right") {
-        browser.confirmAddress(request)
+      if request.available {
+        Button(request.receipt == nil ? "Move address" : "Finish move", systemImage: "arrow.right") {
+          browser.confirmAddress(request)
+        }
       }
       if request.receipt != nil {
         Section {

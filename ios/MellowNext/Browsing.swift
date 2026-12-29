@@ -267,7 +267,7 @@ final class Browsing {
     currentRevision = session.revision()
     let side = session.workspace(space: prefs.spaceId)
     self.side = side
-    if !side.locked && !protectedSpace { pendingMoves = session.pendingAddressMoves() }
+    if !side.locked { pendingMoves = session.pendingAddressMoves() }
     selected = side.item(prefs.selectedTab)?.folder == false ? prefs.selectedTab : ""
     layout = session.layout(tab: selected)
     access?.primary = self
@@ -391,7 +391,7 @@ final class Browsing {
     } else {
       if locked { icons.restore(in: self) }
       for key in panes where follow.contains(key) { stage(key, following: true) }
-      if !protectedSpace && (locked || !pendingMoves.isEmpty) {
+      if locked || !pendingMoves.isEmpty {
         pendingMoves = session.pendingAddressMoves()
       }
     }

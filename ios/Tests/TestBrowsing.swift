@@ -1082,6 +1082,45 @@ private func exerciseAddressMoves() async throws {
   ordinary.refresh()
   precondition(isolated.side.rows.isEmpty && ordinary.side.rows.count == 1)
   precondition(ordinary.side.rows[0].url == address && ordinary.active === original)
+
+  let protectedSession = try root.createProtected(
+    ticket: root.beginProtected(), password: "A private trail by the lake")
+  let secret = Browsing(session: protectedSession)
+  let protectedID = protectedSession.partitionId()!
+  let homeTab = ordinary.side.rows[0].id
+  ordinary.sheet = .move(homeTab)
+  ordinary.reviewAddress(homeTab, to: protectedID)
+  await ordinary.drain()
+  guard case .confirmMove(let into) = ordinary.sheet else { fatalError("Missing protected review") }
+  precondition(into.available && into.target.kind == .protected)
+  precondition(into.target.label == "Protected Space 1")
+  ordinary.confirmAddress(into)
+  await ordinary.drain()
+  secret.refresh()
+  precondition(ordinary.side.rows.isEmpty && ordinary.active === original)
+  precondition(secret.side.rows.count == 1 && secret.pages.isEmpty)
+  let privateTab = secret.side.rows[0].id
+  secret.sheet = .move(privateTab)
+  secret.reviewAddress(privateTab, to: space)
+  await secret.drain()
+  guard case .confirmMove(let through) = secret.sheet else { fatalError("Missing isolated review") }
+  precondition(through.url == address && through.target.kind == .isolated)
+  secret.confirmAddress(through)
+  await secret.drain()
+  isolated.refresh()
+  precondition(secret.side.rows.isEmpty && ordinary.side.rows.isEmpty)
+  precondition(isolated.pages.isEmpty && isolated.side.rows.count == 1)
+  let newCopy = isolated.side.rows[0]
+  precondition(newCopy.id != privateTab && newCopy.url == address)
+  isolated.sheet = .move(newCopy.id)
+  isolated.reviewAddress(newCopy.id, to: protectedID)
+  await isolated.drain()
+  guard case .confirmMove(let stale) = isolated.sheet else { fatalError("Missing review") }
+  secret.dispose()
+  isolated.confirmAddress(stale)
+  await isolated.drain()
+  precondition(isolated.side.rows.count == 1 && isolated.pendingMoves.isEmpty)
+  precondition(!child.addressTargets().contains { $0.id == protectedID })
   isolated.dispose()
   ordinary.dispose()
 }

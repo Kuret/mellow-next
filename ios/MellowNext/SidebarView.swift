@@ -505,7 +505,7 @@ struct SidebarView: View {
 }
 
 extension SpaceChoice {
-  fileprivate var symbol: String {
+  var symbol: String {
     switch kind {
     case .ordinary: "square.stack.3d.up"
     case .isolated: "cube"

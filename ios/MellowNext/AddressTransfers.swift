@@ -2,7 +2,7 @@ import Foundation
 
 extension Browsing {
   private func canTransfer(_ request: AddressMove) -> Bool {
-    guard !side.locked, !protectedSpace, preview == nil, offered == nil else { return false }
+    guard !side.locked, request.available, preview == nil, offered == nil else { return false }
     guard let page = pages[request.tab] else { return true }
     return page.canReopen && !page.local && page.url == request.url
   }
