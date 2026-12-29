@@ -303,36 +303,47 @@
     @State private var active: SiteVisit?
     @State private var visit = 0
     @State private var icons = 0
+    @State private var total = 16
     @State private var status = "Preparing the local site…"
+    @State private var result: String?
     @State private var running = false
-    @State private var complete = false
+    @State private var phase: SiteCheckPhase?
     @State private var failure: String?
+    @State private var started = false
+    private let store = SiteCheckStore(parent: .applicationSupportDirectory)
 
     var body: some View {
       NavigationStack {
         VStack(alignment: .leading, spacing: 14) {
           Label("WebKit", systemImage: "safari")
             .font(.headline)
-          ProgressView(value: Double(visit), total: 16)
-          Text(status)
-            .monospacedDigit()
-          Text("Test icon loaded in \(icons) of 16 tabs.")
-            .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-          if let failure {
-            Label(failure, systemImage: "exclamationmark.triangle")
-              .foregroundStyle(.orange)
-          } else if complete {
-            Label(
-              "All 16 site data checks passed. The test stores were removed.",
-              systemImage: "checkmark.circle"
-            )
-            .foregroundStyle(.green)
+          if visit > 0 {
+            ProgressView(value: Double(visit), total: Double(total))
+            Text(status).monospacedDigit()
+            Text("Test icon loaded in \(icons) of \(total) tabs.")
+              .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+          } else if running {
+            ProgressView(status)
           }
           if let active {
             WebSurface(page: active.page, browser: active.browser)
               .id(active.page.key)
               .allowsHitTesting(false)
               .clipShape(RoundedRectangle(cornerRadius: 12))
+          } else if !running {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 16) {
+                if let failure {
+                  Label(failure, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                } else if let result {
+                  Label(result, systemImage: "checkmark.circle")
+                    .foregroundStyle(.green)
+                }
+                options
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
           } else {
             Spacer()
           }
@@ -340,28 +351,77 @@
         .padding()
         .navigationTitle("Site data check")
       }
-      .task { await run() }
+      .task { await start() }
     }
 
-    private func run() async {
-      guard !running else { return }
-      running = true
+    @ViewBuilder private var options: some View {
+      switch phase {
+      case .start:
+        if result != nil {
+          Text("Check after a restart").font(.headline)
+          Text(
+            "Save test data in five Spaces. After you reopen Mellow Checks, you can check what WebKit kept in each Space."
+          )
+          Button("Save test data") { Task { await run(.save) } }.buttonStyle(.borderedProminent)
+        }
+        Button("Run the 16 checks again") { Task { await run(.regular) } }
+      case .closeApp:
+        Text(
+          "Close Mellow Checks in the app switcher. Reopen it within 30 minutes and tap Check saved data."
+        )
+      case .ready:
+        Text(
+          "WebKit should keep saved cookies, local storage and IndexedDB in the same Spaces. Session cookies and tab storage should be gone."
+        )
+        Button("Check saved data") { Task { await run(.verify) } }.buttonStyle(.borderedProminent)
+      case .interrupted:
+        Text("The last check didn’t finish. Clear its test data before starting over.")
+      case .expired:
+        Text("The 30-minute window has passed. Clear the saved test data and start again.")
+      case nil:
+        EmptyView()
+      }
+      if let phase, phase != .start {
+        Button("Clear test data", role: .destructive) { Task { await run(.discard) } }
+      }
+    }
+
+    private func start() async {
+      guard !started else { return }
+      started = true
       guard Bundle.main.bundleIdentifier?.hasSuffix(".checks") == true else {
-        status = "Check stopped"
         failure = "The test app needs a separate bundle identifier ending in .checks."
         return
       }
       do {
-        try await SiteDataCheck.run { id in
+        phase = try store.phase()
+        if phase == .start { await run(.regular) }
+      } catch {
+        failure = explanation(error)
+      }
+    }
+
+    private func run(_ action: SiteCheckStore.Action) async {
+      guard !running, Bundle.main.bundleIdentifier?.hasSuffix(".checks") == true else { return }
+      running = true
+      defer { running = false }
+      total = action == .regular ? 16 : 5
+      visit = 0
+      icons = 0
+      result = nil
+      failure = nil
+      status = action == .discard ? "Removing test data…" : "Preparing the local site…"
+      do {
+        try await store.run(action) { id in
           try await Browsing.removeWebKitStore(id)
         } load: { sample in
           visit = sample.number
           active = sample
           defer { active = nil }
           let expected = sample.restored ? "Saved site data" : "No saved site data"
-          status = "Visit \(visit) of 16 · \(expected)"
+          status = "Visit \(visit) of \(total) · \(expected)"
           try await verify(sample, requests: 1)
-          status = "Visit \(visit) of 16 · Reload"
+          status = "Visit \(visit) of \(total) · Reload"
           guard let driver = sample.page.driver else { throw SiteCheckError.page }
           driver.reload()
           try await verify(sample, requests: 2)
@@ -373,11 +433,21 @@
           }
           if sample.receivedIcon { icons += 1 }
         }
+        switch action {
+        case .regular:
+          result = "All 16 site data checks passed. The test stores were removed."
+        case .save:
+          result = "Test data saved in five Spaces."
+        case .verify:
+          result = "All five Spaces passed the restart check. The test stores were removed."
+        case .discard:
+          result = "Test data cleared."
+        }
         status = "Site data check complete"
-        complete = true
       } catch {
         failure = explanation(error)
       }
+      phase = try? store.phase()
     }
 
     private func verify(_ sample: SiteVisit, requests: UInt32) async throws {
