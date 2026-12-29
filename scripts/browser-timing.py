@@ -876,7 +876,7 @@ def collapsed(rows):
 def reveal_action(
     trace, number, source, kind, templates, send, metadata, *, sample, hidden, focus, toggle
 ):
-    """Time the first nonblank sidebar capture separately from delivery."""
+    """Measure the wait before the shortcut separately from the time to the first nonblank capture."""
     count = len(templates)
     opened = kind == "open"
     dispatched = time.monotonic_ns()
@@ -920,7 +920,7 @@ def reveal_action(
     trace.write(json.dumps(result) + "\n")
     trace.flush()
     if not current or missing:
-        raise RuntimeError("A sidebar missed the edit during the reveal test.", result)
+        raise RuntimeError("A sidebar did not show the current edit during the reveal test.", result)
     return result
 
 
@@ -1044,7 +1044,7 @@ def main():
     workload.add_argument("--pairs", type=int, default=10)
     workload.add_argument(
         "--hidden", type=int, metavar="PAIRS",
-        help="Reveal a collapsed sidebar one second after each edit",
+        help="Hide a sidebar, then reveal it one second after each edit",
     )
     workload.add_argument(
         "--mix",

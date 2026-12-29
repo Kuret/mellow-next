@@ -660,6 +660,15 @@ With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP pa
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 
+### Check a hidden sidebar
+
+`--hidden 50` runs 50 open and close pairs. Before each edit the test hides the receiving sidebar with Ctrl+B. After one second it checks the other windows, confirms the receiver is still hidden and presses Ctrl+B again. The test stops if the first nonblank capture shows the old tab list or the list is unreadable. It records the wait before the shortcut separately from the time to the first nonblank capture. A screen capture can miss a frame. Use [a camera](HARDWARE.md#score-a-camera-recording) to check the first frame on a physical display.
+
+```sh
+out=$(mktemp -d)
+scripts/hyprland-test.sh --timing "$out/hidden.jsonl" --clients 5 --direct-tls --rtt-ms 150 --hidden 50 --folder-tabs 10000
+```
+
 ### Time an offline upload
 
 Use `--upload` to time a writer that reconnects with queued edits. A separate writer saves 200 edits offline, including a final change in the visible Space. The test checks that every browser still shows the previous state. Timing starts when the test reconnects the writer and ends when the last window shows the change. The writer waits for the relay to confirm its entire queue before the next trial. Its confirmation time is separate from the time to display the change.
@@ -700,6 +709,7 @@ scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --pairs 100 --trac
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --engine Gecko --pairs 100 --rtt-ms 150 --trace "$out/delay.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --resume 50 --rtt-ms 150 --trace "$out/resume.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --upload 100 --rtt-ms 150 --trace "$out/wine-upload.jsonl"
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --engine Gecko --hidden 50 --rtt-ms 150 --trace "$out/wine-hidden.jsonl"
 ```
 
 The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. For an offline upload, it reports the slowest visible sidebar on each platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.

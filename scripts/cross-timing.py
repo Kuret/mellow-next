@@ -270,7 +270,7 @@ def main():
     workload.add_argument("--pairs", type=int, default=10)
     workload.add_argument(
         "--hidden", type=int, metavar="PAIRS",
-        help="Reveal a collapsed sidebar one second after each edit",
+        help="Hide a sidebar, then reveal it one second after each edit",
     )
     workload.add_argument("--resume", type=int)
     workload.add_argument("--upload", type=int)
