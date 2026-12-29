@@ -1,9 +1,9 @@
 //! Optional recovery material for one password-protected Space. Only
 //! mellow-rescue reads or creates these files. They are never server data.
-use super::{Source, copy::child};
+use super::{Source, SpaceLabel, copy::child};
 use crate::Key;
 use anyhow::{Context, Result, ensure};
-use mellow_model::{Command, Id, ProtectedSpace};
+use mellow_model::{Command, ProtectedSpace};
 use mellow_relay::{Archive, installation};
 use mellow_wire::link::LinkCode;
 use std::{
@@ -69,7 +69,7 @@ impl SpaceKeys {
         &mut self,
         source: &Source<'_>,
         entry: &ProtectedSpace,
-        password: &mut impl FnMut(Id) -> Result<Zeroizing<String>>,
+        password: &mut impl FnMut(SpaceLabel) -> Result<Zeroizing<String>>,
     ) -> Result<(Key, Option<Zeroizing<String>>)> {
         if entry.format == ProtectedSpace::VAULT {
             return Ok((source.vault.open_isolated(source.account, entry)?, None));
@@ -87,7 +87,10 @@ impl SpaceKeys {
                 })?;
             return Ok((key, None));
         }
-        let secret = password(entry.id)?;
+        let secret = password(SpaceLabel {
+            id: entry.id,
+            number: self.number,
+        })?;
         let key = Key::open_space(source.account, entry, &secret)
             .map_err(|_| anyhow::anyhow!("Check the Space password and the backup."))?;
         Ok((key, Some(secret)))
@@ -116,7 +119,7 @@ pub fn save_space_key(
     recovery_code: &str,
     number: usize,
     output: &Path,
-    password: impl FnOnce(Id) -> Result<Zeroizing<String>>,
+    password: impl FnOnce(SpaceLabel) -> Result<Zeroizing<String>>,
 ) -> Result<()> {
     ensure!(number > 0, "Protected Space numbers start at 1.");
     ensure!(
@@ -145,7 +148,14 @@ pub fn save_space_key(
             .context("This backup has no protected Space with that number.")?;
         let sealed = source
             .vault
-            .make_backup_key(source.account, entry, &password(entry.id)?)
+            .make_backup_key(
+                source.account,
+                entry,
+                &password(SpaceLabel {
+                    id: entry.id,
+                    number,
+                })?,
+            )
             .map_err(|_| anyhow::anyhow!("Check the Space password and the backup."))?;
         let key = source
             .vault

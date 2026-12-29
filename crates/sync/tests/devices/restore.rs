@@ -7,7 +7,7 @@ use mellow_relay::{Log, credential_digest};
 use mellow_sync::{
     Client, Key,
     devices::{Backup, DeviceError, Recovering},
-    restore::{PasswordRequest, SpaceKeys, save_space_key},
+    restore::{PasswordRequest, SpaceKeys, SpaceLabel, save_space_key},
 };
 use mellow_wire::link::LinkCode;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
@@ -115,7 +115,13 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
     let report = SpaceKeys::default().verify(&backup, &code, |id| {
-        assert_eq!(id, protected.id);
+        assert_eq!(
+            id,
+            SpaceLabel {
+                id: protected.id,
+                number: 1
+            }
+        );
         Ok(SECRET.to_string().into())
     })?;
     assert_eq!((report.entries, report.streams), (76, 3));
@@ -130,7 +136,13 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
         asked.push(id);
         Ok(SECRET.to_string().into())
     })?;
-    assert_eq!(asked, [PasswordRequest::Existing(protected.id)]);
+    assert_eq!(
+        asked,
+        [PasswordRequest::Existing(SpaceLabel {
+            id: protected.id,
+            number: 1
+        })]
+    );
     assert_eq!((result.entries, result.streams), (76, 3));
     assert_ne!(result.server, old_account.server);
     assert_eq!(fs::read(&backup)?, original);
@@ -264,7 +276,13 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
     let target = output.path().join("restored");
     let run = |code: &str, password: &str| {
         SpaceKeys::default().restore(&snapshot, &target, NEXT, code, |id| {
-            assert_eq!(id, PasswordRequest::Existing(entry.id));
+            assert_eq!(
+                id,
+                PasswordRequest::Existing(SpaceLabel {
+                    id: entry.id,
+                    number: 1
+                })
+            );
             Ok(password.to_owned().into())
         })
     };
@@ -488,7 +506,7 @@ async fn offline_space_keys_are_separate_from_one_another_and_the_recovery_code(
     log.backup(&snapshot)?;
     let bytes = fs::read(&snapshot)?;
     let file = root.path().join("key");
-    let password = |_: Id| Ok(SECRET.to_string().into());
+    let password = |_: SpaceLabel| Ok(SECRET.to_string().into());
     assert!(save_space_key(&snapshot, &code, 0, &file, |_| unreachable!()).is_err());
     assert!(save_space_key(&snapshot, &code, 3, &file, |_| unreachable!()).is_err());
     assert!(
@@ -499,7 +517,13 @@ async fn offline_space_keys_are_separate_from_one_another_and_the_recovery_code(
     );
     assert!(!file.exists());
     save_space_key(&snapshot, &code, 2, &file, |id| {
-        assert_eq!(id, last.id);
+        assert_eq!(
+            id,
+            SpaceLabel {
+                id: last.id,
+                number: 2
+            }
+        );
         password(id)
     })?;
     private(&file, 0o600);
@@ -529,7 +553,13 @@ async fn offline_space_keys_are_separate_from_one_another_and_the_recovery_code(
         asked.push(id);
         password(id)
     })?;
-    assert_eq!(asked, [first.id]);
+    assert_eq!(
+        asked,
+        [SpaceLabel {
+            id: first.id,
+            number: 1
+        }]
+    );
     assert_eq!((report.streams, report.entries), (4, 7));
     let before = root.path().join("other-key");
     save_space_key(&later, &code, 1, &before, password)?;
@@ -613,7 +643,13 @@ async fn using_a_space_key_requires_a_password_on_the_new_relay() -> Result<()> 
             .is_err()
     );
     let checked = SpaceKeys::default().verify(&new_file, &new_code, |id| {
-        assert_eq!(id, entry.id);
+        assert_eq!(
+            id,
+            SpaceLabel {
+                id: entry.id,
+                number: 1
+            }
+        );
         Ok(NEW.to_string().into())
     })?;
     assert_eq!(checked.server, rebuilt.server);

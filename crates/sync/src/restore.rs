@@ -47,7 +47,7 @@ impl SpaceKeys {
         mut self,
         backup: &Path,
         recovery_code: &str,
-        mut password: impl FnMut(Id) -> Result<Zeroizing<String>>,
+        mut password: impl FnMut(SpaceLabel) -> Result<Zeroizing<String>>,
     ) -> Result<Report> {
         let code = LinkCode::parse_recovery(recovery_code)
             .context("Enter a Mellow Next recovery code.")?;
@@ -75,9 +75,16 @@ impl SpaceKeys {
     }
 }
 
+/// Number only password-protected entries, matching the browser's directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpaceLabel {
+    pub id: Id,
+    pub number: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasswordRequest {
-    Existing(Id),
+    Existing(SpaceLabel),
     /// A valid Space key recovered the original. Ask the owner to choose
     /// a password for the same numbered Space on the replacement relay.
     New(usize),
