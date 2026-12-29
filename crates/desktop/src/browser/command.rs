@@ -19,6 +19,8 @@ pub(super) enum Panel {
     Settings,
     #[cfg(any(windows, target_os = "linux"))]
     Acceleration(bool),
+    #[cfg(target_os = "linux")]
+    OptionalEngines(engine_options::Review),
     #[cfg(any(windows, target_os = "linux"))]
     WebLinks(web_links::Review),
     Appearance,
@@ -125,6 +127,8 @@ pub(super) enum Op {
     Clear,
     #[cfg(any(windows, target_os = "linux"))]
     PageGraphics(Option<bool>),
+    #[cfg(target_os = "linux")]
+    ConfigureEngines(engine_options::Action),
     ChangeSites(site_data::Change),
     SetSiteInterval(mellow_model::Id, u16),
     Download(downloads::Action),
@@ -645,6 +649,8 @@ impl Browser {
             }
             #[cfg(any(windows, target_os = "linux"))]
             Op::PageGraphics(choice) => self.page_graphics(choice, at),
+            #[cfg(target_os = "linux")]
+            Op::ConfigureEngines(action) => self.configure_engines(action, at, cx),
             Op::ChangeSites(change) => self.change_sites(change, cx),
             Op::SetSiteInterval(id, days) => self.set_site_interval(id, days, at, cx),
             Op::Remember => {

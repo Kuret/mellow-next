@@ -373,6 +373,11 @@ impl Browser {
         if let Some((panel, _)) = &self.menu {
             let entries = self.items(panel);
             if keyname == "enter" && !entries.is_empty() {
+                #[cfg(target_os = "linux")]
+                if e.is_held && matches!(panel, Panel::OptionalEngines(_)) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.is_held
                     && matches!(
                         panel,

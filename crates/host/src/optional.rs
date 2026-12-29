@@ -99,7 +99,7 @@ pub fn configure(dir: &Path) -> anyhow::Result<()> {
             bundle,
             saved,
         })
-        .map_err(|_| anyhow::anyhow!("Linux engines are already configured."))?;
+        .map_err(|_| anyhow::anyhow!("Optional engines are already configured."))?;
     // The WebKit runtime may be missing. Probe it before the UI thread starts.
     let _ = super::webkit_helper();
     Ok(())
@@ -149,6 +149,10 @@ impl Helper {
                 .enabled(self)
                 .then(|| self.bundled(&launch.bundle))
         })
+    }
+
+    pub fn requested_at_start(self) -> bool {
+        self.requested().is_some()
     }
 
     pub fn active(self) -> bool {

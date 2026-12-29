@@ -206,6 +206,8 @@ impl Browser {
                 }
                 v.push(Item::new("arrow-left", "Back to Settings", Menu(Settings)).gap());
             }
+            #[cfg(target_os = "linux")]
+            OptionalEngines(review) => return review.items(),
             Settings => {
                 v.push(
                     Item::new("palette", "Appearance", Menu(Appearance))
@@ -239,6 +241,14 @@ impl Browser {
                         &s.global_engine
                     }),
                 );
+                #[cfg(target_os = "linux")]
+                if !self.core.is_isolated() {
+                    v.push(Item::new(
+                        "compass",
+                        engine_options::LABEL,
+                        Op::ConfigureEngines(engine_options::Action::Open),
+                    ));
+                }
                 #[cfg(any(windows, target_os = "linux"))]
                 if !self.core.is_isolated() {
                     v.push(Item::new(
@@ -1105,6 +1115,8 @@ impl Browser {
             Settings => ("Settings", ""),
             #[cfg(any(windows, target_os = "linux"))]
             Acceleration(saved) => ("Hardware acceleration", page_graphics::details(*saved)),
+            #[cfg(target_os = "linux")]
+            OptionalEngines(review) => return review.header(),
             EngineChecks => return ("Engine checks".into(), self.checks.summary()),
             Updates => return self.updates.header(),
             #[cfg(any(windows, target_os = "linux"))]
@@ -1392,6 +1404,8 @@ impl Browser {
             Media(_) | Passwords(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,
+            #[cfg(target_os = "linux")]
+            OptionalEngines(_) => 368.,
             _ => 278.,
         };
         let view = window.viewport_size();

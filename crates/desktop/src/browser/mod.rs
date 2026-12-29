@@ -10,6 +10,8 @@ mod dialog;
 mod downloads;
 mod drag;
 mod engine;
+#[cfg(target_os = "linux")]
+mod engine_options;
 mod finder;
 mod frame;
 mod input;
