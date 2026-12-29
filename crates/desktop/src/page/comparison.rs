@@ -296,6 +296,12 @@ impl Pane {
         self.health.stalled().is_some()
     }
 
+    fn interrupts_link(&self, was_ready: bool) -> bool {
+        // A slow first frame already blocks all input through can_link().
+        // Once the panes have been usable, never resume an interrupted gesture.
+        self.failed || (was_ready && self.stalled())
+    }
+
     fn poll(&mut self, events: &mut Vec<(usize, Event)>, lane: usize, cx: &mut App) -> bool {
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &mut self.native {
@@ -372,6 +378,7 @@ pub struct Comparison {
     original: String,
     start: Instant,
     mismatch: Option<Instant>,
+    was_ready: bool,
     replay: Replay,
     pressed: Option<usize>,
     pointer: Option<usize>,
@@ -437,6 +444,7 @@ impl Comparison {
             page_size,
             char_key: None,
             mismatch: None,
+            was_ready: false,
             replay,
             pressed: None,
             pointer: None,
@@ -691,7 +699,11 @@ impl Comparison {
                 pane.web(Web::Compare(query));
             }
         }
-        if let Some(i) = self.panes.iter().position(|p| p.failed || p.stalled()) {
+        if let Some(i) = self
+            .panes
+            .iter()
+            .position(|p| p.interrupts_link(self.was_ready))
+        {
             self.pause(i, Reason::Interrupted);
         }
         if self.linked()
@@ -709,6 +721,7 @@ impl Comparison {
             self.mismatch = None;
         }
         if self.linked() && self.can_link() {
+            self.was_ready = true;
             for (i, reply) in answers {
                 let commands = self.replay.answer(self.now(), i, reply);
                 self.apply(commands);
@@ -904,6 +917,34 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_start_blocks_input_until_ready_but_a_later_stall_requires_a_decision() {
+        let bounds = rect(11., 7., 320., 460.);
+        let mut pane = Pane::new("Test", "", bounds, 1., false, PageSize::default());
+        assert!(pane.interrupts_link(false)); // No renderer was found.
+        pane.failed = false;
+        let start = Instant::now();
+        for n in 0..=10 {
+            pane.health.need_frame(start + Duration::from_secs(n), true);
+        }
+        assert!(pane.stalled());
+        assert!(!pane.ready());
+        assert!(!pane.interrupts_link(false));
+        pane.image = image(1, 1, vec![0; 4]);
+        pane.awaiting_frame = false;
+        pane.shared = true;
+        pane.loading = false;
+        assert!(!pane.ready());
+        pane.health
+            .need_frame(start + Duration::from_secs(11), false);
+        assert!(pane.ready());
+        for n in 12..=22 {
+            pane.health.check(start + Duration::from_secs(n), true);
+        }
+        assert!(pane.interrupts_link(true));
+        assert!(!pane.ready());
+    }
+
     #[test]
     fn resize_requires_a_fresh_frame_before_a_hit_can_be_replayed() {
         let bounds = rect(11., 7., 320., 460.);
