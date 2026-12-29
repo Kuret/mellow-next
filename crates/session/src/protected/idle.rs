@@ -195,6 +195,31 @@ mod tests {
     }
 
     #[test]
+    fn a_timed_lock_invalidates_the_sidebar_cursor_before_the_next_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let id = child.partition_id().unwrap();
+        child
+            .open_url(String::new(), "https://private.test/one".into())
+            .unwrap();
+        let mut view = child.workspace_patch(String::new(), String::new()).fresh;
+        assert_eq!(view.rows.len(), 1);
+        let old = view.cursor.clone();
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        child.refresh_workspace(&mut view);
+        assert!(view.locked && view.rows.is_empty() && view.cursor.is_empty());
+        drop(child);
+        let again = crate::protected::tests::unlock(&root, &id).unwrap();
+        let fresh = again.workspace_patch(String::new(), old);
+        assert!(fresh.runs.is_empty());
+        assert_eq!(fresh.fresh.rows[0].url, "https://private.test/one");
+    }
+
+    #[test]
     fn a_timed_lock_discards_the_zen_chooser() {
         let dir = tempfile::tempdir().unwrap();
         let root = Session::desktop(dir.path(), None).unwrap();

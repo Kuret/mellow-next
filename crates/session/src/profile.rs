@@ -227,6 +227,7 @@ impl Session {
             fresh_on_device,
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
+            sidebar_index: Default::default(),
             local_copy: Default::default(),
             probe: OnceLock::new(),
             started,

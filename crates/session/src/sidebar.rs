@@ -1,9 +1,10 @@
+pub(crate) mod patch;
 use crate::LabError;
 use mellow_model::{Axis, Command, Engine, HOME, Id, Item, Model, Pane, Parent, Placement, Target};
 use mellow_sync::{Connection, Snapshot};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Row {
     pub id: String,
     pub title: String,
@@ -25,7 +26,7 @@ pub struct Row {
     pub position_id: String,
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SpaceInfo {
     pub id: String,
     pub name: String,
@@ -33,7 +34,7 @@ pub struct SpaceInfo {
     pub empty: bool,
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Sidebar {
     pub rows: Vec<Row>,
     pub essentials: Vec<Row>,
@@ -50,6 +51,7 @@ pub struct Sidebar {
     pub conflicts: u64,
     pub sequence: u64,
     pub trace: String,
+    pub cursor: String,
 }
 
 pub fn name(engine: Option<Engine>) -> String {
@@ -62,7 +64,12 @@ pub fn name(engine: Option<Engine>) -> String {
     .into()
 }
 
-fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<Row>) {
+fn flatten(
+    model: &Model,
+    space: Id,
+    global: Option<Engine>,
+    mut changes: Option<&mut patch::Changes>,
+) -> (Vec<Row>, Vec<Row>) {
     let mut result = Vec::new();
     let defaults = &model.spaces[&space];
     let mut positions = BTreeMap::new();
@@ -102,7 +109,31 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
         let node = &model.nodes[&id];
         let folder = matches!(node.item, Item::Folder(_));
         let tab = node.tab();
-        let position = positions.get(&id);
+        let position = positions.get(&id).copied();
+        let requested = node.requested_in(defaults, global);
+        if let Item::Folder(children) = &node.item {
+            stack.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, depth + 1, recovered)),
+            );
+        }
+        if node.parent.value != Parent::Essentials
+            && let Some(changes) = changes.as_deref_mut()
+            && changes.kept(
+                id,
+                node,
+                patch::Appearance {
+                    depth,
+                    recovered,
+                    requested,
+                    position,
+                },
+            )
+        {
+            continue;
+        }
         let url = tab.map(|t| t.url.value.as_str()).unwrap_or_default();
         let host = mellow_address::page(url)
             .map(|p| p.host)
@@ -112,7 +143,7 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
             title: node.label().into(),
             folder,
             depth,
-            requested: name(node.requested_in(defaults, global)),
+            requested: name(requested),
             tab_engine: name(tab.and_then(|t| t.engine.value)),
             split: position.is_some(),
             grid_id: position.map(|p| p.0.to_string()).unwrap_or_default(),
@@ -130,14 +161,6 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
             first_percent: position.map_or(50, |p| p.3),
             position_id: node.parent.revision.to_string(),
         });
-        if let Item::Folder(children) = &node.item {
-            stack.extend(
-                children
-                    .iter()
-                    .rev()
-                    .map(|&child| (child, depth + 1, recovered)),
-            );
-        }
     }
     let rows = result.split_off(model.essentials.len());
     (result, rows)
@@ -153,6 +176,16 @@ pub fn sidebar(s: &Snapshot, paired: bool, selected: Id) -> Sidebar {
 }
 
 pub fn with_default(s: &Snapshot, paired: bool, selected: Id, global: Option<Engine>) -> Sidebar {
+    project(s, paired, selected, global, None)
+}
+
+fn project(
+    s: &Snapshot,
+    paired: bool,
+    selected: Id,
+    global: Option<Engine>,
+    changes: Option<&mut patch::Changes>,
+) -> Sidebar {
     let model = s.model.as_deref();
     let space = model
         .filter(|m| m.spaces.contains_key(&selected))
@@ -171,7 +204,9 @@ pub fn with_default(s: &Snapshot, paired: bool, selected: Id, global: Option<Eng
             empty: s.roots.is_empty() && s.recovered.is_empty(),
         })
         .collect();
-    let (essentials, rows) = model.map(|m| flatten(m, space, global)).unwrap_or_default();
+    let (essentials, rows) = model
+        .map(|m| flatten(m, space, global, changes))
+        .unwrap_or_default();
     let status = if !paired {
         "Local only"
     } else {
@@ -202,6 +237,7 @@ pub fn with_default(s: &Snapshot, paired: bool, selected: Id, global: Option<Eng
         pending: if paired { s.pending as u64 } else { 0 },
         conflicts: s.conflicts as u64,
         sequence: s.applied,
+        cursor: String::new(),
         trace: if model.is_some() {
             s.last_edit
                 .map(|id| id.simple().to_string()[..6].to_uppercase())
@@ -387,7 +423,7 @@ pub fn build(
                     tree: None,
                 }
             } else {
-                let other = flatten(m, space, m.global.value)
+                let other = flatten(m, space, m.global.value, None)
                     .1
                     .into_iter()
                     .filter(|row| !row.folder && !row.split)

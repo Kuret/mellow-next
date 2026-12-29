@@ -47,7 +47,10 @@ pub use navigation::{
     same_web_origin, search_engines, site_origin, web_address,
 };
 mod sidebar;
-pub use sidebar::{Action, Row, Sidebar, SpaceInfo};
+pub use sidebar::{
+    Action, Row, Sidebar, SpaceInfo,
+    patch::{RowRun, SidebarPatch},
+};
 
 use anyhow::Result;
 use mellow_model::Id;
@@ -217,6 +220,7 @@ pub struct Session {
     fresh_on_device: bool,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
+    sidebar_index: std::sync::Mutex<sidebar::patch::Index>,
     local_copy: std::sync::Mutex<Option<local_copy::Draft>>,
     paired: bool,
     probe: OnceLock<Option<Probe>>,
@@ -248,7 +252,11 @@ impl Session {
     // Check access before taking a review or storage lock. Expiry itself
     // clears open reviews and locks the local store.
     fn visible_snapshot(&self) -> Arc<mellow_sync::Snapshot> {
-        if self.is_protected() && !self.protected_active() {
+        self.snapshot_for_access(!self.is_protected() || self.protected_active())
+    }
+
+    fn snapshot_for_access(&self, allowed: bool) -> Arc<mellow_sync::Snapshot> {
+        if !allowed {
             let mut hidden = self.client.snapshot();
             // The grant is authoritative even if publishing the lock failed.
             if hidden.model.is_some() {

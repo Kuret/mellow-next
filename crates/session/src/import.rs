@@ -209,12 +209,14 @@ pub fn zen_file_limit() -> u32 {
 
 impl Session {
     // When there is also a password grant the lock order is grant, review,
-    // client. A slow file picker or decoder must never hold up a lock.
+    // sidebar index, client. A slow file picker or decoder must never hold up a lock.
     pub(super) fn lock_client(&self) -> Result<(), LabError> {
         let mut active = self.zen.lock().unwrap_or_else(|e| e.into_inner());
         *active = None;
         let mut copy = self.local_copy.lock().unwrap_or_else(|e| e.into_inner());
         *copy = None;
+        let mut index = self.sidebar_index.lock().unwrap_or_else(|e| e.into_inner());
+        *index = Default::default();
         self.client.lock().map_err(|_| LabError::Save)
     }
 
