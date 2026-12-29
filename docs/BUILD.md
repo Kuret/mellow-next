@@ -428,11 +428,14 @@ python3 scripts/window-resize.py
 
 The [browser timing test](../scripts/browser-timing.py) starts two or five independent windows on a private Sway display. The test presses Enter to open a local article, then middle-clicks the tab in another window to close it. Each trace records the first capture in which every window shows the changed row and the **New tab** label. The test checks which engine requested the article and fails on duplicate loads.
 
+Use `--mix 1000` for 10,000 mixed edits. The test creates a folder and a subfolder before timing starts. Each round opens and renames two tabs, drags both into the subfolder, reverses their order, splits them and closes both from a different window. The two windows that send edits rotate each round. Timing starts at Enter, the middle click or the release at the end of a drag. The test checks the label widths, indentation, row order and split icons in the sidebar. It does not wait for both pages to paint in the new split.
+
 ```sh
 cargo build --locked -p mellow-wayland --example smoke-pointer
 cargo build --locked --release -p mellow-desktop -p mellow-lab
 out=$(mktemp -d)
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --pairs 5000 --trace "$out/browser.jsonl"
+scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --mix 1000 --trace "$out/mixed.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 2 --pairs 50 --engine Gecko --rtt-ms 150 --trace "$out/gecko.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --resume 100 --rtt-ms 150 --trace "$out/resume.jsonl"
 ```

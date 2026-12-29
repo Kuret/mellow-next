@@ -33,11 +33,12 @@ HEIGHT = 760
 START = 126
 STEP = 36
 ROWS = 23
+MASK_STRIDE = 256
 TIMEOUT_US = 5_000_000
 
 
 @contextmanager
-def site():
+def site(*, mixed=False):
     loads = []
 
     class Article(BaseHTTPRequestHandler):
@@ -55,7 +56,8 @@ def site():
                 else "Unknown"
             )
             loads.append((number, actual))
-            body = f"<!doctype html><title>Trail {number}</title><body bgcolor='#4476ab'>Trail {number}".encode()
+            label = f"{number % 100:02d}" if mixed else str(number)
+            body = f"<!doctype html><title>Trail {label}</title><body bgcolor='#4476ab'>Trail {number}".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Cache-Control", "no-store")
@@ -85,7 +87,7 @@ def ink(rgb, stride, x, y, columns=100):
         color = rgb[base + 14 * 3]
         for col, value in enumerate(rgb[base + 20 * 3 : base + columns * 3 : 3], 20):
             if abs(value - color) > 38:
-                mask.add(line * 256 + col)
+                mask.add(line * MASK_STRIDE + col)
     return mask
 
 
@@ -266,11 +268,168 @@ def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
     return results
 
 
-def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
+def mixed_state(template, rows, expected):
+    # The first two rows are fixed folders. In the next three, look for
+    # every expected tab in order, then New tab, then empty space. Use
+    # the icon position to distinguish the root from the nested folder.
+    if not template or len(rows) != 3 or len(expected) > 2:
+        return False
+    label = {v for v in rows[len(expected)] if v % MASK_STRIDE < 100}
+    if len(template.symmetric_difference(label)) > len(template) // 5:
+        return False
+    if any(len(row) >= 10 for row in rows[len(expected) + 1 :]):
+        return False
+    for mask, item in zip(rows, expected):
+        positions = [v % MASK_STRIDE for v in mask]
+        name = item.removeprefix("split ").removeprefix("nested ")
+        start = 72 if name != item else 44
+        if not positions or not start - 24 <= min(positions) <= start - 12:
+            return False
+        # Both split rows must show the glyph. Exclude the close button,
+        # which is only visible on the selected row or under the pointer.
+        badge = sum(173 <= x < 188 for x in positions)
+        if 4 < badge < 12 or (badge >= 12) != item.startswith("split "):
+            return False
+        text = [x - start for x in positions if start <= x < 168]
+        if len(text) < 30:
+            return False
+        # The test names have distinct widths. A URL may appear before
+        # the page title on an open. Require the expected width for a
+        # rename and for every later movement of either row.
+        if name != "open":
+            lo, hi = {"Summit trail": (61, 82), "Bay": (15, 29), "Trail": (31, 59)}[
+                name
+            ]
+            if not lo <= max(text) <= hi:
+                return False
+    return True
+
+
+def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, metadata):
+    count = len(templates)
+    base, loads = articles
+    results = []
+
+    def move(n, x, y):
+        control(pointer, f"move {n * WIDTH + x} {y} {WIDTH * count} {HEIGHT}")
+
+    def enter():
+        checked("wtype", "-k", "Return")
+
+    def snapshot(expected):
+        end, cost, frame = capture(count, first=2, rows=3, columns=188)
+        return (
+            end,
+            cost,
+            [
+                mixed_state(template, rows, expected)
+                for template, rows in zip(templates, frame, strict=True)
+            ],
+        )
+
+    def confirm(*expected):
+        wait_for(lambda: all(snapshot(expected)[2]))
+
+    def record(actor, kind, send, *expected):
+        results.append(
+            measure_visible(
+                trace,
+                len(results) + 1,
+                actor,
+                kind,
+                count,
+                send,
+                dict(metadata, rows=expected),
+                lambda: snapshot(expected),
+            )
+        )
+
+    def prepare(key, text):
+        shortcut = (
+            ["-M", "ctrl", "-k", key, "-m", "ctrl"] if key != "F2" else ["-k", key]
+        )
+        checked("wtype", "-s", "40", *shortcut, "-s", "95", "-d", "4", text, "-s", "65")
+
+    def drag(actor, index, x, y, kind, *expected):
+        focus(actor)
+        origin = START + STEP * (2 + index) + 13
+        move(actor, 85, origin)
+        time.sleep(0.06)
+        control(pointer, "press")
+        time.sleep(0.04)
+        for step in range(1, 9):
+            move(actor, 85 + (x - 85) * step // 8, origin + (y - origin) * step // 8)
+            time.sleep(0.009)
+        time.sleep(0.07)
+        record(actor, kind, lambda: control(pointer, "release"), *expected)
+
+    focus(0)
+    prepare("n", "Routes")
+    enter()
+    time.sleep(0.18)
+    move(0, 94, 139)
+    time.sleep(0.08)
+    control(pointer, "right")
+    time.sleep(0.14)
+    checked(
+        "wtype",
+        "-k",
+        "Return",
+        "-s",
+        "135",
+        "-d",
+        "14",
+        "Lakes",
+        "-s",
+        "85",
+        "-k",
+        "Return",
+    )
+    confirm()
+    for i in range(rounds):
+        author = i % count
+        other = (author + 1 + i // count % (count - 1)) % count
+        focus(author)
+        for j, name in enumerate(("Summit trail", "Bay")):
+            number = 2 * i + j + 1
+            previous = ["Summit trail"] if j else []
+            prepare("t", f"{base}/trail-{number}")
+            record(author, "open", enter, *previous, "open")
+            wait_for(
+                lambda n=author, seq=number: title(
+                    n, f"Trail {seq % 100:02d} · Mellow Next"
+                ),
+                seconds=15,
+            )
+            if len(loads) != number or loads[-1] != (number, metadata["engine"]):
+                raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
+            confirm(*previous, "Trail")
+            prepare("F2", name)
+            record(author, "rename", enter, *previous, name)
+
+        # Put both tabs in the same subfolder and reverse their order.
+        # Drag Summit trail onto the live Bay page to split it.
+        drag(other, 1, 68, 175, "nest", "nested Bay", "Summit trail")
+        drag(author, 1, 68, 175, "nest", "nested Bay", "nested Summit trail")
+        drag(other, 0, 68, 257, "reorder", "nested Summit trail", "nested Bay")
+        drag(author, 0, 528, 675, "split", "split Summit trail", "split Bay")
+
+        focus(other)
+        move(other, 84, 211)
+        for remaining in [("nested Bay",), ()]:
+            time.sleep(0.075)
+            record(other, "close", lambda: control(pointer, "middle"), *remaining)
+        wait_for(lambda n=author: title(n, "Mellow Next"))
+    if loads != [(n, metadata["engine"]) for n in range(1, 2 * rounds + 1)]:
+        raise RuntimeError("Unexpected page loads.", loads[-5:])
+    return results
+
+
+def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0):
     metadata = {"engine": engine, "rtt_ms": rtt_ms}
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
-        site() as (base, loads),
+        site(mixed=bool(mix)) as (base, loads),
         browser_display(
             root, count, WIDTH, HEIGHT, rtt_ms=rtt_ms, author=bool(resumes)
         ) as (start, profiles, relay),
@@ -351,6 +510,10 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
         if resumes:
             return resume_trials(root, relay, focus, templates, resumes, trace, rtt_ms)
+        if mix:
+            return mixed_trials(
+                trace, mix, templates, focus, title, pointer, (base, loads), metadata
+            )
         results = []
         for i in range(pairs):
             source = i % count
@@ -438,6 +601,9 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--pairs", type=int, default=10)
     workload.add_argument(
+        "--mix", type=int, metavar="ROUNDS", help="Time ten mixed sidebar edits per round"
+    )
+    workload.add_argument(
         "--resume",
         type=int,
         metavar="ROUNDS",
@@ -450,11 +616,15 @@ def main():
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
     if args.resume is not None and args.engine is not None:
-        parser.error("Resume trials do not load pages. Use --engine with --pairs.")
+        parser.error(
+            "Resume trials do not load pages. Use --engine with --pairs or --mix."
+        )
     if args.resume is None and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
         parser.error("Choose between 1 and 1,000 resume trials.")
+    if args.mix is not None and not 1 <= args.mix <= 2000:
+        parser.error("Choose between 1 and 2,000 rounds of mixed edits.")
     if not 1 <= args.pairs <= 10000:
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
@@ -476,6 +646,7 @@ def main():
             args.engine,
             args.rtt_ms,
             args.resume,
+            args.mix,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -492,7 +663,7 @@ def main():
             slowest_peer=describe(rows, "remote_us"),
             all=describe(rows),
         )
-        for kind in ("open", "close"):
+        for kind in dict.fromkeys(r["kind"] for r in rows):
             summary[kind] = describe([r for r in rows if r["kind"] == kind])
     print(json.dumps(summary, indent=2))
 

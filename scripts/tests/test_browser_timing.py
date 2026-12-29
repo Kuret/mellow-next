@@ -57,6 +57,42 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertEqual(row["samples"], 4)
         self.assertEqual(json.loads(trace.getvalue()), row)
 
+    def test_mixed_edits_require_the_correct_row_order_and_depth(self):
+        def strokes(start, end):
+            return {
+                y * timing["MASK_STRIDE"] + x
+                for x in range(start, end)
+                for y in range(6, 12)
+            }
+
+        new = strokes(22, 32) | strokes(45, 93)
+        globe = strokes(24, 28)
+        title = globe | strokes(44, 84)
+        summit = globe | strokes(45, 116)
+        bay = globe | strokes(45, 66)
+        nested = [{pixel + 28 for pixel in row} for row in (summit, bay)]
+        badge = strokes(175, 186)
+
+        def shows(expected, *rows):
+            return timing["mixed_state"](new, rows, expected)
+
+        self.assertTrue(shows(["open"], title, new, set()))
+        self.assertFalse(shows(["Summit trail"], title, new, set()))
+        self.assertTrue(shows(["Summit trail"], summit, new, set()))
+        self.assertFalse(shows(["Summit trail"], summit, new, title))
+        self.assertFalse(shows(["Summit trail", "Bay"], summit, bay, set()))
+        self.assertTrue(shows(["Summit trail", "Bay"], summit, bay, new))
+        self.assertFalse(shows(["nested Summit trail", "nested Bay"], summit, bay, new))
+        self.assertTrue(shows(["nested Summit trail", "nested Bay"], *nested, new))
+        self.assertFalse(shows(["nested Bay", "nested Summit trail"], *nested, new))
+        split = ["split Summit trail", "split Bay"]
+        self.assertFalse(shows(split, *nested, new))
+        self.assertFalse(shows(split, nested[0] | badge, nested[1], new))
+        self.assertTrue(shows(split, nested[0] | badge, nested[1] | badge, new))
+        self.assertFalse(shows(["nested Bay"], nested[1] | badge, new, set()))
+        self.assertTrue(shows(["nested Bay"], nested[1], new, set()))
+        self.assertTrue(shows([], new, set(), set()))
+
     def test_only_the_offline_receiver_can_lag_before_resume(self):
         prepared = timing["prepared"]
         templates = [self.label] * 2
