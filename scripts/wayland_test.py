@@ -101,8 +101,9 @@ def windows(app_id="app.mellownext.lab"):
     def visit(node):
         if node.get("app_id") == app_id:
             yield node
-        for child in node.get("nodes", []):
-            yield from visit(child)
+        for children in ("nodes", "floating_nodes"):
+            for child in node.get(children, []):
+                yield from visit(child)
 
     return list(visit(sway("-t", "get_tree")))
 
