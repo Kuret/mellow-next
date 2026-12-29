@@ -500,3 +500,87 @@ fn ladybird_downloads_wait_for_consent() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_accessibility_tracks_one_control_in_the_visible_document() -> Result<()> {
+    use mellow_surface::PageRole;
+    const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Reader</title>
+        <style>body{margin:0;background:#1470d0}button{display:block;width:240px;height:50px}</style>
+        <h2>Summer</h2>
+        <button id="submit" autofocus onclick="this.innerText='Confirm';document.title='Pressed '+ ++window.presses">Choose</button>
+        <button id="test" onclick="document.title='Total '+window.presses">Count</button>
+        <input type=text value=DoNotReadThis>
+        <textarea>DoNotReadThis</textarea>
+        <input type=password value=DoNotReadThis>
+        <div contenteditable>DoNotReadThis<b>DoNotReadThis</b></div>
+        <script>window.presses = 0;</script>"#;
+    let mut origin = test_origin::Origin::new()?;
+    let url = format!("http://127.0.0.1:{}/reader", origin.port()?);
+    let mut profile = SiteData::default();
+    let mut tab = Tab {
+        host: launch(&mut profile, url.clone(), Size::new(720, 460))?,
+        seen: vec![],
+    };
+    incoming(&mut origin, "/reader")?.serve("text/html", PAGE)?;
+    tab.title("Reader")?;
+    tab.address(&url, true)?;
+    tab.host.web(A::Focus(true));
+    let read = |tab: &mut Tab, generation, label: &str| -> Result<_> {
+        let ids = std::cell::Cell::new(None);
+        tab.wait(|e| {
+            let E::Accessibility(doc) = e else {
+                return false;
+            };
+            if doc.generation != generation {
+                return false;
+            }
+            assert!(
+                doc.nodes.iter().all(|n| !n.label.contains("DoNotReadThis")),
+                "{doc:?}"
+            );
+            let key = |role, label| {
+                doc.nodes
+                    .iter()
+                    .find(|n| n.role == role && n.label == label)
+            };
+            if let (Some(heading), Some(button)) = (
+                key(PageRole::Heading, "Summer"),
+                key(PageRole::Button, label),
+            ) && button.can_activate()
+            {
+                ids.set(Some((heading.id, button.id)));
+                true
+            } else {
+                false
+            }
+        })?;
+        Ok(ids.get().unwrap())
+    };
+    let press = |generation, id| A::Assist {
+        generation,
+        id,
+        activate: true,
+    };
+    tab.host.web(A::Accessibility(30));
+    let (heading, first) = read(&mut tab, 30, "Choose")?;
+    tab.host.web(press(30, first));
+    tab.title("Pressed 1")?;
+    let (same, confirm) = read(&mut tab, 30, "Confirm")?;
+    assert_eq!(heading, same);
+    assert_ne!(first, confirm);
+    tab.host.web(press(30, first));
+    tab.host.freeze(true);
+    tab.host.web(press(30, confirm));
+    tab.host.freeze(false);
+    tab.host.web(A::Accessibility(31));
+    let (_, current) = read(&mut tab, 31, "Confirm")?;
+    tab.host.web(press(30, current));
+    tab.host.web(press(31, current));
+    tab.title("Pressed 2")?;
+    tab.key(9);
+    let (_, count) = read(&mut tab, 31, "Count")?;
+    tab.host.web(press(31, current));
+    tab.host.web(press(31, count));
+    tab.title("Total 2")
+}
