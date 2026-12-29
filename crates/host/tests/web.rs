@@ -47,6 +47,8 @@ mod dynamic;
 ))]
 #[path = "web/filter_list.rs"]
 mod filter_list;
+#[path = "web/filter_probe.rs"]
+mod filter_probe;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[path = "web/graphics.rs"]
 mod graphics;
