@@ -247,11 +247,16 @@ python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 
 To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. By default, odd launches use temporary site data and even launches use a new saved profile. To reuse one fresh saved profile for all launches, add `--reopen` to `windows-smoke.py` or set `MELLOW_TEST_REOPEN=1` for the Cargo test. The test removes the profile when it finishes.
 
+To check the dedicated helpers used for linked comparisons, add `--dedicated` to `windows-smoke.py` or set `MELLOW_TEST_DEDICATED=1` for the Cargo test. Each helper starts with temporary site data and opens a single page. The profile preparation and dispatch times appear as `None`.
+
 ```sh
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
 
 # Repeat under Wine’s X11 driver with Xvfb and Openbox
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --starts 20
+
+# Record Gecko first-page timing with dedicated helpers
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --gecko-starts 20 --dedicated
 
 # Relaunch Gecko with one saved profile
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --gecko-starts 20 --reopen

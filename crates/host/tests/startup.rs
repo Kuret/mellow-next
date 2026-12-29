@@ -29,8 +29,8 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn loaded(&self) -> bool {
-        self.dispatched.is_some()
+    fn loaded(&self, dedicated: bool) -> bool {
+        (dedicated || self.dispatched.is_some())
             && self.version.is_some()
             && self.request.is_some()
             && self.navigation.is_some()
@@ -82,16 +82,17 @@ impl Evidence {
     }
 }
 
-type Launch = fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>;
+type Launch = fn(Option<&mut SiteData>, String, Size) -> Result<Box<dyn Host>>;
 
 async fn attempt(
     site: &Probe,
     index: usize,
-    profile: &mut SiteData,
+    profile: Option<&mut SiteData>,
     launch: Launch,
 ) -> Result<bool> {
     let (id, url) = site.open(false);
     let start = Instant::now();
+    let dedicated = profile.is_none();
     let host = launch(profile, url.clone(), Size::new(720, 460))?;
     let mut seen = Evidence::default();
     let mut next = Duration::from_secs(2);
@@ -116,9 +117,9 @@ async fn attempt(
             eprintln!("Host failure at {now} ms {seen:?} {reason}");
             return Ok(false);
         }
-        if seen.loaded() || age >= DEADLINE || seen.error.is_some() {
+        if seen.loaded(dedicated) || age >= DEADLINE || seen.error.is_some() {
             println!("Start {index} at {now} ms {seen:?}");
-            return Ok(!slow && seen.loaded() && seen.error.is_none());
+            return Ok(!slow && seen.loaded(dedicated) && seen.error.is_none());
         }
         if age >= next {
             // Differentiate the helper's UI thread from the renderer. These
@@ -136,7 +137,11 @@ async fn attempt(
 #[ignore = "requires a packaged Chromium helper"]
 async fn chromium_starts() -> Result<()> {
     starts("Chromium", |profile, url, size| {
-        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
+        let path = env::var("MELLOW_CEF_OSR")?.into();
+        match profile {
+            Some(data) => data.chromium(path, url, size, true),
+            None => mellow_host::browse(path, url, size, true),
+        }
     })
     .await
 }
@@ -145,7 +150,11 @@ async fn chromium_starts() -> Result<()> {
 #[ignore = "requires a packaged Gecko helper"]
 async fn gecko_starts() -> Result<()> {
     starts("Gecko", |profile, url, size| {
-        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)
+        let path = env::var("MELLOW_GECKO")?.into();
+        match profile {
+            Some(data) => data.gecko(path, url, size),
+            None => mellow_host::browse_gecko(path, url, size),
+        }
     })
     .await
 }
@@ -162,15 +171,17 @@ async fn starts(engine: &str, launch: Launch) -> Result<()> {
     let saved = (env::var("MELLOW_TEST_REOPEN").as_deref() == Ok("1"))
         .then(reserve)
         .transpose()?;
+    let dedicated = env::var("MELLOW_TEST_DEDICATED").as_deref() == Ok("1");
+    ensure!(!dedicated || saved.is_none());
     for index in 1..=n {
         let mut profile = if let Some(store) = &saved {
             SiteData::saved(store.clone())
-        } else if index % 2 == 1 {
+        } else if dedicated || index % 2 == 1 {
             SiteData::default()
         } else {
             SiteData::saved(reserve()?)
         };
-        if !attempt(&site, index, &mut profile, launch).await? {
+        if !attempt(&site, index, (!dedicated).then_some(&mut profile), launch).await? {
             missed += 1;
         }
         drop(profile.retire());

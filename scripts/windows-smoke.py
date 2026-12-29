@@ -81,6 +81,7 @@ def run(
     starts=None,
     x11=False,
     reopen=False,
+    dedicated=False,
 ):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
@@ -111,6 +112,8 @@ def run(
         env["MELLOW_TEST_STARTS"] = str(starts)
         if reopen:
             env["MELLOW_TEST_REOPEN"] = "1"
+        if dedicated:
+            env["MELLOW_TEST_DEDICATED"] = "1"
     if "MELLOW_GECKO_LOG" in os.environ:
         env["MELLOW_GECKO_LOG"] = "1"
     if "VK_DRIVER_FILES" in os.environ:
@@ -162,7 +165,13 @@ if __name__ == "__main__":
         type=int,
         help="Record first-page timing for this many Gecko launches.",
     )
-    parser.add_argument(
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument(
+        "--dedicated",
+        action="store_true",
+        help="Open each page in a dedicated helper with temporary site data, as in a linked comparison.",
+    )
+    profiles.add_argument(
         "--reopen",
         action="store_true",
         help="Reuse one fresh saved test profile for every launch.",
@@ -182,8 +191,8 @@ if __name__ == "__main__":
         if not 1 <= starts <= 1000 or args.gecko_compositor:
             parser.error("Choose 1 to 1,000 launches with the packaged helpers.")
         pattern = "gecko_starts" if args.gecko_starts is not None else "chromium_starts"
-    elif args.reopen:
-        parser.error("Use --reopen with --starts or --gecko-starts.")
+    elif args.reopen or args.dedicated:
+        parser.error("Use --reopen or --dedicated with --starts or --gecko-starts.")
     binary = test_binary("startup" if starts is not None else "web")
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
@@ -202,4 +211,5 @@ if __name__ == "__main__":
                 starts,
                 args.x11,
                 args.reopen,
+                args.dedicated,
             )
