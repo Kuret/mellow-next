@@ -20,7 +20,7 @@ def sample(site):
     (site / "index.html").write_text("""
         <!doctype html><meta charset="utf-8"><title>Control check</title>
         <link rel=stylesheet href="/theme.css">
-        <button id="a">Pick a stop</button><script src="./logic.js"></script>
+        <button id="a">Pick a stop</button><script src="/logic.js"></script>
     """)
     (site / "theme.css").write_text("""
         body {background: #0878b3}
@@ -31,9 +31,38 @@ def sample(site):
         const target = document.querySelector('#a')
         const show = value => document.body.style.background = value
         let picks = 0
-        target.addEventListener('pointerenter', () => show('#5544cc'))
-        target.addEventListener('pointerleave', () => show('#0878b3'))
-        target.addEventListener('click', () => show(++picks === 1 ? '#13ab6c' : '#c02c2c'))
+        if (location.pathname === '/walks/ridge') {
+            show('#826612')
+        } else {
+            target.addEventListener('pointerenter', () => show('#5544cc'))
+            target.addEventListener('pointerleave', () => show('#0878b3'))
+            target.addEventListener('click', () => {
+                if (location.pathname === '/') {
+                    location.href = '/walks/ridge'
+                } else if (++picks === 1) {
+                    history.pushState({}, '', '/walks/reed?via=click#east')
+                    show('#13ab6c')
+                } else {
+                    location.href = '/views/'
+                }
+            })
+        }
+    """)
+    (site / "views").mkdir()
+    (site / "views" / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Walking routes</title>
+        <link rel=stylesheet href="/theme.css">
+        <body style="background:#c02c2c">
+        <button id="a">Confirm</button><script>
+        document.querySelector('#a').onclick = () => {
+            if (location.pathname === '/selected') {
+                document.body.style.background = '#086c4e'
+            } else {
+                history.replaceState({}, '', '/selected')
+                document.body.style.background = '#4754cd'
+            }
+        }
+        </script>
     """)
 
 
@@ -53,8 +82,30 @@ def controls(send, check):
     send("press")
     send("release")
     background("13ab6c")
-    time.sleep(0.4)
+    time.sleep(0.6)
     background("13ab6c")
+    send("press")
+    send("release")
+    background("c02c2c")
+    time.sleep(0.6)
+    send("press")
+    send("release")
+    background("4754cd")
+    time.sleep(0.6)
+    send("press")
+    send("release")
+    background("086c4e")
+
+
+def routes(send, check):
+    panes = [350, 765, 1150, 1590]
+    check(lambda image: matches(image, "0878b3", panes))
+    time.sleep(0.6)
+    send(f"move 1610 120 {WIDTH} {HEIGHT}")
+    check(lambda image: matches(image, "5544cc", panes))
+    send("press")
+    send("release")
+    check(lambda image: matches(image, "826612", panes))
 
 
 def guide(send, check):
@@ -193,13 +244,16 @@ def main():
         capture(root, site, command, 100, "0878b3")
         capture(root, site, command, 125, "4b3573")
         interactive(root, controls, command, "--site", site)
+        route_test = root / "router"
+        route_test.mkdir()
+        interactive(route_test, routes, command, "--site", site, "--spa")
         if args.kit:
             trial = root / "guide"
             trial.mkdir()
             interactive(trial, guide, command, "--site", args.kit.resolve() / "example")
             print("The guide switched walks and scrolled both ways in all four panes.")
         print(
-            "Gecko and Ladybird saved a comparison. All four engines followed the hover and click."
+            "Gecko and Ladybird saved a comparison. All four engines followed links and app routes."
         )
 
 
