@@ -1,6 +1,6 @@
 //! Local, headless input for the disposable site comparison. Every action
 //! goes through the same cross-engine hit tests as manual linked input.
-use super::{Adapters, Comparison, Key, Reason, Rect};
+use super::{Adapters, Comparison, Key, PageSize, Reason, Rect};
 use crate::layout::Pos;
 use anyhow::{Context, Result, ensure};
 use gpui::{point, px};
@@ -35,6 +35,7 @@ enum Step {
     Key(Key),
     Lead(usize),
     Zoom(u16),
+    Viewport(PageSize),
     Wait(u64),
     Differences { exact: bool },
 }
@@ -69,6 +70,10 @@ impl Step {
                 _ => return None,
             }),
             ["lead", name] => Self::Lead(engines.available().position(|engine| engine == *name)?),
+            ["viewport", "fit"] => Self::Viewport(PageSize::default()),
+            ["viewport", width, height] => {
+                Self::Viewport(PageSize::fixed(width.parse().ok()?, height.parse().ok()?)?)
+            }
             ["zoom", value] => {
                 let percent = value.parse().ok()?;
                 (50..=200)
@@ -110,6 +115,7 @@ impl Step {
             Self::Key(key) => scene.navigate_key(key),
             Self::Lead(next) => scene.resume(next),
             Self::Zoom(zoom) => scene.set_zoom(zoom),
+            Self::Viewport(size) => scene.set_page_size(size).then_some(())?,
             Self::Wait(ms) => return Some(Duration::from_millis(ms)),
             Self::Differences { exact } => scene.inspect(exact).then_some(())?,
         }
@@ -166,6 +172,16 @@ impl SiteSteps {
                 (wait <= 15_000).then_some(step)
             })
             .collect()
+    }
+
+    pub fn initial_size(&self) -> PageSize {
+        // Honor a first viewport step before creating any renderer. Sites
+        // can choose a responsive layout only once, on their initial load.
+        if let Some(Step::Viewport(size)) = self.steps.first() {
+            *size
+        } else {
+            PageSize::default()
+        }
     }
 
     pub fn advance(&mut self, scene: &mut Comparison) -> String {
@@ -264,6 +280,14 @@ mod tests {
         assert_eq!(parse("lead Ladybird"), Some(Step::Lead(1)));
         assert_eq!(parse("key Tab"), Some(Step::Key(Key::Tab)));
         assert_eq!(
+            parse("viewport fit"),
+            Some(Step::Viewport(PageSize::default()))
+        );
+        assert_eq!(
+            parse("viewport 390 844"),
+            Some(Step::Viewport(PageSize::fixed(390, 844).unwrap()))
+        );
+        assert_eq!(
             parse("differences"),
             Some(Step::Differences { exact: false })
         );
@@ -294,6 +318,14 @@ mod tests {
             "scroll 1 2 0",
             "scroll 1 2 721",
             "zoom 30",
+            "viewport",
+            "viewport fit 300",
+            "viewport 900",
+            "viewport 159 480",
+            "viewport 200 119",
+            "viewport 0 65536",
+            "viewport 1920 1201",
+            "viewport 360 900 1",
             "wait 5001",
             "wait 0",
             "hover -1 0",

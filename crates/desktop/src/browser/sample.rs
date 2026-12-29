@@ -145,8 +145,15 @@ fn show(
                         true,
                         false,
                     );
+                    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+                    let size = steps
+                        .as_ref()
+                        .map(|plan| plan.initial_size())
+                        .unwrap_or_default();
+                    #[cfg(not(all(target_os = "linux", feature = "ladybird-site")))]
+                    let size = Default::default();
                     browser.linked =
-                        Comparison::new(url, engines, leader, bounds, w.scale_factor())
+                        Comparison::at_size(url, engines, leader, bounds, w.scale_factor(), size)
                             .map(Box::new);
                     cx.spawn(async move |entity, cx| {
                         #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]

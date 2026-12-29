@@ -469,6 +469,14 @@ def steps_for_capture(steps, engines):
                 valid = index == len(steps)
             case ["lead", engine]:
                 valid = engine in engines
+            case ["viewport", "fit"]:
+                valid = True
+            case ["viewport", w, h]:
+                valid = (
+                    number(w, 160, 1920)
+                    and number(h, 120, 1920)
+                    and int(w) * int(h) <= 1920 * 1200
+                )
             case ["zoom", percent]:
                 valid = number(percent, 50, 200)
             case ["wait", ms]:
@@ -639,6 +647,8 @@ Use CSS pixels from the top left of the page in the leading pane.
   key NAME        Tab, BackTab, Left, Right, Up, Down, Home or End
   lead ENGINE     Choose one of the selected engines.
   zoom PERCENT    50 to 200
+  viewport W H    Set a page size. Use this first to set it before loading.
+  viewport fit    Match each page to its pane again.
   wait MS         1 to 5000 milliseconds, up to 15 seconds in total
   differences     Highlight differences from the leader. Use this last.
   differences exact   Count every pixel difference, including alpha.""",
