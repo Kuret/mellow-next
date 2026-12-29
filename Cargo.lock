@@ -4142,6 +4142,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "ash",
+ "block2 0.6.2",
  "embed-resource",
  "futures-util",
  "gpui",

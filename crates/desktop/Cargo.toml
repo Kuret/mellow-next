@@ -25,9 +25,10 @@ mellow-update = { path = "../update", default-features = false }
 tokio = { workspace = true, features = ["io-util"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["block2", "NSNotification", "NSOperation", "NSString"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
