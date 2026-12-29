@@ -564,7 +564,9 @@ pub(super) fn ordinary_and_two_isolated_profiles(
     let mut regular = SiteData::saved(ordinary.clone());
     let mut first = SiteData::saved(isolated.clone());
     let mut second = SiteData::restricted(Some(protected.clone()));
-    let open = |profile: &mut SiteData, write: bool, expected: &str| -> Result<()> {
+    let mut visit = 0;
+    let mut open = |profile: &mut SiteData, write: bool, expected: &str| -> Result<()> {
+        visit += 1;
         let path = if write { "write-saved" } else { "read-state" };
         let host = launch(
             profile,
@@ -576,7 +578,9 @@ pub(super) fn ordinary_and_two_isolated_profiles(
             assert!(!host.can_inspect());
         }
         let mut tab = Tab { host, seen: vec![] };
-        tab.title(expected)
+        tab.title(expected).map_err(|error| {
+            error.context(format!("Visit {visit} to /{path}, expected {expected}"))
+        })
     };
     const NEW: &str = "Ready guest - - - - -";
     const WRITE: &str = "Ready cookie local page index cache worker";
