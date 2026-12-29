@@ -300,6 +300,10 @@ We repeated the same mixed edits on Hyprland with [netem](BUILD.md#time-the-brow
 | 2 | 124.94 ms | 151.67 ms | 228.95 ms | 735.11 ms | 723 | 2.44 kB | 4,407 s | 1,107 s |
 | 5 | 149.57 ms | 180.31 ms | 434.43 ms | 769.72 ms | 1,035 | 4.86 kB | 4,675 s | 1,798 s |
 
+#### Sync with a suspended page helper
+
+In a [five-window test](BUILD.md#time-sync-while-a-page-helper-is-suspended), the test suspended the page helper in the window that opened the tabs for 12 seconds before the first drag. We added a simulated 100–150 ms round trip per window. The helper stayed suspended for 12 edits across two rounds in each engine. All five sidebars showed both moves, the new order, the split and both closes in each round. The slowest other sidebar updated within 184.81 ms with Chromium and 199.62 ms with Gecko. Neither run reconnected to the relay.
+
 ### Camera tool check
 
 The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals and a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.
