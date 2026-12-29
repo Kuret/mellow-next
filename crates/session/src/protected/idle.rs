@@ -10,7 +10,7 @@ const LIMIT: Duration = Duration::from_secs(5 * 60);
 const WATCHDOG: Duration = Duration::from_secs(5);
 
 pub(crate) struct Grant {
-    id: Id,
+    pub(super) id: Id,
     last_active: Instant,
     check: Instant,
     wall: SystemTime,
@@ -166,6 +166,32 @@ mod tests {
         drop(child);
         assert_eq!(open().restore_tab(String::new(), token).unwrap().url, url);
         assert!(root.sidebar().rows.is_empty());
+    }
+
+    #[test]
+    fn address_confirmation_cannot_export_after_a_missed_watchdog_tick() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let id = child.partition_id().unwrap();
+        let link = child
+            .open_url(String::new(), "https://private.test/link".into())
+            .unwrap();
+        let request = child
+            .review_address_move(link.id, root.sidebar().space_id)
+            .unwrap();
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        timer.lock().unwrap().as_mut().unwrap().check -= WATCHDOG;
+        assert!(child.confirm_address_move(request).is_err());
+        assert!(child.sidebar().locked);
+        assert!(child.pending_address_moves().is_empty());
+        assert!(root.sidebar().rows.is_empty());
+        drop(child);
+        let child = crate::protected::tests::unlock(&root, &id).unwrap();
+        assert_eq!(child.sidebar().rows.len(), 1);
+        assert!(child.pending_address_moves().is_empty());
     }
 
     #[test]

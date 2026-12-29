@@ -21,7 +21,7 @@ fn review(a: &Session, b: &Session) -> AddressMove {
         .unwrap();
     a.relocate(source.id.clone(), DropTarget::Essentials, String::new())
         .unwrap();
-    a.review_address_move(source.id, b.isolated_id().unwrap())
+    a.review_address_move(source.id, b.partition_id().unwrap())
         .unwrap()
 }
 
@@ -133,13 +133,14 @@ fn stopped_or_changed_moves_preserve_the_source_and_never_resurrect_a_copy() {
 }
 
 #[test]
-fn locked_sources_and_protected_destinations_cannot_be_chosen() {
+fn locked_sources_and_locked_protected_destinations_cannot_be_chosen() {
     let dir = tempdir().unwrap();
     let a = home(dir.path());
     let b = a.create_isolated("Office".into()).unwrap();
     let c = super::super::tests::new_space(&a);
     let draft = review(&a, &b);
     let protected = a.protected_spaces()[0].id.clone();
+    c.lock().unwrap();
     assert!(c.address_targets().is_empty());
     assert_eq!(a.address_targets().len(), 1);
     assert!(
@@ -231,4 +232,187 @@ fn concurrent_retries_cannot_close_a_second_tab() {
     let fresh = a.sidebar().essentials[0].id.clone();
     assert!(a.confirm_address_move(draft).is_err());
     assert_eq!(a.sidebar().essentials[0].id, fresh);
+}
+#[test]
+fn the_numbered_destination_must_still_have_the_same_unlock_at_confirmation() {
+    let dir = tempdir().unwrap();
+    let a = home(dir.path());
+    let b = super::super::tests::new_space(&a);
+    b.rename_space(HOME.to_string(), "Hidden studio".into())
+        .unwrap();
+    let id = b.partition_id().unwrap();
+    let request = review(&a, &b);
+    assert_eq!(request.target.label, "Protected Space 1");
+    assert_eq!(request.target.kind, SpaceKind::Protected);
+    assert!(b.sidebar().rows.is_empty());
+    let mut stale = request.clone();
+    stale.target.kind = SpaceKind::Isolated;
+    assert!(a.confirm_address_move(stale).is_err());
+    b.lock().unwrap();
+    drop(b);
+    assert!(a.address_targets().is_empty());
+    assert!(
+        a.review_address_move(request.tab.clone(), id.clone())
+            .is_err()
+    );
+    let b = super::super::tests::unlock(&a, &id).unwrap();
+    assert!(a.confirm_address_move(request.clone()).is_err());
+    assert!(a.pending_address_moves().is_empty());
+    assert!(b.sidebar().rows.is_empty());
+    let request = a.review_address_move(request.tab, id.clone()).unwrap();
+    let copy = a.confirm_address_move(request).unwrap();
+    assert!(a.sidebar().essentials.is_empty());
+    let rows = b.sidebar().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].url, LINK);
+    assert_eq!(rows[0].title, "private-window.test");
+    assert_eq!(rows[0].tab_engine, "Inherit");
+    assert!(b.recent().is_empty());
+    let back = b.review_address_move(copy.id, HOME.to_string()).unwrap();
+    b.lock().unwrap();
+    drop(b);
+    let b = super::super::tests::unlock(&a, &id).unwrap();
+    assert!(b.confirm_address_move(back.clone()).is_err());
+    assert!(a.sidebar().rows.is_empty());
+    let fresh = b.review_address_move(back.tab, HOME.to_string()).unwrap();
+    b.confirm_address_move(fresh).unwrap();
+    assert_eq!(a.sidebar().rows[0].url, LINK);
+    assert!(b.sidebar().rows.is_empty());
+    drop((a, b));
+    super::super::tests::scan(dir.path());
+}
+
+#[test]
+fn moving_directly_between_isolated_spaces_never_publishes_to_the_vault() {
+    let dir = tempdir().unwrap();
+    let a = home(dir.path());
+    let b = a.create_isolated("Projects".into()).unwrap();
+    let c = super::super::tests::new_space(&a);
+    let d = super::super::tests::new_space(&a);
+    for (from, to) in [(&b, &c), (&c, &d), (&d, &b)] {
+        let request = review(from, to);
+        assert!(
+            from.address_targets()
+                .iter()
+                .all(|t| t.id != from.partition_id().unwrap())
+        );
+        let copy = from.confirm_address_move(request).unwrap();
+        assert_eq!(to.current_visit(copy.id.clone()).unwrap().url, LINK);
+        assert!(from.sidebar().essentials.is_empty());
+        assert_eq!(to.sidebar().rows.len(), 1);
+        assert!(a.sidebar().rows.is_empty() && a.sidebar().essentials.is_empty());
+        assert!(a.saved_tabs(String::new()).is_empty() && a.recent().is_empty());
+        to.close_tab(copy.id).unwrap();
+    }
+    drop((a, b, c, d));
+    super::super::tests::scan(dir.path());
+}
+
+#[test]
+fn a_locked_target_keeps_the_receipt_even_if_another_move_completes() {
+    let dir = tempdir().unwrap();
+    let a = home(dir.path());
+    let b = a.create_isolated("Workshop".into()).unwrap();
+    let c = super::super::tests::new_space(&a);
+    let target = c.partition_id().unwrap();
+    let request = review(&a, &c);
+    let intent = a.remember_move(&request).unwrap();
+    let saved = a.save_copy(&request, intent).unwrap();
+    c.lock().unwrap();
+    drop(c);
+    let retry = a.pending_address_moves().pop().unwrap();
+    assert_eq!(retry.target.label, "Protected Space 1");
+    assert!(!retry.available && retry.target_unlock.is_none());
+    assert!(a.confirm_address_move(retry.clone()).is_err());
+    assert!(
+        a.review_address_move(request.tab.clone(), b.partition_id().unwrap())
+            .is_err()
+    );
+    let another = review(&a, &b);
+    a.confirm_address_move(another).unwrap();
+    assert_eq!(a.pending_address_moves().len(), 1);
+    assert_eq!(a.sidebar().essentials[0].id, request.tab);
+    drop((a, b));
+    let a = home(dir.path());
+    assert_eq!(a.pending_address_moves().len(), 1);
+    let c = super::super::tests::unlock(&a, &target).unwrap();
+    assert!(a.confirm_address_move(retry).is_err());
+    let next = a.review_address_move(request.tab, target).unwrap();
+    assert_eq!(next.receipt, Some(saved.id.clone()));
+    assert_eq!(a.confirm_address_move(next).unwrap().id, saved.id);
+    assert_eq!(c.sidebar().rows.len(), 1);
+    assert!(a.pending_address_moves().is_empty());
+    assert!(a.sidebar().essentials.is_empty());
+}
+#[test]
+fn an_interrupted_move_to_a_locked_space_can_be_stopped_without_opening_it() {
+    let dir = tempdir().unwrap();
+    let a = home(dir.path());
+    let b = super::super::tests::new_space(&a);
+    let request = review(&a, &b);
+    let intent = a.remember_move(&request).unwrap();
+    b.lock().unwrap();
+    assert!(a.save_copy(&request, intent).is_err());
+    let stop = a
+        .review_address_move(request.tab.clone(), request.target.id.clone())
+        .unwrap();
+    assert!(!stop.available);
+    a.stop_address_move(stop.tab, stop.receipt.unwrap())
+        .unwrap();
+    assert!(a.pending_address_moves().is_empty());
+    assert_eq!(a.sidebar().essentials[0].id, request.tab);
+    assert!(b.sidebar().locked);
+    drop(b);
+    let b = super::super::tests::unlock(&a, &request.target.id).unwrap();
+    assert!(b.sidebar().rows.is_empty());
+    assert!(a.confirm_address_move(request).is_err());
+}
+
+#[test]
+fn an_offline_move_reaches_a_locked_peer_without_a_tab_in_the_ordinary_vault() {
+    use super::super::tests::{new_space, unlock};
+    use crate::peers::{paired, wait_for};
+    let dir = tempdir().unwrap();
+    let (rt, task, a, peer) = paired(dir.path());
+    let from = a.create_isolated("Field notes".into()).unwrap();
+    let to = new_space(&a);
+    let target = to.partition_id().unwrap();
+    wait_for("the two directory entries", || {
+        peer.protected_spaces().len() == 1 && peer.isolated_spaces().len() == 1
+    });
+    let other_from = peer.open_isolated(from.partition_id().unwrap()).unwrap();
+    let other_to = unlock(&peer, &target).unwrap();
+    other_to.lock().unwrap();
+    drop(other_to);
+    let request = review(&from, &to);
+    wait_for("the original Essential", || {
+        other_from.sidebar().essentials.len() == 1
+    });
+    a.set_online(false);
+    wait_for("both journals to go offline", || {
+        !from.sidebar().connected && !to.sidebar().connected
+    });
+    let copy = from.confirm_address_move(request).unwrap();
+    assert!(a.sidebar().rows.is_empty() && peer.sidebar().rows.is_empty());
+    assert_eq!(other_from.sidebar().essentials.len(), 1);
+    a.set_online(true);
+    wait_for("the source close", || {
+        other_from.sidebar().essentials.is_empty()
+    });
+    assert!(
+        other_from
+            .address_targets()
+            .iter()
+            .all(|t| t.kind == SpaceKind::Ordinary)
+    );
+    let other_to = unlock(&peer, &target).unwrap();
+    wait_for("the protected tab", || other_to.sidebar().rows.len() == 1);
+    assert_eq!(other_to.sidebar().rows[0].id, copy.id);
+    assert!(other_to.recent().is_empty());
+    assert!(peer.sidebar().rows.is_empty() && peer.recent().is_empty());
+    assert!(peer.saved_tabs(String::new()).is_empty());
+    drop((a, peer, from, to, other_from, other_to));
+    task.abort();
+    drop(rt);
+    super::super::tests::scan(dir.path());
 }

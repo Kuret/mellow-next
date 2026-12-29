@@ -1,6 +1,7 @@
 //! A move across a privacy boundary creates a fresh destination tab. Only
 //! the reviewed address crosses. Neither a shared parent ID nor a foreign
 //! session handle appears in either stream's command log.
+mod routes;
 use super::{Access, Session, SpaceChoice, SpaceKind};
 use crate::{LabError, Visit};
 use mellow_address::page;
@@ -29,6 +30,9 @@ pub struct AddressMove {
     pub revision: String,
     pub url: String,
     pub target: SpaceChoice,
+    pub available: bool,
+    pub source_unlock: Option<String>,
+    pub target_unlock: Option<String>,
     pub receipt: Option<String>,
 }
 
@@ -41,26 +45,8 @@ impl Session {
         self.vault.as_ref()?.upgrade()
     }
 
-    fn destination(&self, target: Id) -> Result<(Arc<Client>, Id), LabError> {
-        match &self.access {
-            Access::Ordinary(_) => {
-                if let Some(window) = self.directory()?.children.get(&target) {
-                    if !matches!(window.access, Access::Isolated) {
-                        return Err(LabError::Destination);
-                    }
-                    if window.client.snapshot().model.is_some() {
-                        return Ok((window.client.clone(), HOME));
-                    }
-                }
-                let session = self.open_isolated(target.to_string())?;
-                Ok((session.client.clone(), HOME))
-            }
-            Access::Isolated => Ok((self.ordinary_client().ok_or(LabError::Locked)?, target)),
-            Access::Protected(_) => Err(LabError::Destination),
-        }
-    }
-
     fn intents(&self) -> Result<Intents, LabError> {
+        self.require_unlocked()?;
         self.client.read_local(MOVES).map_err(|_| LabError::Save)
     }
 
@@ -70,7 +56,13 @@ impl Session {
             .ok_or(LabError::Changed)?;
         if visit.navigation_id != request.revision
             || visit.url != request.url
-            || !self.address_targets().contains(&request.target)
+            || !request.available
+            || self.move_unlock()? != request.source_unlock
+            || !self.routes()?.iter().any(|route| {
+                route.available
+                    && route.choice == request.target
+                    && route.unlock == request.target_unlock
+            })
         {
             return Err(LabError::Changed);
         }
@@ -82,9 +74,9 @@ impl Session {
         let tab = uuid(&request.tab)?;
         let revision = uuid(&request.revision)?;
         let target = uuid(&request.target.id)?;
-        let snap = self.client.snapshot();
+        let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
-        let targets = self.address_targets();
+        let targets = self.routes()?;
         let mut saved = None;
         self.client
             .update_local(MOVES, |pending: &mut Intents| {
@@ -92,7 +84,7 @@ impl Session {
                     model.tab(*id).is_some_and(|t| t.url.revision == p.revision)
                         && targets
                             .iter()
-                            .any(|target| target.id == p.target.to_string())
+                            .any(|target| target.choice.id == p.target.to_string())
                 });
                 if let Some(p) = pending.get(&tab) {
                     if p.target == target
@@ -117,7 +109,14 @@ impl Session {
 
     fn save_copy(&self, request: &AddressMove, intent: Intent) -> Result<Visit, LabError> {
         let dest = page(&request.url).ok_or(LabError::Address)?;
-        let (client, space) = self.destination(intent.target)?;
+        let child = self.destination_child(&request.target)?;
+        let (client, space) = match &child {
+            Some(target) => (target.client.clone(), HOME),
+            None => (
+                self.ordinary_client().ok_or(LabError::Locked)?,
+                intent.target,
+            ),
+        };
         let snap = client.snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         if !model.spaces.contains_key(&space) || model.closed.contains(&intent.copy) {
@@ -140,6 +139,9 @@ impl Session {
         if model.space_of(intent.copy) != Some(space) || copy.url.value != dest.url {
             return Err(LabError::Changed);
         }
+        // A lock or a changed source after copying must preserve the
+        // original. A later review can finish using the same copy.
+        self.check_address_move(request)?;
         Ok(Visit {
             id: intent.copy.to_string(),
             navigation_id: copy.url.revision.to_string(),
@@ -162,38 +164,12 @@ impl Session {
 impl Session {
     /// Ordinary moves use relocate(). This list only crosses stream boundaries.
     pub fn address_targets(&self) -> Vec<SpaceChoice> {
-        if self.client.snapshot().model.is_none() {
-            return vec![];
-        }
-        match &self.access {
-            Access::Ordinary(_) => self
-                .isolated_spaces()
-                .into_iter()
-                .map(|s| SpaceChoice {
-                    id: s.id,
-                    label: s.label,
-                    kind: SpaceKind::Isolated,
-                })
-                .collect(),
-            Access::Isolated => {
-                let Some(parent) = self.ordinary_client() else {
-                    return vec![];
-                };
-                let snapshot = parent.snapshot();
-                let Some(model) = &snapshot.model else {
-                    return vec![];
-                };
-                std::iter::once(&HOME)
-                    .chain(model.space_order.iter())
-                    .map(|id| SpaceChoice {
-                        id: id.to_string(),
-                        label: model.spaces[id].name.value.clone(),
-                        kind: SpaceKind::Ordinary,
-                    })
-                    .collect()
-            }
-            Access::Protected(_) => vec![],
-        }
+        self.routes()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|target| target.available)
+            .map(|target| target.choice)
+            .collect()
     }
 
     pub fn review_address_move(
@@ -201,11 +177,11 @@ impl Session {
         tab: String,
         target: String,
     ) -> Result<AddressMove, LabError> {
-        let targets = self.address_targets();
-        let choice = targets
+        let source_unlock = self.move_unlock()?;
+        let targets = self.routes()?;
+        let route = targets
             .iter()
-            .find(|e| e.id == target)
-            .cloned()
+            .find(|e| e.choice.id == target)
             .ok_or(LabError::Destination)?;
         let visit = self.current_visit(tab.clone()).ok_or(LabError::Tab)?;
         page(&visit.url).ok_or(LabError::Address)?;
@@ -214,9 +190,7 @@ impl Session {
             .get(&uuid(&tab)?)
             .filter(|p| {
                 p.revision.to_string() == visit.navigation_id
-                    && targets
-                        .iter()
-                        .any(|choice| choice.id == p.target.to_string())
+                    && targets.iter().any(|r| r.choice.id == p.target.to_string())
             })
             .map(|intent| {
                 if intent.target.to_string() != target {
@@ -225,11 +199,17 @@ impl Session {
                 Ok(intent.copy.to_string())
             })
             .transpose()?;
+        if !route.available && receipt.is_none() {
+            return Err(LabError::Locked);
+        }
         Ok(AddressMove {
             tab,
             revision: visit.navigation_id,
             url: visit.url,
-            target: choice,
+            target: route.choice.clone(),
+            available: route.available,
+            source_unlock,
+            target_unlock: route.unlock.clone(),
             receipt,
         })
     }
@@ -238,7 +218,12 @@ impl Session {
         let Ok(all) = self.intents() else {
             return vec![];
         };
-        let destinations = self.address_targets();
+        if all.is_empty() {
+            return vec![];
+        }
+        let (Ok(source_unlock), Ok(destinations)) = (self.move_unlock(), self.routes()) else {
+            return vec![];
+        };
         all.into_iter()
             .filter_map(|(id, intent)| {
                 let tab = id.to_string();
@@ -248,12 +233,15 @@ impl Session {
                 }
                 let target = destinations
                     .iter()
-                    .find(|d| d.id == intent.target.to_string())?;
+                    .find(|d| d.choice.id == intent.target.to_string())?;
                 Some(AddressMove {
                     tab,
                     revision: visit.navigation_id,
                     url: visit.url,
-                    target: target.clone(),
+                    target: target.choice.clone(),
+                    available: target.available,
+                    source_unlock: source_unlock.clone(),
+                    target_unlock: target.unlock.clone(),
                     receipt: Some(intent.copy.to_string()),
                 })
             })
@@ -276,6 +264,7 @@ impl Session {
     /// Stop an interrupted move without ever deleting the original or the copy.
     pub fn stop_address_move(&self, tab: String, receipt: String) -> Result<(), LabError> {
         let _guard = self.moving.lock().map_err(|_| LabError::Save)?;
+        self.require_unlocked()?;
         self.forget_move(uuid(&tab)?, uuid(&receipt)?)
     }
 }
