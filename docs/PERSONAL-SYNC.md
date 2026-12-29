@@ -226,11 +226,36 @@ docker cp mellow-relay:/data/backup-01.sqlite "$HOME/mellow-relay-01.sqlite"
 
 The relay uses SQLite’s [online backup API](https://www.sqlite.org/backup.html). Before publishing the file, the relay checks [database integrity](https://www.sqlite.org/pragma.html#pragma_integrity_check), references, stream positions and entry headers. Only a client with the keys can verify the encrypted contents. A recovery code cannot replace a missing database. A database backup alone cannot unlock your tabs.
 
+### Check the encrypted contents
+
+On a trusted x64 or ARM64 Linux computer, run the following command from the relay package. Use a copy of the backup and the recovery code that was active when you made it.
+
+```sh
+./mellow-rescue "$HOME/mellow-relay-01.sqlite" --check
+```
+
+Enter the code and each protected Space’s password at the hidden prompts. `mellow-rescue` reads every encrypted edit and rebuilds the tab lists in memory. It prints a line such as `Verified 76 edits in 3 streams.` Ordinary Spaces share one stream. Each isolated Space adds another. This check works offline, leaves the backup unchanged and doesn’t use up the recovery code. A successful check can’t tell you whether another device has newer edits.
+
+### Save a key for a protected Space
+
+**Optional.** You need the Space password to make a key file. Do this before you lose the password. The file lets you restore that Space from a backup without its original password. You still need the backup’s recovery code and a password or key file for every other protected Space.
+
+For **Protected Space 1**, choose a new file on private offline storage. Change the number to match the browser’s label. The example uses a drive mounted at `/media/private`.
+
+```sh
+./mellow-rescue "$HOME/mellow-relay-01.sqlite" --save-space-key 1 /media/private/space-1.key
+./mellow-rescue "$HOME/mellow-relay-01.sqlite" --check --space-key /media/private/space-1.key
+```
+
+Keep the file private, with mode `600` on a Linux filesystem. Store it separately from both the backup and the recovery code. Never upload it to your relay. **You can’t revoke a copy.** It works with earlier and later backups of the same Space on the same relay, even after changing the relay’s TLS key. Each backup still requires its own valid recovery code.
+
+To restore, append `--space-key /media/private/space-1.key` to either restore command below. Repeat `--space-key FILE` for each key file. Your original browser and relay keep their old passwords. After moving to the restored relay, make a fresh backup and new Space key files.
+
 ## Restore to a new relay
 
 **Stop the damaged relay. Keep its database, SQLite sidecar files and every browser profile.** An older snapshot can omit edits and still recognize a code or device you revoked later. Never put the old database back online. Offline edits stay on the original devices. Keep each local profile intact until you have compared its tabs with the restored copy.
 
-You need a trusted standalone backup, the recovery code that was active when you made the backup and the password for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
+You need a trusted standalone backup, the recovery code that was active when you made the backup and the password or [key file](#save-a-key-for-a-protected-space) for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
 
 1. Choose a new address or free port. For Tailscale, run `tailscale status --json | jq -r .Self.DNSName` on the new host. Omit the final dot when you enter the address below.
 2. On a **trusted x64 or ARM64 Linux computer**, run one command from the relay package. Replace the example address. Choose an output directory that does not exist.
@@ -245,7 +270,7 @@ You need a trusted standalone backup, the recovery code that was active when you
        --direct 192.168.1.8:8443
    ```
 
-3. Enter the recovery code and each requested Space password at the hidden prompts. The tool works offline. It reads the backup without changing it, creates a new relay identity and keys, then checks the restored contents by replaying them. A missing Space, incorrect password or failed check stops the restore.
+3. Enter the recovery code and each requested Space password at the hidden prompts. If you restore a Space with a key file, choose and confirm a new password for that Space. The tool works offline. It reads the backup without changing it, creates a new relay identity and keys, then checks the restored contents by replaying them. A missing Space, incorrect password, mismatched key file or failed check stops the restore.
 4. **Keep `mellow-restored/recovery-code.txt` on the trusted computer.** Transfer only the `relay` subdirectory to the new host. Keep it private with mode `700` on the directory and `600` on the files. If the host is the same trusted computer, use the directory in place.
 5. On the new host, use the restored directory. Adjust the path and IP below. For Tailscale, omit the `MELLOW_LISTEN` line. Use the same settings for future commands. You can restore a Docker backup on Linux with the direct TLS commands. Docker is optional for that restore.
 

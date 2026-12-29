@@ -305,7 +305,7 @@ If a protected Space locks during a move, unlock it and review the move again. A
 
 ## Test a protected Space
 
-From an ordinary Space, choose the Space name in the sidebar, then **New isolated Space**. Enter a name and choose **Set password…**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. There is no password reset or recovery key.
+From an ordinary Space, choose the Space name in the sidebar, then **New isolated Space**. Enter a name and choose **Set password…**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. The recovery code can’t unlock a protected Space. To prepare for a forgotten password, you can [save a separate key file](PERSONAL-SYNC.md#save-a-key-for-a-protected-space) for an offline restore. The file can’t unlock a Space in the browser.
 
 **Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
 
