@@ -350,3 +350,38 @@ fn snapshots_share_unchanged_tabs_without_changing_their_wire_format() {
     edit(&mut model, 4, Command::Close { id: id(1) });
     assert!(first.upgrade().is_none());
 }
+#[test]
+fn preview_positions_match_the_move_even_when_an_anchor_disappears() {
+    let mut m = Model::default();
+    for n in 1..=4 {
+        edit(&mut m, n, new(n));
+    }
+    let anchors = [None, Some(id(1)), Some(id(2)), Some(id(4)), Some(id(7))];
+    for before in anchors {
+        for after in anchors {
+            for parent in [Parent::Root(HOME), Parent::Essentials] {
+                let at = Placement {
+                    before,
+                    after,
+                    parent,
+                    space: HOME,
+                };
+                let preview = m.preview_move(id(2), id(2), at).unwrap();
+                let mut next = m.clone();
+                edit(
+                    &mut next,
+                    10,
+                    Command::Move {
+                        id: id(2),
+                        prior: id(2),
+                        at,
+                    },
+                );
+                assert_eq!(preview.parent, parent);
+                assert_eq!(next.children(parent)[preview.index], id(2));
+                assert!(!preview.separates_split);
+                assert_eq!(next.preview_move(id(2), id(2), at), Err(Conflict::Stale));
+            }
+        }
+    }
+}

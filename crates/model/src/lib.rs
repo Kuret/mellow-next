@@ -50,7 +50,29 @@ pub struct Placement {
     pub after: Option<Id>,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct MovePreview {
+    pub parent: Parent,
+    pub index: usize,
+    pub separates_split: bool,
+}
+
 impl Placement {
+    fn index(self, siblings: &[Id], exclude: Option<Id>) -> usize {
+        let find = |target: Id| {
+            siblings
+                .iter()
+                .filter(|v| Some(**v) != exclude)
+                .position(|v| *v == target)
+        };
+        self.before
+            .and_then(find)
+            .or_else(|| self.after.and_then(find).map(|i| i + 1))
+            .unwrap_or_else(|| {
+                siblings.len() - usize::from(exclude.is_some_and(|id| siblings.contains(&id)))
+            })
+    }
+
     pub fn end(space: Id) -> Self {
         Self {
             space,
@@ -413,14 +435,7 @@ impl Model {
 
     fn link(&mut self, id: Id, parent: Parent, at: Placement) {
         let list = self.children_mut(parent);
-        let index = at
-            .before
-            .and_then(|b| list.iter().position(|v| *v == b))
-            .or_else(|| {
-                at.after
-                    .and_then(|a| list.iter().position(|v| *v == a).map(|n| n + 1))
-            })
-            .unwrap_or(list.len());
+        let index = at.index(list, None);
         list.insert(index, id);
     }
 
@@ -450,13 +465,12 @@ impl Model {
         Ok(())
     }
 
-    fn move_item(
-        &mut self,
+    fn move_target(
+        &self,
         id: Id,
         prior: Revision,
         at: Placement,
-        rev: Revision,
-    ) -> Result<(), Conflict> {
+    ) -> Result<(Parent, Option<BTreeSet<Id>>), Conflict> {
         let current = &self.nodes.get(&id).ok_or(Conflict::Missing)?.parent;
         if current.revision != prior {
             return Err(Conflict::Stale);
@@ -469,10 +483,43 @@ impl Model {
         if matches!(parent, Parent::Folder(other) if subtree.contains(&other)) {
             return Err(Conflict::Cycle);
         }
-        let from = current.value;
-        if self.space_of(id) != Some(at.space) || parent == Parent::Essentials {
+        let leaving = self.space_of(id) != Some(at.space) || parent == Parent::Essentials;
+        Ok((parent, leaving.then_some(subtree)))
+    }
+
+    /// Use the same neighbor precedence and cycle checks as a committed move.
+    /// The moving item does not take up a place in its destination list.
+    pub fn preview_move(
+        &self,
+        id: Id,
+        prior: Revision,
+        at: Placement,
+    ) -> Result<MovePreview, Conflict> {
+        let (parent, leaving) = self.move_target(id, prior, at)?;
+        let separates_split = leaving.is_some_and(|removed| {
+            self.grids
+                .values()
+                .any(|grid| removed.iter().any(|tab| grid.tree.contains(*tab)))
+        });
+        Ok(MovePreview {
+            parent,
+            index: at.index(self.children(parent), Some(id)),
+            separates_split,
+        })
+    }
+
+    fn move_item(
+        &mut self,
+        id: Id,
+        prior: Revision,
+        at: Placement,
+        rev: Revision,
+    ) -> Result<(), Conflict> {
+        let (parent, leaving) = self.move_target(id, prior, at)?;
+        if let Some(subtree) = leaving {
             self.prune_grids(&subtree, rev);
         }
+        let from = self.nodes[&id].parent.value;
         self.children_mut(from).retain(|v| *v != id);
         self.link(id, parent, at);
         self.node_mut(&id).unwrap().parent = Field::new(parent, rev);
