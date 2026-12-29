@@ -95,14 +95,31 @@ def locate(alive):
     window = wait_for(find, 30)
     checked("xdotool", "windowactivate", "--sync", window)
     time.sleep(0.5)
-    geometry = dict(
-        line.split("=", 1)
-        for line in checked("xdotool", "getwindowgeometry", "--shell", window)
-        .decode()
-        .splitlines()
+    return window, *client_rect(window)
+
+
+def client_rect(window):
+    # Some xdotool versions count Openbox's frame offset twice. xwininfo
+    # translates the client origin directly to root coordinates.
+    info = checked("env", "LC_ALL=C", "xwininfo", "-id", window).decode(
+        errors="replace"
     )
-    left, top, width, height = (int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
-    return window, left, top, width, height
+    values = {}
+    for line in info.splitlines():
+        key, sep, value = line.strip().partition(":")
+        if sep and key in (
+            "Absolute upper-left X",
+            "Absolute upper-left Y",
+            "Width",
+            "Height",
+        ):
+            values[key] = int(value.strip())
+    return (
+        values["Absolute upper-left X"],
+        values["Absolute upper-left Y"],
+        values["Width"],
+        values["Height"],
+    )
 
 
 def check_wheel(key, left, top, width, height, window, snapshot, pixel):

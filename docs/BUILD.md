@@ -266,7 +266,7 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
-Use the desktop ZIP with `mellow-desktop.exe` to check playback under Wine. Install the [Linux sound test dependencies](#linux-page-audio), Xvfb, xauth, xdotool, xprop, Openbox and Pillow with XCB support. Install Wine’s PulseAudio driver. The test plays a local video in full screen, then mutes and unmutes the tab. It checks for silence after closing the tab.
+Use the desktop ZIP with `mellow-desktop.exe` to check playback under Wine. Install the [Linux sound test dependencies](#linux-page-audio), Xvfb, xauth, xdotool, xprop, xwininfo, Openbox and Pillow with XCB support. Install Wine’s PulseAudio driver. The test plays a local video in full screen, then mutes and unmutes the tab. It checks for silence after closing the tab.
 
 ```sh
 scripts/test-audio.sh target/dist/Mellow-Next-Windows.zip --windows Chromium
@@ -300,7 +300,7 @@ Times are in milliseconds from launch. The test records the helper version, loop
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). Before either engine uses shared textures, a [disposable process](../crates/host/src/pipe/texture_probe.rs) sends a test pattern between two Direct3D devices and checks the pixels. If the process crashes, returns a failure or takes more than four seconds, both engines use the ordinary pixel path for the rest of the session. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
 
-On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The next two check sign-in mode and linked input in both engines. The two `--device-sites` runs check a long Windows data path, ordinary and isolated sign-ins, locking, a restart and clearing site data. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
+On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xwininfo, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The next two check sign-in mode and linked input in both engines. The two `--device-sites` runs check a long Windows data path, ordinary and isolated sign-ins, locking, a restart and clearing site data. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
@@ -519,7 +519,7 @@ The listing follows the [Desktop Entry format](https://specifications.freedeskto
 
 ### Run on X11
 
-The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Openbox session and keyring. It needs Xvfb, xauth, xprop, xdotool, Openbox with its themes, D-Bus, GNOME Keyring and Pillow with XCB support. Use a Vulkan driver that works on Xvfb. We ran the tests with Mesa’s Lavapipe.
+The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Openbox session and keyring. It needs Xvfb, xauth, xprop, xwininfo, xdotool, Openbox with its themes, D-Bus, GNOME Keyring and Pillow with XCB support. Use a Vulkan driver that works on Xvfb. We ran the tests with Mesa’s Lavapipe.
 
 ```sh
 export MELLOW_BIN=/absolute/path/to/Mellow-Next

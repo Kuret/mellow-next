@@ -17,6 +17,7 @@ from x11_test import (
     check_linked,
     check_site_data,
     check_wheel,
+    client_rect,
     locate,
     start_x,
 )
@@ -57,16 +58,8 @@ def demo(start):
 
     def shown(window, color):
         focus(window)
-        box = dict(
-            line.split("=", 1)
-            for line in checked("xdotool", "getwindowgeometry", "--shell", window)
-            .decode()
-            .splitlines()
-        )
-        center = tuple(
-            int(box[p]) + int(box[span]) // 2
-            for p, span in [("X", "WIDTH"), ("Y", "HEIGHT")]
-        )
+        left, top, width, height = client_rect(window)
+        center = (left + width // 2, top + height // 2)
         wait_for(
             lambda: matches(
                 ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel(center),
