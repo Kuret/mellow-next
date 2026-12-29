@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
-    use mellow_sync::restore::{restore, restore_direct, verify};
+    use mellow_sync::restore::{SpaceKeys, restore, restore_direct};
     use mellow_wire::link::{LinkCode, Transport};
     use std::{env, path::Path};
     use zeroize::Zeroizing;
@@ -27,7 +27,7 @@ fn main() -> anyhow::Result<()> {
     {
         let input = Path::new(input);
         ensure!(input.is_file(), "Choose a standalone backup file.");
-        let report = verify(input, &read_code()?, password)?;
+        let report = SpaceKeys::default().verify(input, &read_code()?, password)?;
         println!(
             "Verified {} edits in {} streams.",
             report.entries, report.streams

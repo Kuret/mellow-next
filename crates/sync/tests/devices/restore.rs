@@ -7,7 +7,7 @@ use mellow_relay::{Log, credential_digest};
 use mellow_sync::{
     Client, Key,
     devices::{Backup, DeviceError, Recovering},
-    restore::{restore, verify},
+    restore::{SpaceKeys, restore, save_space_key},
 };
 use mellow_wire::link::LinkCode;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
@@ -114,7 +114,7 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
     let target = host.path().join("restore");
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
-    let report = verify(&backup, &code, |id| {
+    let report = SpaceKeys::default().verify(&backup, &code, |id| {
         assert_eq!(id, protected.id);
         Ok(SECRET.to_string().into())
     })?;
@@ -268,8 +268,16 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
             Ok(password.to_owned().into())
         })
     };
-    assert!(verify(&snapshot, &wrong, |_| unreachable!()).is_err());
-    assert!(verify(&snapshot, &active, |_| Ok(SECRET.to_string().into())).is_err());
+    assert!(
+        SpaceKeys::default()
+            .verify(&snapshot, &wrong, |_| unreachable!())
+            .is_err()
+    );
+    assert!(
+        SpaceKeys::default()
+            .verify(&snapshot, &active, |_| Ok(SECRET.to_string().into()))
+            .is_err()
+    );
     let bad_code = run(&wrong, SECRET).unwrap_err();
     assert!(bad_code.to_string().contains("recovery code"));
     let bad_password = run(&active, "this is a different secret").unwrap_err();
@@ -334,7 +342,9 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
     Log::verify_backup(&file)?;
     let output = tempdir()?;
     let target = output.path().join("restored");
-    let checked = verify(&file, &code, |_| unreachable!()).unwrap_err();
+    let checked = SpaceKeys::default()
+        .verify(&file, &code, |_| unreachable!())
+        .unwrap_err();
     assert!(checked.to_string().contains("authenticate edit"));
     let damaged = restore(&file, &target, NEXT, &code, |_| unreachable!()).unwrap_err();
     assert!(damaged.to_string().contains("authenticate edit"));
@@ -349,7 +359,11 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
     );
     let extra = source.path().join("orphaned.sqlite");
     relay.backup(&extra)?;
-    assert!(verify(&extra, &code, |_| unreachable!()).is_err());
+    assert!(
+        SpaceKeys::default()
+            .verify(&extra, &code, |_| unreachable!())
+            .is_err()
+    );
     assert!(restore(&extra, &target, NEXT, &code, |_| unreachable!()).is_err());
     assert_eq!(fs::read_dir(output.path())?.count(), 0);
     Ok(())
@@ -431,5 +445,105 @@ async fn migrate_between_proxy_and_direct_transport_via_a_fresh_relay() -> Resul
         final_device.client.snapshot().model
     );
     server.abort();
+    Ok(())
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_space_keys_are_separate_from_one_another_and_the_recovery_code() -> Result<()> {
+    let (source, peer) = setup().await;
+    let code = reserve(&peer).await;
+    let account = peer.profile.binding.stream;
+    let (first, key) = Key::protect_space(account, SECRET)?;
+    let (isolated, work) = peer.client.isolated_space_key(None)?;
+    let (last, other) = Key::protect_space(account, SECRET)?;
+    let root = tempdir()?;
+    let mut profiles = vec![];
+    let mut dirs = vec![];
+    for (entry, key) in [(&first, &key), (&isolated, &work), (&last, &other)] {
+        peer.client.edit(Command::Protect(entry.clone()))?;
+        let dir = tempdir()?;
+        let profile = peer.child(&dir, child(&peer, entry), &key.encode()).await;
+        profile.edit(page())?;
+        settle(&profile, 1).await;
+        profiles.push(profile);
+        dirs.push(dir);
+    }
+    settle(&peer.client, 3).await;
+    let log = Log::open(&source.path().join("relay.sqlite"))?;
+    let snapshot = root.path().join("backup.sqlite");
+    log.backup(&snapshot)?;
+    let bytes = fs::read(&snapshot)?;
+    let file = root.path().join("key");
+    let password = |_: Id| Ok(SECRET.to_string().into());
+    assert!(save_space_key(&snapshot, &code, 0, &file, |_| unreachable!()).is_err());
+    assert!(save_space_key(&snapshot, &code, 3, &file, |_| unreachable!()).is_err());
+    assert!(
+        save_space_key(&snapshot, &code, 2, &file, |_| Ok("An incorrect password"
+            .to_string()
+            .into()))
+        .is_err()
+    );
+    assert!(!file.exists());
+    save_space_key(&snapshot, &code, 2, &file, |id| {
+        assert_eq!(id, last.id);
+        password(id)
+    })?;
+    private(&file, 0o600);
+    let sealed = fs::read_to_string(&file)?;
+    for item in [
+        SECRET,
+        &other.encode(),
+        &peer.profile.key,
+        &code,
+        &last.id.to_string(),
+        "control.test",
+    ] {
+        assert!(!sealed.contains(item));
+    }
+    assert!(save_space_key(&snapshot, &code, 2, &file, |_| unreachable!()).is_err());
+    assert_eq!(fs::read_to_string(&file)?, sealed);
+    assert_eq!(fs::read(&snapshot)?, bytes);
+    profiles[2].edit(page())?;
+    settle(&profiles[2], 2).await;
+    let later = root.path().join("later.sqlite");
+    log.backup(&later)?;
+    let mut keys = SpaceKeys::default();
+    keys.add(&file)?;
+    assert!(keys.add(&file).is_err());
+    let mut asked = vec![];
+    let report = keys.verify(&later, &code, |id| {
+        asked.push(id);
+        password(id)
+    })?;
+    assert_eq!(asked, [first.id]);
+    assert_eq!((report.streams, report.entries), (4, 7));
+    let before = root.path().join("other-key");
+    save_space_key(&later, &code, 1, &before, password)?;
+    let mut keys = SpaceKeys::default();
+    keys.add(&file)?;
+    keys.add(&before)?;
+    keys.verify(&snapshot, &code, |_| unreachable!())?;
+
+    // Renumbering the second key cannot recover the first Space, even
+    // when the same password was used to protect both.
+    fs::write(&file, sealed.replacen(":2:", ":1:", 1))?;
+    let mut wrong = SpaceKeys::default();
+    wrong.add(&file)?;
+    assert!(wrong.verify(&snapshot, &code, |_| unreachable!()).is_err());
+    fs::write(&file, sealed.replacen(":2:", ":3:", 1))?;
+    let mut unused = SpaceKeys::default();
+    unused.add(&file)?;
+    assert!(unused.verify(&snapshot, &code, password).is_err());
+    let planted = root.path().join("link");
+    std::os::unix::fs::symlink(&file, &planted)?;
+    assert!(SpaceKeys::default().add(&planted).is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+    assert!(SpaceKeys::default().add(&file).is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    fs::write(
+        &file,
+        format!("mellow-space-backup-v1:1:{}\n", "a".repeat(600)),
+    )?;
+    assert!(SpaceKeys::default().add(&file).is_err());
+    assert_eq!(fs::read(&snapshot)?, bytes);
     Ok(())
 }

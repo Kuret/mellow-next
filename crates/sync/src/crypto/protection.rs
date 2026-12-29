@@ -133,11 +133,102 @@ impl Key {
     }
 }
 
+// A separate offline file contains the password-derived wrapping key
+// encrypted for this vault and this exact directory entry. Never write it
+// into the journal, a checkpoint, the server backup or the new relay.
+#[cfg(all(feature = "restore", target_os = "linux"))]
+impl Key {
+    pub(crate) fn make_backup_key(
+        &self,
+        parent: Stream,
+        entry: &ProtectedSpace,
+        password: &str,
+    ) -> Result<Zeroizing<String>> {
+        ensure!(entry.format == ProtectedSpace::PASSWORD && entry.valid());
+        let wrapper = wrapping_key(password, &entry.salt)?;
+        // Authenticate the password before issuing any recovery material.
+        wrapper.unwrap_space_key(parent, entry)?;
+        let value = Zeroizing::new(wrapper.encode());
+        Ok(Zeroizing::new(self.seal(
+            ("mellow-space-backup", 1, parent, entry),
+            &*value,
+        )?))
+    }
+
+    pub(crate) fn recover_backup_key(
+        &self,
+        parent: Stream,
+        entry: &ProtectedSpace,
+        sealed: &str,
+    ) -> Result<Key> {
+        ensure!(entry.format == ProtectedSpace::PASSWORD && entry.valid());
+        let value =
+            Zeroizing::new(self.open::<String>(("mellow-space-backup", 1, parent, entry), sealed)?);
+        // Verify even an empty Space against the original password envelope.
+        Self::decode(&value)?.unwrap_space_key(parent, entry)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const PASS: &str = "the river café by the old station";
+
+    #[cfg(all(feature = "restore", target_os = "linux"))]
+    #[test]
+    fn an_offline_file_needs_the_right_vault_and_exact_protected_directory_entry() -> Result<()> {
+        let parent = Stream {
+            server: Id::new_v4(),
+            scope: Id::new_v4(),
+            epoch: Id::new_v4(),
+        };
+        let vault = Key::generate();
+        let (entry, key) = Key::protect_space(parent, PASS)?;
+        let (other, _) = Key::protect_space(parent, PASS)?;
+        let (isolated, _) = vault.isolate_space(parent)?;
+        assert!(
+            vault
+                .make_backup_key(parent, &entry, "a different password")
+                .is_err()
+        );
+        assert!(vault.make_backup_key(parent, &isolated, PASS).is_err());
+        let file = vault.make_backup_key(parent, &entry, PASS)?;
+        assert!(file != vault.make_backup_key(parent, &entry, PASS)?);
+        assert!(vault.recover_backup_key(parent, &entry, &file)?.0 == key.0);
+        assert!(vault.recover_backup_key(parent, &other, &file).is_err());
+        assert!(vault.recover_backup_key(parent, &isolated, &file).is_err());
+        assert!(
+            Key::generate()
+                .recover_backup_key(parent, &entry, &file)
+                .is_err()
+        );
+        assert!(
+            vault
+                .recover_backup_key(
+                    Stream {
+                        epoch: Id::new_v4(),
+                        ..parent
+                    },
+                    &entry,
+                    &file
+                )
+                .is_err()
+        );
+        assert!(vault.open_isolated(parent, &entry).is_err());
+        // A caller with only the vault can create a valid outer envelope.
+        // The independent inner check must still fail.
+        let unrelated = vault.seal(
+            ("mellow-space-backup", 1, parent, &entry),
+            &Key::generate().encode(),
+        )?;
+        assert!(
+            vault
+                .recover_backup_key(parent, &entry, &unrelated)
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn passwords_use_normalized_character_counts_without_trimming() {

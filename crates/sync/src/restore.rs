@@ -2,10 +2,12 @@
 //! keys stay in the restoring process. Neither endpoint is contacted.
 mod copy;
 mod replay;
+mod space;
+
+pub use space::{SpaceKeys, save_space_key};
 
 use crate::restore::replay::Source;
 use anyhow::{Context, Result, ensure};
-use mellow_model::{Command, ProtectedSpace};
 use mellow_relay::{Archive, Rebuild};
 use mellow_wire::{
     Id,
@@ -38,50 +40,39 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Decrypt and replay the entire snapshot on this machine. Reading a
-/// recovery ticket from the offline archive never redeems it on the relay.
-pub fn verify(
-    backup: &Path,
-    recovery_code: &str,
-    mut password: impl FnMut(Id) -> Result<Zeroizing<String>>,
-) -> Result<Report> {
-    let code =
-        LinkCode::parse_recovery(recovery_code).context("Enter a Mellow Next recovery code.")?;
-    Archive::read(backup, code.ticket(), |archive| {
-        let source = Source::open(archive, &code)?;
-        let state = source.replay(source.account, &source.vault, |_, _| Ok(()))?;
-        let info = archive.snapshot();
-        ensure!(
-            info.streams == 1 + state.model.protected.len() as u64,
-            "The list of Spaces in the backup is incomplete."
-        );
-        let mut entries = state.entries;
-        for entry in &state.model.protected {
-            let key = if entry.format == ProtectedSpace::PASSWORD {
-                let secret = password(entry.id)?;
-                crate::Key::open_space(source.account, entry, &secret)
-                    .map_err(|_| anyhow::anyhow!("Check the Space password and the backup."))?
-            } else {
-                source.vault.open_isolated(source.account, entry)?
-            };
-            let stream = copy::child(source.account, entry);
-            entries += source
-                .replay(stream, &key, |_, edit| {
-                    ensure!(
-                        !matches!(edit, Command::Protect(_)),
-                        "Nested isolated Spaces cannot be restored."
-                    );
-                    Ok(())
-                })?
-                .entries;
-        }
-        ensure!(entries == info.entries, "Some edits could not be verified.");
-        Ok(Report {
-            server: source.account.server,
-            streams: info.streams,
-            entries,
+impl SpaceKeys {
+    /// Decrypt and replay the entire snapshot on this machine. Reading a
+    /// recovery ticket from the offline archive never redeems it on the relay.
+    pub fn verify(
+        mut self,
+        backup: &Path,
+        recovery_code: &str,
+        mut password: impl FnMut(Id) -> Result<Zeroizing<String>>,
+    ) -> Result<Report> {
+        let code = LinkCode::parse_recovery(recovery_code)
+            .context("Enter a Mellow Next recovery code.")?;
+        Archive::read(backup, code.ticket(), |archive| {
+            let source = Source::open(archive, &code)?;
+            let state = source.replay(source.account, &source.vault, |_, _| Ok(()))?;
+            let info = archive.snapshot();
+            ensure!(
+                info.streams == 1 + state.model.protected.len() as u64,
+                "The list of Spaces in the backup is incomplete."
+            );
+            let mut entries = state.entries;
+            for entry in &state.model.protected {
+                let (key, _) = self.open(&source, entry, &mut password)?;
+                entries += source.verify_space(entry, &key)?;
+            }
+            self.finish()?;
+            ensure!(entries == info.entries, "Some edits could not be verified.");
+            Ok(Report {
+                server: source.account.server,
+                streams: info.streams,
+                entries,
+            })
         })
-    })
+    }
 }
 
 /// Restore to a new direct TLS identity regardless of the old transport.
