@@ -46,6 +46,7 @@ mellow-update = { path = "../update", default-features = false }
 tokio = { workspace = true, features = ["io-util"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["net"] }
 block2 = "0.6.2"
 mellow-blocking = { workspace = true, features = ["webkit"], optional = true }
 objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
@@ -63,7 +64,7 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 gpui_renderer_wgpu = "=0.3.0"
 ash = { version = "0.38", default-features = false }
-rustix = { version = "1", features = ["fs", "process", "time"] }
+rustix = { version = "1", features = ["fs", "net", "process", "time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 arboard = { version = "3.7.0", default-features = false }
 raw-window-handle = "0.6"
@@ -71,6 +72,7 @@ gpui_renderer_d3d11 = "=0.3.0"
 winreg = "0.56"
 windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop",
+  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
   "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"
 ] }
 [build-dependencies]
