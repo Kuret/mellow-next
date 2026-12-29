@@ -367,9 +367,29 @@ In a [five-window test](BUILD.md#time-sync-while-a-page-helper-is-suspended), th
 
 A longer run used five Chromium windows on Hyprland with [simulated delay and packet loss](#mixed-edits-with-packet-loss) over direct TLS. In each round, the window that opened the tabs had its page helper suspended for six edits. Two windows took turns making edits. The helper resumed after both tabs closed. All 10,000 edits appeared on every other window within one second. The p95 was 192.94 ms, the p99 was 445.45 ms and the slowest took 770.82 ms. The 6,000 edits made during suspension had a p95 of 192.46 ms. No connection dropped.
 
+Four more runs each covered 10,000 edits, including 6,000 during a suspension. Each ran on one Linux machine with separate Hyprland windows, real page helpers and a direct TLS connection per window. Every edit appeared on all the other sidebars within a second. No client reconnected.
+
+| Engine | Windows | Simulated link | Median | p95 | p99 | Slowest | p95 while suspended |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Chromium | 2 | 45 ms delay, 5 ms jitter, 0.4% loss | 125.74 ms | 151.60 ms | 222.69 ms | 735.05 ms | 151.91 ms |
+| Gecko | 5 | 45 ms delay, 5 ms jitter, 0.4% loss | 155.39 ms | 181.75 ms | 440.33 ms | 760.05 ms | 181.66 ms |
+| Gecko | 2 | 100–150 ms round trip | 166.75 ms | 189.21 ms | 201.66 ms | 224.04 ms | 186.42 ms |
+| Chromium | 5 | 100–150 ms round trip | 190.07 ms | 217.17 ms | 228.41 ms | 366.63 ms | 216.30 ms |
+
+Each row uses the slowest other sidebar for each edit. The last column covers only the edits made while the helper was suspended. These runs don’t measure the time to refresh a physical display or wake a sleeping device.
+
 #### From a gesture to a visible edit
 
 In a [local timing build](BUILD.md#trace-an-edit-through-sync), five Gecko windows on Linux connected over direct TLS to the test relay with a simulated 100–150 ms round trip. Over 40 mixed edits, the p95 times from the gesture were 6.95 ms for the local save, 79.26 ms for the relay commit, 150.66 ms for the last receiver commit and 215.07 ms for the last visible sidebar change. Each percentile covers a different set of timings, so subtracting them would give a misleading breakdown for any one edit.
+
+The two Chromium runs above also recorded all four stages for every edit. Each column gives the p95 time since the gesture.
+
+| Windows | Local save | Relay commit | Last receiver commit | Last visible change |
+|---|---:|---:|---:|---:|
+| 2 | 7.04 ms | 58.33 ms | 107.05 ms | 151.60 ms |
+| 5 | 7.25 ms | 80.06 ms | 152.78 ms | 217.17 ms |
+
+Two examples from the two-window Chromium run with packet loss show how much time can pass between a commit and the first visible change. On the slowest open, the relay committed at 643.62 ms. The other sidebar showed the tab at 735.05 ms. On one close, the receiver committed at 73.70 ms, but the first capture showing the change arrived at 618.82 ms. A single screen capture in that trial took 516.45 ms. The capture time limits what we can say about when the sidebar first displayed the change.
 
 ### Camera tool check
 
