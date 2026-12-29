@@ -190,6 +190,12 @@ impl ComparisonInput {
             },
         )
     }
+    pub fn sample_text(&self, pane: i32, x: f64, y: f64) -> ComparisonBatch {
+        self.update(|replay, now| match Point::from_ratio(x, y) {
+            Some(at) => replay.sample_text(now, pane as usize, at),
+            None => replay.stop(pane as usize, Reason::Layout),
+        })
+    }
     pub fn answer(&self, pane: i32, json: String) -> ComparisonBatch {
         self.update(|replay, now| match Reply::parse(&json) {
             Some(r) => replay.answer(now, pane as usize, r),
@@ -296,6 +302,31 @@ mod tests {
         );
         assert!(input.pause().steps.is_empty());
         assert_eq!(input.resume(0).leader, 0);
+    }
+    #[test]
+    fn sample_requests_only_exchange_probes_in_two_rounds() {
+        let input = ComparisonInput::new(true);
+        assert!(input.sample_text(0, 0.8, 0.3).steps.is_empty());
+        let first = input.sample_text(1, 0.8, 0.3);
+        assert_eq!(first.steps.len(), 1);
+        assert_eq!(first.steps[0].pane, 1);
+        let second = input.answer(1, answer(&first.steps[0]));
+        assert_eq!(second.steps.len(), 1);
+        assert_eq!(second.steps[0].pane, 0);
+        let insert = input.answer(0, answer(&second.steps[0]));
+        assert_eq!(insert.steps.len(), 2);
+        for step in first.steps.iter().chain(&second.steps).chain(&insert.steps) {
+            assert!(step.action == ComparisonAction::Inspect);
+            assert!(!step.question.as_ref().unwrap().contains("Café"));
+        }
+        for step in insert.steps.iter().rev() {
+            assert!(step.question.as_ref().unwrap().contains("InsertSample"));
+            assert!(input.answer(step.pane, answer(step)).steps.is_empty());
+        }
+        assert!(input.settled());
+        let invalid = input.sample_text(1, f64::NAN, 0.5);
+        assert_eq!(invalid.reason, Some(ComparisonPause::Layout));
+        assert!(invalid.steps.is_empty());
     }
     #[test]
     fn native_messages_cannot_inject_commands() {
