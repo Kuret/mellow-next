@@ -258,6 +258,7 @@ def trial(root, args, trace, traffic):
                 destination=destination,
                 position=position,
                 middle=lambda: checked("xdotool", "mousedown", "2", "mouseup", "2"),
+                toggle=(lambda: key("ctrl+b")) if args.hidden else None,
             )
 
 
@@ -267,6 +268,10 @@ def main():
     parser.add_argument("--clients", choices=[2, 5], type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--pairs", type=int, default=10)
+    workload.add_argument(
+        "--hidden", type=int, metavar="PAIRS",
+        help="Reveal a collapsed sidebar one second after each edit",
+    )
     workload.add_argument("--resume", type=int)
     workload.add_argument("--upload", type=int)
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
@@ -276,13 +281,15 @@ def main():
     args = parser.parse_args()
     sync_only = args.resume is not None or args.upload is not None
     if sync_only and args.engine is not None:
-        parser.error("Resume and upload trials do not load pages. Use --engine with --pairs.")
+        parser.error("Resume and upload trials do not load pages. Use --engine with --pairs or --hidden.")
     if not sync_only and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
         parser.error("Choose between 1 and 1,000 resume trials.")
     if args.upload is not None and not 1 <= args.upload <= 1000:
         parser.error("Choose between 1 and 1,000 upload trials.")
+    if args.hidden is not None:
+        args.pairs = args.hidden
     if not 1 <= args.pairs <= 10000:
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
@@ -298,6 +305,8 @@ def main():
     peer = "receiver" if args.resume else "sender"
     if args.upload:
         field, peer = "upload_us", "receiver"
+    if args.hidden:
+        field, peer = "reveal_us", "receiver"
     result = {
         "clients": args.clients,
         "engine": args.engine,
@@ -308,6 +317,8 @@ def main():
         "traffic": traffic,
         "overall": describe(rows, field),
     }
+    if args.hidden:
+        result["hidden"] = describe(rows, "hidden_us")
     for label, windows in (("Windows_Wine", True), ("Linux", False)):
         if args.upload:
             # One author outside the measured windows. Report the slowest
