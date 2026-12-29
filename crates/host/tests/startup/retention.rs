@@ -8,7 +8,9 @@ use std::{
 };
 
 fn helper() -> Result<PathBuf> {
-    let path = PathBuf::from(env::var_os("MELLOW_GECKO").context("Set MELLOW_GECKO")?);
+    let path = PathBuf::from(
+        env::var_os("MELLOW_GECKO").context("Set MELLOW_GECKO to the packaged gecko/firefox.")?,
+    );
     let launcher = path.canonicalize()?;
     let binary = path.with_file_name("firefox-bin").canonicalize().ok();
     // A worker thread launches the helper. Look only at this test's

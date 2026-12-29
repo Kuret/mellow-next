@@ -566,6 +566,12 @@ The `--device-sites` tests use a private Secret Service keyring and a new deskto
 
 To check scheduled clearing on Linux, set `MELLOW_TEST_CLOCK` to the absolute path of your installed `libfaketime.so.1` and run the `--persistent` test above. Repeat with `--mixed`. The test advances the desktop process clock by two days on one restart. The browser helpers, the relay and the host keep their normal clocks. Do not change the system clock.
 
+### Check closed Gecko tabs
+
+On Linux, set `MELLOW_GECKO` to the packaged `gecko/firefox`. Run `cargo test --locked -p mellow-host --test startup -- --ignored --exact retention::gecko_releases_closed_windows --nocapture` on its own so the test sees only one Gecko parent. Run it again with `MELLOW_GECKO_WAYLAND=0` to test headless rendering. Set `MELLOW_TEST_BURSTS=5` for five rounds on one profile.
+
+Each round opens and closes 100 local pages in sequence. The test samples the Gecko parent through `/proc` and allows up to a minute for ordinary cleanup. After cleanup, the parent can use up to 256 MiB more resident memory and 32 more file descriptors than it used after the first page. The same parent must still open another page. The limits allow for caches and allocator overhead. They do not measure peak memory or child processes.
+
 ### Check startup DNS
 
 Run `python3 scripts/test-startup-dns.py /path/to/Mellow-Next` on Linux with the unpacked browser package. Use an unprivileged user account with Python 3.12 or later, user namespaces, bubblewrap, iproute2 and `getent`.
