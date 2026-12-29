@@ -5,10 +5,11 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-ladybird-guide = []
+ladybird-guide = ["dep:base64"]
 
 [dependencies]
 anyhow.workspace = true
+base64 = { workspace = true, optional = true }
 axum = "0.8"
 serde.workspace = true
 tokio.workspace = true

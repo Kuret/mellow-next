@@ -7,7 +7,10 @@ publish.workspace = true
 [features]
 # The native target accepts only a built-in guide. The Linux site lab
 # can use a developer's files inside a private network namespace.
-ladybird-guide = ["mellow-host/ladybird-guide", "mellow-probe/ladybird-guide"]
+ladybird-guide = [
+  "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
+  "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo",
+]
 ladybird-site = ["mellow-host/ladybird-comparison"]
 ladybird-lab = ["ladybird-site", "mellow-host/ladybird-profiles"]
 
@@ -30,6 +33,9 @@ tokio = { workspace = true, features = ["io-util"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
+  "std", "block2", "objc2-app-kit", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"
+] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["block2", "NSNotification", "NSOperation", "NSString"] }
