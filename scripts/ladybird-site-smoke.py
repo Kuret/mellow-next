@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the interactive site launcher without touching a host display."""
 
+import argparse
 import subprocess as sp
 import tempfile
 import time
@@ -11,7 +12,6 @@ from PIL import Image
 from wayland_test import ROOT, checked, has_pointer, headless_display, wait_for
 
 WIDTH, HEIGHT = 1820, 960
-COMMAND = ROOT / "scripts/ladybird-window.sh"
 POINTER = ROOT / "target/debug/examples/smoke-pointer"
 
 
@@ -41,36 +41,75 @@ def matches(image, color, panes):
     return all(bytes(image.getpixel((x, 389))[:3]).hex() == color for x in panes)
 
 
-def interactive(work, site):
+def controls(send, check):
+    def background(value):
+        check(lambda image: matches(image, value, [350, 765, 1150, 1590]))
+
+    background("0878b3")
+    # Give all engines time to install the page listeners.
+    time.sleep(0.6)
+    send(f"move 1610 120 {WIDTH} {HEIGHT}")
+    background("5544cc")
+    send("press")
+    send("release")
+    background("13ab6c")
+    time.sleep(0.4)
+    background("13ab6c")
+
+
+def guide(send, check):
+    # The paragraph in the guide wraps differently in each engine.
+    # Check the final marker in each list, independent of its text position.
+    edges = [232, 628, 1024, 1420]
+    green = bytes.fromhex("20594b")
+
+    def buttons(x, color):
+        check(
+            lambda image: all(
+                bytes(image.getpixel((left + x, 336))[:3]) == color for left in edges
+            )
+        )
+
+    def last_stop(image, left):
+        region = image.crop((left + 22, 500, left + 38, 815))
+        return region.convert("RGB").tobytes().count(green) >= 16
+
+    buttons(52, green)
+    time.sleep(0.5)
+    send(f"move 1700 340 {WIDTH} {HEIGHT}")
+    buttons(229, bytes.fromhex("ffffff"))
+    send("press")
+    send("release")
+    buttons(229, green)
+    check(lambda image: not any(last_stop(image, left) for left in edges))
+    send(f"move 1570 622 {WIDTH} {HEIGHT}")
+    send("wheel 8")
+    check(lambda image: all(last_stop(image, left) for left in edges))
+    send("wheel -8")
+    check(lambda image: not any(last_stop(image, left) for left in edges))
+
+
+def interactive(work, site, command, exercise):
     with headless_display(work, WIDTH, HEIGHT) as start:
         pointer = start("pointer", POINTER, work, stdin=sp.PIPE)
         wait_for(has_pointer)
-        browser = start("sample", COMMAND, "--site", site)
+        browser = start("sample", command, "--site", site)
 
         def send(action):
             pointer.stdin.write((action + "\n").encode())
             pointer.stdin.flush()
             time.sleep(0.1)
 
-        def check(color):
+        def check(predicate):
             def each_pane():
                 if browser.poll() is not None:
                     raise RuntimeError((work / "sample").read_text()[-800:])
                 with Image.open(BytesIO(checked("grim", "-"))) as image:
-                    return matches(image, color, [350, 765, 1150, 1590])
+                    return predicate(image)
 
             wait_for(each_pane, seconds=45)
 
-        check("0878b3")
-        # Give all engines time to install the page listeners.
-        time.sleep(0.6)
-        send(f"move 1610 120 {WIDTH} {HEIGHT}")
-        check("5544cc")
-        send("press")
-        send("release")
-        check("13ab6c")
-        time.sleep(0.4)
-        check("13ab6c")
+        exercise(send, check)
         # The outer compositor and its nested Wayland client both have
         # to bind the new keyboard before the keystroke.
         checked("wtype", "-s", "450", "-k", "Escape", "-s", "300")
@@ -78,11 +117,11 @@ def interactive(work, site):
             raise RuntimeError("The comparison did not close cleanly.")
 
 
-def capture(work, site, zoom, expected):
+def capture(work, site, command, zoom, expected):
     path = work / f"two engines {zoom}.png"
     sp.run(
         [
-            COMMAND,
+            command,
             "--site",
             site,
             "--engines",
@@ -106,6 +145,16 @@ def capture(work, site, zoom, expected):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--kit", type=Path, help="directory of the extracted Mellow-Ladybird lab"
+    )
+    args = parser.parse_args()
+    command = (
+        args.kit.resolve() / "Mellow-Ladybird"
+        if args.kit
+        else ROOT / "scripts/ladybird-window.sh"
+    )
     sp.run(
         [
             "cargo",
@@ -123,9 +172,14 @@ def main():
         root = Path(work)
         site = root / "example site"
         sample(site)
-        capture(root, site, 100, "0878b3")
-        capture(root, site, 125, "4b3573")
-        interactive(root, site)
+        capture(root, site, command, 100, "0878b3")
+        capture(root, site, command, 125, "4b3573")
+        interactive(root, site, command, controls)
+        if args.kit:
+            trial = root / "guide"
+            trial.mkdir()
+            interactive(trial, args.kit.resolve() / "example", command, guide)
+            print("The guide switched walks and scrolled both ways in all four panes.")
         print(
             "Gecko and Ladybird saved a comparison. All four engines followed the hover and click."
         )
