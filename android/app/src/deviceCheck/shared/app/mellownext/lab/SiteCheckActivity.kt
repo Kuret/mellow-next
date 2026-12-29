@@ -2,6 +2,8 @@ package app.mellownext.lab
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -21,20 +23,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
+import kotlin.system.exitProcess
 import kotlinx.coroutines.*
+import org.mozilla.geckoview.GeckoRuntime
 
 /** A launcher in app.mellownext.checks only. It never accepts a browsing intent. */
 class SiteCheckActivity : ComponentActivity() {
     private var active: Job? = null
+    private var ending by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val checks = DeviceChecks()
+        lifecycleScope.launch {
+            val state = (application as LabApplication).restartTests.state()
+            if (!isFinishing && !isDestroyed) showChecks(DeviceChecks(state))
+        }
+    }
+
+    private fun showChecks(checks: DeviceChecks) {
         val host =
             object : FrameLayout(this) {
                     // Let the renderer paint without giving taps or keys to the test page.
@@ -47,29 +59,52 @@ class SiteCheckActivity : ComponentActivity() {
                 }
         setBrowserContent {
             MellowTheme("System") {
-                CheckScreen(
-                    checks,
-                    start = {
-                        if (active?.isCompleted != false) {
-                            active = lifecycleScope.launch {
-                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                                try {
-                                    checks.run(host)
-                                } finally {
-                                    window.clearFlags(
-                                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                                    )
+                if (ending) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else
+                    CheckScreen(
+                        checks,
+                        start = {
+                            if (checks.closingTest && !checks.running && !ending) {
+                                closeTestProcess()
+                            } else if (active?.isCompleted != false && !ending) {
+                                active = lifecycleScope.launch {
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                    try {
+                                        checks.run(host)
+                                    } finally {
+                                        window.clearFlags(
+                                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    },
-                    stop = { active?.cancel() },
-                    copy = { copySensitive(checks.report(Build.VERSION.SDK_INT)) },
-                ) {
-                    AndroidView(factory = { host }, Modifier.fillMaxSize())
-                }
+                        },
+                        stop = { active?.cancel() },
+                        copy = { copySensitive(checks.report(Build.VERSION.SDK_INT)) },
+                    ) {
+                        AndroidView(factory = { host }, Modifier.fillMaxSize())
+                    }
             }
         }
+    }
+
+    // Only the separate test APK can take this path, after an explicit button press.
+    // Leaving an Activity is insufficient. Android may keep both engines in this process.
+    private fun closeTestProcess() {
+        check(packageName == "app.mellownext.checks")
+        ending = true
+        val handler = Handler(Looper.getMainLooper())
+        val done = Runnable {
+            finishAndRemoveTask()
+            exitProcess(0)
+        }
+        val runtime = (application as LabApplication).blocker.runtime
+        runtime.delegate = GeckoRuntime.Delegate { handler.post(done) }
+        handler.postDelayed(done, 10_000)
+        runtime.shutdown()
     }
 
     override fun onStop() {
@@ -132,6 +167,7 @@ internal fun CheckScreen(
                     ) {
                         Text(
                             kind.title,
+                            textAlign = TextAlign.Center,
                             fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (chosen) p.ink else p.sub,
                             fontSize = 15.sp,
@@ -139,7 +175,21 @@ internal fun CheckScreen(
                     }
                 }
             }
-            if (checks.selected == CheckKind.Sites) {
+            if (checks.selected == CheckKind.Restart) {
+                val restart = checks.restart
+                Text(
+                    "Test saved sign-ins with local pages. This closes only Mellow Checks. Your browser stays open.",
+                    color = p.sub,
+                )
+                CheckCard(
+                    restart.title,
+                    restart.status,
+                    restart.detail,
+                    restart.issue?.explanation,
+                    restart.fraction,
+                    if (checks.closingTest) "Saved" else restart.status.label,
+                )
+            } else if (checks.selected == CheckKind.Sites) {
                 Text(
                     "Check that ordinary Spaces share cookies, local storage and IndexedDB, and that each isolated Space keeps its own site data.",
                     color = p.sub,
@@ -179,7 +229,7 @@ internal fun CheckScreen(
                     page()
                 }
             } else {
-                if (!checks.hasReport)
+                if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
                         if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
@@ -194,7 +244,13 @@ internal fun CheckScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (checks.hasReport) "Run again" else "Run checks")
+                    Text(
+                        when {
+                            checks.selected == CheckKind.Restart -> checks.restart.button
+                            checks.hasReport -> "Run again"
+                            else -> "Run checks"
+                        }
+                    )
                 }
                 if (checks.hasReport) {
                     OutlinedButton(
@@ -219,6 +275,7 @@ private fun CheckCard(
     detail: String,
     issue: String?,
     progress: Float,
+    label: String = status.label,
 ) {
     val p = LocalShades.current
     Column(
@@ -236,7 +293,7 @@ private fun CheckCard(
                 fontSize = 17.sp,
             )
             Text(
-                status.label,
+                label,
                 fontWeight = FontWeight.Medium,
                 color = if (issue != null) p.error else p.accent,
                 fontSize = 14.sp,

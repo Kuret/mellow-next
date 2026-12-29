@@ -7,6 +7,7 @@ import kotlinx.coroutines.*
 internal enum class CheckKind(val title: String) {
     Sites("Site data"),
     Input("Linked input"),
+    Restart("Restart"),
 }
 
 internal class GestureChecks {
@@ -80,19 +81,25 @@ internal class GestureChecks {
     }
 }
 
-internal class DeviceChecks {
+internal class DeviceChecks(phase: RestartPhase = RestartPhase.Empty) {
+    val restart = RestartChecks(phase)
     val sites = SiteChecks()
     val gestures = GestureChecks()
-    var selected by mutableStateOf(CheckKind.Sites)
+    var selected by
+        mutableStateOf(if (phase == RestartPhase.Empty) CheckKind.Sites else CheckKind.Restart)
         private set
 
     val running
-        get() = sites.running || gestures.status == CheckStatus.Running
+        get() = sites.running || gestures.status == CheckStatus.Running || restart.running
+
+    val closingTest
+        get() = selected == CheckKind.Restart && restart.phase == RestartPhase.Close
 
     val hasReport
         get() =
             !running &&
                 when (selected) {
+                    CheckKind.Restart -> restart.hasReport
                     CheckKind.Sites -> sites.hasReport
                     CheckKind.Input -> gestures.status != CheckStatus.Idle
                 }
@@ -104,6 +111,10 @@ internal class DeviceChecks {
     suspend fun run(host: FrameLayout) {
         if (running) return
         when (selected) {
+            CheckKind.Restart -> {
+                val storage = (host.context.applicationContext as LabApplication).restartTests
+                restart.run(storage::state) { stage, update -> checkRestart(host, stage, update) }
+            }
             CheckKind.Sites ->
                 sites.run(::canCheck) { engine, next -> checkSiteData(host, engine, next) }
             CheckKind.Input ->
@@ -114,6 +125,7 @@ internal class DeviceChecks {
     fun report(sdk: Int): String {
         check(hasReport)
         return when (selected) {
+            CheckKind.Restart -> restart.report(sdk)
             CheckKind.Sites -> sites.report(sdk)
             CheckKind.Input -> gestures.report(sdk)
         }

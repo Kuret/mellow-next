@@ -165,4 +165,61 @@ class SiteCheckScreenTest {
             screen.pause().stop().destroy()
         }
     }
+
+    @Test
+    @Config(qualifiers = "w320dp-h570dp-mdpi")
+    fun aPreparedRestartHasNoPassingReportUntilTheNewProcessChecksAllVisits() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val open = androidx.compose.runtime.mutableStateOf(DeviceChecks())
+        var copied = ""
+        try {
+            screen.get().setContent {
+                val checks = open.value
+                MellowTheme("Mist") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            if (checks.closingTest) open.value = DeviceChecks(RestartPhase.Verify)
+                            else
+                                runBlocking {
+                                    checks.restart.run({ RestartPhase.Empty }) { phase, next ->
+                                        for (engine in Engine.entries) for (step in
+                                            restartVisits) next(
+                                            RestartProgress(
+                                                engine,
+                                                step,
+                                                if (engine == Engine.Gecko) 162u else 158u,
+                                            )
+                                        )
+                                        if (phase == RestartPhase.Verify) RestartPhase.Empty
+                                        else RestartPhase.Close
+                                    }
+                                }
+                        },
+                        stop = {},
+                        copy = { copied = checks.report(35) },
+                    )
+                }
+            }
+            compose.onNodeWithText("Restart").performClick().assertIsSelected()
+            compose.onNodeWithText("Save test data").performScrollTo().performClick()
+            compose.onNodeWithText("Passed").assertDoesNotExist()
+            compose.onNodeWithText("Saved").assertExists()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+            compose.onNodeWithText("Close Mellow Checks").performScrollTo().assertIsDisplayed()
+            compose.onRoot().saveScreen("checks-saved")
+            compose.onNodeWithText("Close Mellow Checks").performClick()
+            compose.onNodeWithText("Restart").assertIsSelected()
+            compose.onNodeWithText("After restart").assertExists()
+            compose.onNodeWithText("Check saved data").performScrollTo().performClick()
+            compose.onNodeWithText("Passed").assertExists()
+            compose.onNodeWithText("Copy results").performScrollTo().performClick()
+            assertTrue(copied.contains("GeckoView 162 + Chromium 158"))
+            compose.onRoot().saveScreen("checks-restarted")
+            compose.onNodeWithText("Site data").performScrollTo().performClick()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
 }
