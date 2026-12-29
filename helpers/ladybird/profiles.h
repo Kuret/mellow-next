@@ -13,6 +13,7 @@
 #include "ublock.h"
 #include "extension_guard.h"
 #include "graphics.h"
+#include "file_picker.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -34,7 +35,7 @@ bool profile_fixture(URL::URL const& url)
         || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/dynamic"sv || path == "/picker"sv || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv || path == "/animation"sv
-        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv;
+        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv || path == "/uploads"sv;
 }
 
 struct ProfilePane {
@@ -54,6 +55,7 @@ public:
     Controls controls;
     MarkedText composition;
     Optional<HistoryProbe> history;
+    Optional<PickerProbe> picker;
     Optional<ToolbarProbe> toolbar;
 };
 
@@ -233,7 +235,9 @@ struct ProfileTest {
                 page.debug_request("crash-current-page");
         };
         page.on_title_change = [this, id, &page, expected = *url](auto const& title) {
-            if (page.url() == expected && !Comparison::title(stream, expected, title, id))
+            auto const& url = page.url();
+            if ((url == expected || (expected.serialize_path() == "/uploads"sv && url.serialize() == MUST(String::formatted("{}?next", expected.serialize()))))
+                && !Comparison::title(stream, url, title, id))
                 loop.quit(4);
         };
         page.on_url_change = [this, expected = *url](auto const& next) {
@@ -243,6 +247,11 @@ struct ProfileTest {
         auto pane = make<ProfilePane>(move(view));
         pane->bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
+        if (url->serialize_path() == "/uploads"sv) {
+            if (!WebView::Application::the().profile().is_temporary() || Core::Environment::get("MELLOW_FILTER"sv).has_value())
+                return false;
+            pane->picker.emplace(page, stream, id, *url);
+        }
         if (pane->form)
             pane->composition.watch(stream, id);
         if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
@@ -279,7 +288,14 @@ struct ProfileTest {
             return false;
         if (auto pulse = command->get_object("Pulse"sv); pulse.has_value())
             return Comparison::pulse(page, stream, *pulse, id);
+        if (auto answer = command->get_object("Upload"sv); answer.has_value()) {
+            if (pane.picker.has_value())
+                pane.picker->answer(*answer);
+            return true;
+        }
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
+            if (pane.picker.has_value())
+                pane.picker->hide(*hidden);
             if (*hidden) {
                 pane.composition.cancel();
                 if (pane.toolbar.has_value()) {
@@ -365,6 +381,8 @@ struct ProfileTest {
                     pane.composition.cancel();
                 if (click->get_string("button"sv) != "Left"sv)
                     return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
+                if (down.value_or(false) && pane.picker.has_value())
+                    pane.picker->activate();
                 return down.has_value() && pane.controls.press(*down);
             }
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
@@ -507,6 +525,10 @@ ErrorOr<int> run_profile_probe()
     });
     WebView::ExtensionTabs::ui_did_start();
     auto beat = [&] {
+        for (auto& entry : test.panes) {
+            if (entry.value->picker.has_value())
+                entry.value->picker->expire();
+        }
         u32 bytes[] { 0, 0 };
         if (fwrite(bytes, sizeof(u32), 2, stream) != 2 || fflush(stream) != 0)
             loop.quit(4);
