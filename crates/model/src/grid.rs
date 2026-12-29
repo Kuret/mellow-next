@@ -70,6 +70,27 @@ impl Pane {
         }
     }
 
+    /// Change one divider by stable ID without reordering or replacing its panes.
+    pub fn set_divider(&mut self, id: Id, percent: u8, direction: Axis) -> bool {
+        let Self::Split {
+            divider,
+            first_percent,
+            axis,
+            first,
+            second,
+        } = self
+        else {
+            return false;
+        };
+        if *divider == id {
+            *first_percent = percent;
+            *axis = direction;
+            true
+        } else {
+            first.set_divider(id, percent, direction) || second.set_divider(id, percent, direction)
+        }
+    }
+
     fn prune(self, removed: &BTreeSet<Id>) -> Option<Self> {
         match self {
             Self::Tab { tab, .. } => (!removed.contains(&tab)).then_some(self),

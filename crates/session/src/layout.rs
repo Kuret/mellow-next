@@ -75,31 +75,6 @@ fn leaf(tab: Id) -> Pane {
     }
 }
 
-fn resize(tree: &mut Pane, id: Id, percent: u8, stack: bool) -> bool {
-    if let Pane::Split {
-        divider,
-        first_percent,
-        axis,
-        first,
-        second,
-    } = tree
-    {
-        if *divider == id {
-            *first_percent = percent;
-            *axis = if stack {
-                Axis::Vertical
-            } else {
-                Axis::Horizontal
-            };
-            true
-        } else {
-            resize(first, id, percent, stack) || resize(second, id, percent, stack)
-        }
-    } else {
-        false
-    }
-}
-
 #[uniffi::export]
 impl Session {
     pub fn layout(&self, tab: String) -> Option<Layout> {
@@ -246,7 +221,12 @@ impl Session {
             return Err(LabError::Changed);
         }
         let mut tree = g.tree.clone();
-        if !(10..=90).contains(&percent) || !resize(&mut tree, divider, percent, stacked) {
+        let axis = if stacked {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        if !(10..=90).contains(&percent) || !tree.set_divider(divider, percent, axis) {
             return Err(LabError::Pair);
         }
         if tree != g.tree {
