@@ -274,6 +274,8 @@ The file review on iPhone and iPad requires [iOS 18.4 or later](https://develope
 
 If a visible desktop page stops responding, Mellow Next hides the page and waits. If a tab stays blank for eight seconds while it’s visible, you get the same warning. You can keep waiting or restart the page. Pages in another profile, the sidebar and sync keep running. A stalled engine process can affect several tabs in the same profile. When the page responds, you can continue editing. To reopen the tab’s saved address, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
 
+If this was the only tab using the saved site data, Mellow Next reopens it with the same sign-ins. If a stalled engine still has other tabs open, Mellow Next leaves those tabs running and restarts this tab in a temporary session. Choose the **Temporary session** icon next to the address to see why this tab is temporary. Once the other tabs respond or close, new tabs use the saved site data again. The temporary tab keeps its own sign-ins and drafts until you close it.
+
 In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the renderer crashes, choose **Try again**. A crash can erase unsaved form entries.
 
 ## Inspect a page
