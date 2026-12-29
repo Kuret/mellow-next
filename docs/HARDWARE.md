@@ -43,6 +43,16 @@ The host can take a consistent snapshot with `target/release/mellow-relay backup
 
 In an ordinary Space, choose **Settings → About Mellow Next → Check engines → Run checks**. [The checks](BROWSER.md#check-desktop-engines) use local pages and temporary profiles. Choose **Copy results** to keep a record of the run. Then scroll and type with a real mouse wheel, keyboard and IME. The checks send input directly to the page host and can miss a problem between the physical device and the browser.
 
+## Check Android site data
+
+On the private download page, open **Personal builds** and choose **Download Mellow Checks · Debug APK**. Install that APK separately from Mellow Next. Open **Mellow Checks** and tap **Run checks**. Leave the app in the foreground. It uses a local test site, its own app storage and no sync account. You can also [build it from source](BUILD.md#android-site-data-on-a-device).
+
+Each engine makes 16 visits and reloads every page. The checks cover two ordinary Spaces, two isolated Spaces and one protected Space. They check cookies, local storage, IndexedDB and whether session storage stays with its tab. They also check that ordinary GeckoView tabs receive a site icon and isolated tabs do not.
+
+- Ordinary Spaces should share site data in the same engine. Clearing one isolated Space should leave the other Spaces unchanged.
+- Isolated GeckoView tabs should share site data until you lock their Space. Chromium should keep that site data after unlocking when the Space keeps site data. **Unavailable** means this System WebView cannot keep separate profiles.
+- **Copy results** copies the Android API level, engine names, reported major versions and outcomes. If a check fails, the report includes the last visit and the reason. Keep the report with the device and build details. Uninstall Mellow Checks after testing to remove its local data.
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.

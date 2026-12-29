@@ -290,7 +290,7 @@ The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `a
 
 ### Android site data on a device
 
-Use a disposable emulator or phone with a current System WebView. The [instrumented tests](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/SiteDataInstrumentedTest.kt) use a separate application ID, `app.mellownext.checks`, and a local test site. Leave `MELLOW_TRIAL` and the `MELLOW_RELEASE_*` variables unset. To build both test APKs without a device, run the first command. The second runs the tests on connected devices.
+The [Mellow Checks app](HARDWARE.md#check-android-site-data) and the [instrumented tests](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/SiteDataInstrumentedTest.kt) use a separate application ID, `app.mellownext.checks`, and a local test site. Leave `MELLOW_TRIAL` and the `MELLOW_RELEASE_*` variables unset. The first command builds both APKs. Install just `android/app/build/checks/outputs/apk/debug/app-debug.apk` to run the checks on a phone without USB debugging. The second command runs the instrumented tests on connected test devices.
 
 ```sh
 android/gradlew -p android -PmellowDeviceTests=true :app:assembleDebug :app:assembleDebugAndroidTest

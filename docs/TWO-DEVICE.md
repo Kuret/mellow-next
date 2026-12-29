@@ -72,4 +72,6 @@ scripts/prepare-personal.sh "$root" target/dist/Mellow-Next-Windows.zip \
     android/app/build/outputs/apk/debug/app-debug.apk target/dist
 ```
 
-The script checks the packages and publishes the files with SHA-256 checksums in `files/personal`. Repeat the command to replace all four downloads together. Replacement uses GNU `mv --exchange` on the same filesystem.
+To offer the separate [Mellow Checks app](HARDWARE.md#check-android-site-data), [build it](BUILD.md#android-site-data-on-a-device) and insert `--android-checks android/app/build/checks/outputs/apk/debug/app-debug.apk` before `"$root"`. Include the option on later runs too. Restart the trial server the first time you add a new download.
+
+The script checks the packages and publishes the files with SHA-256 checksums in `files/personal`. Repeat the command to replace the downloads together. Replacement uses GNU `mv --exchange` on the same filesystem.
