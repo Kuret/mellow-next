@@ -240,6 +240,7 @@ On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in it
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --engine-checks --scale 1.5
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --wheel --scale 1.5
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --wheel
@@ -333,6 +334,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --engine-checks
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
@@ -368,6 +370,8 @@ The Android checks exercise the [WebView navigation callbacks](https://developer
 The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
+
+The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. It cancels the checks, retries while a page stays open, closes the menu and opens it again to copy the results. For a run with no window and no saved browser profile, use `mellow-desktop --check-engines`. The process exits with a nonzero status if it finds no engines or any check fails. The Linux package launcher also accepts `./Mellow-Next --webkit --chromium-ubo --check-engines` when both optional helpers are installed.
 
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 

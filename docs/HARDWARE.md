@@ -39,6 +39,10 @@ target/release/mellow-desktop --data .lab/linux --profile .lab/five/peer-1.mello
 
 The host can take a consistent snapshot with `target/release/mellow-relay backup .lab/five/relay.sqlite .lab/snapshot.sqlite`. Use a new destination. To test revocation, use `target/release/mellow-relay revoke .lab/five/relay.sqlite DEVICE_UUID` with the device ID from a disposable profile. Revocation blocks future relay access. It cannot erase an offline copy. Keep the active database intact. Test restores on a separate copy.
 
+## Run the desktop engine checks
+
+In an ordinary Space, choose **Settings → About Mellow Next → Check engines → Run checks**. [The checks](BROWSER.md#check-desktop-engines) use local pages and temporary profiles. Choose **Copy results** to keep a record of the run. Then scroll and type with a real mouse wheel, keyboard and IME. The checks send input directly to the page host and can miss a problem between the physical device and the browser.
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.

@@ -115,6 +115,14 @@ Android installs the pinned extension on request and manages it in GeckoView. Ch
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
+### Check desktop engines
+
+In an ordinary Space, open **Settings → About Mellow Next → Check engines** or type `> check engines` in Finder. Choose **Run checks**. You can close the menu and open it again while the checks run. **Cancel** closes the test pages.
+
+Mellow opens local pages in temporary profiles. Each available engine must draw a frame at 150% scale, scroll the page and a nested list in both directions, scroll sideways, click a field and type `Café`. Mellow sends these events directly to the page host. It also checks that cookies, local storage and IndexedDB survive a reload and reach a second tab in the same profile. Two additional profiles must keep their own data. Session storage must survive the reload and stay in the original tab.
+
+**Copy results** copies the operating system, CPU architecture, engine versions when available and each result. A failure includes the step that failed. The report omits addresses, file paths and account details. The checks keep the report on this device.
+
 ### Try full uBlock Origin in Chromium on Linux
 
 If the extracted Linux x64 package includes `cef-ubo`, quit Mellow Next and run `./Mellow-Next --chromium-ubo`. Choose the shield to open the extension or its logger. Run `./Mellow-Next` without the flag to go back to the built-in Chromium blocker.
