@@ -7,7 +7,7 @@ use mellow_relay::{Log, credential_digest};
 use mellow_sync::{
     Client, Key,
     devices::{Backup, DeviceError, Recovering},
-    restore::restore,
+    restore::{restore, verify},
 };
 use mellow_wire::link::LinkCode;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
@@ -114,6 +114,17 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
     let target = host.path().join("restore");
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    let report = verify(&backup, &code, |id| {
+        assert_eq!(id, protected.id);
+        Ok(SECRET.to_string().into())
+    })?;
+    assert_eq!((report.entries, report.streams), (76, 3));
+    assert_eq!(report.server, old_account.server);
+    assert_eq!(fs::read(&backup)?, original);
+    assert!(
+        Log::open(&file)?
+            .recognizes_recovery(&LinkCode::parse_recovery(&code).unwrap().ticket().permit)?
+    );
     let mut asked = vec![];
     let result = restore(&backup, &target, &endpoint, &code, |id| {
         asked.push(id);
@@ -257,6 +268,8 @@ async fn failures_never_publish_or_change_the_snapshot() -> Result<()> {
             Ok(password.to_owned().into())
         })
     };
+    assert!(verify(&snapshot, &wrong, |_| unreachable!()).is_err());
+    assert!(verify(&snapshot, &active, |_| Ok(SECRET.to_string().into())).is_err());
     let bad_code = run(&wrong, SECRET).unwrap_err();
     assert!(bad_code.to_string().contains("recovery code"));
     let bad_password = run(&active, "this is a different secret").unwrap_err();
@@ -321,6 +334,8 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
     Log::verify_backup(&file)?;
     let output = tempdir()?;
     let target = output.path().join("restored");
+    let checked = verify(&file, &code, |_| unreachable!()).unwrap_err();
+    assert!(checked.to_string().contains("authenticate edit"));
     let damaged = restore(&file, &target, NEXT, &code, |_| unreachable!()).unwrap_err();
     assert!(damaged.to_string().contains("authenticate edit"));
     let dormant = Stream {
@@ -334,6 +349,7 @@ async fn recovery_rejects_an_unlisted_stream_or_damaged_content() -> Result<()> 
     );
     let extra = source.path().join("orphaned.sqlite");
     relay.backup(&extra)?;
+    assert!(verify(&extra, &code, |_| unreachable!()).is_err());
     assert!(restore(&extra, &target, NEXT, &code, |_| unreachable!()).is_err());
     assert_eq!(fs::read_dir(output.path())?.count(), 0);
     Ok(())

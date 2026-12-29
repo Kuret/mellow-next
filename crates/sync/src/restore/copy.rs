@@ -14,7 +14,7 @@ struct Space {
     new_key: Key,
 }
 
-fn child(parent: Stream, entry: &ProtectedSpace) -> Stream {
+pub(super) fn child(parent: Stream, entry: &ProtectedSpace) -> Stream {
     Stream {
         server: parent.server,
         scope: entry.id,
