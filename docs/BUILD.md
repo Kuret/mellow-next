@@ -362,6 +362,20 @@ The `--device-sites` tests use a private Secret Service keyring and a new deskto
 
 To check scheduled clearing on Linux, set `MELLOW_TEST_CLOCK` to the absolute path of your installed `libfaketime.so.1` and run the `--persistent` test above. Repeat with `--mixed`. The test advances the desktop process clock by two days on one restart. The browser helpers, the relay and the host keep their normal clocks. Do not change the system clock.
 
+### Run on Hyprland
+
+Use the extracted Linux browser. Install Hyprland 0.57, `hyprctl`, `kwin_wayland`, D-Bus, `grim`, `wtype` and bubblewrap. Choose a DRM render node you can access. The example uses the Radeon 610M on the test host. The test starts its own Hyprland session on a virtual KWin output. Neither compositor has access to your desktop session or physical input devices.
+
+```sh
+export MELLOW_BIN=/absolute/path/to/Mellow-Next
+export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
+scripts/hyprland-test.sh --mixed
+scripts/hyprland-test.sh --linked
+scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
+```
+
+The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. The timing command needs a new filename and keeps the partial trace on failure. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
+
 ### Time the browser sidebar
 
 The [browser timing test](../scripts/browser-timing.py) starts two or five independent windows on a private Sway display. The test presses Enter to open a local article, then middle-clicks the tab in another window to close it. Each trace records the first capture in which every window shows the changed row and the **New tab** label. The test checks which engine requested the article and fails on duplicate loads.
