@@ -19,6 +19,18 @@ def checked(*args):
     return sp.check_output(args, timeout=6)
 
 
+def renderer_children(browser, binary):
+    result = set()
+    for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):
+        try:
+            for child in path.read_text().split():
+                if Path(f"/proc/{child}/exe").resolve(strict=True) == binary:
+                    result.add(int(child))
+        except FileNotFoundError:
+            pass
+    return result
+
+
 def wait_for(test, seconds=10):
     until = time.monotonic() + seconds
     while time.monotonic() < until:

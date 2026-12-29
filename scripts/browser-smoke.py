@@ -35,6 +35,7 @@ from wayland_test import (
     has_pointer,
     headless_display,
     private_display,
+    renderer_children,
     test_directory_prefix,
     wait_for,
     windows,
@@ -945,18 +946,6 @@ def check_private_page():
     key("i", shift=True)
     time.sleep(0.35)
     assert not tools_windows()
-
-
-def renderer_children(browser, binary):
-    result = set()
-    for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):
-        try:
-            for child in path.read_text().split():
-                if Path(f"/proc/{child}/exe").resolve(strict=True) == binary:
-                    result.add(int(child))
-        except FileNotFoundError:
-            pass
-    return result
 
 
 @contextmanager
