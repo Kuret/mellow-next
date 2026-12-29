@@ -2,13 +2,17 @@
 # Build the portable Linux archive using the same inputs as the engine tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+gecko=(python3 helpers/gecko/build.py linux)
+if [[ ${MELLOW_GECKO_AUDIO:-0} == 1 ]]; then
+    gecko=(python3 helpers/gecko/compositor.py linux --audio)
+fi
 if [[ ${1:-} != --stage ]]; then
     cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
     cargo build --locked --release -p mellow-sync --features restore --bin mellow-rescue
     CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" \
         cargo build --manifest-path helpers/cef/Cargo.toml --locked --release --bin mellowcef
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
-        python3 helpers/gecko/build.py linux
+        "${gecko[@]}"
     fi
     if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
         scripts/webkit-lab.sh --release
@@ -24,7 +28,7 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Mellow-Next"
 mkdir -p "$app/cef" "$app/credits"
 if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
-    python3 helpers/gecko/build.py linux --copy-linux "$app"
+    "${gecko[@]}" --copy-linux "$app"
 fi
 if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
     # Link against the distribution's WebKitGTK. Only the Mellow
