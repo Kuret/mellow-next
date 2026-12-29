@@ -30,9 +30,25 @@ impl Browser {
         }
     }
 
+    fn review_menu(&self) -> Option<Entry> {
+        if self.sidebar.conflicts == 0 {
+            return None;
+        }
+        let choices = self.core.edit_reviews(self.sidebar.space_id.clone());
+        let count = choices.len();
+        (count > 0).then(|| {
+            Item::new(
+                "pencil",
+                "Review conflicts",
+                Menu(ReviewEdits(Arc::new(choices))),
+            )
+            .hint(format!("{count}  ›"))
+        })
+    }
+
     pub(super) fn saved_menus(&self) -> Vec<Entry> {
         let saved = self.core.saved_tabs(self.sidebar.space_id.clone());
-        let mut entries = vec![];
+        let mut entries: Vec<_> = self.review_menu().into_iter().collect();
         for (offline, label) in [(true, "Offline addresses"), (false, "Recently closed")] {
             let count = saved.iter().filter(|tab| tab.offline == offline).count();
             if count > 0 {
@@ -658,6 +674,7 @@ impl Browser {
                 }
             }
             Sync if self.core.is_isolated() => {
+                v.extend(self.review_menu());
                 v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
                 v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
             }
@@ -665,11 +682,9 @@ impl Browser {
                 let can_switch = !self.importing && self.core.can_switch_profile();
                 if s.paired {
                     if s.conflicts > 0 {
-                        v.extend(
-                            self.saved_menus()
-                                .into_iter()
-                                .filter(|entry| matches!(entry.op, Menu(SavedTabs(true)))),
-                        );
+                        v.extend(self.saved_menus().into_iter().filter(|entry| {
+                            matches!(entry.op, Menu(SavedTabs(true) | ReviewEdits(_)))
+                        }));
                     }
                     let offline = s.status == "Offline";
                     v.push(Item::new(
@@ -813,7 +828,8 @@ impl Browser {
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
                 let recent = self.core.recent();
                 let saved = self.saved_menus();
-                let clear = !recent.is_empty() || !saved.is_empty();
+                let clear =
+                    !recent.is_empty() || saved.iter().any(|e| matches!(e.op, Menu(SavedTabs(_))));
                 v.extend(saved);
                 if clear {
                     v.push(
@@ -824,6 +840,31 @@ impl Browser {
                 for r in recent.into_iter().take(30) {
                     v.push(Item::new("history", r.title, Op::Visit(r.url, false)).hint(r.host));
                 }
+            }
+            ReviewEdits(choices) => {
+                for choice in choices.iter() {
+                    v.push(
+                        Item::new(
+                            "pencil",
+                            choice.current.clone(),
+                            Menu(ChooseEdit(Arc::new(choice.clone()))),
+                        )
+                        .note(format!("{} · {}", choice.kind, choice.mine)),
+                    );
+                }
+            }
+            ChooseEdit(choice) => {
+                v.push(Item::new(
+                    "check",
+                    "Keep current",
+                    Op::ResolveEdit(choice.clone(), false),
+                ));
+                v.push(Item::new(
+                    "undo-2",
+                    "Use my change",
+                    Op::ResolveEdit(choice.clone(), true),
+                ));
+                v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc").gap());
             }
             SavedTabs(offline) => {
                 for tab in self
@@ -1129,7 +1170,7 @@ impl Browser {
             Sync if self.importing => ("Connecting…", ""),
             Sync if self.core.is_isolated() || s.paired => {
                 let mut summary = format!(
-                    "{} pending · {} conflicts · Revision {}",
+                    "{} pending · {} past conflicts · Revision {}",
                     s.pending, s.conflicts, s.sequence
                 );
                 let details = self.core.sync_details();
@@ -1251,6 +1292,16 @@ impl Browser {
             Downloads => return self.files_header(),
             File(ticket) => return self.file_header(*ticket),
             History => ("Recent pages", ""),
+            ReviewEdits(_) => (
+                "Review conflicts",
+                "Two devices changed the same item. Choose an item to see both versions.",
+            ),
+            ChooseEdit(choice) => {
+                return (
+                    choice.kind.clone(),
+                    format!("Current\n{}\n\nMy change\n{}", choice.current, choice.mine),
+                );
+            }
             SavedTabs(true) => (
                 "Offline addresses",
                 "Another device changed the same tab. Choose an address you visited offline to open it in a new tab.",
@@ -1394,7 +1445,7 @@ impl Browser {
             History | About | Updates | Interrupted | Downloads | Sites | SiteInterval
             | ConfirmSites(_) | SwitchProfile => 346.,
             Sync if self.sidebar.paired => 346.,
-            SavedTabs(_) | Devices(_) => 396.,
+            SavedTabs(_) | Devices(_) | ReviewEdits(_) | ChooseEdit(_) => 396.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) | ConfirmClose(_) => 370.,
@@ -1409,7 +1460,7 @@ impl Browser {
             _ => 278.,
         };
         let view = window.viewport_size();
-        let row_height = if matches!(panel, SavedTabs(_) | Devices(_)) {
+        let row_height = if matches!(panel, SavedTabs(_) | Devices(_) | ReviewEdits(_)) {
             50.
         } else {
             32.
@@ -1433,6 +1484,11 @@ impl Browser {
             + origin
                 .as_ref()
                 .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 54.)
+            + if matches!(panel, ChooseEdit(_)) {
+                65.
+            } else {
+                0.
+            }
             + if detail.is_empty() {
                 0.
             } else {
@@ -1560,7 +1616,9 @@ impl Browser {
                         p.sub
                     }))
                     .child(
-                        if matches!(panel, SavedTabs(_) | Devices(_)) && !item.note.is_empty() {
+                        if matches!(panel, SavedTabs(_) | Devices(_) | ReviewEdits(_))
+                            && !item.note.is_empty()
+                        {
                             vbox()
                                 .flex_1()
                                 .min_w_0()

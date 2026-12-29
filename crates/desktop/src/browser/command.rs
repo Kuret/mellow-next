@@ -34,6 +34,8 @@ pub(super) enum Panel {
     Spaces,
     History,
     SavedTabs(bool),
+    ReviewEdits(Arc<Vec<mellow_session::EditReview>>),
+    ChooseEdit(Arc<mellow_session::EditReview>),
     Downloads,
     File(u64),
     Tab(String),
@@ -85,6 +87,7 @@ pub(super) enum Op {
     Restart(String, Instant),
     Reopen,
     RestoreTab(String),
+    ResolveEdit(Arc<mellow_session::EditReview>, bool),
     ReopenAddress(String, String),
     Visit(String, bool),
     OpenLink(Arc<PageLink>, &'static str, bool),
@@ -349,6 +352,12 @@ impl Browser {
             }
             _ => self.typing = None,
         }
+        if let Op::ResolveEdit(choice, _) = &op
+            && (!matches!(&self.menu, Some((Panel::ChooseEdit(shown), _)) if Arc::ptr_eq(choice, shown))
+                || choice.space != self.sidebar.space_id)
+        {
+            return;
+        }
         if let Op::MoveAddress(request) = &op
             && !matches!(&self.menu, Some((Panel::ConfirmMove(shown), _)) if shown == request)
         {
@@ -546,6 +555,20 @@ impl Browser {
                     }
                     Err(e) => self.tell(e.to_string()),
                 }
+            }
+            Op::ResolveEdit(choice, use_mine) => {
+                match self.core.resolve_edit((*choice).clone(), use_mine) {
+                    Ok(()) => self.tell(if use_mine {
+                        "Your change is ready to sync."
+                    } else {
+                        "Kept the current version."
+                    }),
+                    Err(mellow_session::LabError::Changed) => self.tell(
+                        "This choice is out of date. Open Sync to review the latest changes.",
+                    ),
+                    Err(error) => self.tell(error.to_string()),
+                }
+                self.update_side(cx);
             }
             Op::Reopen | Op::RestoreTab(_) => {
                 let space = self.sidebar.space_id.clone();
