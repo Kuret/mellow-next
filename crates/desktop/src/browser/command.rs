@@ -223,7 +223,10 @@ impl Browser {
             .spawn(async move { drop(old) })
             .detach();
         self.prefs = self.core.preferences();
-        self.sidebar = self.core.workspace(self.prefs.space_id.clone());
+        self.sidebar = self
+            .core
+            .workspace_patch(self.prefs.space_id.clone(), String::new())
+            .fresh;
         self.update_side(cx);
         self.restore_local(cx);
         self.tell("Device connected.");
@@ -711,7 +714,10 @@ impl Browser {
                 }
                 if locked {
                     self.prefs = self.core.preferences();
-                    self.sidebar = self.core.workspace(self.prefs.space_id.clone());
+                    self.sidebar = self
+                        .core
+                        .workspace_patch(self.prefs.space_id.clone(), String::new())
+                        .fresh;
                     self.restore_local(cx);
                 }
                 self.update_side(cx);

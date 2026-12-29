@@ -231,6 +231,7 @@ impl Browser {
         self.parked.insert(other.core.partition_id(), other);
         // Reconcile before showing a frame. A peer could have closed or
         // moved a tab while we were away. Never implicitly visit a new URL.
+        self.sidebar.cursor.clear();
         self.sidebar.space_id = self.prefs.space_id.clone();
         self.update_side(cx);
         self.tab_list.reveal(&self.active);

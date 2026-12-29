@@ -163,7 +163,9 @@ impl Browser {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let prefs = core.preferences();
-        let sidebar = core.workspace(prefs.space_id.clone());
+        let sidebar = core
+            .workspace_patch(prefs.space_id.clone(), String::new())
+            .fresh;
         let revision = core.revision();
         let theme = Theme::from(&prefs.appearance, window.appearance());
         let wallpaper = Arc::new(Image::from_bytes(
@@ -313,7 +315,7 @@ impl Browser {
     }
     fn update_side(&mut self, cx: &mut Cx) {
         self.revision = self.core.revision();
-        self.sidebar = self.core.workspace(self.sidebar.space_id.clone());
+        self.core.refresh_workspace(&mut self.sidebar);
         self.check_selection();
         if self.sidebar.locked {
             if self.core.is_isolated() && self.parked.contains_key(&None) {
@@ -852,7 +854,7 @@ impl Browser {
         self.selection.clear();
         self.history
             .insert(self.sidebar.space_id.clone(), self.active.clone());
-        self.sidebar = self.core.workspace(id.clone());
+        self.sidebar = self.core.workspace_patch(id.clone(), String::new()).fresh;
         let selected = self.history.get(&id).cloned().unwrap_or_default();
         self.active = if self.row(&selected).is_some() || self.recovered_here(&selected) {
             selected
