@@ -287,6 +287,19 @@ android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDe
 
 The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views.
 
+### Android site data on a device
+
+Use a disposable emulator or phone with a current System WebView. The [instrumented tests](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/SiteDataInstrumentedTest.kt) use a separate application ID, `app.mellownext.checks`, and a local test site. Leave `MELLOW_TRIAL` and the `MELLOW_RELEASE_*` variables unset. To build both test APKs without a device, run the first command. The second runs the tests on connected devices.
+
+```sh
+android/gradlew -p android -PmellowDeviceTests=true :app:assembleDebug :app:assembleDebugAndroidTest
+android/gradlew -p android -PmellowDeviceTests=true :app:connectedDebugAndroidTest
+```
+
+The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/StorageTrial.kt) run on the JVM to check which store each visit uses. On Android each engine also opens the pages, reloads them and reports which site data it could read. The Chromium test skips devices without [named WebView profiles](https://developer.android.com/reference/androidx/webkit/ProfileStore). The GeckoView test expects a new private GeckoView context after locking an isolated Space. Reports go to `android/app/build/checks/reports/androidTests`. Remove the test app when you’re done to discard its WebView and GeckoView data.
+
+### Apple builds
+
 **iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
 
 **Prepare the Apple downloads** · The [Xcode kit](APPLE.md) uses the same Swift sources as the development project. Install all three Rust iOS targets, the native compilers for those targets, Python 3.10+ and Ruby with the `xcodeproj` gem. Run `scripts/apple-kit.py` from a Git checkout. On macOS, install the command line tools. On Linux, provide Darwin headers for Clang and install LLVM’s `llvm-objdump`, `llvm-lipo` and `llvm-nm`.
