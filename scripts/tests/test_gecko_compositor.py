@@ -28,6 +28,37 @@ class SourceBuild(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, flag):
                         compositor.verify_config(self.root)
 
+    def test_compat_build_checks_both_compilers_and_the_sysroot(self):
+        obj = self.root / "linux"
+        sysroot = self.root / "sysroot"
+        sysroot.mkdir()
+        stamp = sysroot / ".mellow-source"
+        stamp.write_text(compositor.INPUTS[compositor.SYSROOT][1])
+        config = obj / "config/autoconf.mk"
+        config.parent.mkdir(parents=True)
+        flags = [f"{flag} = 1" for flag in compositor.SANDBOXES]
+        flags.append("MOZ_STDCXX_COMPAT = 1")
+        tools = [
+            f"{flag}_BASE_FLAGS = --sysroot {sysroot} -std=gnu++20"
+            for flag in ("CC", "CXX", "HOST_CC", "HOST_CXX")
+        ]
+        data = "\n".join(flags + tools)
+        config.write_text(data)
+        compositor.verify_config(obj, compat=True)
+        for broken in [
+            data.replace(flags[-1], "MOZ_STDCXX_COMPAT = 0"),
+            *(data.replace(line, "") for line in tools),
+            *(data.replace(line, line + " --sysroot /elsewhere") for line in tools),
+            data.replace(str(sysroot), str(sysroot) + "-different"),
+        ]:
+            config.write_text(broken)
+            with self.assertRaises(ValueError):
+                compositor.verify_config(obj, compat=True)
+        config.write_text(data)
+        stamp.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "different Linux sysroot"):
+            compositor.verify_config(obj, compat=True)
+
     def test_mixer_labels_require_the_matching_linux_library(self):
         obj = self.root / "linux"
         config = obj / "config/autoconf.mk"
