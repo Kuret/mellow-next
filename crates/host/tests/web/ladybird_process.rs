@@ -400,3 +400,103 @@ fn ladybird_file_requests() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the private PID namespace of the offline Ladybird harness"]
+fn ladybird_downloads_wait_for_consent() -> Result<()> {
+    use mellow_host::{DownloadCommand as Command, DownloadEvent as Event, DownloadFailure};
+    use std::io::Read;
+
+    ensure!(std::process::id() == 2);
+    let mut profile = SiteData::default();
+    let mut origin = test_origin::Origin::new()?;
+    let mut other = test_origin::Origin::new()?;
+    let site = format!("http://127.0.0.1:{}", origin.port()?);
+    let size = Size::new(720, 460);
+    let mut sentinel = Tab {
+        host: launch(&mut profile, format!("{site}/observe"), size)?,
+        seen: vec![],
+    };
+    incoming(&mut origin, "/observe")?.serve("text/html", "<title>Observer</title>")?;
+    sentinel.title("Observer")?;
+    sentinel.address(&format!("{site}/observe"), true)?;
+    let observed = observe("profile-observer")?;
+    let clean = || -> Result<()> {
+        for path in ["transfers", "Downloads"] {
+            let folder = observed.home.join(path);
+            ensure!(
+                !folder.try_exists()? || fs::read_dir(&folder)?.next().is_none(),
+                "{path}"
+            );
+        }
+        Ok(())
+    };
+
+    let url = format!("{site}/files");
+    let mut tab = Tab {
+        host: launch(&mut profile, url.clone(), size)?,
+        seen: vec![],
+    };
+    let page = format!(
+        r#"<!doctype html><meta charset=utf-8><title>Transfer</title>
+        <style>body{{margin:0;background:#1470d0}}a{{display:block;width:240px;height:50px}}</style>
+        <a href="/download" download="lake.txt">Export</a>
+        <a href="http://127.0.0.1:{}/file-ticket">Other site</a>
+        <a href="/file-ticket?again">Unexpected link</a>
+        <a href="/file-ticket">Ticket</a>"#,
+        other.port()?
+    );
+    incoming(&mut origin, "/files")?.serve("text/html", &page)?;
+    tab.title("Transfer")?;
+    tab.address(&url, true)?;
+    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    tab.click(25.);
+    incoming(&mut origin, "/download")?.serve("application/octet-stream", "old")?;
+    let old = downloads::offer(&mut tab)?;
+    thread::sleep(Duration::from_millis(180));
+    clean()?;
+    tab.host.freeze(true);
+    assert!(!tab.host.download(Command::Accept(old.id)));
+    tab.wait(|e| matches!(e, E::Download(Event::Failed {id, reason: DownloadFailure::Expired}) if *id == old.id))?;
+    tab.host.freeze(false);
+    assert!(!tab.host.download(Command::Accept(old.id)));
+    clean()?;
+
+    let attachment = "text/plain\r\nContent-Disposition: attachment; filename=\"lake.txt\"";
+    tab.click(75.);
+    incoming(&mut other, "/file-ticket")?.serve(attachment, "other origin")?;
+    tab.wait(|e| *e == E::Refused)?;
+    tab.click(125.);
+    incoming(&mut origin, "/file-ticket?again")?.serve(attachment, "wrong target")?;
+    tab.wait(|e| *e == E::Refused)?;
+    tab.click(175.);
+    incoming(&mut origin, "/file-ticket")?.serve(attachment, "one-use response")?;
+    let next = downloads::offer(&mut tab)?;
+    assert_eq!(next.url, format!("{site}/file-ticket"));
+    assert_ne!(old.id, next.id);
+    clean()?;
+    assert!(tab.host.download(Command::Accept(next.id)));
+    tab.wait(|e| matches!(e, E::Download(Event::Complete {id, received: 16}) if *id == next.id))?;
+    let mut data = String::new();
+    tab.host.take_download(next.id)?.read_to_string(&mut data)?;
+    assert_eq!(data, "one-use response");
+    assert!(tab.host.take_download(next.id).is_err());
+    clean()?;
+    // Neither endpoint serves requests while Mellow consumes the held
+    // response. Detect a speculative second copy as well as a required one.
+    for source in [&mut origin, &mut other] {
+        while let Some(request) = source.poll()? {
+            assert_eq!(request.path, "/favicon.ico");
+        }
+    }
+    tab.seen.extend(tab.host.events());
+    assert!(
+        !tab.seen.iter().any(|e| matches!(
+            e,
+            E::Address { .. } | E::Open { .. } | E::Failure { .. } | E::Download(Event::Offer(_))
+        )),
+        "{:?}",
+        tab.seen
+    );
+    Ok(())
+}
