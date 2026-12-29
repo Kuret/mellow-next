@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import android.graphics.Color
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
@@ -42,6 +43,7 @@ class SiteDataInstrumentedTest {
                                 )
                             }
                             val actions = MobileActions(extension = { app.blocker })
+                            var wrongIcons = 0
                             StorageTrial(origin, engine, app::eraseSites) { tab, probe, restored ->
                                     val driver = actions.factory(tab)
                                     tab.driver = driver
@@ -53,12 +55,15 @@ class SiteDataInstrumentedTest {
                                         verify(origin, probe.id, tab, 1u, fresh)
                                         tab.refresh()
                                         verify(origin, probe.id, tab, 2u, fresh)
+                                        if (engine == Engine.Gecko && !expectedIcon(tab))
+                                            wrongIcons++
                                     } finally {
                                         (view.parent as? ViewGroup)?.removeView(view)
                                         driver.release(view)
                                     }
                                 }
                                 .run()
+                            assertEquals("Unexpected GeckoView site icons", 0, wrongIcons)
                         }
                     }
                 }
@@ -66,6 +71,19 @@ class SiteDataInstrumentedTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    // The local page links one black pixel. Only regular Gecko tabs run
+    // the navigation extension, which renders a 24x24 copy in the page.
+    private suspend fun expectedIcon(tab: MobileTab): Boolean {
+        if (tab.privateContext != null) return tab.icon == null
+        withTimeoutOrNull(4000) {
+            while (tab.icon == null) delay(35)
+        }
+        val icon = tab.icon ?: return false
+        return icon.width == 24 &&
+            icon.height == 24 &&
+            (0..23).all { y -> (0..23).all { x -> icon.getPixel(x, y) == Color.BLACK } }
     }
 
     private suspend fun verify(
