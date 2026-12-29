@@ -80,7 +80,9 @@ A new tab from another device appears in the sidebar. Select it to load the page
 
 Each device keeps the last 30 closed tabs and offline addresses in one list for all ordinary Spaces. Each isolated Space has its own list. If the 30th entry belongs to a group, the list keeps the whole group. This works even with **Remember visits** off. Clearing history removes both lists and leaves recovered pages open.
 
-Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and the icon cache stay local. Desktop and Android can restore a saved icon without contacting its site. Clearing history also clears saved icons.
+Choose **Reopen address in a new tab** to share a fresh tab while keeping your draft in its original Space. This option requires a shareable page address that the engine confirmed as safe to revisit. It never submits a form. Recovered pages, scroll positions and saved icons stay local. Mellow restores icons without contacting the sites. Clearing history removes the saved icons.
+
+On iPhone, iPad and GeckoView tabs in ordinary Spaces on Android, Mellow looks for an icon linked from the visible page. It can read a small image from the same origin without sending cookies or following redirects. If the image is unavailable, you’ll see a letter instead. The GeckoView reader stays off in isolated Spaces.
 
 ## Close a window or hide a session
 

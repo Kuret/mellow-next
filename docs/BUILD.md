@@ -297,7 +297,7 @@ android/gradlew -p android -PmellowDeviceTests=true :app:assembleDebug :app:asse
 android/gradlew -p android -PmellowDeviceTests=true :app:connectedDebugAndroidTest
 ```
 
-The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/StorageTrial.kt) run on the JVM to check which store each visit uses. On Android each engine also opens the pages, reloads them and reports which site data it could read. The Chromium test skips devices without [named WebView profiles](https://developer.android.com/reference/androidx/webkit/ProfileStore). The GeckoView test expects a new private GeckoView context after locking an isolated Space. Reports go to `android/app/build/checks/reports/androidTests`. Remove the test app when you’re done to discard its WebView and GeckoView data.
+The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/StorageTrial.kt) run on the JVM to check which store each visit uses. On Android each engine also opens the pages, reloads them and reports which site data it could read. The Chromium test skips devices without [named WebView profiles](https://developer.android.com/reference/androidx/webkit/ProfileStore). The GeckoView test expects a new private context after locking an isolated Space. It checks that the navigation extension reads the sample icon in ordinary tabs and skips isolated tabs. Reports go to `android/app/build/checks/reports/androidTests`. Remove the test app when you’re done to discard its WebView and GeckoView data.
 
 ### Apple builds
 

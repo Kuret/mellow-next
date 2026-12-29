@@ -17,6 +17,8 @@ Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mell
 
 Keep the app in the foreground. It opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
 
+Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the storage checks.
+
 The test uses temporary browser data and no relay. Wait for the result on screen. If a check fails, note the visit number and message. Remove **Mellow Checks** to discard any remaining test data. Choose **MellowNext** again to run the browser.
 
 ## Mac
