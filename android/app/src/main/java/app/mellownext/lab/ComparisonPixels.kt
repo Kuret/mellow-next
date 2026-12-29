@@ -8,6 +8,7 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import androidx.core.graphics.createBitmap
 import app.mellownext.core.FrameBand
 import app.mellownext.core.comparePixels
 import java.nio.ByteBuffer
@@ -45,7 +46,7 @@ internal suspend fun compareFrames(reference: Bitmap, other: Bitmap, exact: Bool
     val width = maxOf(reference.width, other.width)
     val height = maxOf(reference.height, other.height)
     return withContext(Dispatchers.Default) {
-        val marks = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val marks = createBitmap(width, height)
         val scratch = IntArray(width * minOf(height, 128))
         var changed = 0
         var compared = 0
@@ -105,7 +106,7 @@ private fun Window.permitsComparison() =
 // sidebar, another window or a device screenshot.
 private suspend fun copyPane(window: Window, rect: Rect): Bitmap? =
     suspendCancellableCoroutine { continuation ->
-        val output = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+        val output = createBitmap(rect.width(), rect.height())
         try {
             PixelCopy.request(
                 window,
