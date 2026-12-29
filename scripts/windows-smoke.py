@@ -72,15 +72,13 @@ def extract(archive, folder, compositor=False):
             raise ValueError(f"The Windows ZIP is missing {helper}.")
 
 
-def run(archive, executable, directory, pattern, compositor, starts=None):
+def run(archive, executable, directory, pattern, compositor, starts=None, x11=False):
     home = directory / "home"
-    home.mkdir(mode=0o700)
+    home.mkdir(mode=0o700, exist_ok=x11)
     prefix = directory / "wine"
     env = {
         "HOME": str(home),
         "XDG_RUNTIME_DIR": str(directory),
-        "XDG_SESSION_TYPE": "wayland",
-        "WAYLAND_DISPLAY": os.environ["WAYLAND_DISPLAY"],
         "LANG": "C.UTF-8",
         "PATH": os.environ["PATH"],
         "TMPDIR": str(directory),
@@ -92,6 +90,12 @@ def run(archive, executable, directory, pattern, compositor, starts=None):
         "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
     }
+    if x11:
+        env.update(DISPLAY=os.environ["DISPLAY"], XAUTHORITY=os.environ["XAUTHORITY"])
+    else:
+        env.update(
+            XDG_SESSION_TYPE="wayland", WAYLAND_DISPLAY=os.environ["WAYLAND_DISPLAY"]
+        )
     if compositor:
         env["MELLOW_GECKO_COMPOSITOR"] = "1"
     if starts is not None:
@@ -143,6 +147,9 @@ if __name__ == "__main__":
         help="Record first-page timing for this many Chromium launches.",
     )
     parser.add_argument(
+        "--x11", action="store_true", help="Run Wine on a private Xvfb display."
+    )
+    parser.add_argument(
         "--gecko-compositor",
         action="store_true",
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
@@ -155,7 +162,12 @@ if __name__ == "__main__":
     binary = test_binary("startup" if args.starts is not None else "web")
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
-        with headless_display(root, 1280, 800):
+        with headless_display(root, 1280, 800) as start:
+            if args.x11:
+                from x11_test import start_x
+
+                (root / "home").mkdir(mode=0o700)
+                start_x(root, start, None, 1280, 800)
             run(
                 args.archive,
                 binary,
@@ -163,4 +175,5 @@ if __name__ == "__main__":
                 args.filter,
                 args.gecko_compositor,
                 args.starts,
+                args.x11,
             )

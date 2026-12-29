@@ -243,6 +243,9 @@ To investigate a slow first page, run the [startup test](../crates/host/tests/st
 ```sh
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
 
+# Repeat under Wine’s X11 driver with Xvfb and Openbox
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --starts 20
+
 # Linux or native Windows with MELLOW_CEF_OSR set to the packaged helper
 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --test startup -- --ignored --nocapture
 ```

@@ -347,7 +347,9 @@ The [startup check](BUILD.md#windows-and-macos) launched the packaged Chromium h
 
 Wine reported an illegal instruction during that attempt. Using the module address from other launches, the [matching CEF symbols](https://cef-builds.spotifycdn.com/index.html) point to [Chromium’s shared memory setup for the renderer](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108/content/browser/renderer_host/render_process_host_impl.cc#2313). We didn’t capture the module address from that failed process, so the exact cause is still open.
 
-In another 320 launches under Wine with crash dialogs off, launch 198 also stopped after the version report. Wine logged `sendmsg: Bad file descriptor`. The other 319 launches finished within two seconds. Neither Wine run passed. Both stalls occurred with new saved profiles. Check startup and shutdown on native Windows before drawing conclusions about the installed browser.
+In another 320 launches under Wine with crash dialogs off, launch 198 also stopped after the version report. Wine logged `sendmsg: Bad file descriptor`. The other 319 launches finished within two seconds. Neither Wine run passed. Both stalls occurred with new saved profiles under Wine’s Wayland driver.
+
+With Wine’s X11 driver on a private Xvfb display, the same ZIP passed 240 launches. The median was 1,745 ms, the 95th percentile was 1,790 ms and the slowest launch took 1,859 ms. These runs don’t identify the cause of the two stalls. Check startup and shutdown on native Windows before drawing conclusions about the installed browser.
 
 ## Windows and Android sync check
 
