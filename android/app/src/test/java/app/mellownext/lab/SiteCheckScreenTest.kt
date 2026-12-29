@@ -119,7 +119,10 @@ class SiteCheckScreenTest {
             compose.onNodeWithText("Run checks").performScrollTo().performClick()
             compose.onNodeWithText("Site data").assertIsNotEnabled()
             compose
-                .onNodeWithText("Step 4 of ${GestureStage.entries.size}", substring = true)
+                .onNodeWithText(
+                    "Step ${GestureStage.FirstField.ordinal + 1} of ${GestureStage.entries.size}",
+                    substring = true,
+                )
                 .assertExists()
             compose.onNodeWithText("Local pair").assertExists()
             compose.onNodeWithText("Copy results").assertDoesNotExist()

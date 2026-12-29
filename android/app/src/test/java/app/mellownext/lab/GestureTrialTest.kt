@@ -23,6 +23,9 @@ class GestureTrialTest {
     private enum class Fault {
         None,
         LostTap,
+        NoDimensions,
+        FrozenViewport,
+        FailedRestore,
         DoubleTap,
         Stuck,
         IgnoredGuard,
@@ -45,6 +48,8 @@ class GestureTrialTest {
             val stages = mutableListOf<GestureStage>()
             val led = mutableListOf<Int>()
             val widths = listOf(160, 280)
+            var height = 180
+            var restored = false
             val views = engines.mapIndexed { i, engine ->
                 val page = pair.pages[i]
                 page.driver = engine
@@ -54,6 +59,22 @@ class GestureTrialTest {
                 val channel = checkNotNull(page.comparison)
                 channel.connect(engine) { json ->
                     val question = JSONObject(json)
+                    if (question.optString("purpose") == "Viewport") {
+                        if (i == 1 && fault == Fault.NoDimensions) return@connect
+                        val id = question.getString("id")
+                        val scale = i + 1
+                        val reported =
+                            when {
+                                i == 1 && fault == Fault.FrozenViewport -> 180
+                                i == 0 && fault == Fault.FailedRestore && restored -> 120
+                                else -> height
+                            }
+                        channel.receive(
+                            engine,
+                            """{"id":"$id","viewport":{"width":${widths[i] / scale},"height":${reported / scale}}}""",
+                        )
+                        return@connect
+                    }
                     val at = question.getJSONObject("at")
                     val field = at.getInt("x") > 39000
                     if (field) led.add(i)
@@ -75,6 +96,16 @@ class GestureTrialTest {
                         views,
                         { stages += it },
                         { fault != Fault.Capture && pair.canInspect },
+                        { target ->
+                            restored = target == null
+                            height = target ?: 180
+                            for ((i, view) in views.withIndex()) {
+                                fun exact(n: Int) =
+                                    MeasureSpec.makeMeasureSpec(n, MeasureSpec.EXACTLY)
+                                view.measure(exact(widths[i]), exact(height))
+                                view.layout(0, 0, widths[i], height)
+                            }
+                        },
                     ) { elapsed ->
                         now += elapsed
                         engines.forEachIndexed { i, engine ->
@@ -103,6 +134,8 @@ class GestureTrialTest {
                     }
                     .run()
                 assertEquals(GestureStage.entries, stages)
+                assertTrue(restored)
+                assertTrue(views.all { it.height == 180 })
                 assertEquals(listOf(0, 1), led)
                 for ((i, engine) in engines.withIndex()) {
                     val presses = engine.touches.filter { it.first == MotionEvent.ACTION_DOWN }
@@ -126,6 +159,9 @@ class GestureTrialTest {
         for ((fault, issue) in
             listOf(
                 Fault.LostTap to GestureIssue.Tap,
+                Fault.NoDimensions to GestureIssue.Viewport,
+                Fault.FrozenViewport to GestureIssue.Viewport,
+                Fault.FailedRestore to GestureIssue.Viewport,
                 Fault.DoubleTap to GestureIssue.Tap,
                 Fault.Stuck to GestureIssue.Scroll,
                 Fault.IgnoredGuard to GestureIssue.Guard,

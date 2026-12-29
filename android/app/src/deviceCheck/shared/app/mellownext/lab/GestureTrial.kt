@@ -3,12 +3,15 @@ package app.mellownext.lab
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.compose.ui.unit.IntSize
 import app.mellownext.core.ComparisonPause
+import kotlin.math.abs
 import kotlinx.coroutines.*
 
 internal enum class GestureStage(val task: String) {
     Load("Opening the local test page in both engines"),
     FirstTap("Tapping in Chromium"),
+    Viewport("Resizing both panes and checking the page dimensions"),
     Down("Scrolling down in Chromium"),
     FirstField("Checking that Chromium pauses at a text field"),
     SecondTap("Tapping in GeckoView"),
@@ -24,6 +27,7 @@ internal enum class GestureIssue(val explanation: String) {
     Timeout("The engines didn’t finish the step in time."),
     Stopped("Linked input paused too early."),
     Tap("A tap was missed or counted more than once."),
+    Viewport("A page didn’t report its new size after the panes changed height."),
     Scroll("The lists didn’t reach the expected end."),
     Frames("The capture didn’t show the expected button and field colors."),
     Guard("Input reached the text field or didn’t pause before it."),
@@ -40,6 +44,7 @@ internal class GestureTrial(
     private val panes: List<ComparisonView>,
     private val progress: (GestureStage) -> Unit,
     private val inspect: suspend () -> Boolean,
+    private val resize: (Int?) -> Unit,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val pages = pair.pages
@@ -70,6 +75,46 @@ internal class GestureTrial(
                 return
         }
         throw GestureFailure(issue)
+    }
+
+    // The test page uses a device-width viewport. Each engine can report
+    // a different CSS size. Compare it only to its own earlier measurement.
+    private suspend fun dimensions(height: Int, accept: (Int, IntSize) -> Boolean): List<IntSize> {
+        val channels = pages.map { checkNotNull(it.comparison) }
+        repeat(24) {
+            advance(60)
+            if (panes.all { it.height == height }) {
+                channels.forEach { channel ->
+                    channel.layoutChanged()
+                    channel.measure()
+                }
+                for (tick in 1..6) {
+                    advance(40)
+                    if (channels.all { it.viewport != null }) break
+                }
+                val sizes = channels.mapNotNull { it.viewport }
+                if (sizes.size == channels.size && sizes.indices.all { i -> accept(i, sizes[i]) })
+                    return sizes
+            }
+        }
+        throw GestureFailure(GestureIssue.Viewport)
+    }
+
+    private suspend fun checkViewports() {
+        val full = panes.first().height
+        val short = full * 2 / 3
+        val original = dimensions(full) { _, _ -> true }
+        try {
+            resize(short)
+            dimensions(short) { i, size ->
+                size.height < original[i].height && abs(size.width - original[i].width) <= 1
+            }
+        } finally {
+            resize(null)
+        }
+        dimensions(full) { i, size ->
+            abs(size.height - original[i].height) <= 1 && abs(size.width - original[i].width) <= 1
+        }
     }
 
     private fun touch(action: Int, x: Float, y: Float, start: Long) {
@@ -134,6 +179,8 @@ internal class GestureTrial(
         progress(GestureStage.FirstTap)
         tap(field = false)
         awaitResult(1, "top", GestureIssue.Tap)
+        progress(GestureStage.Viewport)
+        checkViewports()
         progress(GestureStage.Down)
         swipe(down = true)
         awaitResult(1, "bottom", GestureIssue.Scroll)

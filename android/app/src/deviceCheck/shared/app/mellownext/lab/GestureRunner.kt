@@ -46,7 +46,19 @@ internal suspend fun checkGestures(frame: FrameLayout, progress: (GestureStage) 
                 page.lifecycle(true, index == pair.leader)
             }
             val window = (frame.context as android.app.Activity).window
-            GestureTrial(pair, panes, progress, { checkGestureFrames(pair, window) }).run()
+            GestureTrial(
+                    pair,
+                    panes,
+                    progress,
+                    { checkGestureFrames(pair, window) },
+                    { target ->
+                        layout.layoutParams =
+                            layout.layoutParams.apply {
+                                height = target ?: ViewGroup.LayoutParams.MATCH_PARENT
+                            }
+                    },
+                )
+                .run()
         } finally {
             try {
                 for (view in panes) {
