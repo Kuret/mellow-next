@@ -35,6 +35,7 @@ async function check() {
   const status = document.getElementById('status')
   if (!window.controlLoaded) {
     status.textContent = 'Control script missing'
+    await report('worker-result')
     return
   }
   // Creating the redirect here keeps the speculative loader from issuing
