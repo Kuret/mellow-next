@@ -87,10 +87,9 @@ internal fun canCheck(engine: Engine) =
     engine == Engine.Gecko || WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
 /** Only the dedicated checks app may create test profiles on a phone. */
-internal suspend fun checkSiteData(
+internal suspend fun withCheckSession(
     frame: FrameLayout,
-    engine: Engine,
-    progress: (StorageProgress) -> Unit = {},
+    run: suspend (Session, LabApplication) -> Unit,
 ) {
     val app = frame.context.applicationContext as LabApplication
     check(app.packageName == "app.mellownext.checks")
@@ -99,16 +98,23 @@ internal suspend fun checkSiteData(
         check(directory.mkdir())
         try {
             Session.open(directory.absolutePath, null).use { origin ->
-                withContext(Dispatchers.Main) {
-                    check(canCheck(engine))
-                    exercise(origin, app, frame, engine, progress)
-                }
+                withContext(Dispatchers.Main) { run(origin, app) }
             }
         } finally {
             directory.deleteRecursively()
         }
     }
 }
+
+internal suspend fun checkSiteData(
+    frame: FrameLayout,
+    engine: Engine,
+    progress: (StorageProgress) -> Unit = {},
+) =
+    withCheckSession(frame) { origin, app ->
+        check(canCheck(engine))
+        exercise(origin, app, frame, engine, progress)
+    }
 
 private suspend fun exercise(
     origin: Session,
