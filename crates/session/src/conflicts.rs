@@ -18,6 +18,8 @@ pub struct EditReview {
     pub kind: String,
     pub current: String,
     pub mine: String,
+    /// Some conflicts are informational. Only the current state can be kept.
+    pub blocked: Option<String>,
 }
 
 // Select a stable window before filtering by Space or decision. A hidden
@@ -87,6 +89,7 @@ fn review(model: &Model, space: Id, entry: &LostEdit) -> Option<(EditReview, Com
                 kind: kind.into(),
                 current: current.into(),
                 mine: mine.clone(),
+                blocked: None,
             },
             command,
         )
@@ -133,7 +136,7 @@ impl Session {
                     .ok_or(LabError::Changed)?;
                 // Never trust a stale dialog or use text returned by a shell as
                 // the content of a command. Rebuild it from the encrypted log.
-                if current != choice {
+                if current != choice || (use_mine && current.blocked.is_some()) {
                     return Err(LabError::Changed.into());
                 }
                 let recent = candidates(lost)
