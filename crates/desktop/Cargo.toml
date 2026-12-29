@@ -9,7 +9,18 @@ publish.workspace = true
 # can use a developer's files inside a private network namespace.
 ladybird-guide = [
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
-  "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
+  "native-webkit",
+]
+# Compile only the macOS UI bindings used by the built-in guide.
+native-webkit = ["dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle"]
+# A separate opt-in for disposable WebKit comparisons in the Mac app.
+mac-webkit = [
+  "native-webkit", "dep:mellow-blocking", "mellow-probe/ladybird-guide", "mellow-host/ladybird-guide",
+  "objc2-foundation/NSStream", "objc2-foundation/NSURLResponse",
+  "objc2-web-kit/WKNavigationDelegate", "objc2-web-kit/WKNavigationAction", "objc2-web-kit/WKNavigationResponse",
+  "objc2-web-kit/WKContentRuleList", "objc2-web-kit/WKContentRuleListStore", "objc2-web-kit/WKUserContentController",
+  "objc2-web-kit/WKUIDelegate", "objc2-web-kit/WKSecurityOrigin", "objc2-web-kit/WKWindowFeatures",
+  "objc2-web-kit/WKOpenPanelParameters", "objc2-web-kit/WKPreferences",
 ]
 ladybird-site = ["mellow-host/ladybird-comparison"]
 ladybird-lab = ["ladybird-site", "mellow-host/ladybird-profiles"]
@@ -33,8 +44,9 @@ tokio = { workspace = true, features = ["io-util"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+mellow-blocking = { workspace = true, features = ["webkit"], optional = true }
 objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
-  "std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"
+  "std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKContentWorld", "WKFrameInfo"
 ] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }

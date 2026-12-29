@@ -4152,6 +4152,7 @@ dependencies = [
  "image",
  "jiff",
  "mellow-address",
+ "mellow-blocking",
  "mellow-downloads",
  "mellow-host",
  "mellow-model",
