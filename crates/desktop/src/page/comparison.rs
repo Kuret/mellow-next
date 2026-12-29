@@ -365,6 +365,7 @@ pub struct Comparison {
     pub char_key: Option<(u16, u32)>,
     pub edited: bool,
     pub site_input: bool,
+    sample_armed: bool,
     inspection: Option<Inspection>,
     gathering: Option<difference::Gathering>,
     capture_failed: bool,
@@ -423,6 +424,7 @@ impl Comparison {
             engines,
             panes,
             site_input,
+            sample_armed: false,
             inspection: None,
             gathering: None,
             capture_failed: false,
@@ -497,6 +499,7 @@ impl Comparison {
         }
     }
     pub fn pause(&mut self, pane: usize, reason: Reason) {
+        self.sample_armed = false;
         if !self.linked() {
             return;
         }
@@ -531,6 +534,12 @@ impl Comparison {
     fn invalidate(&mut self, pane: usize, reason: Reason) {
         self.gathering = None;
         self.capture_failed = false;
+        // An armed click is not a normal press. Require a new decision if
+        // the page moves before the field is chosen.
+        if self.sample_armed {
+            self.pause(pane, reason);
+            return;
+        }
         if !self.linked() {
             if let Some(pressed) = self.pressed.take() {
                 self.panes[pressed].send(Command::Cancel);
@@ -709,6 +718,7 @@ impl Comparison {
         }
         changed |= self.poll_capture(now);
         if self.stopped() != before {
+            self.sample_armed = false;
             self.pressed = None;
             self.pointer = None;
             self.char_key = None;
@@ -821,8 +831,41 @@ impl Comparison {
         }
     }
 
+    pub fn sample_available(&self) -> bool {
+        self.linked()
+            && !self.inspecting()
+            && self.pressed.is_none()
+            && (self.site_input || self.panes.iter().all(|p| p.engine != "Ladybird"))
+    }
+    pub fn choosing_field(&self) -> bool {
+        self.sample_armed
+    }
+    pub fn toggle_sample(&mut self) {
+        self.sample_armed = !self.sample_armed && self.sample_available() && self.can_link();
+    }
+    fn sample_at(&mut self, pos: Pos) -> bool {
+        let leader = self.leader();
+        if !self.sample_available() || !self.can_link() {
+            return false;
+        }
+        let Some(at) = self.panes[leader].point(pos) else {
+            return false;
+        };
+        let requests = self.replay.sample_text(self.now(), leader, at);
+        self.apply(requests);
+        self.linked()
+    }
+
     pub fn press(&mut self, pane: usize, pos: Pos) {
         if !self.interactive(pane) {
+            return;
+        }
+        if std::mem::take(&mut self.sample_armed) {
+            // Do not set pressed. The corresponding physical mouse-up
+            // must not be delivered to any of the pages.
+            if !self.sample_at(pos) {
+                self.pause(pane, Reason::Interrupted);
+            }
             return;
         }
         if let Some(at) = self.panes[pane].point(pos) {

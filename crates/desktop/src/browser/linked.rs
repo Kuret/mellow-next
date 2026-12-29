@@ -10,6 +10,7 @@ pub(super) enum Control {
     Pause,
     Lead(usize),
     Resume,
+    Sample,
     Reset(bool),
     End(bool),
     Scale(i16),
@@ -47,6 +48,11 @@ fn status(scene: &Comparison) -> String {
             Reason::Timeout => format!("{engine} took too long to respond."),
             Reason::Paused => "Each pane works independently.".into(),
         }
+    } else if scene.choosing_field() {
+        format!(
+            "Click an empty text field in the {} pane. Esc cancels.",
+            scene.panes[scene.leader()].engine
+        )
     } else if scene.can_link() {
         format!(
             "Use {} to control all panes.",
@@ -160,6 +166,7 @@ impl Browser {
             }
             Control::Live => scene.exit_inspection(cx),
             Control::Pause => scene.separate(),
+            Control::Sample => scene.toggle_sample(),
             Control::Lead(i) => scene.resume(i),
             Control::Resume => scene.resume(scene.leader()),
             Control::Reset(false) | Control::End(false) if scene.edited => {
@@ -431,6 +438,17 @@ impl Browser {
             && let Some(size) = scene.page_size()
         {
             content = content.child(self.size_picker(size, cx));
+        }
+        if scene.sample_available() {
+            let (icon, label) = if scene.choosing_field() {
+                ("x", "Cancel sample")
+            } else {
+                ("keyboard", "Insert “Café 42”")
+            };
+            content = content.child(
+                self.comparison_button(icon, label, Control::Sample, cx)
+                    .when(!scene.can_link(), |el| el.opacity(0.5).cursor_default()),
+            );
         }
         if scene.capture_failed() {
             content = content.child(
@@ -791,6 +809,14 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if name == "escape" && scene.choosing_field() {
+            if !e.is_held {
+                scene.toggle_sample();
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
         if name == "escape" || (cmd && name == "w") {
             if !e.is_held {
                 self.run(Op::Linked(Control::End(false)), w, cx);
@@ -804,6 +830,10 @@ impl Browser {
                     if pane < scene.panes.len() && pane != scene.leader() {
                         scene.resume(pane);
                     }
+                }
+                "y" if k.modifiers.shift && !e.is_held && scene.linked() => {
+                    self.run(Op::Linked(Control::Sample), w, cx);
+                    return;
                 }
                 "m" if k.modifiers.shift && !e.is_held => {
                     self.run(Op::Linked(Control::Viewport(1)), w, cx);

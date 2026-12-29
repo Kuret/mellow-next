@@ -355,6 +355,19 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_page()
             time.sleep(0.75)
 
+            key("ctrl+shift+y")
+            key("Escape")
+            key("ctrl+shift+y")
+            point(0, 0.41, 0.15)
+            click()
+            both("sample-insert")
+            for i in range(2):
+                assert visits[f"/observe/{i}/sample-before"] == 1
+                assert visits[f"/observe/{i}/sample-insert"] == 1
+                assert not visits[f"/observe/{i}/sample-click"]
+                assert not visits[f"/observe/{i}/sample-focus"]
+                assert not visits[f"/observe/{i}/unexpected"]
+
             def highlights(follower):
                 image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
 

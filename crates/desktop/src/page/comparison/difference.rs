@@ -273,6 +273,7 @@ impl Comparison {
         if !self.can_inspect() {
             return false;
         }
+        self.sample_armed = false;
         self.capture_failed = false;
         if let Some(index) = self.panes.iter().position(|p| p.image.is_none()) {
             let pane = &self.panes[index];

@@ -342,6 +342,15 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                   const lane=agent.includes("Ladybird/")?3:CSS.supports("-moz-appearance","none")?1:webkit?2:0;
                   const signal=name=>fetch("/observe/"+lane+"/"+name);
                   signal("ready");
+                  const sample=document.createElement("input");
+                  sample.id="query";
+                  sample.type="search";
+                  sample.style.cssText="left:33vw;top:8vh;width:16vw;height:14vh";
+                  document.body.appendChild(sample);
+                  sample.onclick=()=>signal("sample-click");
+                  sample.onfocus=()=>signal("sample-focus");
+                  sample.onbeforeinput=e=>signal("sample-before");
+                  sample.oninput=()=>signal(sample.value==="Caf\\u00e9 42"?"sample-insert":"unexpected");
                   let wide=false;
                   addEventListener("resize", () => {
                     signal("viewport/"+innerWidth+"/"+innerHeight);
@@ -1972,6 +1981,24 @@ def exercise_linked(left, right, send, base, visits, mixed):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.6)
         capture("open")
+        # Arming is reversible and can never fall through to a real click.
+        key("y", shift=True)
+        time.sleep(0.18)
+        capture("choosing")
+        checked("wtype", "-s", "75", "-k", "Escape")
+        time.sleep(0.18)
+        left.title("Compare engines · Mellow Next")
+        key("y", shift=True)
+        time.sleep(0.15)
+        click(733 if mixed else 376, 117)
+        both("sample-insert")
+        time.sleep(0.25)
+        capture("sample")
+        for i in [0, 1]:
+            assert visits[f"/observe/{i}/sample-before"] == 1
+            assert visits[f"/observe/{i}/sample-insert"] == 1
+            for label in ["sample-click", "sample-focus", "unexpected"]:
+                assert not visits[f"/observe/{i}/{label}"]
         # The differing button positions must light up in the captured
         # follower frame, with neither engine receiving input during review.
         key("d")
