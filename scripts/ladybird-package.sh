@@ -80,5 +80,7 @@ fi
 )
 archive=Mellow-Ladybird-Linux-x64.tar.zst
 tar --owner=0 --group=0 -C "$stage" -cf - Mellow-Ladybird | zstd -q -T2 -o "$stage/$archive"
-mv "$stage/$archive" "$dist/$archive"
+(cd "$stage" && sha256sum "$archive" >"$archive.sha256")
+mv -T "$stage/$archive" "$dist/$archive"
+mv -T "$stage/$archive.sha256" "$dist/$archive.sha256"
 printf 'Offline lab at %s\n' "$dist/$archive"

@@ -133,6 +133,7 @@ After [building the snapshot](#run-the-experiment), keep `MELLOW_BIN` set to the
 
 ```sh
 scripts/ladybird-package.sh
+(cd target/dist/ladybird && sha256sum --check Mellow-Ladybird-Linux-x64.tar.zst.sha256)
 out=$(mktemp -d)
 tar --zstd -C "$out" -xf target/dist/ladybird/Mellow-Ladybird-Linux-x64.tar.zst
 python3 scripts/ladybird-site-smoke.py --kit "$out/Mellow-Ladybird"
