@@ -432,7 +432,7 @@ impl Hub {
         let frames = display.dispatch(layout, events, flushed)?;
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
-                route.state.publish(Some(Surface::Pixels(frame)));
+                route.state.publish(Some(frame));
             }
         }
         Ok(())

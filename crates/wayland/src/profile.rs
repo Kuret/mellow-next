@@ -1,7 +1,7 @@
 //! A browser profile has one private Wayland display and several independent
 //! windows. Only the host chooses which view IDs are allowed to publish.
 use super::*;
-use mellow_surface::ViewId;
+use mellow_surface::{Surface, ViewId};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,7 +16,7 @@ pub(crate) type Layout = BTreeMap<ViewId, Viewport>;
 #[derive(Default)]
 pub(crate) struct Channels {
     pub pending: Mutex<Updates>,
-    pub frames: Mutex<BTreeMap<ViewId, Frame>>,
+    pub frames: Mutex<BTreeMap<ViewId, Surface>>,
 }
 
 #[derive(Default)]
@@ -69,7 +69,7 @@ impl Profile {
     pub fn update(
         &mut self,
         layout: BTreeMap<ViewId, Viewport>,
-    ) -> Result<BTreeMap<ViewId, Frame>> {
+    ) -> Result<BTreeMap<ViewId, Surface>> {
         self.dispatch(layout, Vec::new(), None)
     }
 
@@ -83,7 +83,7 @@ impl Profile {
         layout: BTreeMap<ViewId, Viewport>,
         events: Vec<(ViewId, Input)>,
         flushed: Option<SyncSender<()>>,
-    ) -> Result<BTreeMap<ViewId, Frame>> {
+    ) -> Result<BTreeMap<ViewId, Surface>> {
         if let Some(reason) = self.display.error() {
             bail!(reason);
         }
@@ -114,7 +114,7 @@ impl Profile {
         frames.retain(|id, frame| {
             self.last
                 .get(id)
-                .is_some_and(|v| !v.frozen && v.size == frame.size)
+                .is_some_and(|v| !v.frozen && v.size == frame.size())
         });
         Ok(frames)
     }
@@ -155,10 +155,10 @@ mod tests {
         for n in 1..=4 {
             profile.channels.frames.lock().unwrap().insert(
                 id(n),
-                Frame {
+                Surface::Pixels(Frame {
                     size,
                     pixels: vec![],
-                },
+                }),
             );
         }
         let visible = Viewport {

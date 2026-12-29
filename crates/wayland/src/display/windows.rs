@@ -5,7 +5,7 @@ use crate::{
     Viewport,
     profile::{Channels, Layout},
 };
-use mellow_surface::ViewId;
+use mellow_surface::{Surface, ViewId};
 use smithay::wayland::{
     compositor::{get_parent, with_states},
     shell::xdg::XdgToplevelSurfaceData,
@@ -277,7 +277,11 @@ impl Scene {
             if !viewport.frozen
                 && let Some(frame) = Self::compose(&window.top, viewport.size, renderer, time)?
             {
-                channels.frames.lock().unwrap().insert(id, frame);
+                channels
+                    .frames
+                    .lock()
+                    .unwrap()
+                    .insert(id, Surface::Pixels(frame));
                 changed = true;
             }
         }
