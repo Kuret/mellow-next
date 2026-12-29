@@ -10,10 +10,15 @@ function makeInput(view, protection, tools, beforeDispatch) {
   let cursor = "Default";
   let composing = null;
   let delivery = null;
-  async function deliver(actor, action) {
+  async function deliver(actor, action, endingComposition = false) {
     const request = (delivery = { actor });
     try {
-      return await actor.sendQuery("Keyboard", action);
+      const accepted = await actor.sendQuery("Keyboard", action);
+      // A pending commit still needs cancellation if focus moves. A
+      // reply after cancellation must never clear a newer preedit.
+      if (accepted && delivery === request && endingComposition)
+        composing = null;
+      return accepted;
     } finally {
       if (delivery === request) delivery = null;
     }
@@ -48,8 +53,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
       view.active !== browser
     )
       return cancelComposition();
-    return deliver(target.getActor("Mellow"), action);
-    if (!action.Compose) composing = null;
+    return deliver(target.getActor("Mellow"), action, !action.Compose);
   }
   const { listenToPage } = ChromeUtils.importESModule(
     "chrome://browser/content/MellowParent.sys.mjs",

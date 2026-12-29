@@ -180,3 +180,77 @@ test("a hidden pane cannot deliver a pending edit on a later focus event", async
     }
   }
 });
+test("Gecko releases only the completed composition for a field", async () => {
+  const sent = [];
+  const replies = [];
+  const actor = {
+    sendQuery(name, action) {
+      sent.push([name, action]);
+      return new Promise((resolve) => replies.push(resolve));
+    },
+    sendAsyncMessage(...args) {
+      sent.push(args);
+    },
+  };
+  const page = {
+    isCurrentGlobal: true,
+    documentURI: { spec: "https://example.test/" },
+    getActor: () => actor,
+  };
+  const browser = { browsingContext: { currentWindowGlobal: page } };
+  const make = vm.runInNewContext(
+    source("order.js") + "\n" + source("input.js") + "\nmakeInput",
+    {
+      browser,
+      ChromeUtils: {
+        importESModule: () => ({ listenToPage() {} }),
+      },
+      Services: { focus: {} },
+      window: { setTimeout, clearTimeout },
+      closed: false,
+      performance,
+      web: () => true,
+    },
+  );
+  const input = make({ active: browser }, {}, {}, () => {});
+  const start = { Compose: { initial: true, text: "か" } };
+  const ack = async () => {
+    replies.shift()(true);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  for (const end of [
+    { CommitComposition: "火" },
+    "FinishComposition",
+    "CancelComposition",
+  ]) {
+    sent.length = 0;
+    input.web(start);
+    input.web(end);
+    await ack();
+    await ack();
+    input.web("FinishComposition");
+    input.cancel();
+    assert.deepEqual(sent, [
+      ["Keyboard", start],
+      ["Keyboard", end],
+    ]);
+  }
+
+  sent.length = 0;
+  input.web(start);
+  input.web("FinishComposition");
+  await ack();
+  input.cancel();
+  input.web(start);
+  await ack(); // The first field's late acknowledgement.
+  await ack();
+  input.cancel();
+  assert.deepEqual(sent, [
+    ["Keyboard", start],
+    ["Keyboard", "FinishComposition"],
+    ["CancelKeyboard"],
+    ["Keyboard", "CancelComposition"],
+    ["Keyboard", start],
+    ["Keyboard", "CancelComposition"],
+  ]);
+});
