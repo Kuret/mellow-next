@@ -743,3 +743,56 @@ fn webkit_mobile_icon() -> Result<()> {
     let a = Site::new(String::new())?;
     private(&format!("{}/icon-reader", a.origin))?.title("Raster")
 }
+// Exercise the exact inline document and native guide's scroll routine in
+// a real WebKit process. This cannot check AppKit focus or view attachment.
+pub(super) fn guide_scroll_check() -> Vec<u8> {
+    let scroll = include_str!("../../../desktop/src/page/comparison/guide-scroll.js");
+    let html = mellow_probe::guide::inline_document().unwrap();
+    let script = r#"
+        window.addEventListener('error', () => document.title = 'Guide script failed')
+        window.addEventListener('load', () => {
+            if (document.readyState !== 'complete' || !document.images[0]?.naturalWidth)
+                return document.title = 'Missing guide photo'
+            const button = document.querySelector('[aria-controls=ridge]')
+            button.click()
+            if (button.getAttribute('aria-pressed') !== 'true') return document.title = 'Wrong walk'
+            const list = document.querySelector('#ridge ol')
+            const box = list.getBoundingClientRect()
+            const x = Math.round((box.x + 35) / innerWidth * 65535)
+            const y = Math.round((box.y + 24) / innerHeight * 65535)
+            const drive = dy => guideScroll(document, x, y, 0, dy)
+            // CSSOM rounds the two integer extents separately at fractional scale.
+            if (!drive(800) || list.scrollTop <= 0 ||
+                Math.abs(list.scrollTop + list.clientHeight - list.scrollHeight) > 1 || scrollY)
+                return document.title = 'List did not scroll down'
+            if (!drive(-800) || list.scrollTop || scrollY)
+                return document.title = 'List did not scroll up'
+            if (!guideScroll(document, 60, 60, 0, 100) || !scrollY || list.scrollTop)
+                return document.title = 'Page did not scroll'
+            document.title = 'Guide scroll passed'
+        })
+    "#;
+    html.replace(
+        "</html>",
+        &format!("<script>{scroll}\n{script}</script></html>"),
+    )
+    .into_bytes()
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_native_guide_scroll() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/case/guide", site.origin);
+    for scale in [1., 1.25, 2.] {
+        let host = mellow_host::browse_webkit(
+            env::var("MELLOW_WEBKIT")?.into(),
+            url.clone(),
+            Size::new(700, 570).scaled(scale),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.address(&url, true)?;
+        tab.title("Guide scroll passed")?;
+    }
+    Ok(())
+}

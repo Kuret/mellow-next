@@ -17,7 +17,7 @@ ladybird-comparison = []
 ladybird-guide = []
 # A separate offline probe uses temporary generations of the real store.
 ladybird-profiles = ["mellow-sites/ladybird-profiles", "rustix/param"]
-webkit-tests = []
+webkit-tests = ["mellow-probe/ladybird-guide"]
 
 [dependencies]
 anyhow.workspace = true

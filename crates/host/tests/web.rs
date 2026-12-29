@@ -146,6 +146,8 @@ impl Site {
                         "/badge.js"=>{mime="text/javascript";b"window.badge=1".to_vec()}
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/watch-click" | "/watch-history" | "/watch-load" => webkit::WATCH_CLICK.as_bytes().to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
+                        "/case/guide" => webkit::guide_scroll_check(),
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
                         "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>
