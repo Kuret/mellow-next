@@ -149,6 +149,7 @@ impl Shared {
                 .map_err(|e| crate::replica::decode_failure(&e))?;
         }
         if previous != db.received() {
+            mellow_wire::stages::applied(entries, previous);
             let last = entries
                 .iter()
                 .rev()
@@ -380,6 +381,7 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let envelope = edit(&mut db)?;
         let op = envelope.header.op;
+        mellow_wire::stages::saved(op);
         self.shared.publish(&db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);
         Ok(op)

@@ -125,6 +125,7 @@ async fn append(
                 for (op, commit) in ops.into_iter().zip(committed) {
                     let seq = match commit {
                         Commit::Fresh(entry) => {
+                            mellow_wire::stages::relayed(op);
                             let seq = entry.seq;
                             if let Some(trace) = &trace {
                                 let _ = trace.try_send(CommitTrace {
