@@ -1,4 +1,4 @@
-"""Checks for the separate, offline Ladybird lab before signing."""
+"""Checks the offline Ladybird lab archive before signing."""
 
 import hashlib
 import json

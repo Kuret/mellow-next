@@ -228,13 +228,13 @@ def main():
     parser.add_argument(
         "--ladybird-upgrade",
         action="store_true",
-        help="Test the verified lab against the previous Ladybird build.",
+        help="Test an upgrade from the previous Ladybird build to the verified lab.",
     )
     args = parser.parse_args()
     if args.ladybird_upgrade and [path.name for path in args.package] != [
         PRODUCTS["ladybird-linux-x64"]
     ]:
-        parser.error("Use --ladybird-upgrade with the offline Ladybird package alone.")
+        parser.error("Pass --ladybird-upgrade with only the offline Ladybird package.")
     if not __debug__:
         parser.error("Enable Python assertions for this test.")
     os.umask(0o077)
