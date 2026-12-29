@@ -309,6 +309,7 @@ impl View {
             Control::Dialog(reply) => state.answer_dialog(browser, reply),
             Control::Upload(reply) => state.answer_files(browser, reply),
             Control::Download(command) => state.answer_download(command),
+            Control::SignIn { .. } => state.emit(WebEvent::InputInterrupted),
             Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
                 if frozen {

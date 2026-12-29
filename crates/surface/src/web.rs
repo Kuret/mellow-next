@@ -160,6 +160,21 @@ pub enum WebAction {
 }
 
 impl WebAction {
+    /// Only these actions can deliver text, key events or edit commands.
+    /// CancelComposition must also work after focus has moved.
+    pub fn keyboard_input(&self) -> bool {
+        matches!(
+            self,
+            Self::Key { .. }
+                | Self::Text(_)
+                | Self::Paste(_)
+                | Self::Compose { .. }
+                | Self::CommitComposition(_)
+                | Self::FinishComposition
+                | Self::Edit(_)
+        )
+    }
+
     /// GTK handles these on a separate channel from native seat events.
     #[cfg(target_os = "linux")]
     pub fn edits_selection(&self) -> bool {
@@ -303,6 +318,9 @@ pub enum WebEvent {
         panel: BlockerPanel,
     },
     Refused,
+    /// This view's current top-level input, or None after it loses focus.
+    /// An opaque generation contains no field name, type, value or selector.
+    SignInField(Option<std::num::NonZeroU32>),
     /// The intended editor could not be confirmed, so input was withheld.
     InputInterrupted,
 }

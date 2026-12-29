@@ -53,6 +53,9 @@ pub trait Host: Send {
         None
     }
     fn web(&self, _action: WebAction) {}
+    fn sign_in(&self, _field: std::num::NonZeroU32, _action: WebAction) -> bool {
+        false
+    }
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false

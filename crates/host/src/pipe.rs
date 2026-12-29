@@ -76,6 +76,9 @@ impl State {
                 return true;
             }
         }
+        if matches!(event, WebEvent::SignInField(_)) {
+            events.retain(|e| !matches!(e, WebEvent::SignInField(_)));
+        }
         // Never let an unresponsive UI turn a stream into an unbounded allocation.
         if events.len() >= 512 {
             return false;
@@ -525,6 +528,13 @@ impl Host for PipeHost {
             }
             self.post(Control::Web(action));
         }
+    }
+    fn sign_in(&self, field: std::num::NonZeroU32, action: WebAction) -> bool {
+        if self.web && !self.frozen() && action.keyboard_input() && action.valid() {
+            self.post(Control::SignIn { field, action });
+            return true;
+        }
+        false
     }
     fn pulse(&self, id: std::num::NonZeroU32, document: bool) {
         if self.web && !self.frozen() {

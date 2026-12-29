@@ -163,6 +163,11 @@ pub fn validate(url: &str) -> Result<()> {
 pub enum Control {
     Input(Input),
     Web(WebAction),
+    /// Recheck the focused input in the helper at dispatch time.
+    SignIn {
+        field: std::num::NonZeroU32,
+        action: WebAction,
+    },
     Capture(CaptureCommand),
     Dialog(DialogReply),
     Upload(UploadReply),
@@ -253,6 +258,12 @@ impl Control {
         if let Self::Dialog(reply) = self {
             ensure!(reply.valid(), "Invalid page dialog reply.");
         }
+        if let Self::SignIn { action, .. } = self {
+            ensure!(
+                action.keyboard_input() && action.valid(),
+                "Invalid sign-in input."
+            );
+        }
         if let Self::Web(action) = self {
             ensure!(action.valid(), "Invalid web action.");
         }
@@ -329,6 +340,29 @@ mod tests {
             }
         }
         let invalid = b"{\"Input\":{\"Resize\":{\"width\":2048,\"height\":1440,\"scale\":4096}}}\n";
+        assert!(Control::read(&mut invalid.as_slice()).is_err());
+    }
+
+    #[test]
+    fn sign_in_is_only_for_valid_input_to_a_known_field() {
+        let field = std::num::NonZeroU32::new(1).unwrap();
+        let decode = |action| {
+            let mut bytes = vec![];
+            Control::SignIn { field, action }.write(&mut bytes).unwrap();
+            Control::read(&mut bytes.as_slice())
+        };
+        assert_eq!(
+            decode(WebAction::Text("sample".into())).unwrap(),
+            Control::SignIn {
+                field,
+                action: WebAction::Text("sample".into())
+            }
+        );
+        assert!(decode(WebAction::Load("https://example.test/".into())).is_err());
+        assert!(decode(WebAction::Paste("x".repeat(MAX_TEXT + 1))).is_err());
+        assert!(decode(WebAction::CancelComposition).is_err());
+        let invalid = br#"{"SignIn":{"field":0,"action":{"Text":"sample"}}}
+"#;
         assert!(Control::read(&mut invalid.as_slice()).is_err());
     }
 
