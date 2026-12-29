@@ -361,7 +361,9 @@ impl Page {
             // between mouse down and up must leave that click intact.
             // Validation crosses the web process without executing a
             // command. Only the round trip matters, not its enabled state.
-            Control::Pulse { id, document: true } => web.can_execute_editing_command(
+            Control::Pulse {
+                id, document: true, ..
+            } => web.can_execute_editing_command(
                 "InsertText",
                 gio::Cancellable::NONE,
                 move |response| {

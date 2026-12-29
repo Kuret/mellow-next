@@ -54,6 +54,9 @@ impl State {
     // Semantics describe the whole current document. Retain at most one
     // pending copy, preserving the relative order of every discrete event.
     fn enqueue(&self, event: WebEvent) -> bool {
+        if matches!(event, WebEvent::RendererProcess(_)) {
+            return true;
+        }
         let mut events = self.events.lock().unwrap();
         if self.stop.load(Ordering::Acquire) {
             return true;
@@ -495,7 +498,11 @@ impl Host for PipeHost {
     }
     fn pulse(&self, id: std::num::NonZeroU32, document: bool) {
         if self.web && !self.frozen() {
-            self.post(Control::Pulse { id, document });
+            self.post(Control::Pulse {
+                id,
+                document,
+                renderer: false,
+            });
         }
     }
     fn can_request_capture(&self) -> bool {

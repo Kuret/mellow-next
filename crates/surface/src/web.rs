@@ -242,6 +242,8 @@ pub enum WebEvent {
         muted: bool,
     },
     Pulse(std::num::NonZeroU32),
+    /// A local process hint. The supervisor must verify ownership in the OS.
+    RendererProcess(std::num::NonZeroU32),
     Compared(super::compare::Reply),
     Inspector(u32, InspectorEvent),
     /// Do not promote a form submission to a bookmark or replay it on a peer.

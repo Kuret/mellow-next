@@ -172,6 +172,10 @@ pub enum Control {
     Pulse {
         id: std::num::NonZeroU32,
         document: bool,
+        /// Only the local engine checks request a process ID. Older helpers
+        /// ignore this field and still reply to the ordinary heartbeat.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        renderer: bool,
     },
     Freeze(bool),
     Close,
@@ -210,6 +214,14 @@ impl Control {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Self::Pulse {
+            renderer: true,
+            document,
+            ..
+        } = self
+        {
+            ensure!(*document, "Only a document can identify its renderer.");
+        }
         if let Self::Input(Input::Resize(s)) = self {
             ensure!(s.valid(), "Invalid viewport.");
         }
@@ -318,6 +330,13 @@ mod tests {
         assert!(Frame::read(&mut &bytes[..100]).is_err());
         bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Frame::read(&mut bytes.as_slice()).is_err());
+        let ordinary = b"{\"Pulse\":{\"id\":1,\"document\":true}}\n";
+        let mut bytes = Vec::new();
+        Control::read(&mut &ordinary[..])
+            .unwrap()
+            .write(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, ordinary);
         let mut records = Vec::new();
         let items = [
             Control::Input(Input::Motion(1.5, 4.0)),
@@ -325,6 +344,12 @@ mod tests {
             Control::Pulse {
                 id: std::num::NonZeroU32::MAX,
                 document: true,
+                renderer: false,
+            },
+            Control::Pulse {
+                id: std::num::NonZeroU32::MIN,
+                document: true,
+                renderer: true,
             },
             Control::Input(Input::Resize(size)),
             Control::Close,

@@ -888,7 +888,7 @@ impl Page {
                     }
                 }
                 WebEvent::Fullscreen(false) => self.fullscreen = None,
-                WebEvent::Pulse(_) => {}
+                WebEvent::Pulse(_) | WebEvent::RendererProcess(_) => {}
                 WebEvent::Inspector(id, event) => {
                     if self.inspector.receive(id, event) {
                         out.push(Signal::InspectorFailed);

@@ -292,7 +292,7 @@ impl View {
             }
             Control::Web(action) if web => seat.web(action, browser, host),
             Control::Inspector(id, action) if inspectable => tools.command(id, action, host, state),
-            Control::Pulse { id, document } if web => {
+            Control::Pulse { id, document, .. } if web => {
                 if document {
                     if let Some(frame) = browser.main_frame() {
                         pulse(&frame, id);
