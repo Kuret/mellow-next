@@ -373,6 +373,8 @@ pub(super) fn stalled_restart(
         drop(lease);
         assert!(!retry.host.uses_saved_site_data());
         retry.title("Ready guest - - - - -")?;
+        // The title can precede autofocus on the restored document.
+        retry.painted([0xd0, 0x70, 0x14, 0xff])?;
         retry.host.web(A::Focus(true));
         retry.host.web(A::Text("one".into()));
         retry.title("Typed one")?;
