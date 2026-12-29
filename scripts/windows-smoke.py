@@ -72,7 +72,16 @@ def extract(archive, folder, compositor=False):
             raise ValueError(f"The Windows ZIP is missing {helper}.")
 
 
-def run(archive, executable, directory, pattern, compositor, starts=None, x11=False):
+def run(
+    archive,
+    executable,
+    directory,
+    pattern,
+    compositor,
+    starts=None,
+    x11=False,
+    reopen=False,
+):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
     prefix = directory / "wine"
@@ -100,6 +109,8 @@ def run(archive, executable, directory, pattern, compositor, starts=None, x11=Fa
         env["MELLOW_GECKO_COMPOSITOR"] = "1"
     if starts is not None:
         env["MELLOW_TEST_STARTS"] = str(starts)
+        if reopen:
+            env["MELLOW_TEST_REOPEN"] = "1"
     if "MELLOW_GECKO_LOG" in os.environ:
         env["MELLOW_GECKO_LOG"] = "1"
     if "VK_DRIVER_FILES" in os.environ:
@@ -128,7 +139,7 @@ def run(archive, executable, directory, pattern, compositor, starts=None, x11=Fa
             cwd=folder,
             env=env,
             check=True,
-            timeout=720 if starts is None else 60 + starts * 45,
+            timeout=960 if starts is None else 60 + starts * 45,
         )
     finally:
         if prefix.is_dir():
@@ -146,6 +157,16 @@ if __name__ == "__main__":
         type=int,
         help="Record first-page timing for this many Chromium launches.",
     )
+    tests.add_argument(
+        "--gecko-starts",
+        type=int,
+        help="Record first-page timing for this many Gecko launches.",
+    )
+    parser.add_argument(
+        "--reopen",
+        action="store_true",
+        help="Reuse one fresh saved test profile for every launch.",
+    )
     parser.add_argument(
         "--x11", action="store_true", help="Run Wine on a private Xvfb display."
     )
@@ -155,11 +176,15 @@ if __name__ == "__main__":
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
     )
     args = parser.parse_args()
-    if args.starts is not None and (
-        not 1 <= args.starts <= 1000 or args.gecko_compositor
-    ):
-        parser.error("Use --starts with 1 to 1000 launches and the packaged helpers.")
-    binary = test_binary("startup" if args.starts is not None else "web")
+    starts = args.gecko_starts if args.gecko_starts is not None else args.starts
+    pattern = args.filter
+    if starts is not None:
+        if not 1 <= starts <= 1000 or args.gecko_compositor:
+            parser.error("Choose 1 to 1,000 launches with the packaged helpers.")
+        pattern = "gecko_starts" if args.gecko_starts is not None else "chromium_starts"
+    elif args.reopen:
+        parser.error("Use --reopen with --starts or --gecko-starts.")
+    binary = test_binary("startup" if starts is not None else "web")
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
         with headless_display(root, 1280, 800) as start:
@@ -172,8 +197,9 @@ if __name__ == "__main__":
                 args.archive,
                 binary,
                 root,
-                args.filter,
+                pattern,
                 args.gecko_compositor,
-                args.starts,
+                starts,
                 args.x11,
+                args.reopen,
             )

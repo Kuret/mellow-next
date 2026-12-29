@@ -82,15 +82,17 @@ impl Evidence {
     }
 }
 
-async fn attempt(site: &Probe, index: usize, profile: &mut SiteData) -> Result<bool> {
+type Launch = fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>;
+
+async fn attempt(
+    site: &Probe,
+    index: usize,
+    profile: &mut SiteData,
+    launch: Launch,
+) -> Result<bool> {
     let (id, url) = site.open(false);
     let start = Instant::now();
-    let host = profile.chromium(
-        env::var("MELLOW_CEF_OSR")?.into(),
-        url.clone(),
-        Size::new(720, 460),
-        true,
-    )?;
+    let host = launch(profile, url.clone(), Size::new(720, 460))?;
     let mut seen = Evidence::default();
     let mut next = Duration::from_secs(2);
     let mut id_pulse = NonZeroU32::MIN;
@@ -133,6 +135,22 @@ async fn attempt(site: &Probe, index: usize, profile: &mut SiteData) -> Result<b
 #[tokio::test]
 #[ignore = "requires a packaged Chromium helper"]
 async fn chromium_starts() -> Result<()> {
+    starts("Chromium", |profile, url, size| {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a packaged Gecko helper"]
+async fn gecko_starts() -> Result<()> {
+    starts("Gecko", |profile, url, size| {
+        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)
+    })
+    .await
+}
+
+async fn starts(engine: &str, launch: Launch) -> Result<()> {
     let n: usize = env::var("MELLOW_TEST_STARTS")
         .unwrap_or_else(|_| "2".into())
         .parse()?;
@@ -140,16 +158,19 @@ async fn chromium_starts() -> Result<()> {
     let site = Probe::start().await?;
     let dir = tempfile::tempdir()?;
     let mut missed = 0;
+    let reserve = || mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4());
+    let saved = (env::var("MELLOW_TEST_REOPEN").as_deref() == Ok("1"))
+        .then(reserve)
+        .transpose()?;
     for index in 1..=n {
-        let mut profile = if index % 2 == 1 {
+        let mut profile = if let Some(store) = &saved {
+            SiteData::saved(store.clone())
+        } else if index % 2 == 1 {
             SiteData::default()
         } else {
-            SiteData::saved(mellow_sites::Store::reserve(
-                dir.path(),
-                mellow_model::Id::new_v4(),
-            )?)
+            SiteData::saved(reserve()?)
         };
-        if !attempt(&site, index, &mut profile).await? {
+        if !attempt(&site, index, &mut profile, launch).await? {
             missed += 1;
         }
         drop(profile.retire());
@@ -157,7 +178,7 @@ async fn chromium_starts() -> Result<()> {
     }
     ensure!(
         missed == 0,
-        "{missed}/{n} Chromium starts missed the local page deadline"
+        "{missed}/{n} {engine} starts missed the local page deadline"
     );
     Ok(())
 }

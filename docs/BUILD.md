@@ -245,7 +245,7 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
-To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. Odd runs use temporary site data. Even runs use a new saved profile.
+To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. By default, odd launches use temporary site data and even launches use a new saved profile. To reuse one fresh saved profile for all launches, add `--reopen` to `windows-smoke.py` or set `MELLOW_TEST_REOPEN=1` for the Cargo test. The test removes the profile when it finishes.
 
 ```sh
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
@@ -253,8 +253,12 @@ python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
 # Repeat under Wine’s X11 driver with Xvfb and Openbox
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --starts 20
 
-# Linux or native Windows with MELLOW_CEF_OSR set to the packaged helper
-MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --test startup -- --ignored --nocapture
+# Relaunch Gecko with one saved profile
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --gecko-starts 20 --reopen
+
+# Linux or native Windows with MELLOW_CEF_OSR and MELLOW_GECKO set to the packaged helpers
+MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --test startup chromium_starts -- --ignored --nocapture
+MELLOW_TEST_REOPEN=1 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --test startup gecko_starts -- --ignored --nocapture
 ```
 
 Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. A launch that is still loading at eight seconds counts as a failure. The test keeps collecting results for up to 30 seconds. The test never reloads a stalled page.
