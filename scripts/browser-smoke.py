@@ -5088,13 +5088,13 @@ def exercise_session_lock(root, mixed):
             locked()
             unlock()
         locked()
-        print("The window stayed focused through lock, resume and login manager exit.")
+        print("The window stayed focused through lock, wake and login manager exit.")
         with login(root, display=True) as session:
             assert session.resolved.wait(8)
             unlock()
             session.lock()
             locked()
-            print("The browser found the new display session after a restart.")
+            print("After the login manager restarted, the browser found the display session.")
 
 
 def exercise_protected(root, mixed):
@@ -5374,7 +5374,7 @@ if __name__ == "__main__":
         help="check full-screen video inside a split",
     )
     mode.add_argument(
-        "--session-lock", action="store_true", help="simulate Linux screen lock and suspend"
+        "--session-lock", action="store_true", help="simulate Linux session lock and sleep"
     )
     mode.add_argument(
         "--protected", action="store_true", help="exercise password-protected Spaces"

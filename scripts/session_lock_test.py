@@ -1,4 +1,4 @@
-"""Run a test login manager on a throwaway D-Bus socket."""
+"""Run a test login manager on a private D-Bus socket."""
 
 import os
 from contextlib import contextmanager
