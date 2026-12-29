@@ -40,6 +40,7 @@ from wayland_test import (
     private_display,
     renderer_children,
     site_owners,
+    suspended,
     test_directory_prefix,
     wait_for,
     windows,
@@ -1075,25 +1076,6 @@ def check_private_page():
     key("i", shift=True)
     time.sleep(0.35)
     assert not tools_windows()
-
-
-@contextmanager
-def suspended(browser, binary, pid):
-    # Only signal a direct child of this test window. A pidfd continues to
-    # refer to this process even if we restart it while it is suspended.
-    fd = os.pidfd_open(pid)
-    try:
-        assert pid in renderer_children(browser, binary)
-        signal.pidfd_send_signal(fd, signal.SIGSTOP)
-        try:
-            yield fd
-        finally:
-            try:
-                signal.pidfd_send_signal(fd, signal.SIGCONT)
-            except ProcessLookupError:
-                pass
-    finally:
-        os.close(fd)
 
 
 def helper_binary(mixed):

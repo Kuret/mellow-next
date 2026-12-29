@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess as sp
 import time
 from contextlib import contextmanager
@@ -65,6 +66,25 @@ def renderer_children(browser, binary):
         except FileNotFoundError:
             pass
     return result
+
+
+@contextmanager
+def suspended(browser, binary, pid):
+    # Only signal a direct child of this test window. A pidfd continues to
+    # refer to this process even if we restart it while it is suspended.
+    fd = os.pidfd_open(pid)
+    try:
+        assert pid in renderer_children(browser, binary)
+        signal.pidfd_send_signal(fd, signal.SIGSTOP)
+        try:
+            yield fd
+        finally:
+            try:
+                signal.pidfd_send_signal(fd, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+    finally:
+        os.close(fd)
 
 
 def wait_for(test, seconds=10):
