@@ -57,6 +57,9 @@ mod input_order;
 #[cfg(all(target_os = "linux", feature = "ladybird-comparison"))]
 #[path = "web/ladybird.rs"]
 mod ladybird;
+#[cfg(feature = "ladybird-guide")]
+#[path = "web/ladybird_guide.rs"]
+mod ladybird_guide;
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[path = "web/ladybird_profiles.rs"]
 mod ladybird_profiles;
