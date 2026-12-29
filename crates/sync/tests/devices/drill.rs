@@ -89,7 +89,18 @@ async fn join_rebuilt_relay() {
         scope: entry.id,
         epoch: entry.epoch,
     };
-    let key = Key::open_space(account, entry, PASSWORD).unwrap();
+    // The direct TLS drill restored this Space from an offline key file.
+    // The proxy drill required the original password.
+    let password = if matches!(
+        Transport::parse(&first.profile.endpoint),
+        Some(Transport::Direct(_))
+    ) {
+        assert!(Key::open_space(account, entry, PASSWORD).is_err());
+        "Morning on the new platform"
+    } else {
+        PASSWORD
+    };
+    let key = Key::open_space(account, entry, password).unwrap();
     let vault = first.child(&dir, child, &key.encode()).await;
     until(&vault, |s| s.applied == 1).await;
     assert_eq!(vault.snapshot().model.as_ref().unwrap().nodes.len(), 1);
