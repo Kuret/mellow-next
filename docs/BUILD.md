@@ -566,6 +566,12 @@ The `--device-sites` tests use a private Secret Service keyring and a new deskto
 
 To check scheduled clearing on Linux, set `MELLOW_TEST_CLOCK` to the absolute path of your installed `libfaketime.so.1` and run the `--persistent` test above. Repeat with `--mixed`. The test advances the desktop process clock by two days on one restart. The browser helpers, the relay and the host keep their normal clocks. Do not change the system clock.
 
+### Check startup DNS
+
+Run `python3 scripts/test-startup-dns.py /path/to/Mellow-Next` on Linux with the unpacked browser package. Use an unprivileged user account with Python 3.12 or later, user namespaces, bubblewrap, iproute2 and `getent`.
+
+The script creates a network namespace with only a loopback interface. Its DNS server records hostnames and answers every lookup with NXDOMAIN. It checks a control name, runs Chromium and Gecko against the local test page, and verifies renderer restrictions. The check fails if Firefox looks up hosts for sponsored tiles, automatic country detection or the add-on catalog. The output also lists lookups for other domains. This covers startup in a temporary profile. It cannot show the contents of an HTTPS request or check which connections a site makes later.
+
 ### Check renderer restrictions
 
 Use `--check-renderers` in place of `--check-engines` for a stricter check. It requires Chromium, Gecko and any enabled optional engines to pass the engine checks and meet the following conditions on the first local page.

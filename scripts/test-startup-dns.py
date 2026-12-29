@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check background DNS during a packaged Linux engine check, entirely offline."""
+"""Record startup DNS lookups from a packaged Linux engine check on loopback only."""
 import argparse
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ def isolate(uid, gid):
     before = os.readlink("/proc/self/ns/net")
     os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
     if os.readlink("/proc/self/ns/net") == before or socket.if_nameindex() != [(1, "lo")]:
-        raise SystemExit("The DNS check needs its own loopback network.")
+        raise SystemExit("The DNS check needs a network namespace with only loopback.")
     Path("/proc/self/uid_map").write_text(f"0 {uid} 1\n")
     Path("/proc/self/setgroups").write_text("deny\n")
     Path("/proc/self/gid_map").write_text(f"0 {gid} 1\n")
@@ -128,7 +128,7 @@ def main():
         raise SystemExit(f"The renderer check exited with status {code}.")
     blocked = unexpected(names)
     if blocked:
-        raise SystemExit("Unexpected startup lookups for " + ", ".join(sorted(blocked)))
+        raise SystemExit("Unexpected startup lookups for " + ", ".join(sorted(blocked)) + ".")
 
 
 def unexpected(names):

@@ -119,6 +119,8 @@ Android installs the pinned extension on request and manages it in GeckoView. Ch
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
+Desktop Gecko skips Firefox’s sponsored tiles, automatic country lookup and add-on catalog refresh. Gecko can still contact [Mozilla Remote Settings](https://firefox-source-docs.mozilla.org/services/settings/index.html). uBlock Origin can fetch filter lists. The [startup DNS check](BUILD.md#check-startup-dns) records these lookups on Linux.
+
 ### Hardware acceleration
 
 On Windows or Linux, open **Settings → Hardware acceleration** in an ordinary Space, or type `> hardware acceleration` in Finder. Choose **Use hardware acceleration** and restart Mellow Next. The choice stays with this profile on this device. Choose **Use software rendering** and restart to return to the default.
