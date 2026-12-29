@@ -17,6 +17,8 @@ The page opens at `/case/compare`. Keep assets in the site directory and use rel
 
 ## Try linked input
 
-In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders or pause linked input. In the Ladybird pane, use the pointer and navigation keys. Typing is disabled. Press Escape to close.
+In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders. Press Escape to close.
+
+Choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type.
 
 The `credits` folder contains the pinned versions, the Ladybird patches for text input, file selection and download approval, and license notices.

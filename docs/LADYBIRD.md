@@ -120,7 +120,9 @@ scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 -
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
 ```
 
-By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close. In Ladybird, you can use the pointer and navigation keys. Typing is disabled.
+By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close.
+
+To test a form, choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
 
 With `--save`, the launcher waits for all engines to display the same address and report their viewport sizes. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960.
 
@@ -132,7 +134,7 @@ The site opens at `/case/compare`. Use relative or root-relative asset URLs. You
 
 For a single-page app, add `--spa`. The lab starts at `/` and serves `index.html` for page requests to paths such as `/walks/ridge` when there is no matching file. Missing assets such as `/scripts/map.js` still return 404.
 
-The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display.
+The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display. The window check then separates the panes and types a [sample word](../crates/wayland/examples/smoke-keys.rs). The Ladybird field receives it once. The password field and the three other engines receive no text.
 
 ## Build the standalone Linux lab
 
@@ -237,7 +239,7 @@ The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercis
 
 In the Linux window, video in the Ladybird pane filled the display. Escape and the page’s exit button both restored the split and sidebar. With F11 already on, the window stayed in full screen after the video exited. Neither pane reloaded. In six separate [WebM playback tests](../crates/host/tests/web/video.rs), the host counted 32 distinct frames by brightness in four seconds on each run. The clip has no audio.
 
-The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. Linked comparisons still exclude typing.
+The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. The built-in guide comparison still excludes typing.
 
 ### Text input on long pages
 
