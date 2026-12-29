@@ -1,6 +1,6 @@
 //! Per-stream, in-memory observations. A heartbeat must not write a profile,
 //! rebuild the sidebar, wake a locked Space or restart its idle timer.
-use crate::client::Client;
+use crate::{client::Client, transport::WAKE_REPLY};
 use std::{
     sync::Mutex,
     time::{Duration, Instant, SystemTime},
@@ -70,6 +70,18 @@ pub struct Health {
     pub interruption: Option<Interruption>,
 }
 
+impl Health {
+    /// Called only on a wake or path notification. If a local edit has
+    /// already spent a round trip waiting without any sign of life, it
+    /// serves as our probe. A busy but advancing queue stays connected.
+    pub(crate) fn stale_at_wake(self) -> bool {
+        self.contact_age.is_some_and(|age| {
+            age >= Duration::from_secs(5)
+                || (age >= WAKE_REPLY && self.busy_for.is_some_and(|d| d >= WAKE_REPLY))
+        })
+    }
+}
+
 #[derive(Default)]
 struct Observations {
     contact: Option<SystemTime>,
@@ -132,6 +144,26 @@ impl Client {
 mod tests {
     use super::*;
     use std::io::{Error as Io, ErrorKind};
+    #[test]
+    fn only_a_silent_queue_or_a_missed_heartbeat_can_skip_the_wake_probe() {
+        let recent = Duration::from_millis(50);
+        let older = Duration::from_secs(2);
+        let check = |age, busy| {
+            Health {
+                contact_age: age,
+                busy_for: busy,
+                ..Health::default()
+            }
+            .stale_at_wake()
+        };
+        assert!(!check(None, Some(older)));
+        assert!(!check(Some(recent), Some(older)));
+        assert!(!check(Some(older), Some(recent)));
+        assert!(!check(Some(older), None));
+        assert!(check(Some(older), Some(older)));
+        assert!(check(Some(Duration::from_secs(6)), None));
+    }
+
     #[test]
     fn response_times_are_session_local_and_survive_idle_heartbeats() {
         let data = Monitor::new(1);

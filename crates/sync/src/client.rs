@@ -299,8 +299,12 @@ impl Client {
     /// retry may predate sleep, so let it try the current route at once.
     pub fn resume_sync(&self) {
         match self.snapshot().connection {
-            Connection::Connected => self.shared.resumed.send_replace(()),
-            Connection::Connecting | Connection::Retrying => self.network_changed(),
+            Connection::Connected if !self.health().stale_at_wake() => {
+                self.shared.resumed.send_replace(())
+            }
+            Connection::Connected | Connection::Connecting | Connection::Retrying => {
+                self.network_changed()
+            }
             Connection::Offline | Connection::Paused(_) => (),
         }
     }

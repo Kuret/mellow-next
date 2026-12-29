@@ -26,6 +26,8 @@ pub use join::join_trial;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub(super) const IO: Duration = Duration::from_secs(10);
+// Allow a 150 ms round trip plus local scheduling and storage work.
+pub(super) const WAKE_REPLY: Duration = Duration::from_millis(240);
 
 pub fn validate_endpoint(endpoint: &str) -> Result<()> {
     ensure!(
@@ -333,7 +335,7 @@ async fn connected(
                 // socket. Ask for the current watermark without waiting for
                 // the next three-second heartbeat. Never extend a pending
                 // deadline if the OS delivers several foreground events.
-                let by = (tokio::time::Instant::now() + Duration::from_millis(240))
+                let by = (tokio::time::Instant::now() + WAKE_REPLY)
                     .min(deadline.deadline());
                 checking_path = true;
                 deadline.as_mut().reset(by);

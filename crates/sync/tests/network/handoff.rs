@@ -136,6 +136,24 @@ async fn foreground_replays_an_unconfirmed_edit_on_a_silent_socket() {
 }
 
 #[tokio::test]
+async fn an_edit_already_waiting_on_the_old_path_does_not_wait_for_another_ping() {
+    let link = Link::start().await;
+    let mut stale = link.join().await;
+    let id = link.client.edit(page()).unwrap();
+    assert!(matches!(request(&mut stale).await, Request::Push(_)));
+    tokio::time::sleep(Duration::from_millis(320)).await;
+    link.client.resume_sync();
+    let mut fresh = link.join().await;
+    let Request::Push(envelope) = request(&mut fresh).await else {
+        panic!()
+    };
+    assert_eq!(envelope.header.op, id);
+    // A stale WebSocket is dropped without sending any more data.
+    let last = timeout(Duration::from_secs(2), stale.next()).await.unwrap();
+    assert!(!matches!(last, Some(Ok(Message::Text(_)))));
+}
+
+#[tokio::test]
 async fn route_change_interrupts_a_stalled_handshake_and_a_live_connection() {
     let link = Link::start().await;
     let _stale = timeout(Duration::from_secs(2), link.listener.accept())
