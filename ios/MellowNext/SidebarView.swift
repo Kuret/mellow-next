@@ -9,11 +9,8 @@ struct EngineChoice: View {
   var body: some View {
     Menu {
       ForEach(["Inherit", "WebKit", "Gecko", "Chromium"], id: \.self) { name in
-        let fallback =
-          action == .tabEngine
-          ? "Use Space default"
-          : (action == .spaceEngine ? "Use global default" : "Platform default")
-        let label = name == "Inherit" ? fallback : name
+        let label =
+          name == "Inherit" ? browser.side.engineInheritance(action, target: target) : name
         Button {
           browser.edit(action, target, name)
         } label: {

@@ -124,6 +124,11 @@ extension Sidebar {
   func item(_ id: String) -> Row? {
     essentials.first { $0.id == id } ?? rows.first { $0.id == id }
   }
+  func engineInheritance(_ action: Action, target: String) -> String {
+    if action == .spaceEngine { return "Use global default" }
+    guard action == .tabEngine else { return "Platform default" }
+    return essentials.contains { $0.id == target } ? "Use global default" : "Use Space default"
+  }
   func visible(_ folded: Set<String>) -> [Row] {
     var skip: UInt32?
     return rows.filter { row in

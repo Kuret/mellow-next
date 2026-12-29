@@ -247,6 +247,7 @@ func exerciseBrowser() async throws {
   await browser.drain()
   precondition(!browser.side.locked && session.preferences().appearance == "Dusk")
   browser.dispose()
+  try exerciseEngineDefaults()
   try await exerciseFollowPeer()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
@@ -266,6 +267,25 @@ func exerciseBrowser() async throws {
   try await exerciseProtectedSiteStorage()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
+}
+
+private func exerciseEngineDefaults() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let home = session.sidebar().spaceId
+  let tab = try session.openUrl(space: home, url: "https://lake.test")
+  _ = try session.perform(action: .globalEngine, selected: "", value: "Gecko")
+  _ = try session.perform(action: .spaceEngine, selected: home, value: "Chromium")
+  var side = session.workspace(space: home)
+  precondition(side.engineInheritance(.globalEngine, target: "") == "Platform default")
+  precondition(side.engineInheritance(.spaceEngine, target: home) == "Use global default")
+  precondition(side.engineInheritance(.tabEngine, target: tab.id) == "Use Space default")
+  precondition(side.item(tab.id)?.requested == "Chromium")
+  try session.relocate(item: tab.id, placement: .essentials, anchor: "")
+  side = session.workspace(space: home)
+  precondition(side.engineInheritance(.tabEngine, target: tab.id) == "Use global default")
+  precondition(side.item(tab.id)?.requested == "Gecko")
 }
 
 @MainActor
