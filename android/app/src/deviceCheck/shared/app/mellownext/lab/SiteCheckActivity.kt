@@ -87,16 +87,21 @@ internal fun CheckScreen(
     page: @Composable () -> Unit = {},
 ) {
     val p = LocalShades.current
+    val scroll = rememberScrollState()
+    LaunchedEffect(checks.running, checks.gestures.stage, scroll.maxValue) {
+        if (
+            checks.gestures.status == CheckStatus.Running &&
+                checks.gestures.stage == GestureStage.Frames
+        )
+            scroll.scrollTo(scroll.maxValue)
+    }
     var copied by remember(checks.selected) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxSize().background(p.wash).safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            Modifier.widthIn(max = 540.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(22.dp),
+            Modifier.widthIn(max = 540.dp).fillMaxWidth().verticalScroll(scroll).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(

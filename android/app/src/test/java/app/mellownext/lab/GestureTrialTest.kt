@@ -27,6 +27,7 @@ class GestureTrialTest {
         Stuck,
         IgnoredGuard,
         FieldTouch,
+        Capture,
         Navigation,
         Cancel,
     }
@@ -69,7 +70,12 @@ class GestureTrialTest {
                 }
             }
             try {
-                GestureTrial(pair, views, { stages += it }) { elapsed ->
+                GestureTrial(
+                        pair,
+                        views,
+                        { stages += it },
+                        { fault != Fault.Capture && pair.canInspect },
+                    ) { elapsed ->
                         now += elapsed
                         engines.forEachIndexed { i, engine ->
                             val up = engine.touches.filter { it.first == MotionEvent.ACTION_UP }
@@ -124,6 +130,7 @@ class GestureTrialTest {
                 Fault.Stuck to GestureIssue.Scroll,
                 Fault.IgnoredGuard to GestureIssue.Guard,
                 Fault.FieldTouch to GestureIssue.Guard,
+                Fault.Capture to GestureIssue.Frames,
                 Fault.Navigation to GestureIssue.Page,
             )) {
             val result = assertThrows(GestureFailure::class.java) { exercise(fault) }

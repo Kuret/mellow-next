@@ -118,7 +118,9 @@ class SiteCheckScreenTest {
             compose.onNodeWithText("Linked input").performClick().assertIsSelected()
             compose.onNodeWithText("Run checks").performScrollTo().performClick()
             compose.onNodeWithText("Site data").assertIsNotEnabled()
-            compose.onNodeWithText("Step 4 of 7", substring = true).assertExists()
+            compose
+                .onNodeWithText("Step 4 of ${GestureStage.entries.size}", substring = true)
+                .assertExists()
             compose.onNodeWithText("Local pair").assertExists()
             compose.onNodeWithText("Copy results").assertDoesNotExist()
             compose.onNodeWithText("Stop checks").performScrollTo().performClick()

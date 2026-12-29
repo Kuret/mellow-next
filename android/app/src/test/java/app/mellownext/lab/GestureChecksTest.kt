@@ -37,7 +37,7 @@ class GestureChecksTest {
             each(GestureStage.FirstTap)
             throw GestureFailure(GestureIssue.Tap)
         }
-        assertTrue(trial.report(36).contains("Step 2 of 7"))
+        assertTrue(trial.report(36).contains("Step 2 of ${GestureStage.entries.size}"))
         assertTrue(trial.report(36).contains(GestureIssue.Tap.explanation))
     }
 
