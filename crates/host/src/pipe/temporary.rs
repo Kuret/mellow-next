@@ -77,7 +77,8 @@ fn root_in(temp: &Path) -> io::Result<PathBuf> {
 fn stem(name: &str) -> Option<&str> {
     let name = name.strip_suffix(".lease")?;
     let (kind, id) = name.split_once('-')?;
-    (matches!(kind, "cef" | "gecko" | "webkit" | "ladybird")
+    ((matches!(kind, "cef" | "gecko" | "webkit" | "ladybird")
+        || (cfg!(windows) && kind == "graphics"))
         && id.len() == RANDOM
         && id.bytes().all(|b| b.is_ascii_alphanumeric()))
     .then_some(name)
@@ -176,6 +177,8 @@ impl TemporaryHome {
             "Gecko" => "gecko-",
             "WebKit" => "webkit-",
             "Ladybird" => "ladybird-",
+            #[cfg(windows)]
+            "Graphics" => "graphics-",
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let mut builder = tempfile::Builder::new();

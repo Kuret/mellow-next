@@ -37,9 +37,17 @@ pub(super) const ANIMATION: &[u8] = br#"<!doctype html>
   requestAnimationFrame(paint);
 </script>"#;
 
+// On Windows, the child re-enters this binary through gecko_animation.
+// install() exits before the child can open a page or start a second probe.
+fn install_probe() {
+    #[cfg(windows)]
+    mellow_host::texture_probe::install(&["--ignored", "--exact", "graphics::gecko_animation"]);
+}
+
 #[test]
 #[ignore = "requires a Windows or Wayland display with the Chromium helper"]
 fn browser_animation() -> Result<()> {
+    install_probe();
     #[cfg(target_os = "linux")]
     ensure!(
         env::var_os("WAYLAND_DISPLAY").is_some(),
@@ -62,6 +70,7 @@ fn browser_animation() -> Result<()> {
 #[test]
 #[ignore = "requires a Gecko build with the Mellow chrome module"]
 fn gecko_animation() -> Result<()> {
+    install_probe();
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(1280, 720);
@@ -236,6 +245,14 @@ fn measure_animation(
                 && env::var("MELLOW_GECKO_COMPOSITOR").as_deref() == Ok("1")
                 && (shared || env::var("MELLOW_GECKO_D3D11").as_deref() == Ok("1"))
         };
+        #[cfg(windows)]
+        let require_textures = if env::var("MELLOW_TEST_EXPECT_PIXELS").as_deref() == Ok("1") {
+            ensure!(require_textures, "Texture sharing was never requested");
+            ensure!(textures == 0, "Unexpected shared texture at {scale}x");
+            false
+        } else {
+            require_textures
+        };
         if require_textures {
             ensure!(textures >= 10, "No hardware buffers at {scale}x");
             #[cfg(target_os = "linux")]
@@ -279,6 +296,7 @@ fn gecko_animation_sibling() -> Result<()> {
 }
 
 fn animation_sibling(chromium: bool) -> Result<()> {
+    install_probe();
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let mut open = |path: &str, size: Size| -> Result<Tab> {

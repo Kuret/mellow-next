@@ -11,6 +11,8 @@ pub use profile::browse_webkit;
 #[cfg(target_os = "linux")]
 mod seat;
 mod temporary;
+#[cfg(windows)]
+pub mod texture_probe;
 mod upload;
 use crate::{Frame, Host, Input, InspectorCommand, Size, Surface};
 use anyhow::{Context, Result, bail, ensure};

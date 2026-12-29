@@ -138,6 +138,8 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     }
+    #[cfg(windows)]
+    mellow_host::texture_probe::install(&["--probe-d3d11"]);
     if std::env::args_os().skip(1).any(|s| s == "--check-engines") {
         if !std::env::args_os().skip(1).eq(["--check-engines"]) {
             eprintln!("Run --check-engines on its own.");

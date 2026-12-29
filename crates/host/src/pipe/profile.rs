@@ -356,6 +356,9 @@ impl Hub {
         {
             return Connection::piped(process);
         }
+        if !texture_probe::available() {
+            return Connection::piped(process.arg("--disable-gpu"));
+        }
         let connection = Connection::piped(process.env("MELLOW_D3D11", "1"))?;
         let source = mellow_surface::direct3d::Imports::new(&connection.child.child)?;
         self.graphics

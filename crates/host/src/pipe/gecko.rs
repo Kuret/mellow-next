@@ -147,7 +147,7 @@ pub(super) fn connect(
                 && (std::env::var("MELLOW_ACCELERATED").as_deref() == Ok("shared")
                     || std::env::var("MELLOW_GECKO_D3D11").as_deref() == Ok("1")) =>
         {
-            graphics
+            graphics.filter(|_| super::texture_probe::available())
         }
         _ => None,
     };
