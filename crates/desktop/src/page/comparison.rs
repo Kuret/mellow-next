@@ -11,6 +11,8 @@ mod steps;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 pub use steps::SiteSteps;
 mod measurement;
+#[cfg(test)]
+mod web_policy;
 use measurement::Measurement;
 
 use super::{Adapters, TextFocus, cursor, health::Health, image, viewport};
