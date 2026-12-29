@@ -317,7 +317,7 @@ fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
         Some("/field-check" | "/field-check?save")
     ) || matches!(
         url.strip_prefix(&format!("http://127.0.0.1:{port}")),
-        Some("/lookout" | "/preedit" | "/animation")
+        Some("/lookout" | "/preedit" | "/animation" | "/reader")
     )
 }
 
@@ -1123,6 +1123,9 @@ mod tests {
         assert!(!eligible("https://127.0.0.1:7890/lookout"));
         assert!(eligible("http://127.0.0.1:7890/lookout"));
         assert!(eligible("http://127.0.0.1:7890/preedit"));
+        assert!(eligible("http://127.0.0.1:7890/reader"));
+        assert!(!eligible("http://127.0.0.1:7890/reader?other"));
+        assert!(!eligible("http://127.0.0.1:7890/long-reader"));
         assert!(eligible("https://127.0.0.1:7890/field-check?save"));
         assert!(!eligible("https://127.0.0.1:7891/field-check"));
         assert!(!eligible("https://127.0.0.1:7890@host.invalid/field-check"));

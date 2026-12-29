@@ -2864,11 +2864,12 @@ def exercise_uploads(root, mixed, *, webkit=False):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
-def exercise_reader(root, mixed):
+def exercise_reader(root, mixed, *, ladybird=False):
     from reader_test import ScreenReader
 
     with site() as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
         reader = ScreenReader(start, root)
+        shell = shell_environment(base, ladybird)
         clients = []
         for i in (1, 2):
             process = start(
@@ -2878,6 +2879,7 @@ def exercise_reader(root, mixed):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                env=shell if i == 1 else None,
             )
             wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
             clients.append(process)
@@ -2893,6 +2895,10 @@ def exercise_reader(root, mixed):
         if mixed:
             choose_engine(True)
             child.pixel(GECKO, x=600)
+        if ladybird:
+            renderer = Path(shell["MELLOW_LADYBIRD"]).resolve()
+            assert len(renderer_children(clients[0], renderer)) == 1
+            assert not renderer_children(clients[1], renderer)
         reader.read("Save marker")
         reader.invoke("Save marker")
         reader.read("Saved locally")
@@ -2920,6 +2926,8 @@ def exercise_reader(root, mixed):
         wait("protected lock", no_protected_view)
         reader.covered()
         right.title(EMPTY)
+        if ladybird:
+            wait("helper exit", lambda: not renderer_children(clients[0], renderer))
         assert visits == {"/reader": 2 if mixed else 1}, visits
         print("AT-SPI read the page and followed keyboard focus.")
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
@@ -5572,9 +5580,9 @@ if __name__ == "__main__":
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/webkit-sites.sh to test Secure cookies over HTTPS.")
     if args.ladybird and (
-        args.mixed or args.webkit or not (args.fullscreen or args.device_sites or args.preedit)
+        args.mixed or args.webkit or not (args.fullscreen or args.device_sites or args.preedit or args.reader)
     ):
-        cli.error("Use --ladybird with --fullscreen, --preedit or --device-sites.")
+        cli.error("Use --ladybird with --fullscreen, --preedit, --reader or --device-sites.")
     if (args.four_engines or args.ladybird) and not os.getenv("MELLOW_LADYBIRD"):
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
@@ -5624,7 +5632,7 @@ if __name__ == "__main__":
             if args.stall
             else partial(exercise_uploads, webkit=args.webkit)
             if args.uploads
-            else exercise_reader
+            else partial(exercise_reader, ladybird=args.ladybird)
             if args.reader
             else partial(exercise_preedit, webkit=args.webkit, ladybird=args.ladybird)
             if args.preedit

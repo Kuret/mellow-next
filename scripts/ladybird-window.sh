@@ -68,13 +68,8 @@ elif [[ ${1:-} == --sites && $# == 1 ]]; then
     scripts/tests/site-certificate.sh "$certs"
     runtime+=(--ro-bind "$certs/root.crt" /etc/ssl/certs/ca-certificates.crt)
     runtime+=(--ro-bind "$certs" /mellow-tls --setenv MELLOW_FIXTURE_TLS /mellow-tls)
-    # Give the test bus its own identity without mounting /etc/passwd
-    # or the host's machine ID. The test unlocks a disposable keyring.
-    if [[ ${MELLOW_TEST_HYPRLAND:-} != 1 ]]; then
-        exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"
-        exec 4<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
-        runtime+=(--ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/machine-id)
-    fi
+elif [[ ${1:-} == --reader && $# == 1 ]]; then
+    test_mode=(--ladybird --reader)
 elif [[ ${1:-} == --fullscreen && $# == 1 ]]; then
     test_mode=(--ladybird --fullscreen)
 elif [[ ${1:-} == --preedit && $# == 1 ]]; then
@@ -83,6 +78,15 @@ elif [[ ${1:-} == --preedit && $# == 1 ]]; then
     runtime+=(--ro-bind "$PWD/target/debug/examples/smoke-ime" /work/target/debug/examples/smoke-ime)
 elif ! $sample && [[ $# != 0 ]]; then
     exit 2
+fi
+if [[ ${1:-} == --sites || ${1:-} == --reader ]]; then
+    # Give the test bus its own identity without mounting /etc/passwd
+    # or the host's machine ID. Only the site test needs a keyring.
+    if [[ ${MELLOW_TEST_HYPRLAND:-} != 1 ]]; then
+        exec 3<<<"lab:x:$(id -u):$(id -g):Lab:/tmp:/bin/sh"
+        exec 4<<<"$(tr -d '-' </proc/sys/kernel/random/uuid)"
+        runtime+=(--ro-bind-data 3 /etc/passwd --ro-bind-data 4 /etc/machine-id)
+    fi
 fi
 for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
     runtime+=(--ro-bind "$build/$sub" "$build/$sub")
