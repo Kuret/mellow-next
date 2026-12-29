@@ -472,6 +472,9 @@ impl Hub {
         for (id, frame) in frames {
             if let Some(route) = routes.get(&id) {
                 route.state.publish(Some(frame));
+                if let Some(monitor) = &route.control.monitor {
+                    monitor.published();
+                }
             }
         }
         Ok(())
@@ -614,6 +617,24 @@ impl Hub {
                         }
                         continue;
                     }
+                    #[cfg(target_os = "linux")]
+                    if self.native
+                        && let ProfileCommand::Send {
+                            id,
+                            command: Control::Input(Input::Resize(_)),
+                        } = &command
+                    {
+                        let ticket = self
+                            .routes
+                            .lock()
+                            .unwrap()
+                            .get(id)
+                            .and_then(|route| route.control.resize_ticket());
+                        if let Some(ticket) = ticket {
+                            command.write_gecko_resize(ticket, &mut writer)?;
+                            continue;
+                        }
+                    }
                     command.write(&mut writer)?;
                 }
             }
@@ -641,6 +662,19 @@ impl Hub {
                 {
                     open.phase = Phase::Ready;
                     let _ = wake.try_send(());
+                }
+                continue;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(Packet::GeckoPainted(ticket)) = packet {
+                ensure!(
+                    self.native && self.seat.is_none(),
+                    "Unexpected resize receipt."
+                );
+                if let Some(route) = self.routes.lock().unwrap().get(&id)
+                    && let Some(monitor) = &route.control.monitor
+                {
+                    monitor.painted(ticket, Instant::now());
                 }
                 continue;
             }
@@ -909,7 +943,10 @@ impl Pool {
                 .then(|| NativeOutput::new(size, self.hub.seat.is_some())),
             ..State::default()
         });
-        let control = Arc::new(Pending::default());
+        let control = Arc::new(Pending {
+            monitor: (self.engine == Engine::Gecko).then(|| gecko::Monitor::new(self.hub.native)),
+            ..Pending::default()
+        });
         let mut routes = self.hub.routes.lock().unwrap();
         ensure!(!self.stopped(), "The browser session ended.");
         ensure!(
@@ -953,7 +990,6 @@ impl Pool {
             profile: Some(Arc::downgrade(&self.hub)),
             owner: None,
             size,
-            monitor: (self.engine == Engine::Gecko).then(gecko::Monitor::default),
             web: true,
             inspectable: self.inspectable,
             capture: self.hub.can_capture,

@@ -140,10 +140,19 @@ impl NativeOutput {
 /// Consecutive motion or resize samples supersede each other. Preserve the
 /// sample on either side of every click, wheel event or keyboard command.
 #[derive(Default)]
-struct Pending(Mutex<VecDeque<Control>>);
+struct Pending {
+    fifo: Mutex<VecDeque<Control>>,
+    monitor: Option<gecko::Monitor>,
+}
 impl Pending {
     fn push(&self, message: Control) -> bool {
-        let mut fifo = self.0.lock().unwrap();
+        let mut fifo = self.fifo.lock().unwrap();
+        #[cfg(target_os = "linux")]
+        if matches!(message, Control::Input(Input::Resize(_)))
+            && let Some(monitor) = &self.monitor
+        {
+            monitor.queued();
+        }
         if message == Control::Close {
             fifo.clear();
         } else if let Some(last) = fifo.back_mut() {
@@ -171,7 +180,21 @@ impl Pending {
         true
     }
     fn pop(&self) -> Option<Control> {
-        self.0.lock().unwrap().pop_front()
+        self.fifo.lock().unwrap().pop_front()
+    }
+
+    // Only the most recent request needs a receipt. A newer resize
+    // separated by another input event may already be queued behind it.
+    #[cfg(target_os = "linux")]
+    fn resize_ticket(&self) -> Option<std::num::NonZeroU32> {
+        let fifo = self.fifo.lock().unwrap();
+        if fifo
+            .iter()
+            .any(|c| matches!(c, Control::Input(Input::Resize(_))))
+        {
+            return None;
+        }
+        self.monitor.as_ref()?.ticket()
     }
 }
 
@@ -383,7 +406,6 @@ pub struct PipeHost {
     owner: Option<Box<profile::Pool>>,
     view: Option<mellow_surface::ViewId>,
     size: Size,
-    monitor: Option<gecko::Monitor>,
     web: bool,
     inspectable: bool,
     capture: bool,
@@ -400,7 +422,11 @@ impl PipeHost {
         }
         let binary = binary.canonicalize()?;
         ensure!(binary.is_file(), "Choose a {label} host executable.");
-        let control = Arc::new(Pending::default());
+        let control = Arc::new(Pending {
+            monitor: matches!(backend, Backend::Gecko { .. })
+                .then(|| gecko::Monitor::new(backend.native())),
+            ..Pending::default()
+        });
         let (wake, reader) = mpsc::sync_channel(1);
         control.push(Control::Input(Input::Resize(size)));
         // The first address travels through the private input pipe. Child processes
@@ -439,7 +465,6 @@ impl PipeHost {
             owner: None,
             view: None,
             size,
-            monitor: matches!(backend, Backend::Gecko { .. }).then(gecko::Monitor::default),
             web: backend.web_channel(),
             inspectable: backend.inspectable(),
             capture: false,
@@ -625,7 +650,7 @@ impl Host for PipeHost {
                 return;
             }
             if size.factor() != self.size.factor()
-                && let Some(monitor) = &self.monitor
+                && let Some(monitor) = &self.control.monitor
             {
                 monitor.changed();
             }
@@ -661,7 +686,7 @@ impl Host for PipeHost {
             slot.take();
             return None;
         }
-        if let Some(monitor) = &self.monitor
+        if let Some(monitor) = &self.control.monitor
             && !monitor.ready(Instant::now())
         {
             return None;
@@ -876,6 +901,8 @@ fn serve(
     let frame_target = target.clone();
     #[cfg(target_os = "linux")]
     let supervisor = thread::current();
+    #[cfg(target_os = "linux")]
+    let receipts = pending.clone();
     let web = backend.web_channel();
     let frames = thread::Builder::new()
         .name(format!("{label}-frames"))
@@ -890,6 +917,12 @@ fn serve(
                         if !native && !frame_target.frozen.load(Ordering::Acquire) =>
                     {
                         frame_target.publish(Some(Surface::Pixels(frame)));
+                    }
+                    #[cfg(target_os = "linux")]
+                    Packet::GeckoPainted(ticket) if native => {
+                        if let Some(monitor) = &receipts.monitor {
+                            monitor.painted(ticket, Instant::now());
+                        }
                     }
                     Packet::Event(event) if web => {
                         #[cfg(target_os = "linux")]
@@ -907,12 +940,24 @@ fn serve(
                 }
             }
         })?;
+    #[cfg(target_os = "linux")]
+    let presentation = pending.clone();
     let events = thread::Builder::new()
         .name(format!("{label}-controls"))
         .spawn(move || {
             let mut out = BufWriter::new(input);
             for () in reader {
                 while let Some(command) = pending.pop() {
+                    #[cfg(target_os = "linux")]
+                    if native
+                        && matches!(command, Control::Input(Input::Resize(_)))
+                        && let Some(ticket) = pending.resize_ticket()
+                    {
+                        if command.write_gecko_resize(ticket, &mut out).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     if command.write(&mut out).is_err() || command == Control::Close {
                         return;
                     }
@@ -942,6 +987,9 @@ fn serve(
                 && let Some(frame) = host.take_frame()
             {
                 target.publish(Some(Surface::Pixels(frame)));
+                if let Some(monitor) = &presentation.monitor {
+                    monitor.published();
+                }
             }
         }
         // The socket readers and renderer run independently. Only the
@@ -992,6 +1040,29 @@ mod tests {
             state.events.lock().unwrap().as_slice(),
             [WebEvent::Edited, WebEvent::Address { .. }]
         ));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_the_last_queued_resize_requests_a_paint_receipt() {
+        let q = Pending {
+            monitor: Some(gecko::Monitor::new(true)),
+            ..Pending::default()
+        };
+        let resize = |w| Control::Input(Input::Resize(Size::new(w, 500)));
+        q.monitor.as_ref().unwrap().changed();
+        q.push(resize(720));
+        q.push(resize(721));
+        q.push(Control::Web(WebAction::Back));
+        q.push(resize(900));
+        assert_eq!(q.pop(), Some(resize(721)));
+        assert!(q.resize_ticket().is_none());
+        assert_eq!(q.pop(), Some(Control::Web(WebAction::Back)));
+        assert_eq!(q.pop(), Some(resize(900)));
+        let ticket = q.resize_ticket().unwrap();
+        q.push(resize(900));
+        q.pop();
+        assert_ne!(ticket, q.resize_ticket().unwrap());
     }
 
     #[test]
