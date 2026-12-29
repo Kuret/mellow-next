@@ -137,6 +137,9 @@ footer { border-top: 1px solid var(--rule); padding: 22px 0 38px; gap: 10px; fle
 .field-check .secondary:hover { background: var(--rule) }
 .field-check video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: #0b1032 }
 .field-check video:fullscreen { border-radius: 0 }
+.field-check .tones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); gap: 12px }
+.field-check h3 { margin: 0 0 8px; font-size: 15px }
+.field-check audio { display: block; width: 100%; margin-bottom: 12px }
 .route { margin: 0; padding: 0; overflow: auto; height: 184px; list-style: decimal-leading-zero inside; border: 1px solid var(--rule); border-radius: 12px }
 .route li { padding: 10px 14px; border-bottom: 1px solid var(--rule) }
 .route li:last-child { border-bottom: 0 }

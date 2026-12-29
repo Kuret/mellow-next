@@ -261,6 +261,9 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
             let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
             let html = std::str::from_utf8(&bytes).unwrap();
             assert!(html.contains("src=\"/field.js\"") && html.contains("<video muted controls"));
+            assert!(html.contains("<audio id=\"low\" controls"));
+            assert!(html.contains("<audio id=\"high\" controls"));
+            assert!(!html.contains("autoplay"));
             assert!(!html.contains("<input") && !html.contains("<form"));
         } else if path == "/field.js" {
             let bytes = to_bytes(response.into_body(), 65536).await.unwrap();

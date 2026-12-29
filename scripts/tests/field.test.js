@@ -8,7 +8,8 @@ const path = require("node:path");
 const source = fs.readFileSync(path.resolve(__dirname, "../../crates/lab/src/trial/field.js"), "utf8");
 
 function tab(store, marker, api = {}) {
-  const ui = {cookie: {dataset: {}}, storage: {dataset: {}},
+  const track = () => ({paused: false, pause() { this.paused = true; }});
+  const ui = {low: track(), high: track(), "tone-info": {}, cookie: {dataset: {}}, storage: {dataset: {}},
     database: {dataset: {}}, cache: {dataset: {}}, worker: {dataset: {}}, save: {}, clear: {}, unavailable: {}};
   const events = {};
   const register = (name, action) => { events[name] = action; };
@@ -24,7 +25,8 @@ function tab(store, marker, api = {}) {
     }
   };
   vm.runInNewContext(source, {
-    URL, Response, location: {href: "https://desk.example/field-check"}, ...api,
+    URL: class extends URL { static createObjectURL() { return "blob:test"; } },
+    Response, Blob, location: {href: "https://desk.example/field-check"}, ...api,
     document, window: {addEventListener: register},
     crypto: {getRandomValues() { return marker; }},
     localStorage: {
@@ -138,4 +140,52 @@ test("late reads cannot replace newer results or remove another worker", async (
   assert.equal(removed, false);
   await events.focus();
   assert.equal(ui.cache.dataset.state, "waiting");
+});
+test("each native player gets a bounded quiet tone and never starts the other player", async () => {
+  const tones = [];
+  const {ui, events} = tab({}, [0, 0, 0], {
+    URL: class extends URL {
+      static createObjectURL(blob) { tones.push(blob); return "blob:" + tones.length; }
+    },
+  });
+  assert.equal(tones.length, 2);
+  assert.equal(ui.low.src, "blob:1");
+  assert.equal(ui.high.src, "blob:2");
+  ui.low.onplay();
+  assert.equal(ui.high.paused, true);
+  assert.equal(ui.low.paused, false);
+  ui.high.onplay();
+  assert.equal(ui.low.paused, true);
+  ui.high.paused = false;
+  events.pagehide();
+  assert.equal(ui.high.paused, true);
+  for (const [i, tone] of tones.entries()) {
+    assert.equal(tone.type, "audio/wav");
+    const bytes = Buffer.from(await tone.arrayBuffer());
+    assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+    assert.equal(bytes.readUInt32LE(4), bytes.length - 8);
+    assert.equal(bytes.toString("ascii", 8, 16), "WAVEfmt ");
+    assert.equal(bytes.readUInt16LE(20), 1);
+    assert.equal(bytes.readUInt16LE(22), 1);
+    assert.equal(bytes.readUInt16LE(34), 16);
+    assert.equal(bytes.readUInt32LE(40), bytes.length - 44);
+    const rate = bytes.readUInt32LE(24);
+    assert.equal(bytes.length - 44, rate * 2 * 20);
+    assert.equal(bytes.readInt16LE(44), 0);
+    assert.equal(bytes.readInt16LE(bytes.length - 2), 0);
+    let crossings = 0;
+    for (let j = 0; j < rate; j++) {
+      const index = 44 + 2 * (rate + j);
+      assert.ok(Math.abs(bytes.readInt16LE(index)) <= 1024);
+      if (bytes.readInt16LE(index) <= 0 && bytes.readInt16LE(index + 2) > 0) crossings++;
+    }
+    assert.equal(crossings, i ? 1000 : 400);
+  }
+});
+
+test("an unsupported audio API leaves the storage check usable", async () => {
+  const {ui} = tab({}, [0, 4, 9], {URL: {}});
+  await ui.save.onclick();
+  assert.match(ui["tone-info"].textContent, /test tone/);
+  assert.equal(ui.storage.textContent, "Local storage · 000409");
 });

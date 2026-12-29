@@ -195,3 +195,60 @@ function sample() {
 }
 
 sample();
+// A fixed, low-level PCM signal needs no network access or permission to
+// capture media. Use ordinary audio elements to exercise native playback.
+function tone(hz) {
+  const rate = 16000, frames = 20 * rate;
+  const bytes = new DataView(new ArrayBuffer(44));
+  const tag = (offset, text) => {
+    for (let i = 0; i < text.length; i++) bytes.setUint8(offset + i, text.charCodeAt(i));
+  };
+  tag(0, "RIFF");
+  bytes.setUint32(4, 36 + 2 * frames, true);
+  tag(8, "WAVEfmt ");
+  bytes.setUint32(16, 16, true);
+  bytes.setUint16(20, 1, true);
+  bytes.setUint16(22, 1, true);
+  bytes.setUint32(24, rate, true);
+  bytes.setUint32(28, 2 * rate, true);
+  bytes.setUint16(32, 2, true);
+  bytes.setUint16(34, 16, true);
+  tag(36, "data");
+  bytes.setUint32(40, 2 * frames, true);
+  // Both frequencies repeat in exactly one second. Only the first and
+  // last 50 ms need a fade to avoid clicks at the ends.
+  const body = new DataView(new ArrayBuffer(2 * rate));
+  for (let i = 0; i < rate; i++) {
+    body.setInt16(2 * i, 1024 * Math.sin(2 * Math.PI * hz * i / rate), true);
+  }
+  const start = new DataView(body.buffer.slice(0));
+  const end = new DataView(body.buffer.slice(0));
+  const fade = rate / 20;
+  for (let i = 0; i < fade; i++) {
+    const j = rate - 1 - i;
+    start.setInt16(2 * i, body.getInt16(2 * i, true) * i / fade, true);
+    end.setInt16(2 * j, body.getInt16(2 * j, true) * i / fade, true);
+  }
+  return new Blob([bytes, start, ...Array(18).fill(body), end], {type: "audio/wav"});
+}
+
+const low = document.getElementById("low");
+const high = document.getElementById("high");
+function prepareTones() {
+  const failed = () => {
+    document.getElementById("tone-info").textContent = "This engine couldn’t play the test tones.";
+  };
+  for (const [player, other, hz] of [[low, high, 400], [high, low, 1000]]) {
+    player.onplay = () => other.pause();
+    player.onerror = failed;
+    try {
+      player.src = URL.createObjectURL(tone(hz));
+    } catch { failed(); }
+  }
+}
+
+prepareTones();
+window.addEventListener("pagehide", () => {
+  low.pause();
+  high.pause();
+});

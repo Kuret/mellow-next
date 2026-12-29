@@ -44,6 +44,15 @@
       <p hidden id="unavailable">This engine can’t play the sample from a canvas.</p>
     </article>
     <article>
+      <h2>Tab sound</h2>
+      <p>Start at low volume. Play the low tone here and the high tone in another tab. Choose <strong>Mute tab</strong> on one tab. You should still hear the other.</p>
+      <div class="tones">
+        <div><h3 id="low-label">Low tone</h3><audio id="low" controls preload="none" aria-labelledby="low-label"></audio></div>
+        <div><h3 id="high-label">High tone</h3><audio id="high" controls preload="none" aria-labelledby="high-label"></audio></div>
+      </div>
+      <small id="tone-info">Each tone stops after 20 seconds.</small>
+    </article>
+    <article>
       <h2>Scroll inside a page</h2>
       <p>Scroll the list to the last item. Then scroll the page back up from outside the list.</p>
       <ol tabindex="0" aria-label="Route" class="route">
