@@ -68,6 +68,8 @@ if [[ ! -d $root/src ]]; then
     mv "$stage/src" "$root/src"
 fi
 build="$root/src/Build/release"
+# shellcheck source=scripts/tests/ladybird-skia.sh
+source scripts/tests/ladybird-skia.sh
 (
     cd "$root/src"
     export CC=clang CXX=clang++ GIT_CEILING_DIRECTORIES=$root GIT_TERMINAL_PROMPT=0
@@ -88,6 +90,10 @@ build="$root/src/Build/release"
         -DMELLOW_LADYBIRD_LINKED="$linked" \
         -DCMAKE_PROJECT_ladybird_INCLUDE="$repo/helpers/ladybird/project.cmake"
     cmake --build "$build" --target "${targets[@]}" -j "$jobs"
+    if [[ $linked == ON && -n ${MELLOW_TEST_RENDER_NODE:-} ]]; then
+        cd "$repo"
+        build_ladybird_skia "$root" "$stage"
+    fi
 )
 test -x "$build/bin/mellow-ladybird"
 runtime=()
@@ -97,7 +103,7 @@ done
 run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
-    local -a options=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
+    local -a options=() overlay=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
     if [[ ${3:-} == frames || ${3:-} == textures ]]; then
         # The CPU and memory samples must only include this helper tree.
         tests=(--exact graphics::ladybird_animation)
@@ -108,6 +114,7 @@ run_checks() {
             # shellcheck source=scripts/tests/render-node.sh
             source scripts/tests/render-node.sh
             bind_test_render_node options
+            bind_ladybird_skia overlay "$root"
             local match=${MELLOW_RENDERER_MATCH:?Set MELLOW_RENDERER_MATCH to part of the GPU name.}
             options+=(--setenv MELLOW_RENDERER_MATCH "$match")
         fi
@@ -134,7 +141,7 @@ run_checks() {
         --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
         --ro-bind "$testbin" /test --ro-bind "$root/$xpi" /mellow-fixture/ublock.xpi \
-        "${options[@]}" "${runtime[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
+        "${options[@]}" "${runtime[@]}" "${overlay[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
     if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
         echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
         [[ $linked == OFF ]] || exit 1

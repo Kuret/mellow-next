@@ -1,0 +1,7 @@
+--- a/src/gpu/ganesh/vk/GrVkImage.cpp
++++ b/src/gpu/ganesh/vk/GrVkImage.cpp
+@@ -321,3 +321,3 @@
+     if (VK_IMAGE_LAYOUT_GENERAL == layout) {
+-        return VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++        return VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT;
+     } else if (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL == layout ||

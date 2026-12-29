@@ -68,6 +68,11 @@ fi
 for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
     runtime+=(--ro-bind "$build/$sub" "$build/$sub")
 done
+if [[ ${1:-} == --graphics ]]; then
+    # shellcheck source=scripts/tests/ladybird-skia.sh
+    source scripts/tests/ladybird-skia.sh
+    bind_ladybird_skia runtime "$root"
+fi
 timeout -k 3s 100s bwrap --die-with-parent --new-session --unshare-all --clearenv \
     --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv TMPDIR /tmp \
     --setenv XDG_RUNTIME_DIR /tmp --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1 \
