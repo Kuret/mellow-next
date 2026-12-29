@@ -173,7 +173,16 @@ impl SiteData {
             filter.is_none() || (self.saved.is_some() && self.ladybird.is_none()),
             "Ladybird profile tests need a separate lab store."
         );
-        self.open(binary, url, size, Backend::LadybirdProfile { filter })
+        let textures = !self.restricted
+            && self.saved.is_none()
+            && filter.is_none()
+            && std::env::var("MELLOW_LADYBIRD_TEXTURES").as_deref() == Ok("1");
+        self.open(
+            binary,
+            url,
+            size,
+            Backend::LadybirdProfile { filter, textures },
+        )
     }
 
     fn open(
@@ -1038,7 +1047,7 @@ fn supervise(
             Connection::piped(&mut process)?
         }
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-        Backend::LadybirdProfile { filter } => {
+        Backend::LadybirdProfile { filter, textures } => {
             let mut process = isolated(binary, dir.path());
             process
                 .stdin(Stdio::piped())
@@ -1054,7 +1063,11 @@ fn supervise(
                 );
                 process.env("MELLOW_SITES", lease.path());
             }
-            Connection::piped(&mut process)?
+            if textures && lease.is_none() && filter.is_none() {
+                hub.graphics_connection(&mut process)?
+            } else {
+                Connection::piped(&mut process)?
+            }
         }
         #[cfg(target_os = "linux")]
         Backend::LadybirdProbe { .. } => unreachable!(),

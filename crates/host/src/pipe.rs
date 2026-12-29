@@ -173,6 +173,7 @@ pub enum Backend {
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     LadybirdProfile {
         filter: Option<&'static str>,
+        textures: bool,
     },
     #[cfg(target_os = "linux")]
     LadybirdProbe {
