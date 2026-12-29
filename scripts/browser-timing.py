@@ -131,7 +131,7 @@ def visible(template, sample, opened):
 
 
 def measure_action(
-    trace, number, source, kind, templates, send, metadata, *, sample=None
+    trace, number, source, kind, templates, send, metadata, *, sample=None, finish=None
 ):
     def read():
         end, cost, frame = (sample or capture)(len(templates))
@@ -145,11 +145,11 @@ def measure_action(
         )
 
     return measure_visible(
-        trace, number, source, kind, len(templates), send, metadata, read
+        trace, number, source, kind, len(templates), send, metadata, read, finish
     )
 
 
-def measure_visible(trace, number, source, kind, count, send, metadata, read):
+def measure_visible(trace, number, source, kind, count, send, metadata, read, finish=None):
     observations = [None] * count
     samples = 0
     captured_us = 0
@@ -191,6 +191,8 @@ def measure_visible(trace, number, source, kind, count, send, metadata, read):
             if None not in observations
             else None,
         )
+    if finish is not None and not record["timeout"]:
+        record.update(finish())
     trace.write(json.dumps(record) + "\n")
     trace.flush()
     if record["timeout"]:
@@ -231,9 +233,10 @@ def relay_signal(root, author, expected, seconds=10):
     def reported():
         if author.poll() is not None:
             raise RuntimeError("The test relay stopped during the sync trial.")
-        return expected in (root / "relay").read_bytes().splitlines()
+        lines = (root / "relay").read_bytes().splitlines()
+        return lines if expected in lines else None
 
-    wait_for(reported, seconds=seconds)
+    return wait_for(reported, seconds=seconds)
 
 
 def upload_trials(root, author, templates, rounds, trace, metadata, sample):
@@ -245,6 +248,13 @@ def upload_trials(root, author, templates, rounds, trace, metadata, sample):
     def reconnect():
         author.stdin.write(b"reconnect\n")
         author.stdin.flush()
+
+    def confirmation():
+        lines = relay_signal(root, author, f"Applied {through}".encode())
+        for line in reversed(lines):
+            if line.startswith(f"Upload {through} ".encode()):
+                return json.loads(line.split(b" ", 2)[2])
+        raise RuntimeError("The test relay did not report the reconnect time.")
 
     for i in range(rounds):
         opening = i % 2 == 0
@@ -261,8 +271,8 @@ def upload_trials(root, author, templates, rounds, trace, metadata, sample):
         record = measure_action(
             trace, i + 1, None, "open" if opening else "close", templates,
             reconnect, dict(metadata, queued=200, through=through), sample=sample,
+            finish=confirmation,
         )
-        relay_signal(root, author, f"Applied {through}".encode())
         results.append(record)
     return results
 
@@ -984,7 +994,14 @@ def main():
     if args.folder_tabs:
         summary.update(folder_tabs=args.folder_tabs, setup_s=rows[0]["setup_s"])
     if args.upload:
-        summary.update(queued_per_trial=200, upload=describe(rows, "upload_us"))
+        summary.update(
+            queued_per_trial=200,
+            upload=describe(rows, "upload_us"),
+            live=describe(rows, "live_us"),
+            confirmed=describe(rows, "confirmed_us"),
+        )
+        if all(r.get("accept_us") is not None for r in rows):
+            summary["accepted"] = describe(rows, "accept_us")
     elif args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
     else:

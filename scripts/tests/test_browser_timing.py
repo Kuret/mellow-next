@@ -201,7 +201,10 @@ class TestBrowserTiming(unittest.TestCase):
     def test_upload_includes_every_window_even_when_the_first_receives_early(self):
         upload = timing["upload_trials"]
         author = Mock()
-        signal = Mock()
+        signal = Mock(return_value=[
+            b'Upload 10202 {"live_us":3, "accept_us":2, "confirmed_us":48}',
+            b'Upload 10402 {"live_us":2, "accept_us":1, "confirmed_us":36}',
+        ])
         shots = [
             (0, 3, [self.empty, self.empty]),
             (10000, 3, [self.inserted, self.empty]),
@@ -224,6 +227,9 @@ class TestBrowserTiming(unittest.TestCase):
             )
         self.assertEqual([r["through"] for r in rows], [10202, 10402])
         self.assertEqual([r["upload_us"] for r in rows], [52, 35])
+        self.assertEqual([r["live_us"] for r in rows], [3, 2])
+        self.assertEqual([r["accept_us"] for r in rows], [2, 1])
+        self.assertEqual([r["confirmed_us"] for r in rows], [48, 36])
         self.assertEqual(rows[0]["presented_us"], [10, 52])
         self.assertNotIn("sender", rows[0])
         self.assertEqual(
