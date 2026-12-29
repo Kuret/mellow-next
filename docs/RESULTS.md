@@ -343,9 +343,17 @@ The relay and clients now send edits that are already waiting in one write when 
 
 We also [ran the Windows build under Wine with Linux](BUILD.md#time-windows-under-wine-with-linux) at 100–150 ms round trip over direct TLS. With one other window, p95 across 200 opens and closes was 205.51 ms in Chromium. With four other windows it was 246.13 ms in Gecko. Across the five windows, the slowest of 100 resumes was 620.17 ms and the slowest of 100 uploads was 783.58 ms. Native Windows and mobile timing still need hardware tests.
 
+#### Recovering after a network switch
+
+In a [network switch test](BUILD.md#time-a-network-switch), 13 of the first 14 edits took at least a second to reach every window after the network changed. Mellow Next now checks the connection sooner. If a pending edit has already waited 240 ms, Mellow Next reconnects immediately. The relay connection stays open when the check succeeds.
+
+With direct TLS over a simulated 100–150 ms round trip, all 200 trials on Hyprland took less than one second from the address change until the last window showed the edit. With two Chromium windows, p95 was 773.16 ms and the slowest trial took 804.65 ms. With five Gecko windows, p95 was 842.97 ms and the slowest trial took 868.48 ms. Each trial started with a local edit already waiting to sync. We still need to measure a physical switch between Wi-Fi and cellular.
+
 #### Hidden sidebars
 
 We [hid the receiving sidebar](BUILD.md#check-a-hidden-sidebar) before opening or closing a tab on another window. One second later we revealed it. The first nonblank capture showed the current list in all 200 trials over direct TLS with 100–150 ms simulated round trips. The p95 from the shortcut to that capture was 48.14 ms with two Gecko windows and 66.25 ms with five Chromium windows and a collapsed folder of 10,000 tabs. These times measure the reveal. A capture can miss the first frame on screen.
+
+With one Windows build under Wine and the remaining windows on Linux, all 200 reveals over the same simulated link also showed the current list on the first nonblank capture. The p95 was 27.39 ms with two Chromium windows and 29.35 ms with five Gecko windows.
 
 #### Sync with a suspended page helper
 
