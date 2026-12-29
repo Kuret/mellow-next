@@ -74,6 +74,7 @@ def generate(out):
     navigation = assets / "navigation"
     navigation.mkdir(exist_ok=True)
     shutil.copyfile(root / "crates/compare/src/target.js", navigation / "target.js")
+    shutil.copyfile(root / "crates/session/src/site-icon.js", navigation / "site-icon.js")
     for filename in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
         shutil.copyfile(root / "crates/blocking/data" / filename, assets / filename)
 

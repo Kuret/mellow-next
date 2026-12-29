@@ -157,7 +157,7 @@ async function iconTrial(options = {}) {
       sendMessage: async () => options.get ?? true,
     },
   };
-  await vm.runInNewContext(source("icon.js"), {
+  const context = vm.createContext({
     browser,
     window,
     location,
@@ -170,6 +170,11 @@ async function iconTrial(options = {}) {
     OffscreenCanvas,
     btoa,
   });
+  vm.runInContext(
+    fs.readFileSync(path.resolve(__dirname, "../../crates/session/src/site-icon.js"), "utf8"),
+    context,
+  );
+  await vm.runInContext(source("icon.js"), context);
   return { events, requests, cancelled };
 }
 
@@ -194,6 +199,9 @@ test("hidden, private, embedded or unrelated documents cannot fetch an icon", as
     { get: false },
     { frame: true },
     { icon: "https://cdn.test/icon.png" },
+    { icon: nav.url },
+    { icon: nav.url + "#icon" },
+    { icon: "bad URL" },
     { icon: "http://one.test/icon.png" },
     { icon: "data:image/png;base64,xxxx" },
     { icon: "https://me:pass@one.test/icon.png" },
