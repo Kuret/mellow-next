@@ -100,6 +100,19 @@ class ComparisonScreenTest {
                     .assertIsDisplayed()
                 compose.onRoot().saveScreen(screen)
                 activity.windowFocusChanged(true)
+                val sample = "Insert “Café 42”"
+                if (compose.onAllNodesWithText(sample).fetchSemanticsNodes().isEmpty())
+                    compose.onNodeWithText("Linked input").performClick()
+                compose.onNodeWithText(sample).assertIsEnabled().performClick()
+                compose
+                    .onNodeWithText("Tap an empty text field in the Gecko pane.")
+                    .assertIsDisplayed()
+                compose.onRoot().saveScreen("$screen-sample")
+                compose.onNodeWithText("Cancel").performClick()
+                compose.runOnIdle {
+                    assertNull(pair.fieldChoice)
+                    assertTrue(mounts.values.all { it.touches.isEmpty() })
+                }
                 compose
                     .onNodeWithContentDescription("Compare pixels")
                     .assertIsEnabled()

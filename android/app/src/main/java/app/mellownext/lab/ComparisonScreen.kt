@@ -60,96 +60,129 @@ internal fun ComparisonScreen(
         }
     }
     Column(modifier.background(p.wash).padding(horizontal = 6.dp).padding(bottom = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val status =
-                when {
-                    pair.separate -> "Independent"
-                    notice != null -> "Input paused"
-                    ready -> "Linked input"
-                    else -> "Checking pages…"
-                }
-            BoxWithConstraints(Modifier.weight(1f)) {
-                if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
-                    var choosing by remember(pair, pair.reason) { mutableStateOf(false) }
-                    Row(
-                        Modifier.clickable(
-                                enabled = pair.inspection == null,
-                                role = Role.Button,
-                                onClickLabel = "Input options",
-                            ) {
-                                choosing = true
-                            }
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            status,
-                            Modifier.weight(1f, fill = false),
-                            fontSize = 15.sp,
-                            color = p.ink,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Glyph(R.drawable.ic_chevron_down, size = 16.dp, color = p.sub)
-                    }
-                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                        if (pair.reason != null)
-                            DropdownMenuItem(
-                                text = { Text("Link") },
-                                enabled = ready,
-                                onClick = {
-                                    choosing = false
-                                    pair.link(pair.leader)
-                                },
-                            )
-                        if (!pair.separate)
-                            DropdownMenuItem(
-                                text = { Text("Use separately") },
-                                onClick = {
-                                    choosing = false
-                                    pair.useSeparately()
-                                },
-                            )
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            status,
-                            Modifier.weight(1f),
-                            fontSize = 15.sp,
-                            color = p.ink,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!pair.separate)
-                            TextButton(onClick = pair::useSeparately) {
-                                Text("Use separately", fontSize = 13.sp)
-                            }
-                        if (pair.reason != null)
-                            TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
-                                Text("Link", fontSize = 13.sp)
-                            }
-                    }
-                }
-            }
-            if (!pair.separate)
-                Tool(
-                    R.drawable.ic_layers,
-                    "Compare pixels",
-                    enabled = pair.canInspect && pair.inspection == null,
-                    click = pair::inspect,
+        // Keep both panes the same size while the picker replaces the controls.
+        val controls =
+            Modifier.fillMaxWidth().height(maxOf(48.dp, 44.dp * LocalDensity.current.fontScale))
+        if (pair.fieldChoice != null) {
+            Row(controls, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Tap an empty text field in the ${pair.engines[pair.leader]} pane.",
+                    Modifier.weight(1f).padding(start = 9.dp).semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    color = p.ink,
                 )
-            if (stores != null)
-                Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
-            Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
-        }
+                TextButton(onClick = pair::toggleField) { Text("Cancel") }
+            }
+        } else
+            Row(controls, verticalAlignment = Alignment.CenterVertically) {
+                val status =
+                    when {
+                        pair.separate -> "Independent"
+                        notice != null -> "Input paused"
+                        ready -> "Linked input"
+                        else -> "Checking pages…"
+                    }
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    if (maxWidth < 425.dp * LocalDensity.current.fontScale) {
+                        var choosing by remember(pair, pair.reason) { mutableStateOf(false) }
+                        Row(
+                            Modifier.clickable(
+                                    enabled = pair.inspection == null,
+                                    role = Role.Button,
+                                    onClickLabel = "Input options",
+                                ) {
+                                    choosing = true
+                                }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                status,
+                                Modifier.weight(1f, fill = false),
+                                fontSize = 15.sp,
+                                color = p.ink,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Glyph(R.drawable.ic_chevron_down, size = 16.dp, color = p.sub)
+                        }
+                        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                            if (pair.reason == null)
+                                DropdownMenuItem(
+                                    text = { Text("Insert “Café 42”") },
+                                    enabled = pair.canChooseField,
+                                    onClick = {
+                                        choosing = false
+                                        pair.toggleField()
+                                    },
+                                )
+                            if (pair.reason != null)
+                                DropdownMenuItem(
+                                    text = { Text("Link") },
+                                    enabled = ready,
+                                    onClick = {
+                                        choosing = false
+                                        pair.link(pair.leader)
+                                    },
+                                )
+                            if (!pair.separate)
+                                DropdownMenuItem(
+                                    text = { Text("Use separately") },
+                                    onClick = {
+                                        choosing = false
+                                        pair.useSeparately()
+                                    },
+                                )
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                status,
+                                Modifier.weight(1f),
+                                fontSize = 15.sp,
+                                color = p.ink,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (pair.reason == null)
+                                TextButton(
+                                    onClick = pair::toggleField,
+                                    enabled = pair.canChooseField,
+                                ) {
+                                    Text("Insert “Café 42”", fontSize = 13.sp)
+                                }
+                            if (!pair.separate)
+                                TextButton(onClick = pair::useSeparately) {
+                                    Text("Use separately", fontSize = 13.sp)
+                                }
+                            if (pair.reason != null)
+                                TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
+                                    Text("Link", fontSize = 13.sp)
+                                }
+                        }
+                    }
+                }
+                if (!pair.separate)
+                    Tool(
+                        R.drawable.ic_layers,
+                        "Compare pixels",
+                        enabled = pair.canInspect && pair.inspection == null,
+                        click = pair::inspect,
+                    )
+                if (stores != null)
+                    Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
+                Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
+            }
         if (notice != null)
             Text(
                 notice,
