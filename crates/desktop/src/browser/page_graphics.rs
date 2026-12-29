@@ -3,19 +3,19 @@ use mellow_host::acceleration;
 
 pub(super) fn details(saved: bool) -> &'static str {
     if acceleration::overridden() {
-        return "A launch setting overrides your choice. Unset MELLOW_ACCELERATED and restart Mellow Next to use the saved setting.";
+        return "MELLOW_ACCELERATED overrides your saved choice for this launch. Restart without it to use the saved setting.";
     }
     if saved != acceleration::shared() {
         return if saved {
-            "Restart Mellow Next to use the GPU on supported pages. Software rendering is still selected for this session."
+            "Restart Mellow Next to use the GPU on supported pages. This session still uses software rendering."
         } else {
-            "Restart Mellow Next to use software rendering. Hardware acceleration is still selected for this session."
+            "Restart Mellow Next to use software rendering. This session still requests hardware acceleration."
         };
     }
     if cfg!(windows) {
-        "Let Chromium try the GPU on this device. Preview and password-protected Spaces always use software rendering. Restart after a change."
+        "Let Chromium try the GPU on this device. Preview and protected Spaces always use software rendering. Restart after a change."
     } else {
-        "Let Chromium and Gecko try the GPU on this device. Preview and password-protected Spaces always use software rendering. Restart after a change."
+        "Let Chromium try the GPU on Wayland. Gecko needs exactly one accessible graphics device. Preview and protected Spaces always use software rendering. Restart after a change."
     }
 }
 
