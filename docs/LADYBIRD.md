@@ -308,6 +308,21 @@ In the Linux window, video in the Ladybird pane filled the display. Escape and t
 
 The [Wayland test](../scripts/browser-smoke.py) checked Japanese text conversion, cancellation and switching to Finder during composition. A late result never reached the field. After Ctrl+C, the next keystroke arrived without a stray key release. A separate [keyboard test](../crates/host/tests/web/ladybird_profiles.rs) checked punctuation, accented characters, emoji and editing with arrow keys. These results cover the test form. The built-in guide comparison still excludes typing.
 
+### Sound in a private Linux session
+
+Ladybird’s [headless mode](https://github.com/LadybirdBrowser/ladybird/blob/ebac2eb1103983c7835847bcf6be3c62067b50bb/Services/AudioServer/main.cpp#L90-L99) discards the mixed audio. The [test helper](../helpers/ladybird/view.h) keeps the off-screen view and gives Ladybird’s [sandboxed audio service](https://github.com/LadybirdBrowser/ladybird/blob/ebac2eb1103983c7835847bcf6be3c62067b50bb/Libraries/LibWebView/HelperProcess.cpp#L302-L317) a private PipeWire output. The test process can reach only local test pages. It has no access to the machine’s sound devices. The offline comparison stays silent.
+
+After [building the snapshot](#run-the-experiment), install the [audio test dependencies](BUILD.md#linux-page-audio) and run the following commands.
+
+```sh
+rev=$(jq -er .snapshot.revision helpers/ladybird/pins.json)
+build="$PWD/target/ladybird/$rev/src/Build/release"
+scripts/test-audio.sh "$build" --ladybird
+scripts/test-audio.sh "$build" --window ladybird
+```
+
+Three runs measured sound from two WebM videos and a Web Audio oscillator. Muting one tab left the other audible. The mixer showed the name Ladybird and no page title or address. In the window test, a video in a protected Space played in full screen. Ctrl+M muted the tab and restored sound. Locking the Space stopped playback even with the helper suspended.
+
 ### Text input on long pages
 
 The [test form](../crates/host/tests/web/ladybird_profiles.rs) sends 24 Japanese composition updates and commits the final text. It checks every intermediate value. The same test then adds 4,000 list items below the form and repeats the conversion. After the patch, the median time for the whole sequence on the long list fell from 340 ms to 16 ms. The short form took 16 ms before and after the patch. Each median covers ten runs on one Linux machine. The test checks for the final title every 8 ms.
