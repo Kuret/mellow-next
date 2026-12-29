@@ -83,17 +83,33 @@ fn gecko_animation() -> Result<()> {
     measure_animation(host, size, false, launch)
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "Requires the Linux Gecko helper"]
+#[ignore = "requires the Chromium helper"]
+fn chromium_restricted_frames() -> Result<()> {
+    restricted_frames(true)
+}
+
+#[test]
+#[ignore = "requires the Gecko helper"]
 fn gecko_restricted_frames() -> Result<()> {
+    restricted_frames(false)
+}
+
+fn restricted_frames(chromium: bool) -> Result<()> {
+    install_probe();
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::restricted(None);
-    let host = profile.gecko(
-        env::var("MELLOW_GECKO")?.into(),
-        format!("{}/animation", site.origin),
-        Size::new(519, 335),
-    )?;
+    let url = format!("{}/animation", site.origin);
+    let size = Size::new(519, 335);
+    let host = if chromium {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
+    } else {
+        profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
+    };
+    ensure!(
+        !host.can_inspect(),
+        "Inspection enabled for a restricted page"
+    );
     let start = Instant::now();
     loop {
         if let Some(reason) = host.error() {
