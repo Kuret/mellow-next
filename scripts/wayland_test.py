@@ -336,6 +336,36 @@ def private_display(directory, count, width, height=760, *, keyring=False, rtt_m
         yield start, db
 
 
+def browser_relay(directory, start, count, rtt_ms, author, traffic, direct_tls):
+    db = directory / "profiles"
+    link = [] if rtt_ms is None else [str(rtt_ms)]
+    if direct_tls:
+        link.append("--direct-tls")
+    if traffic:
+        link.append("--traffic")
+    relay = start(
+        "relay",
+        BIN / "mellow-lab",
+        "resume-local" if author else "local",
+        db,
+        str(count),
+        *link,
+        stdin=sp.PIPE if author or traffic else sp.DEVNULL,
+    )
+
+    def ready():
+        if relay.poll() is not None:
+            raise RuntimeError("The test relay stopped during setup.")
+        return (
+            (db / f"peer-{count}.mellow.json").is_file()
+            and (directory / "relay").stat().st_size
+        )
+
+    # A fresh TLS setup pairs test browsers in sequence before serving.
+    wait_for(ready, seconds=90 + (rtt_ms or 0) * 0.15 if direct_tls else 10)
+    return db, relay
+
+
 @contextmanager
 def browser_display(
     directory,
@@ -350,31 +380,7 @@ def browser_display(
     direct_tls=False,
 ):
     with headless_display(directory, count * width, height, keyring=keyring) as start:
-        db = directory / "profiles"
-        link = [] if rtt_ms is None else [str(rtt_ms)]
-        if direct_tls:
-            link.append("--direct-tls")
-        if traffic:
-            link.append("--traffic")
-        relay = start(
-            "relay",
-            BIN / "mellow-lab",
-            "resume-local" if author else "local",
-            db,
-            str(count),
-            *link,
-            stdin=sp.PIPE if author or traffic else sp.DEVNULL,
-        )
-        def ready():
-            if relay.poll() is not None:
-                raise RuntimeError("The test relay stopped during setup.")
-            return (
-                (db / f"peer-{count}.mellow.json").is_file()
-                and (directory / "relay").stat().st_size
-            )
-
-        # A fresh TLS setup pairs real devices in sequence before serving.
-        wait_for(ready, seconds=90 + (rtt_ms or 0) * 0.15 if direct_tls else 10)
+        db, relay = browser_relay(directory, start, count, rtt_ms, author, traffic, direct_tls)
         start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.2)
         yield start, db, relay

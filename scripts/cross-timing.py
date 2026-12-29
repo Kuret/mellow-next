@@ -13,7 +13,7 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 
 from PIL import Image
-from wayland_test import BIN, ROOT, checked, wait_for, window_session
+from wayland_test import BIN, ROOT, browser_relay, checked, wait_for, window_session
 from x11_test import start_x
 from Xlib import X, display
 
@@ -121,22 +121,8 @@ def enter():
 
 
 def launch(root, start, env, args):
-    profiles = root / "profiles"
-    relay = start(
-        "relay",
-        BIN / "mellow-lab",
-        "resume-local" if args.resume else "local",
-        profiles,
-        str(args.clients),
-        *([str(args.rtt_ms)] if args.rtt_ms else []),
-        "--traffic",
-        stdin=sp.PIPE,
-    )
-    wait_for(
-        lambda: (
-            (profiles / f"peer-{args.clients}.mellow.json").is_file()
-            and (root / "relay").stat().st_size
-        )
+    profiles, relay = browser_relay(
+        root, start, args.clients, args.rtt_ms, bool(args.resume or args.upload), True, args.direct_tls
     )
     # Copy only the fresh local relay's first identity into the prefix.
     identity = "peer-1.mellow.json"
@@ -234,11 +220,17 @@ def trial(root, args, trace, traffic):
             metadata = dict(
                 timing["link_parameters"](args.rtt_ms), windows_under_wine=1
             )
+            if args.direct_tls:
+                metadata["direct_tls"] = True
             observations.enter_context(
                 timing["observe_traffic"](
-                    relay, root, traffic, args.clients + bool(args.resume), args.rtt_ms
+                    relay, root, traffic, args.clients + bool(args.resume or args.upload), args.rtt_ms
                 )
             )
+            if args.upload:
+                return timing["upload_trials"](
+                    root, relay, templates, args.upload, trace, metadata, sample
+                )
             if args.resume:
                 return timing["resume_trials"](
                     root,
@@ -276,16 +268,21 @@ def main():
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--pairs", type=int, default=10)
     workload.add_argument("--resume", type=int)
+    workload.add_argument("--upload", type=int)
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
     parser.add_argument("--rtt-ms", type=int)
+    parser.add_argument("--direct-tls", action="store_true")
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
-    if args.resume is not None and args.engine is not None:
-        parser.error("Resume trials do not load pages. Use --engine with --pairs.")
-    if args.resume is None and args.engine is None:
+    sync_only = args.resume is not None or args.upload is not None
+    if sync_only and args.engine is not None:
+        parser.error("Resume and upload trials do not load pages. Use --engine with --pairs.")
+    if not sync_only and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
         parser.error("Choose between 1 and 1,000 resume trials.")
+    if args.upload is not None and not 1 <= args.upload <= 1000:
+        parser.error("Choose between 1 and 1,000 upload trials.")
     if not 1 <= args.pairs <= 10000:
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
@@ -299,17 +296,28 @@ def main():
     describe = timing["describe"]
     field = "resume_us" if args.resume else "remote_us"
     peer = "receiver" if args.resume else "sender"
+    if args.upload:
+        field, peer = "upload_us", "receiver"
     result = {
         "clients": args.clients,
         "engine": args.engine,
         "rtt_ms": args.rtt_ms,
+        "direct_tls": args.direct_tls,
         "measurement": field,
         "grouped_by": peer,
         "traffic": traffic,
         "overall": describe(rows, field),
     }
     for label, windows in (("Windows_Wine", True), ("Linux", False)):
-        subset = [row for row in rows if (row[peer] == 1) == windows]
+        if args.upload:
+            # One author outside the measured windows. Report the slowest
+            # visible receiver per platform on each upload.
+            subset = [
+                {field: times[0] if windows else max(times[1:])}
+                for times in (row["presented_us"] for row in rows)
+            ]
+        else:
+            subset = [row for row in rows if (row[peer] == 1) == windows]
         if subset:
             result[label] = describe(subset, field)
     print(json.dumps(result, indent=2))
