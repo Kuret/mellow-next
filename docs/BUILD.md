@@ -426,6 +426,7 @@ export MELLOW_BIN=/absolute/path/to/Mellow-Next
 export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
 scripts/hyprland-test.sh --mixed
 scripts/hyprland-test.sh --linked
+scripts/hyprland-test.sh --registration
 scripts/hyprland-test.sh --session-lock
 scripts/hyprland-test.sh --session-lock --mixed
 scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
@@ -438,6 +439,12 @@ Two windows send ten edits per round. The pair changes each round. `--rtt-ms 150
 The `--session-lock` checks need `dbus-daemon` and Python with PyGObject. A [test login manager](../scripts/session_lock_test.py) sends lock and sleep notifications on a private D-Bus socket. The test keeps the browser focused and checks that a protected page closes while an ordinary page stays open. It never locks the host or puts it to sleep.
 
 The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. The timing command needs a new filename and keeps the partial trace on failure. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
+
+### Test Linux web links
+
+Use the extracted Linux package with `MELLOW_BIN` set to its `Mellow-Next` folder. Run `python3 scripts/linux-links.py` for Sway, `python3 scripts/linux-links.py --x11` for X11 or `scripts/hyprland-test.sh --registration` for Hyprland. The [test](../scripts/linux-links.py) uses a private home folder, keyring and application menu. Install GIO and desktop-file-utils alongside the display tools.
+
+The listing follows the [Desktop Entry format](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) in `$XDG_DATA_HOME/applications`. The [default data directory](https://specifications.freedesktop.org/basedir/latest/) is `~/.local/share`. Mellow asks [update-desktop-database](https://man.archlinux.org/man/update-desktop-database.1.en) to refresh that directory’s MIME cache. It leaves [mimeapps.list](https://specifications.freedesktop.org/mime-apps/latest/default.html) alone.
 
 ### Run on X11
 

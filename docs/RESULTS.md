@@ -138,6 +138,8 @@ At 125% display scale, the [WebKitGTK test](../crates/host/tests/web/webkit.rs) 
 
 ### Linux windows
 
+The [link test](BUILD.md#test-linux-web-links) added and removed the applications menu listing under Sway, Hyprland and X11. Each run checked that the saved HTTP and HTTPS defaults stayed intact. GIO delivered the same link twice. Each Preview got the original query and started without a cookie. On X11, launching the browser again restored a minimized window.
+
 On [X11 with Openbox](BUILD.md#run-on-x11), two Linux browser windows followed a live address change. A remote close preserved a draft. Chromium and Gecko scrolled the page and a nested list in both directions. The engine comparison passed hover, click, drag, scroll and mismatch checks. Both engines kept one sign-in across ordinary Spaces and another in an isolated Space through a restart. Clearing that Space left the ordinary sign-in intact.
 
 In full-screen tests on Linux X11 and in the Windows build under Wine, Chromium and Gecko filled the display with video from a split. The test checked for changing pixels at both edges of the display. Escape and the page control restored the original split. If F11 was already on, Escape left the window full screen and restored the split. Neither page reloaded. These runs used virtual displays. Physical monitors and native Windows remain untested.

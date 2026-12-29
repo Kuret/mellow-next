@@ -276,6 +276,12 @@ Preview, recovered pages and protected Spaces have no developer tools. The tools
 
 On desktop, run `mellow-desktop --preview https://example.org/` or supply a single HTTP or HTTPS address as the final argument. Use the same profile and data directory as the running browser. A second launch delivers the link to the running browser over a local socket on Linux and macOS or a named pipe on Windows. Links inside Preview stay in that disposable session. **Escape** or **Ctrl+W** closes it. Use **Keep** or **Ctrl+Enter** to choose a Space or folder for the current address. If the page redirects during the review, choose **Keep** again.
 
+**Linux** · In the extracted Linux browser, choose **Settings → Linux web links → Add to applications menu**. This adds Mellow Next to your applications menu and lists it for HTTP and HTTPS links. Your desktop still chooses the default browser. Use a test link in Preview before changing any defaults.
+
+The listing keeps the `--webkit` and `--chromium-ubo` options from the launch that added it. To change either option or move the folder, choose **Remove listing…** first. Start Mellow Next again with the options you want, then add the listing again. Keep the folder path free of `%` and `=`. Mellow leaves other copies’ listings and hand-edited desktop entries alone.
+
+Opening Mellow Next again without a link asks your desktop to activate the existing window. Your desktop can decide whether to bring it to the front.
+
 **Windows** · In the personal desktop ZIP, choose **Settings → Windows web links → Add to Default apps**. This lists Mellow Next for HTTP and HTTPS links under your Windows account. Leave your everyday browser as the default during testing. Adding the listing leaves your default browser unchanged. **Open Default apps** takes you to [Windows Settings](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings). Choose **Remove listing** before moving or deleting the extracted folder. The two-device test and custom profiles omit this option.
 
 Android handles incoming web links in a private GeckoView session. **Keep original link** saves the address the other app sent, even after a redirect. The private session can’t establish whether a later page came from a form. The iOS client handles incoming links through WebKit. Default-browser distribution needs Apple entitlements. Avoid making a test build the system default.
