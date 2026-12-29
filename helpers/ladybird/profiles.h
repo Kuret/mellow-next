@@ -1,7 +1,6 @@
 #pragma once
 
 #include <AK/HashMap.h>
-#include <AK/Queue.h>
 #include <AK/QuickSort.h>
 #include <AK/ScopeGuard.h>
 #include <sys/file.h>
@@ -56,8 +55,6 @@ public:
     MarkedText composition;
     Optional<HistoryProbe> history;
     Optional<ToolbarProbe> toolbar;
-    Queue<JsonObject> waiting;
-    bool settling { false };
 };
 
 struct ProfileTest {
@@ -266,34 +263,6 @@ struct ProfileTest {
         return true;
     }
 
-    // A site may change focus synchronously during compositionupdate.
-    // Wait for this renderer to report that change before sending the
-    // next commit. The profile, its other tabs and Close stay responsive.
-    void settle(ProfilePane& pane, u32 id)
-    {
-        pane.settling = true;
-        pane.view->page().async_check_responsiveness([this, id, weak = pane.view->make_weak_ptr()](IPC::ReplyOr<void> reply) {
-            if (!weak)
-                return;
-            auto found = panes.find(id);
-            if (found == panes.end())
-                return;
-            if (reply.is_error()) {
-                loop.deferred_invoke([this, id] { close(id); });
-                return;
-            }
-            auto& target = *found->value;
-            target.composition.settled();
-            target.settling = false;
-            while (!target.settling && !target.waiting.is_empty()) {
-                if (!send(target.waiting.dequeue())) {
-                    loop.quit(4);
-                    break;
-                }
-            }
-        });
-    }
-
     bool send(JsonObject const& message)
     {
         auto id = message.get_u32("id"sv).value_or(0);
@@ -304,12 +273,6 @@ struct ProfileTest {
         if (message.get_string("command"sv) == "Close"sv)
             return close(id);
         auto& pane = *found->value;
-        if (pane.settling) {
-            if (pane.waiting.size() >= 128)
-                return false;
-            pane.waiting.enqueue(message);
-            return true;
-        }
         auto& page = *pane.view;
         auto command = message.get_object("command"sv);
         if (!command.has_value())
@@ -391,12 +354,9 @@ struct ProfileTest {
             }
             if (event->get_bool("Mute"sv).has_value())
                 return true;
-            if (auto compose = event->get_object("Compose"sv); compose.has_value()) {
-                if (!pane.composition.compose(*compose, stream, id))
-                    return false;
-                settle(pane, id);
-                return true;
-            }
+            if (auto compose = event->get_object("Compose"sv); compose.has_value())
+                return (pane.form && pane.composition.compose(*compose, stream, id))
+                    || Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
             if (auto text = event->get_string("CommitComposition"sv); text.has_value())
                 return pane.composition.commit(*text);
             if (auto click = event->get_object("Click"sv); click.has_value()) {

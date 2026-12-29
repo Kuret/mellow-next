@@ -1,4 +1,5 @@
-# Inject one local target without patching Ladybird or making it a subproject.
+# Keep Ladybird as the top-level project. Only the Linux snapshot lab
+# uses the additional WebContent message applied by ladybird-lab.sh.
 function(mellow_probe_target)
     # A self-contained target with no command channel or supplied URL.
     # On macOS find the process bundle the same way upstream test-web does.

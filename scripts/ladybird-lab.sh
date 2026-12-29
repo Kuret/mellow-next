@@ -77,6 +77,15 @@ source scripts/tests/ladybird-skia.sh
 (
     cd "$root/src"
     export CC=clang CXX=clang++ GIT_CEILING_DIRECTORIES=$root GIT_TERMINAL_PROMPT=0
+    # Only the Linux snapshot exercises checked compositions. No editor
+    # input is available to the comparison lab or the stock native check.
+    if [[ $linked == ON ]]; then
+        patch="$repo/helpers/ladybird/ime-target.patch"
+        if ! git apply --no-index --reverse --check "$patch" 2>/dev/null; then
+            git apply --no-index "$patch"
+        fi
+        git apply --no-index --reverse --check "$patch"
+    fi
     export VCPKG_ROOT="$PWD/Build/vcpkg-release" VCPKG_DISABLE_METRICS=1
     export LADYBIRD_SOURCE_DIR="$PWD" LADYBIRD_MAIN_SOURCE_DIR="$PWD"
     export VCPKG_MAX_CONCURRENCY=$jobs CARGO_BUILD_JOBS=$jobs

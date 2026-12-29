@@ -1,0 +1,94 @@
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -3434,4 +3434,44 @@
+ }
+
++// Keep a conversion on its original field. Check inside WebContent, in
++// the same task as the edit. The client never receives the DOM or field ID.
++void ConnectionFromClient::mellow_preedit(Web::PageId page_id, Utf16String text, bool initial, bool commit)
++{
++    auto page = this->page(page_id);
++    if (!page.has_value())
++        return;
++    auto& target = page->mellow_preedit_target({});
++    auto previous = exchange(target, {});
++    if (text.length_in_code_units() > 4096 || (initial && (commit || text.is_empty())))
++        return;
++
++    auto navigable = page->page().hosted_focused_navigable();
++    auto document = navigable ? navigable->active_document() : nullptr;
++    auto field = document ? document->focused_area() : nullptr;
++    if (!field || (!initial && (!previous.has_value() || *previous != field->unique_id())))
++        return;
++    if (auto* control = as_if<Web::HTML::FormAssociatedTextControlElement>(field.ptr())) {
++        if (!Web::HTML::is_mutable(*control))
++            return;
++        if (auto* input = as_if<Web::HTML::HTMLInputElement>(*control); input
++            && (!Web::HTML::input_has_type_fact(*input, Web::DOM::RustFFI::INPUT_FACT_HAS_SELECTABLE_TEXT)
++                || Web::HTML::input_type_state(*input) == Web::HTML::InputTypeState::Password))
++            return;
++    } else if (!field->is_editable_or_editing_host()) {
++        return;
++    }
++
++    if (!commit) {
++        if (!text.is_empty())
++            target = field->unique_id();
++        navigable->set_marked_text_from_input_method(text);
++    } else if (text.is_empty()) {
++        navigable->unmark_text_from_input_method();
++    } else {
++        navigable->commit_text_from_input_method(text, 0, 0);
++    }
++    update_input_method_state(page_id);
++}
++
+ void ConnectionFromClient::set_marked_text_from_input_method(Web::PageId page_id, Utf16String text)
+ {
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -368,4 +368,5 @@
+     virtual void paste(Web::PageId page_id, Utf16String text) override;
+     virtual void paste_from_clipboard(Web::PageId page_id, Vector<Web::Clipboard::SystemClipboardItem> system_clipboard_data) override;
++    virtual void mellow_preedit(Web::PageId page_id, Utf16String text, bool initial, bool commit) override;
+     virtual void set_marked_text_from_input_method(Web::PageId page_id, Utf16String text) override;
+     virtual void commit_text_from_input_method(Web::PageId page_id, Utf16String text, i32 replacement_start, i32 replacement_length) override;
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -2670,4 +2670,14 @@
+ void PageClient::page_did_change_input_method_context()
+ {
++    // Invalidate immediately, even if a script returns focus to the same
++    // element before the deferred caret update runs.
++    if (m_mellow_preedit_target.has_value()) {
++        auto navigable = page().hosted_focused_navigable();
++        auto document = navigable ? navigable->active_document() : nullptr;
++        auto area = document ? document->focused_area() : nullptr;
++        if (!area || area->unique_id() != *m_mellow_preedit_target)
++            m_mellow_preedit_target.clear();
++    }
++
+     // NB: This runs during focus changes and DOM mutation, where computing the caret rect could force a layout. Push the
+     //     state from a coalesced deferred task instead.
+--- a/Services/WebContent/PageClient.h
++++ b/Services/WebContent/PageClient.h
+@@ -67,4 +67,5 @@
+     virtual Web::Page const& page() const override { return *m_page; }
+     virtual bool has_focus() const override { return m_has_focus; }
++    Optional<Web::UniqueNodeID>& mellow_preedit_target(Badge<ConnectionFromClient>) { return m_mellow_preedit_target; }
+
+     WebDriverConnection& ensure_webdriver_session();
+@@ -471,4 +472,5 @@
+     IPC::ReplyCallback<Result> track_web_authentication_request(u64 request_id, Web::HTML::CrossProcessId, GC::Ref<GC::Function<void(Result const&)>>);
+     Web::PageId m_id { 0 };
++    Optional<Web::UniqueNodeID> m_mellow_preedit_target;
+     bool m_has_pending_input_method_state_update { false };
+     u64 m_next_text_fragment_generation_id { 1 };
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -389,3 +389,5 @@
+
+     media_session_action(Web::PageId page_id, Web::Bindings::MediaSessionAction action, Optional<double> seek_offset, Optional<double> seek_time, Optional<bool> fast_seek) =|
++
++    mellow_preedit(Web::PageId page_id, Utf16String text, bool initial, bool commit) =|
+ }

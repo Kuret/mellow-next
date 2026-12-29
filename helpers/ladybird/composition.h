@@ -12,22 +12,6 @@ public:
 
     void watch(FILE* output, u32 id)
     {
-        m_page.on_accessibility_focus_changed = [this](i64 id) { focus(id); };
-        m_page.on_accessibility_tree_received = [this](u64, auto const& tree) {
-            auto nodes = tree.decode();
-            Optional<i64> focused;
-            if (!nodes.is_error()) {
-                for (auto const& node : nodes.value()) {
-                    if (node.is_focused) {
-                        focused = node.id;
-                        break;
-                    }
-                }
-            }
-            focus(focused);
-            m_confirmed = true;
-        };
-        m_page.request_accessibility_tree();
         m_page.on_input_method_state_change = [this, output, id] {
             auto const& state = m_page.input_method_state();
             if (!state.is_enabled || state.is_sensitive) {
@@ -53,7 +37,7 @@ public:
     {
         if (m_active) {
             m_active = false;
-            m_page.set_marked_text_from_input_method({});
+            send({}, false, false);
         }
     }
 
@@ -61,7 +45,7 @@ public:
     {
         if (m_active) {
             m_active = false;
-            m_page.unmark_text_from_input_method();
+            send({}, false, true);
         }
     }
 
@@ -74,23 +58,12 @@ public:
         if (*initial) {
             cancel();
             auto const& state = m_page.input_method_state();
-            m_active = m_focused.has_value() && state.is_enabled && !state.is_sensitive;
+            m_active = state.is_enabled && !state.is_sensitive;
         }
         if (!m_active)
             return true;
-        m_page.set_marked_text_from_input_method(Utf16String::from_utf8(*text));
-        // Normal focus notifications are coalesced on a timer. The
-        // synthetic top-level form is small enough to request the current
-        // node ID after the DOM event, before releasing the commit.
-        m_confirmed = false;
-        m_page.request_accessibility_tree();
+        send(Utf16String::from_utf8(*text), *initial, false);
         return Comparison::emit(output, "Edited"sv, JsonValue {}, id);
-    }
-
-    void settled()
-    {
-        if (!m_confirmed)
-            m_active = false;
     }
 
     bool commit(StringView text)
@@ -99,21 +72,19 @@ public:
             return false;
         if (m_active) {
             m_active = false;
-            m_page.commit_text_from_input_method(Utf16String::from_utf8(text));
+            send(Utf16String::from_utf8(text), false, true);
         }
         return true;
     }
 
 private:
-    void focus(Optional<i64> id)
+    // Only the two top-level test forms enable this path. One typed IPC
+    // message per update, with no cross-process focus check or DOM snapshot.
+    void send(Utf16String const& text, bool initial, bool commit)
     {
-        if (!id.has_value() || id != m_focused)
-            m_active = false;
-        m_focused = id;
+        m_page.page().async_mellow_preedit(text, initial, commit);
     }
 
     WebView::HeadlessWebView& m_page;
-    Optional<i64> m_focused;
-    bool m_confirmed { false };
     bool m_active { false };
 };
