@@ -10,7 +10,7 @@ import subprocess as sp
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,7 +21,10 @@ from wayland_test import (
     browser_display,
     checked,
     focus_window,
+    gecko_executable,
     has_pointer,
+    renderer_children,
+    suspended,
     test_directory_prefix,
     wait_for,
     windows,
@@ -303,7 +306,37 @@ def mixed_state(template, rows, expected):
     return True
 
 
-def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, metadata):
+@contextmanager
+def stall_renderer(process, engine, hold):
+    """Suspend only a page helper launched by this test browser."""
+    if engine == "Gecko":
+        executable = gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")))
+    else:
+        executable = Path(os.getenv("MELLOW_CEF_UBO") or os.environ["MELLOW_CEF_OSR"])
+    binary = executable.resolve(strict=True)
+    children = renderer_children(process, binary)
+    if len(children) != 1:
+        raise RuntimeError("Expected one page helper for both pages.", engine, len(children))
+    pid = children.pop()
+
+    def stopped():
+        state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1]
+        return state.startswith(b"T ")
+
+    with suspended(process, binary, pid):
+        wait_for(stopped)
+        if hold:
+            time.sleep(hold)
+        if not stopped():
+            raise RuntimeError("The page helper resumed early.")
+        yield
+        # The last close can retire the entire profile. The signal guard
+        # still owns the original pidfd and cannot resume a replacement.
+        if pid in renderer_children(process, binary) and not stopped():
+            raise RuntimeError("The page helper resumed before the round ended.")
+
+
+def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, metadata, stall=None):
     count = len(templates)
     base, loads = articles
     results = []
@@ -337,7 +370,7 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
                 kind,
                 count,
                 send,
-                dict(metadata, rows=expected),
+                dict(metadata, rows=expected, **paused),
                 lambda: snapshot(expected),
             )
         )
@@ -385,6 +418,7 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
     )
     confirm()
     for i in range(rounds):
+        paused = {}
         author = i % count
         other = (author + 1 + i // count % (count - 1)) % count
         focus(author)
@@ -405,19 +439,22 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
             prepare("F2", name)
             record(author, "rename", enter, *previous, name)
 
-        # Put both tabs in the same subfolder and reverse their order.
-        # Drag Summit trail onto the live Bay page to split it.
-        drag(other, 1, 68, 175, "nest", "nested Bay", "Summit trail")
-        drag(author, 1, 68, 175, "nest", "nested Bay", "nested Summit trail")
-        drag(other, 0, 68, 257, "reorder", "nested Summit trail", "nested Bay")
-        drag(author, 0, 528, 675, "split", "split Summit trail", "split Bay")
+        if stall:
+            paused = {"suspended_helper_peer": author + 1}
+        with stall(author) if stall else nullcontext():
+            # Put both tabs in the same subfolder and reverse their order.
+            # Drag Summit trail onto the live Bay page to split it.
+            drag(other, 1, 68, 175, "nest", "nested Bay", "Summit trail")
+            drag(author, 1, 68, 175, "nest", "nested Bay", "nested Summit trail")
+            drag(other, 0, 68, 257, "reorder", "nested Summit trail", "nested Bay")
+            drag(author, 0, 528, 675, "split", "split Summit trail", "split Bay")
 
-        focus(other)
-        move(other, 84, 211)
-        for remaining in [("nested Bay",), ()]:
-            time.sleep(0.075)
-            record(other, "close", lambda: control(pointer, "middle"), *remaining)
-        wait_for(lambda n=author: title(n, "Mellow Next"))
+            focus(other)
+            move(other, 84, 211)
+            for remaining in [("nested Bay",), ()]:
+                time.sleep(0.075)
+                record(other, "close", lambda: control(pointer, "middle"), *remaining)
+            wait_for(lambda n=author: title(n, "Mellow Next"))
     if loads != [(n, metadata["engine"]) for n in range(1, 2 * rounds + 1)]:
         raise RuntimeError("Unexpected page loads.", loads[-5:])
     return results
@@ -469,8 +506,13 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
     )
 
 
-def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None):
+def trial(
+    root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
+    stall_seconds=None,
+):
     metadata = dict(link_parameters(rtt_ms), engine=engine)
+    if stall_seconds is not None:
+        metadata["seconds_before_edit"] = stall_seconds
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
         site(mixed=bool(mix)) as (base, loads),
@@ -487,8 +529,9 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=N
     ):
         pointer = start("pointer", pointer_binary, root, stdin=sp.PIPE)
         wait_for(has_pointer)
+        browsers = {}
         for i in range(1, count + 1):
-            start(
+            browser = start(
                 f"peer-{i}",
                 BIN / "mellow-desktop",
                 "--data",
@@ -496,6 +539,7 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=N
                 "--profile",
                 profiles / f"peer-{i}.mellow.json",
             )
+            browsers[browser.pid] = browser
             wait_for(lambda expected=i: len(windows(APP)) == expected, seconds=15)
         arrange_row(APP, count, WIDTH, HEIGHT)
         peers = sorted(windows(APP), key=lambda p: p["rect"]["x"])
@@ -576,8 +620,13 @@ def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=N
                 sample=capture,
             )
         if mix:
+            def pause(author):
+                browser = browsers[peers[author]["pid"]]
+                return stall_renderer(browser, engine, stall_seconds)
+
             return mixed_trials(
-                trace, mix, templates, focus, title, pointer, (base, loads), metadata
+                trace, mix, templates, focus, title, pointer, (base, loads), metadata,
+                stall=pause if stall_seconds is not None else None,
             )
         return pair_trials(
             trace,
@@ -710,6 +759,19 @@ def describe(rows, field="elapsed_us"):
     }
 
 
+def suspended_stats(rows):
+    stopped = [row for row in rows if "suspended_helper_peer" in row]
+    received = [
+        {"elapsed_us": r["presented_us"][r["suspended_helper_peer"] - 1]}
+        for r in stopped
+        if r["sender"] != r["suspended_helper_peer"]
+    ]
+    return {
+        "suspended": describe(stopped, "remote_us"),
+        "suspended_receiver": describe(received),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", choices=[2, 5], type=int, required=True)
@@ -732,12 +794,20 @@ def main():
     )
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
     parser.add_argument(
+        "--stall-renderer", metavar="SECONDS", type=int,
+        help="Suspend the page helper before the first drag in each mixed round and wait this many seconds",
+    )
+    parser.add_argument(
         "--traffic",
         action="store_true",
         help="Count TCP payload bytes in both directions on the test relay",
     )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
+    if args.stall_renderer is not None and (
+        args.mix is None or not 0 <= args.stall_renderer <= 60
+    ):
+        parser.error("Use --stall-renderer with --mix and a wait of 0 to 60 seconds.")
     if args.resume is not None and args.engine is not None:
         parser.error(
             "Resume trials do not load pages. Use --engine with --pairs or --mix."
@@ -772,6 +842,7 @@ def main():
             args.resume,
             args.mix,
             traffic,
+            args.stall_renderer,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -790,6 +861,9 @@ def main():
         )
         for kind in dict.fromkeys(r["kind"] for r in rows):
             summary[kind] = describe([r for r in rows if r["kind"] == kind])
+    if args.stall_renderer is not None:
+        summary["seconds_before_edit"] = args.stall_renderer
+        summary.update(suspended_stats(rows))
     if traffic:
         total = traffic["to_relay"] + traffic["from_relay"]
         summary["traffic"] = dict(

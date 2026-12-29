@@ -651,6 +651,19 @@ With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP pa
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 
+### Time sync while a page helper is suspended
+
+On Linux, add `--stall-renderer 0` to a mixed run. After the second rename, the test suspends the helper that loaded both pages. It checks that the process is suspended, then drags both tabs into the subfolder, reverses their order, splits them and closes both from another window. It releases the helper at the end of the round, even if an edit times out. Use `--stall-renderer 12` to leave the helper stopped for 12 seconds before the first drag.
+
+Trace records for the six edits during each pause include `suspended_helper_peer`. In the summary, `suspended` measures the slowest other sidebar for those six edits. `suspended_receiver` measures how long the window with the suspended helper took to show the four edits made in another window. Neither measure includes the wait before the first drag.
+
+```sh
+out=$(mktemp -d)
+export MELLOW_BIN=/path/to/Mellow-Next
+export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD128
+scripts/hyprland-test.sh --timing "$out/stopped.jsonl" --clients 5 --engine Gecko --mix 2 --stall-renderer 12 --rtt-ms 150 --traffic
+```
+
 ### Time Windows under Wine with Linux
 
 Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unpaired Windows desktop ZIP that contains `mellow-desktop.exe`. Install Wine, python-xlib and the [X11 test dependencies](#run-on-x11). The commands use the Linux release binaries from the sidebar test above. To test an extracted Linux package, set `MELLOW_BIN` to its directory and `MELLOW_CEF_OSR` to `"$MELLOW_BIN/cef/mellowcef"`, then omit `scripts/desktop-lab.sh`.

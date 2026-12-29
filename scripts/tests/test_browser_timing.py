@@ -5,7 +5,7 @@ import runpy
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 scripts = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(scripts), *sys.path]):
@@ -17,6 +17,75 @@ class TestBrowserTiming(unittest.TestCase):
         self.label = set(range(120))
         self.empty = (self.label, set())
         self.inserted = (set(range(100, 220)), self.label)
+
+    def test_renderer_stats_exclude_unblocked_edits_and_local_input(self):
+        rows = [
+            {"sender": 1, "presented_us": [60_000, 10_000], "remote_us": 10_000},
+            {
+                "sender": 1,
+                "suspended_helper_peer": 1,
+                "presented_us": [65_000, 31_000],
+                "remote_us": 31_000,
+            },
+            {
+                "sender": 1,
+                "suspended_helper_peer": 2,
+                "presented_us": [55_000, 29_000, 43_000],
+                "remote_us": 43_000,
+            },
+            {
+                "sender": 2,
+                "suspended_helper_peer": 1,
+                "presented_us": [39_000, 12_000],
+                "remote_us": 39_000,
+            },
+        ]
+        stats = timing["suspended_stats"](rows)
+        self.assertEqual(stats["suspended"]["actions"], 3)
+        self.assertEqual(stats["suspended"]["worst_ms"], 43)
+        self.assertEqual(stats["suspended_receiver"]["actions"], 2)
+        self.assertEqual(stats["suspended_receiver"]["worst_ms"], 39)
+
+    def test_stall_requires_one_known_process(self):
+        stall = timing["stall_renderer"]
+        pause = Mock()
+        for children in (set(), {102, 207}):
+            with (
+                self.subTest(children=children),
+                patch.dict(os.environ, MELLOW_CEF_OSR=sys.executable),
+                patch.dict(
+                    stall.__wrapped__.__globals__,
+                    renderer_children=Mock(return_value=children),
+                    suspended=pause,
+                ),
+                self.assertRaises(RuntimeError),
+                stall(None, "Chromium", 0),
+            ):
+                self.fail("A stall started without one shared helper.")
+        pause.assert_not_called()
+
+    def test_only_a_direct_child_can_be_paused_and_it_resumes_on_error(self):
+        pause = timing["suspended"]
+        signals = Mock(SIGSTOP=19, SIGCONT=18)
+        files = Mock()
+        files.pidfd_open.return_value = 809
+        children = {800}
+        with patch.dict(
+            pause.__wrapped__.__globals__,
+            signal=signals,
+            os=files,
+            renderer_children=lambda *_: children,
+        ):
+            with self.assertRaises(RuntimeError), pause(None, None, 801):
+                self.fail("An unrelated process was accepted.")
+            signals.pidfd_send_signal.assert_not_called()
+            with self.assertRaises(TimeoutError), pause(None, None, 800):
+                raise TimeoutError
+        self.assertEqual(
+            [c.args for c in signals.pidfd_send_signal.call_args_list],
+            [(809, 19), (809, 18)],
+        )
+        self.assertEqual(files.close.call_count, 2)
 
     def test_packet_loss_is_distinct_from_relay_delay(self):
         parameters = timing["link_parameters"]
