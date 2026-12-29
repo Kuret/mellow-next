@@ -263,7 +263,7 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
         restored()
         assert visits == {"/lookout": 1, "/ridge": 1}, visits
         print(
-            f"{engine} video filled the display. Escape and the page control restored the split, including in F11 mode."
+            f"{engine} video filled the display. Escape and the page control restored the split. With F11 already on, the window stayed full screen."
         )
 
 

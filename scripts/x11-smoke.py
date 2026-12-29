@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the native Linux X11 window in a disposable Xvfb session."""
+"""Exercise the native Linux X11 window on a private Xvfb display."""
 
 import argparse
 import os
@@ -158,7 +158,7 @@ def test(root, start, options):
         )
 
     child, window, left, top, width, height = open_browser("peer-1")
-    print(f"X11 window of {width}x{height} at {scale}x.")
+    print(f"X11 window {width}x{height} at {scale}x.")
     if options.fullscreen:
         check_fullscreen(
             options.fullscreen, key, window, left, top, width, height, scale, snapshot

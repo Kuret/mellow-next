@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drag a floating browser window by all eight edges on a private Sway display."""
+"""Drag a floating browser window by all four sides and corners on a private Sway display."""
 
 import subprocess as sp
 import tempfile
