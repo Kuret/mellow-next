@@ -381,7 +381,6 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let envelope = edit(&mut db)?;
         let op = envelope.header.op;
-        mellow_wire::stages::saved(op);
         self.shared.publish(&db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);
         Ok(op)

@@ -634,6 +634,19 @@ impl Replica {
             "Concurrent local writer."
         );
         tx.commit()?;
+        // Only a sidebar gesture can be the start of a timing sample. A
+        // fast document title may commit before its tab is first visible.
+        if let Some((
+            op,
+            Command::Open { .. }
+            | Command::Move { .. }
+            | Command::Rename { .. }
+            | Command::Close { .. }
+            | Command::Grid { .. },
+        )) = pending.last()
+        {
+            mellow_wire::stages::saved(*op);
+        }
         self.counter = counter;
         if let Some(replay) = state.before_replay.as_mut() {
             replay.local(&view, &pending);
