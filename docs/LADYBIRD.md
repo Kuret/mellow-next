@@ -88,6 +88,20 @@ The snapshot runs the extension’s own [toolbar popup](https://github.com/Ladyb
 
 These tests use local pages. They do not establish which permissions a third-party extension should receive. The release builds do not offer Ladybird.
 
+## First frame and rendering cost
+
+The [animation test](../crates/host/tests/web/graphics.rs) starts a new Ladybird profile, loads a local WebGL 2 canvas and checks the color of opposite corners of the frames delivered to the Rust host. Across five Linux runs, the first complete frame arrived in 407–508 ms, with a median of 447 ms. The clock includes starting the helper. It stops before the desktop draws the frame.
+
+Each of the five runs sampled every scale for three seconds. The table shows medians. The [resource check](../crates/host/tests/web/process_cost.rs) counted CPU time and proportional memory use (PSS) across the six helper processes. CPU time adds work across threads, so it can exceed the wall time between frames.
+
+| Frame size | Frames per second | p95 gap | CPU time per frame | Memory at end |
+|---|---:|---:|---:|---:|
+| 1280 × 720 | 59.8 | 19.3 ms | 11.4 ms | 232 MiB |
+| 1920 × 1080 | 60.0 | 21.1 ms | 21.0 ms | 242 MiB |
+| 2560 × 1440 | 59.0 | 22.2 ms | 30.0 ms | 256 MiB |
+
+This run used ANGLE with Mesa llvmpipe for software rendering. Filling a canvas with one color is a small workload. Measure a real page, the desktop compositor, energy use and multiple active tabs before treating these numbers as typical browsing costs.
+
 ## Four engines in one window
 
 With the snapshot, Ladybird led a hover and a click. The same button appeared on opposite sides in different panes. All four engines followed the click to the same address. Chromium then led a drag and a nested scroll in both directions. The lists had different lengths. In one run all four scroll positions were within 0.1 percentage points of each other.
@@ -95,6 +109,8 @@ With the snapshot, Ladybird led a hover and a click. The same button appeared on
 In the four-pane test, choosing **Lead** under the Chromium pane switched control from Ladybird without clicking the page. A narrow window placed the four panes in two rows. All four panes had the same viewport size.
 
 When two buttons said **Remove** and two said **Keep**, Mellow paused without clicking any of them. A second comparison opened just WebKit and Ladybird. It repeated the click and stopped on the same disagreement. The second client received only the original WebKit tab.
+
+The [Hyprland test](BUILD.md#run-on-hyprland) also passed the four-engine comparison, site-data checks over HTTPS, full-screen video and Japanese composition. It used a private virtual output on a Linux host over SSH. Physical displays and input devices still need a separate check.
 
 The snapshot's [input checks](../crates/host/tests/web/ladybird.rs) also exercised zoom and rejected a password field, a form submission and navigation away from the test page. The lab uses the [same hit test](../crates/compare/src/target.js) as the other engines. The helper runs it through a fixed script in the test document. The helper has no remote debugging port. Use this setup only with controlled test content.
 
@@ -134,7 +150,7 @@ The first run failed because the saved site-data path exceeded the [Unix socket 
 
 ## Before offering it in the engine menu
 
-1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Measure first paint, frame cost and memory.
+1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Check frame delivery and power use on real pages.
 2. Check browsing history, extension permissions and filter list updates on real sites. Test hardware keyboard layouts and input methods in extension pages.
 3. Exercise certificate errors on public sites, permission prompts, external protocols, file access and downloads under each platform's native sandbox. Confirm that a crashed or stalled renderer leaves Mellow responsive.
 4. Rebuild across an upstream security update. Test signed updates to the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.
