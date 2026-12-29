@@ -80,10 +80,15 @@ struct Waiting {
     step: Step,
     id: NonZeroU32,
     hits: [Option<Sample>; LIMIT],
+    missed_focus: [bool; LIMIT],
     settling: Option<FocusCheck>,
 }
 
 impl Waiting {
+    fn answered(&self, pane: usize) -> bool {
+        self.hits[pane].is_some() || self.missed_focus[pane]
+    }
+
     fn request(self, pane: usize, expected: Option<Target>) -> Instruction {
         Instruction {
             pane,
@@ -302,9 +307,8 @@ impl Replay {
                 let pane = if wait.hits[self.leader].is_none() {
                     self.leader
                 } else {
-                    wait.hits[..self.count]
-                        .iter()
-                        .position(|v| v.is_none())
+                    (0..self.count)
+                        .find(|&i| !wait.answered(i))
                         .unwrap_or(self.leader)
                 };
                 return self.stop(pane, Reason::Timeout);
@@ -386,6 +390,7 @@ impl Replay {
             step,
             id: next,
             hits: [None; LIMIT],
+            missed_focus: [false; LIMIT],
             settling,
         };
         self.pending = Some(wait);
@@ -410,6 +415,7 @@ impl Replay {
             },
             id,
             hits: [None; LIMIT],
+            missed_focus: [false; LIMIT],
             settling: None,
         });
         (0..self.count)
@@ -435,7 +441,7 @@ impl Replay {
         if pane >= self.count
             || reply.id() != wait.id
             || wait.settling.is_some_and(|check| check.due.is_some())
-            || wait.hits[pane].is_some()
+            || wait.answered(pane)
             || (wait.step.purpose != Purpose::InsertSample
                 && pane != self.leader
                 && wait.hits[self.leader].is_none())
@@ -456,12 +462,11 @@ impl Replay {
                     && pane != self.leader
                     && matches!(wait.step.purpose, Purpose::Drag | Purpose::Release) =>
             {
-                let step = wait.step;
-                let check = FocusCheck {
-                    target: wait.hits[self.leader].unwrap().target,
-                    due: Some(now.saturating_add(FOCUS_RECHECK_MS)),
-                };
-                return self.inspect(step, Some(check));
+                // The other panes still own their queries. WebKit accepts
+                // only one at a time, and a late refusal must cancel the
+                // gesture even when another pane wants to retry.
+                wait.missed_focus[pane] = true;
+                return self.after_followers(now);
             }
             Err(why) => return self.stop(pane, why),
             Ok(sample) => sample,
@@ -505,10 +510,29 @@ impl Replay {
         if let Err(why) = source.matches(sample.target) {
             return self.stop(pane, why);
         }
-        if wait.hits[..self.count].iter().any(Option::is_none) {
+        self.after_followers(now)
+    }
+
+    fn after_followers(&mut self, now: u64) -> Vec<Instruction> {
+        let wait = self.pending.as_ref().unwrap();
+        if (0..self.count).any(|i| !wait.answered(i)) {
             return Vec::new();
         }
         let wait = self.pending.take().unwrap();
+        let source = wait.hits[self.leader].unwrap().target;
+        if let Some(pane) = wait.missed_focus.iter().position(|v| *v) {
+            if self
+                .pressed_at
+                .is_none_or(|at| now.saturating_sub(at) >= FOCUS_WINDOW_MS)
+            {
+                return self.stop(pane, Reason::Focus);
+            }
+            let check = FocusCheck {
+                target: source,
+                due: Some(now.saturating_add(FOCUS_RECHECK_MS)),
+            };
+            return self.inspect(wait.step, Some(check));
+        }
         if wait.step.purpose == Purpose::SampleField {
             return self.insert_sample(wait, source);
         }

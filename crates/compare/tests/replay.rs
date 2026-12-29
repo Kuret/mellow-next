@@ -563,9 +563,17 @@ fn queued_release_gets_a_fresh_focus_check_after_the_press_reaches_all_four_view
     assert!(r.answer(183, 2, ok(late, THERE)).is_empty());
     assert!(r.stopped().is_none());
     assert!(!r.settled());
-    let retry = inspect(&r.tick(196), 0);
+    // The last renderer still has a live query. It can accept only
+    // one at a time, even if the other panes are ready to try again.
+    assert!(r.tick(196).is_empty());
+    assert!(r.answer(197, 1, ok(stale, THERE)).is_empty());
+    assert!(r.tick(198).is_empty());
+    let slow = inspect(&original[2..3], 3);
+    assert!(r.answer(199, 3, ok(slow, THERE)).is_empty());
+    assert!(r.tick(214).is_empty());
+    let retry = inspect(&r.tick(215), 0);
     assert_ne!(release.id, retry.id);
-    let fresh = r.answer(213, 0, ok(retry, HERE));
+    let fresh = r.answer(218, 0, ok(retry, HERE));
     assert_eq!(fresh.len(), 3);
     for pane in 1..=2 {
         let test = inspect(&fresh[pane - 1..pane], pane);
@@ -614,5 +622,36 @@ fn focus_mismatch_cancels_the_press_on_timeout_or_interruption() {
         assert!(r.resume(0));
         assert!(r.tick(350).is_empty());
         assert!(r.settled());
+    }
+}
+#[test]
+fn a_focus_retry_does_not_discard_a_late_refusal() {
+    for late in [Reason::Sensitive, Reason::Control, Reason::Page] {
+        let mut r = Replay::new(3, 1).unwrap();
+        let press = inspect(&r.input(0, 1, action(Action::Press)), 1);
+        let followers = r.answer(1, 1, ok(press, HERE));
+        assert!(
+            r.answer(2, 0, ok(inspect(&followers[..1], 0), THERE))
+                .is_empty()
+        );
+        assert_eq!(
+            r.answer(3, 2, ok(inspect(&followers[1..], 2), THERE)).len(),
+            3
+        );
+        let release = inspect(&r.input(4, 1, action(Action::Release)), 1);
+        let checks = r.answer(5, 1, ok(release, HERE));
+        let id = inspect(&checks[..1], 0).id;
+        assert!(r.answer(8, 0, Reply::stopped(id, Reason::Focus)).is_empty());
+        assert!(r.tick(97).is_empty());
+        let cancel = r.answer(100, 2, Reply::stopped(id, late));
+        assert_eq!(cancel.len(), 3);
+        assert!(cancel.iter().all(|i| i.command == Command::Cancel));
+        assert_eq!(
+            r.stopped(),
+            Some(Stopped {
+                pane: 2,
+                reason: late
+            })
+        );
     }
 }
