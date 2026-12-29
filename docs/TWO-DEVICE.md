@@ -19,6 +19,12 @@ The private page shows connections and the latest edit committed in the ordinary
 
 The first PC and first phone to join keep their slots for the rest of the test. The browser keeps each trial in a separate directory under `%USERPROFILE%\.mellow-next\trials`. Each Android test build gets its own application ID. If joining fails, open the private page on that device and retry from the same installation. Clearing app data, reinstalling or changing devices can leave a slot tied to the previous installation. Use a fresh test in that case.
 
+## Check sound and full screen
+
+Open **Field checks** from the private page. Use **Compare with Gecko** or **Compare with Chromium** to show the page in a split. Play the video and use its full-screen button. The sidebar and both panes should disappear. Leave full screen and check that the split returns.
+
+At low volume, play the low tone in one pane and the high tone in the other. In **Page protections**, choose **Mute tab** in one pane. You should still hear the other tone. On Windows, **Ctrl+M** mutes or unmutes the active tab. Each tone ends after 20 seconds. Repeat inside a protected Space and lock it during playback. Both tones should stop.
+
 ## Try linked input
 
 Open **Lake trail** from the download page in an ordinary Space. On the PC press **Ctrl+E**, choose **Compare with linked input…** and select **Lead with Gecko**. On Android, press and hold the tab, choose **Tab engine**, then **Compare with linked input…** and **Lead with Gecko**. The [comparison controls](BROWSER.md#compare-with-linked-input) operate on this device only.
