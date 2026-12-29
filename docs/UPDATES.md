@@ -83,6 +83,24 @@ python3 -B scripts/test-browser-update.py \
 
 `--prior-ubo` includes the `--chromium-ubo` checks. Chromium stays at 158.0.8127.108 for this part. Both helpers must block requests on the first page. The new helper must keep saved site data and an element picker rule while a fresh profile starts without them.
 
+### Check the offline Ladybird lab
+
+Use the [Linux lab build tools](LADYBIRD.md#run-the-experiment), GNU binutils, zstd and the [standalone Linux lab](LADYBIRD.md#build-the-standalone-linux-lab) requirements. Keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory. Build the [release verifier](#rehearse-locally) first. Allow space for two Ladybird source trees and their build files.
+
+```sh
+scripts/ladybird-lab.sh --previous
+scripts/ladybird-lab.sh --snapshot
+scripts/ladybird-package.sh
+python3 -B scripts/test-updates.py --ladybird-upgrade \
+  --package "$PWD/target/dist/ladybird/Mellow-Ladybird-Linux-x64.tar.zst"
+```
+
+The offline lab uses a separate preview repository. Before signing, the release builder checks the file list and checksums, including both copies of uBlock Origin, the launcher and the source revisions. The test signs the archive with temporary keys and downloads it from a local HTTPS server. The [test](../scripts/tests/ladybird-upgrade.sh) checks the build IDs of LibWeb, the renderer and the helper against the new build. It also checks that LibWeb changed.
+
+The previous engine and uBlock Origin 1.78.0 write sample site data and filter rules. The downloaded engine and uBlock Origin 1.78.2 open that profile in a new network namespace. The test checks the first page, opens a separate profile and runs [linked input checks](../scripts/ladybird-site-smoke.py) from the extracted download. The comparison window uses temporary profiles throughout.
+
+On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) to [29 December](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb) kept the cookie, local storage, IndexedDB, Cache Storage, service worker registration and filter rules. The separate profile had none of them. These were two source snapshots. Repeat this check when upstream publishes a security release.
+
 ## Prepare a channel
 
 Use a separate release directory for each channel. Configure desktop and direct Android distributions **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.

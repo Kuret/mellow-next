@@ -37,11 +37,11 @@ py -3 scripts/ladybird-local.py --root C:\lb --repeat 3
 
 Each successful run prints a JSON line with the revision, operating system, CPU architecture and timings in milliseconds. Use `--alpha` to try the Elaris revision. On macOS, the program uses [the same bundle path as upstream’s tests](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Tests/LibWeb/test-web/CMakeLists.txt#L27-L31). On Linux it runs inside a private network namespace. The native check does not add an engine to the browser.
 
-On x86-64 Linux, 25 runs of each revision passed. With the newer snapshot, the median time from starting the test program to the first frame that showed the button was 356 ms. The median time from the first click until the button changed color was 15 ms. These timings exclude process creation and display presentation. macOS and Windows runs are still pending.
+On x86-64 Linux, the native check passed 25 times on each of three revisions, the alpha and both December snapshots. For the two snapshots, the median time from starting the test program to the first frame that showed the button was 356 ms on 28 December and 374 ms on 29 December. On the unmodified 29 December snapshot, the first run took 1,620 ms to that first frame. The other 24 runs took 326–384 ms. On both snapshots, the median time from the first click until the button changed color was 15 ms. These timings exclude process creation and display presentation. macOS and Windows runs are still pending.
 
 ### Compare the built-in trail guide
 
-The [Ladybird guide helper](../helpers/ladybird/guide.cpp) can run in a Mellow Next window with Chromium, Gecko or WebKit. Use the newer snapshot with Rust and the [desktop build tools](BUILD.md). To check the helper without opening a window, run `python3 scripts/ladybird-local.py --check-guide`. Use `py -3` and add `--root C:\lb` in a Visual Studio developer shell.
+The [Ladybird guide helper](../helpers/ladybird/guide.cpp) can run in a Mellow Next window with Chromium, Gecko or WebKit. Use the 29 December snapshot with Rust and the [desktop build tools](BUILD.md). To check the helper without opening a window, run `python3 scripts/ladybird-local.py --check-guide`. Use `py -3` and add `--root C:\lb` in a Visual Studio developer shell.
 
 For a side-by-side comparison with Chromium, run the command for your platform. Building CEF and Ladybird for the first time requires internet access.
 
@@ -69,13 +69,13 @@ The [macOS WebKit pane](../crates/desktop/src/page/comparison/macos.rs) displays
 
 On a Mac, check hover in both panes and confirm that each click gets one response. Change the leader and repeat. Resize the window, try 125% zoom and move it between displays. Check that the labels update and that no click passes through a menu. The [Linux WebKit test](../crates/host/tests/web/webkit.rs) verified the embedded document and the scroll routine at 100%, 125% and 200% display scale. AppKit input and placement still need a native Mac run.
 
-A separate Linux build from the unmodified snapshot passed three runs of the native check. The first frame arrived in 348–367 ms. On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
+On Linux, `--check-guide` passed with both unmodified December snapshots. A separate Linux build from the unmodified 28 December snapshot passed three runs of the native check. The first frame arrived in 348–367 ms. With both December snapshots, the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
 
 For an automated run, replace `--guide` with `--verify-guide` in any of the commands above. Keep the test window open and leave the pointer outside it. Each engine takes a turn leading the comparison. The check hovers over the other walk, clicks it once and scrolls the list of stops to the end and back. It checks every pane after each step. The window closes when the check finishes. An extra click, a mismatch or closing the window early fails the run.
 
 This check uses the [same input code](../crates/desktop/src/page/comparison/guide.rs) as the interactive comparison. The [test page](../helpers/ladybird/guide-check.html) reports which walk is selected, how many clicks it received, which button is under the pointer and where the list stopped. It uses a shorter header in small panes. Check window placement and try a physical mouse, keyboard and touchpad separately.
 
-On Linux, all four engines took the lead at 100%, 125% and 200% page zoom on Sway and at 125% on Hyprland. In a short pane, Chromium scrolled 49.3% of the list in one step. The other three panes stopped at the same point. The check now verifies each intermediate scroll position before scrolling again. Closing the window during startup failed the run as expected.
+On Linux, all four engines took the lead at 100%, 125% and 200% page zoom on both Sway and Hyprland. In a short pane, Chromium scrolled 49.3% of the list in one step. The other three panes stopped at the same point. The check now verifies each intermediate scroll position before scrolling again. Closing the window during startup failed the run as expected.
 
 The Rust code passed type checks for Windows and macOS. The native Ladybird build and the window still need testing on those systems. The guide does not add Ladybird to the browser’s saved engine choices.
 
@@ -88,7 +88,7 @@ JOBS=8 scripts/ladybird-lab.sh
 JOBS=8 scripts/ladybird-lab.sh --snapshot
 ```
 
-The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins [a later source snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55). The script checks each source archive and the unmodified [uBlock Origin packages from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) against the [pinned SHA-256 values](../helpers/ladybird/pins.json). It uses 1.78.2 for both builds and 1.78.0 to start the upgrade test on the snapshot. It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
+The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins the [29 December snapshot](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb). Use `--previous` for the [28 December snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) from the earlier tests. Several source links below still pin that revision. The script checks each source archive and the unmodified [uBlock Origin packages from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) against the [pinned SHA-256 values](../helpers/ladybird/pins.json). It uses 1.78.2 on all three builds and starts the upgrade test on each snapshot with 1.78.0. It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
 
 To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the [Linux WebKit setup](BUILD.md#webkitgtk-on-linux) and the [private display tools](BUILD.md#time-the-original-sync-lab). Set `MELLOW_BIN` to the extracted Linux `Mellow-Next` directory with all three packaged engines.
 
@@ -177,13 +177,15 @@ To try the extracted lab over SSH, open its `Mellow-Ladybird` folder and run `./
 
 ## What passed
 
-On both revisions, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
+On the alpha and both snapshots, the [host tests](../crates/host/tests/engines.rs) found a button in a rendered frame, clicked it, entered text, resized the page and verified that the button moved after wheel input.
 
 The control run delivered the test requests to the server. With Ladybird's native blocker alone, direct and redirected ad requests disappeared from the server log. Service worker ad requests were also absent from the server log. The test ad disappeared from the page.
 
 In a separate run, Ladybird's native blocker was off. The signed Firefox extension registered its request listener. The test wrote rules through the uBlock Origin dashboard and read them back. The same requests were blocked and the ad disappeared. Only the extension run set the marker from the test scriptlet. A control request succeeded in every case.
 
 The alpha logged an exception involving `self.wrappedJSObject` despite passing the page tests. The snapshot includes [support for that property](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Libraries/LibWeb/Bindings/Rust/src/web_extensions/page_access.rs#L92-L108). All ten repeated snapshot runs passed without that exception. One optional list from `pgl.yoyo.org` was unavailable offline. These checks cover the test rules. Updating the public lists still needs a network test.
+
+Both snapshots passed the 43 profile tests on Linux. The [signed upgrade test](UPDATES.md#check-the-offline-ladybird-lab) extracted the 29 December snapshot and uBlock Origin 1.78.2 into a temporary directory. That build kept the 28 December profile’s saved sign-in and filter rules while a separate profile stayed empty. The extracted download also passed all four engines’ linked input checks.
 
 ## uBlock Origin controls and upgrades
 
@@ -202,7 +204,7 @@ These tests use local pages. They do not establish which permissions a third-par
 
 ## First frame and rendering cost
 
-The [animation test](../crates/host/tests/web/graphics.rs) starts a new Ladybird profile, loads a local WebGL 2 canvas and checks the color of opposite corners of the frames delivered to the Rust host. Across five Linux runs, the first complete frame arrived in 407–508 ms, with a median of 447 ms. The clock includes starting the helper. It stops before the desktop draws the frame.
+The [animation test](../crates/host/tests/web/graphics.rs) starts a new Ladybird profile, loads a local WebGL 2 canvas and checks the color of opposite corners of the frames delivered to the Rust host. Across five Linux runs with the 28 December snapshot, the first complete frame arrived in 407–508 ms, with a median of 447 ms. The clock includes starting the helper. It stops before the desktop draws the frame.
 
 Each of the five runs sampled every scale for three seconds. The table shows medians. The [resource check](../crates/host/tests/web/process_cost.rs) counted CPU time and proportional memory use (PSS) across the six helper processes. CPU time adds work across threads, so it can exceed the wall time between frames.
 
@@ -326,4 +328,4 @@ The first run failed because the saved site-data path exceeded the [Unix socket 
 1. Test native input methods, video with audio and process cleanup on hardware. Repeat the scaling checks on physical monitors. Check frame delivery and power use on real pages.
 2. Check browsing history, extension permissions and filter list updates on real sites. Test hardware keyboard layouts and input methods in extension pages.
 3. Repeat the certificate, permission, external link and file checks in each platform’s native sandbox. Test with a registered app for the external link. For downloads, test a system save dialog, cancellation and cleanup after interruption. Confirm that a crashed or stalled renderer leaves Mellow responsive.
-4. Rebuild across an upstream security update. Test signed updates to the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.
+4. Repeat the snapshot upgrade test across an upstream security update. Test production signing for the packaged browser and its extension. Only then add a persistent engine preference with a compatible sync format for older clients.

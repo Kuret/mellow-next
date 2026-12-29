@@ -6,7 +6,7 @@ An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one 
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
-The [Ladybird experiment](LADYBIRD.md) ran on Linux with two pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. Ladybird stays out of the preview downloads.
+The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. Ladybird stays out of the preview downloads.
 
 ## Release rehearsal
 
@@ -14,6 +14,7 @@ The [Ladybird experiment](LADYBIRD.md) ran on Linux with two pinned revisions an
 - In the desktop menu on Linux, opening **Browser updates** sent no request. A check fetched metadata only. Cancelling removed the partial file. The next download matched the original 803,518,893-byte archive, including the optional Chromium helper. Another check found the existing file without downloading it again.
 - In the [Android rehearsal](UPDATES.md#check-the-android-menu), opening **Browser updates** in build 41 sent no request. A check fetched metadata only. Cancelling removed the partial file. A retry saved a byte-for-byte copy of the signed build 42 APK. Neither the file picker nor the menu launched an installer. Robolectric supplied the Android package records and picker. The verifier ran on Linux. Both APKs passed `apksigner` checks.
 - In an offline [engine upgrade test](UPDATES.md#check-both-engine-upgrades), Chromium 158.0.8127.89 and Gecko 162.0.1 wrote data to disposable profiles. Chromium 158.0.8127.108 and Gecko 162.0.2 from the verified archive reopened the saved data. A second profile started clean and kept its data after the first profile was erased. The stock Chromium test used the same helper with two CEF runtimes. In Gecko and the optional Chromium build, uBlock Origin kept an element picker rule across the update from 1.78.0 to 1.78.2. Linux and Windows under Wine both rejected missing, older and damaged replacements for the signed Gecko extension, leaving the installed file intact.
+- In the [separate Ladybird lab](UPDATES.md#check-the-offline-ladybird-lab), the 29 December snapshot and uBlock Origin 1.78.2 reopened a saved test profile. The saved profile kept its sign-in and filter rules on the first page. A second profile started clean.
 - These tests use private test keys. Production signing, a release mirror and native operating system update checks remain open.
 
 ## Linux WebKit
