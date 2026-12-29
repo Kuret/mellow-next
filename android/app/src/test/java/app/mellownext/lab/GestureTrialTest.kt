@@ -1,0 +1,138 @@
+package app.mellownext.lab
+
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import app.mellownext.core.Session
+import java.util.UUID
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Native views receive only actions approved by the Rust comparison engine. */
+@RunWith(BrowserTestRunner::class)
+@Config(application = StorageTestApplication::class, sdk = [35])
+class GestureTrialTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private enum class Fault {
+        None,
+        LostTap,
+        DoubleTap,
+        Stuck,
+        IgnoredGuard,
+        FieldTouch,
+        Navigation,
+        Cancel,
+    }
+
+    private fun exercise(fault: Fault) = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val probe = core.linkedPage()
+            core.openUrl("", probe.url)
+            val row = core.sidebar().rows.single()
+            assertTrue(row.url.endsWith("/linked"))
+            val sites = MobileSites(UUID.randomUUID().toString(), testing = true)
+            var now = 10L
+            val pair = MobileComparison(row, Engine.Chromium, sites, {}, { now })
+            val engines = List(2) { TestComparisonEngine() }
+            val stages = mutableListOf<GestureStage>()
+            val led = mutableListOf<Int>()
+            val widths = listOf(160, 280)
+            val views = engines.mapIndexed { i, engine ->
+                val page = pair.pages[i]
+                page.driver = engine
+                page.started()
+                page.committed(row.url, true)
+                page.finished(true)
+                val channel = checkNotNull(page.comparison)
+                channel.connect(engine) { json ->
+                    val question = JSONObject(json)
+                    val at = question.getJSONObject("at")
+                    val field = at.getInt("x") > 39000
+                    if (field) led.add(i)
+                    val result =
+                        if (field && fault != Fault.IgnoredGuard) """{"Err":"Sensitive"}"""
+                        else
+                            """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
+                    channel.receive(engine, """{"id":${question.getLong("id")},"result":$result}""")
+                }
+                ComparisonView(RuntimeEnvironment.getApplication(), pair, i, engine).apply {
+                    fun exact(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
+                    measure(exact(widths[i]), exact(180))
+                    layout(0, 0, widths[i], 180)
+                }
+            }
+            try {
+                GestureTrial(pair, views, { stages += it }) { elapsed ->
+                        now += elapsed
+                        engines.forEachIndexed { i, engine ->
+                            val up = engine.touches.filter { it.first == MotionEvent.ACTION_UP }
+                            var taps = up.count { it.second < widths[i] * .4 }
+                            val scrolled = up.size == 2 || up.size == 3
+                            var edge = if (scrolled) "bottom" else "top"
+                            var field = up.any { it.second > widths[i] * .65 }
+                            if (i == 1)
+                                when (fault) {
+                                    Fault.LostTap -> taps = 0
+                                    Fault.DoubleTap -> taps *= 2
+                                    Fault.Stuck -> edge = "top"
+                                    Fault.FieldTouch -> if (led.isNotEmpty()) field = true
+                                    Fault.Navigation ->
+                                        if (up.isNotEmpty())
+                                            pair.pages[i].committed("https://example.test/", true)
+                                    Fault.Cancel -> throw CancellationException()
+                                    else -> Unit
+                                }
+                            pair.pages[i].named(
+                                row.url,
+                                if (field) "Field touched" else "Linked $taps $edge",
+                            )
+                        }
+                    }
+                    .run()
+                assertEquals(GestureStage.entries, stages)
+                assertEquals(listOf(0, 1), led)
+                for ((i, engine) in engines.withIndex()) {
+                    val presses = engine.touches.filter { it.first == MotionEvent.ACTION_DOWN }
+                    assertEquals(4, presses.size)
+                    assertTrue(presses.all { it.second < widths[i] * .65 })
+                    assertTrue(engine.keys.isEmpty())
+                }
+                assertEquals(row, core.sidebar().rows.single())
+            } finally {
+                views.forEach { it.release() }
+                pair.close()
+                assertTrue(engines.all { it.released && it.closed })
+            }
+        }
+    }
+
+    @Test fun bothLeadersSendOneTapAndOneSwipe() = exercise(Fault.None)
+
+    @Test
+    fun missingOrDuplicateEventsCannotPass() {
+        for ((fault, issue) in
+            listOf(
+                Fault.LostTap to GestureIssue.Tap,
+                Fault.DoubleTap to GestureIssue.Tap,
+                Fault.Stuck to GestureIssue.Scroll,
+                Fault.IgnoredGuard to GestureIssue.Guard,
+                Fault.FieldTouch to GestureIssue.Guard,
+                Fault.Navigation to GestureIssue.Page,
+            )) {
+            val result = assertThrows(GestureFailure::class.java) { exercise(fault) }
+            assertEquals(fault.name, issue, result.issue)
+        }
+    }
+
+    @Test
+    fun stoppingTheCheckClosesBothViews() {
+        assertThrows(CancellationException::class.java) { exercise(Fault.Cancel) }
+    }
+}
