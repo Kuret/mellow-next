@@ -10,6 +10,7 @@
     let page: BrowserPage
     let origin: Session
     let restored: Bool
+    let sessionAtOpen: Bool?
 
     var receivedIcon: Bool {
       guard let row = browser.side.item(page.tab), let icon = browser.icons.lookup(row),
@@ -20,14 +21,34 @@
 
     func accepts(_ value: Evidence, requests: UInt32) -> Bool {
       let fresh: UInt32 = restored ? 0 : 1
-      return (requests == 1 || requests == 2) && value.ready == requests
+      guard requests == 1 || requests == 2 else { return false }
+      if let sessionAtOpen, value.reusedSession != (sessionAtOpen ? requests : requests - 1) {
+        return false
+      }
+      return value.ready == requests
         && value.stored == requests && value.leaks == 0 && value.fresh == fresh
         && value.restored == requests - fresh && value.reusedTab == requests - 1
     }
   }
 
   enum SiteCheckError: Error {
-    case space, store, tab, page, timeout, mismatch, cleanup
+    case space, store, tab, page, timeout, mismatch, cleanup, origin
+  }
+
+  struct SiteFixtures: Codable, Equatable {
+    let port: UInt16
+    let ordinary: String
+    let another: String
+    let first: String
+    let second: String
+    let secret: String
+    let stores: [UUID]
+
+    var valid: Bool {
+      let ids = [ordinary, another, first, second, secret]
+      return port >= 1024 && Set(ids).count == 5 && stores.count == 4 && Set(stores).count == 4
+        && ids.allSatisfy { UUID(uuidString: $0)?.uuidString.lowercased() == $0 }
+    }
   }
 
   /// Keep the browser decisions identical in the Swift command-line test
@@ -39,6 +60,9 @@
     private var stores: [UUID: UInt8] = [:]
     private var retired = Set<UUID>()
     private var count = 0
+    private var port: UInt16?
+    private var visited = Set<UUID>()
+    private var record: ((UUID) throws -> Void)?
     private let load: (SiteVisit) async throws -> Void
     private let erase: (UUID) async throws -> Void
 
@@ -82,13 +106,75 @@
       guard clean else { throw SiteCheckError.cleanup }
     }
 
+    static func restart(
+      directory: URL, saved: SiteFixtures?,
+      record: @escaping (UUID) throws -> Void,
+      load: @escaping (SiteVisit) async throws -> Void
+    ) async throws -> SiteFixtures {
+      guard saved?.valid != false else { throw SiteCheckError.store }
+      let root = try Session.open(directory: directory.path, profile: nil)
+      let test = try SiteDataCheck(
+        root: root, erase: { _ in throw SiteCheckError.cleanup }, load: load)
+      defer { test.ordinary.dispose() }
+      test.port = saved?.port ?? 0
+      test.record = record
+      if let saved {
+        for (slot, store) in saved.stores.enumerated() {
+          test.stores[store] = UInt8(slot)
+        }
+      }
+      return try await test.exerciseRestart(saved)
+    }
+
+    private func exerciseRestart(_ saved: SiteFixtures?) async throws -> SiteFixtures {
+      let firstRegular = saved?.ordinary ?? ordinary.side.spaceId
+      ordinary.choose(firstRegular)
+      await ordinary.drain()
+      guard ordinary.side.spaceId == firstRegular else { throw SiteCheckError.space }
+      try await visit(0, restored: saved != nil)
+      let other = try saved?.another ?? ordinary.session.createSpace(title: "Plans")
+      ordinary.refresh()
+      ordinary.choose(other)
+      await ordinary.drain()
+      guard ordinary.side.spaceId == other, other != firstRegular else {
+        throw SiteCheckError.space
+      }
+      try await visit(0, restored: true)
+
+      let a = try await isolated(saved?.first)
+      try await visit(1, restored: saved != nil)
+      let b = try await isolated(saved?.second)
+      guard b != a else { throw SiteCheckError.space }
+      try await visit(2, restored: saved != nil)
+      let secret = try await protected(saved?.secret)
+      try await visit(3, restored: saved != nil)
+      let result = SiteFixtures(
+        port: port ?? 0, ordinary: firstRegular, another: other, first: a, second: b,
+        secret: secret, stores: stores.sorted { $0.value < $1.value }.map(\.key))
+      guard result.valid, saved == nil || result == saved else { throw SiteCheckError.store }
+      return result
+    }
+
+    private func open(_ slot: UInt8) throws -> Page {
+      let session = ordinary.session
+      guard let port else { return try session.storagePage(slot: slot) }
+      guard let page = try? session.restartPage(slot: slot, port: port),
+        let actual = URL(string: page.url)?.port, let number = UInt16(exactly: actual),
+        number >= 1024, port == 0 || port == number
+      else { throw SiteCheckError.origin }
+      self.port = number
+      return page
+    }
+
     private func visit(_ slot: UInt8, restored: Bool) async throws {
       try Task.checkCancellation()
       guard let browser = spaces.current, let store = browser.dataStore,
         !retired.contains(store), restored ? stores[store] == slot : stores[store] == nil
       else { throw SiteCheckError.store }
       stores[store] = slot
-      let probe = try ordinary.session.storagePage(slot: slot)
+      let seen = !visited.insert(store).inserted
+      if !seen { try record?(store) }
+      let probe = try open(slot)
       browser.submit(probe.url)
       await browser.drain()
       guard let page = browser.active, page.url == probe.url, !page.closed else {
@@ -98,7 +184,8 @@
       try await load(
         SiteVisit(
           number: count, probe: probe, browser: browser,
-          page: page, origin: ordinary.session, restored: restored))
+          page: page, origin: ordinary.session, restored: restored,
+          sessionAtOpen: port == nil ? nil : seen))
       browser.close(page.tab)
       await browser.drain()
       guard page.closed, browser.active == nil else { throw SiteCheckError.tab }
@@ -319,6 +406,7 @@
       case .timeout: return "The page did not report its results within 45 seconds."
       case .mismatch: return "The site data did not match the expected values."
       case .cleanup: return "WebKit couldn’t remove a test store."
+      case .origin: return "The local test site couldn’t reopen on the same port."
       }
     }
   }

@@ -15,3 +15,5 @@ swiftc -D MELLOW_SITE_CHECK "$out/MellowCore.swift" ios/MellowNext/{LoadedPane,B
 tmp=$(mktemp -d "$PWD/$out/files-XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 TMPDIR="$tmp" "$out/smoke"
+TMPDIR="$tmp" "$out/smoke" --save-sites "$tmp"
+TMPDIR="$tmp" "$out/smoke" --reopen-sites "$tmp"

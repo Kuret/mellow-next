@@ -36,7 +36,72 @@ struct BindingSmoke {
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
   }
 
+  #if MELLOW_SITE_CHECK
+    @MainActor
+    private static func checkSiteRestart(_ directory: URL, reopen: Bool) async throws {
+      let path = directory.appendingPathComponent("stores.plist")
+      let prior =
+        reopen
+        ? try PropertyListDecoder().decode(SiteFixtures.self, from: Data(contentsOf: path)) : nil
+      var ids: [UUID] = []
+      var steps = 0
+      var ports = Set<Int>()
+      let fixtures = try await SiteDataCheck.restart(
+        directory: directory.appendingPathComponent("launch"), saved: prior,
+        record: { id in
+          precondition(!ids.contains(id))
+          ids.append(id)
+        }
+      ) { sample in
+        let slot = [0, 0, 1, 2, 3][steps]
+        precondition(sample.number == steps + 1)
+        precondition(sample.restored == (reopen || steps == 1))
+        precondition(sample.sessionAtOpen == (steps == 1))
+        precondition(sample.browser.dataStore == ids[slot])
+        let url = URL(string: sample.probe.url)!
+        ports.insert(url.port!)
+        precondition(url.host == "127.0.0.1" && url.lastPathComponent == "saved-\(slot)")
+        var value = sample.origin.evidence(id: sample.probe.id)!
+        for n: UInt32 in [1, 2] {
+          value.ready = n
+          value.stored = n
+          value.fresh = sample.restored ? 0 : 1
+          value.restored = n - value.fresh
+          value.reusedTab = n - 1
+          value.reusedSession = steps == 1 ? n : n - 1
+          precondition(sample.accepts(value, requests: n))
+          value.reusedSession = steps == 1 ? n - 1 : n
+          precondition(!sample.accepts(value, requests: n))
+          value.reusedSession = steps == 1 ? n : n - 1
+          value.reusedTab = n
+          precondition(!sample.accepts(value, requests: n))
+          value.reusedTab = n - 1
+          value.stored = 0
+          precondition(!sample.accepts(value, requests: n))
+        }
+        steps += 1
+      }
+      precondition(steps == 5 && ids == fixtures.stores && ports == [Int(fixtures.port)])
+      if let prior {
+        precondition(prior == fixtures)
+        print("Swift reopened five Spaces on the same origin with the four expected data stores.")
+      } else {
+        try PropertyListEncoder().encode(fixtures).write(to: path, options: .atomic)
+      }
+    }
+  #endif
+
   static func main() async throws {
+    #if MELLOW_SITE_CHECK
+      if CommandLine.arguments.count == 3
+        && ["--save-sites", "--reopen-sites"].contains(CommandLine.arguments[1])
+      {
+        try await checkSiteRestart(
+          URL(fileURLWithPath: CommandLine.arguments[2]),
+          reopen: CommandLine.arguments[1] == "--reopen-sites")
+        return
+      }
+    #endif
     if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--link" {
       try await exercisePersonalLink(directory: CommandLine.arguments[2])
       return
