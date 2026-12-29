@@ -358,7 +358,7 @@ private struct PreferencesView: View {
           }
         Button("Clear history", role: .destructive) { question = true }
           .confirmationDialog(
-            "Clear visits, recently closed tabs and offline addresses on this device?",
+            "Clear visits, recently closed tabs, offline addresses and saved site icons on this device?",
             isPresented: $question
           ) {
             Button("Clear history", role: .destructive) { browser.clearHistory() }
