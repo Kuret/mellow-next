@@ -35,16 +35,12 @@ fi
 # Do not leave an experimental executable in the usual packaging directory.
 cargo build --locked --release -p mellow-desktop --features ladybird-lab --target-dir target/ladybird/desktop
 desktop="$PWD/target/ladybird/desktop/release/mellow-desktop"
+# shellcheck source=scripts/ladybird-sandbox.sh
+source scripts/ladybird-sandbox.sh
+sandbox=()
 runtime=()
 if $sample; then
-    if [[ -n ${MELLOW_TEST_WEBKIT_LIBDIR:-} ]]; then
-        runtime+=(--overlay-src /usr/lib --overlay-src "$MELLOW_TEST_WEBKIT_LIBDIR" --ro-overlay /usr/lib)
-    fi
-    if [[ -n ${MELLOW_TEST_SWRAST:-} ]]; then
-        runtime+=(--ro-bind "$MELLOW_TEST_SWRAST/lib/libvulkan_lvp.so" /graphics/libvulkan_lvp.so
-            --ro-bind "$MELLOW_TEST_SWRAST/share/vulkan/icd.d/lvp_icd.json" /graphics/lvp_icd.json
-            --setenv LD_LIBRARY_PATH /graphics --setenv VK_DRIVER_FILES /graphics/lvp_icd.json)
-    fi
+    site_graphics runtime
 elif [[ ${MELLOW_TEST_HYPRLAND:-} == 1 ]]; then
     # shellcheck source=scripts/tests/hyprland.sh
     source scripts/tests/hyprland.sh
@@ -96,20 +92,7 @@ if [[ ${1:-} == --graphics ]]; then
     source scripts/tests/ladybird-skia.sh
     bind_ladybird_skia runtime "$root"
 fi
-sandbox=(bwrap --die-with-parent --new-session --unshare-all --clearenv \
-    --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv TMPDIR /tmp \
-    --setenv XDG_RUNTIME_DIR /tmp --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1 \
-    --setenv MELLOW_LADYBIRD "$build/bin/mellow-ladybird" \
-    --setenv MELLOW_BIN /app --setenv MELLOW_CEF_OSR /app/cef/mellowcef \
-    --setenv MELLOW_WEBKIT /app/webkit/mellow-webkit \
-    --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
-    --ro-bind /etc/fonts /etc/fonts --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
-    --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
-    --dir /sys/block --dir /sys/bus --dir /sys/class --dir /sys/dev --dir /sys/devices \
-    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
-    --ro-bind-try "$bin/cef" /app/cef --ro-bind-try "$bin/gecko" /app/gecko --ro-bind-try "$bin/webkit" /app/webkit \
-    --ro-bind "$root/ublock.xpi" /mellow-fixture/ublock.xpi \
-    --ro-bind "$desktop" /app/mellow-desktop "${runtime[@]}")
+window_sandbox sandbox "$bin" "$desktop" "$build/bin/mellow-ladybird" "$root/ublock.xpi" "${runtime[@]}"
 if $sample; then
     script=$PWD/scripts/ladybird_site.py
     cd "$launch"
