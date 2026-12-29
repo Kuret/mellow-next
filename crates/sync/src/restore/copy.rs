@@ -182,7 +182,7 @@ pub(super) fn restore(
     );
     let (new_code, request) = offline::create(owner, endpoint, &vault)?;
     dest.finish(request, output)?;
-    let claim = LinkCode::parse_recovery(&new_code).context("Invalid new code.")?;
+    let claim = LinkCode::parse_recovery(&new_code).context("The new recovery code is invalid.")?;
     Archive::read(output, claim.ticket(), |archive| {
         ensure!(
             archive.snapshot().streams == info.streams

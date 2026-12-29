@@ -172,7 +172,7 @@ pub fn save_space_key(
         keys.add(staged.path())?;
         ensure!(
             keys.files.get(&number) == Some(&sealed),
-            "Couldn’t read back the Space key."
+            "Couldn’t verify the saved key file."
         );
         staged.persist_noclobber(output)?;
         File::open(parent)?.sync_all()?;

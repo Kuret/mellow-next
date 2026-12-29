@@ -13,7 +13,7 @@ fn main() -> anyhow::Result<()> {
        mellow-rescue BACKUP NEW_DIRECTORY wss://host:port/v1/live [--space-key FILE ...]
        mellow-rescue BACKUP NEW_DIRECTORY --direct HOST[:PORT] [--space-key FILE ...]
 
-Use the number in the browser's Protected Space label. Repeat --space-key for each file.
+Use the number in the browser’s Protected Space label. Repeat --space-key for each file.
 Store each key file offline, separately from your backup and recovery code.";
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -38,11 +38,11 @@ Store each key file offline, separately from your backup and recovery code.";
             .to_str()
             .and_then(|s| s.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .context("Enter the number of the protected Space.")?;
+            .context("Enter the Protected Space number.")?;
         let path = Path::new(file);
         ensure!(!path.try_exists()?, "Choose a new file for the Space key.");
         eprintln!(
-            "This key can recover Protected Space {number} from matching backups. You can’t revoke copies."
+            "This key file can recover Protected Space {number} from backups of that Space on the same relay. You can’t revoke copies."
         );
         save_space_key(input, &read_code()?, number, path, password)?;
         println!(
