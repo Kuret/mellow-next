@@ -134,6 +134,7 @@ internal class MobileComparison(
     fun invalidate(i: Int, layout: Boolean) {
         stopInspection()
         if (closed) return
+        if (layout) channel(i).layoutChanged()
         reset()
         apply(input.invalidate(i, layout))
     }

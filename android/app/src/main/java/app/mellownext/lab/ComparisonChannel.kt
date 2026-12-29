@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.webkit.WebView
 import androidx.compose.runtime.*
+import androidx.compose.ui.unit.IntSize
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -21,6 +22,16 @@ internal class ComparisonChannel(
     private var send: ((String) -> Unit)? = null
     private var expected: Long? = null
     private var answer: ((String) -> Unit)? = null
+    // Size checks must never replace a pending click or scroll query.
+    // Rust uses unsigned integer IDs. Layout reads use a separate namespace.
+    private var nextSize = 0L
+    private var sizeRequest: String? = null
+    var revision by mutableLongStateOf(0L)
+        private set
+
+    var viewport by mutableStateOf<IntSize?>(null)
+        private set
+
     private var closed = false
     var ready by mutableStateOf(false)
         private set
@@ -36,10 +47,17 @@ internal class ComparisonChannel(
     fun disconnect(owner: Any) {
         if (port !== owner) return
         clear()
-        changed()
+        if (!closed) navigation()
+    }
+
+    fun layoutChanged() {
+        sizeRequest = null
+        viewport = null
+        revision++
     }
 
     fun changed() {
+        layoutChanged()
         cancel()
         if (!closed) navigation()
     }
@@ -54,6 +72,7 @@ internal class ComparisonChannel(
     }
 
     private fun clear() {
+        layoutChanged()
         cancel()
         ready = false
         port = null
@@ -67,25 +86,47 @@ internal class ComparisonChannel(
 
     fun inspect(json: String, receive: (String) -> Unit): Boolean {
         val dispatch = send ?: return false
-        if (json.length > 1024) return false
-        expected = id(json) ?: return false
+        expected = parse(json)?.let(::id) ?: return false
         answer = receive
         return runCatching { dispatch(json) }.onFailure { cancel() }.isSuccess
     }
 
+    fun measure(): Boolean {
+        val dispatch = send ?: return false
+        val ticket = "viewport/${++nextSize}"
+        sizeRequest = ticket
+        return runCatching { dispatch("""{"id":"$ticket","purpose":"Viewport"}""") }
+            .onFailure { if (sizeRequest == ticket) sizeRequest = null }
+            .isSuccess
+    }
+
     fun receive(owner: Any, json: String) {
-        if (owner !== port || json.length > 1024) return
+        if (owner !== port) return
+        val reply = parse(json) ?: return
+        val ticket = reply.opt("id")
+        if (ticket is String) {
+            if (ticket != sizeRequest) return
+            val result = reply.optJSONObject("viewport") ?: return
+            fun dimension(key: String) = (result.opt(key) as? Int)?.takeIf { it in 1..65535 }
+            viewport = IntSize(dimension("width") ?: return, dimension("height") ?: return)
+            sizeRequest = null
+            return
+        }
         val done = answer ?: return
-        if (id(json) != expected) return
+        if (id(reply) != expected) return
         cancel()
         done(json)
     }
 
-    private fun id(json: String): Long? = runCatching {
-        JSONObject(json).getLong("id")
+    private fun parse(json: String) =
+        if (json.length <= 1024) runCatching { JSONObject(json) }.getOrNull() else null
+
+    private fun id(message: JSONObject): Long? {
+        val value = message.opt("id")
+        return if (value is Int || value is Long)
+            (value as Number).toLong().takeIf { it in 1..4294967295L }
+        else null
     }
-        .getOrNull()
-        ?.takeIf { it in 1..4294967295L }
 
     fun install(view: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {

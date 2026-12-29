@@ -1,7 +1,9 @@
 package app.mellownext.lab
 
+import androidx.compose.ui.unit.IntSize
 import app.mellownext.core.*
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +50,77 @@ class ComparisonChannelTest {
         pipe.connect(old, queries::add)
         assertFalse(pipe.ready)
         assertFalse(pipe.inspect(first, replies::add))
+    }
+
+    @Test
+    fun viewportRepliesNeverReplaceAnInputCheck() {
+        val pipe = ComparisonChannel({}, { fail() })
+        val page = Any()
+        val queries = mutableListOf<String>()
+        val answers = mutableListOf<String>()
+        assertFalse(pipe.measure())
+        pipe.connect(page, queries::add)
+        assertTrue(pipe.inspect("""{"id":4294967295}""", answers::add))
+        assertTrue(pipe.measure())
+        val question = JSONObject(queries.last())
+        assertEquals("Viewport", question.getString("purpose"))
+        val ticket = question.getString("id")
+        fun reply(width: String, height: String) =
+            """{"id":"$ticket","viewport":{"width":$width,"height":$height}}"""
+        for (invalid in listOf("0", "-1", "65536", "1.5", "\"390\"", "null", "true")) {
+            pipe.receive(page, reply(invalid, "844"))
+            pipe.receive(page, reply("390", invalid))
+        }
+        pipe.receive(page, """{"id":"4294967295"}""")
+        pipe.receive(page, """{"id":4294967295.9}""")
+        pipe.receive(page, " ".repeat(1025) + reply("390", "844"))
+        pipe.receive(Any(), reply("390", "844"))
+        assertTrue(answers.isEmpty())
+        assertNull(pipe.viewport)
+        pipe.receive(page, reply("390", "844"))
+        pipe.receive(page, reply("721", "461"))
+        assertEquals(IntSize(390, 844), pipe.viewport)
+        val answer = """{"id":4294967295,"result":{"Err":"Page"}}"""
+        pipe.receive(page, answer)
+        assertEquals(listOf(answer), answers)
+    }
+
+    @Test
+    fun oldDimensionsCannotFollowAResizeOrNavigation() {
+        val pipe = ComparisonChannel({}, { fail() })
+        val current = Any()
+        val next = Any()
+        val queries = mutableListOf<String>()
+        pipe.connect(current, queries::add)
+        fun measure(): String {
+            assertTrue(pipe.measure())
+            return JSONObject(queries.last()).getString("id")
+        }
+        fun reply(id: String) = """{"id":"$id","viewport":{"width":65535,"height":1}}"""
+        val before = measure()
+        pipe.layoutChanged()
+        val after = measure()
+        assertNotEquals(before, after)
+        pipe.receive(current, reply(before))
+        assertNull(pipe.viewport)
+        pipe.cancel()
+        pipe.receive(current, reply(after))
+        assertEquals(IntSize(65535, 1), pipe.viewport)
+        val stale = measure()
+        pipe.changed()
+        pipe.receive(current, reply(stale))
+        assertNull(pipe.viewport)
+        val old = measure()
+        pipe.connect(next, queries::add)
+        val live = measure()
+        pipe.receive(current, reply(live))
+        pipe.receive(next, reply(old))
+        assertNull(pipe.viewport)
+        pipe.receive(next, reply(live))
+        assertEquals(IntSize(65535, 1), pipe.viewport)
+        pipe.close()
+        assertNull(pipe.viewport)
+        assertFalse(pipe.measure())
     }
 
     @Test
