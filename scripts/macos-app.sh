@@ -8,7 +8,11 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
-cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
+features=()
+if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
+    features+=(--features mellow-desktop/mac-webkit)
+fi
+cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay "${features[@]}"
 mkdir -p target/dist
 build=$(mktemp -d "$PWD/target/dist/mac.XXXXXXXX")
 app="$build/Mellow Next.app"
