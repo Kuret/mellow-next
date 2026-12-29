@@ -13,6 +13,8 @@ pub use steps::SiteSteps;
 mod difference;
 pub use difference::Inspection;
 mod measurement;
+mod size;
+pub use size::PageSize;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod web_policy;
 use measurement::Measurement;
@@ -126,9 +128,15 @@ impl Pane {
             .then_some((size.width.get(), size.height.get()))
     }
 
-    fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32, _embedded: bool) -> Self {
-        let (bounds, caption) = label(bounds);
-        let size = viewport(bounds).scaled(scale);
+    fn new(
+        engine: &'static str,
+        url: &str,
+        cell: Rect,
+        scale: f32,
+        _embedded: bool,
+        page_size: PageSize,
+    ) -> Self {
+        let (bounds, caption, size) = page_size.layout(cell, scale);
         let host = match engine {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
@@ -346,6 +354,9 @@ pub struct Comparison {
     engines: Adapters,
     pub focus: usize,
     pub zoom: u16,
+    area: Rect,
+    scale: f32,
+    page_size: PageSize,
     pub char_key: Option<(u16, u32)>,
     pub edited: bool,
     pub site_input: bool,
@@ -368,6 +379,20 @@ impl Comparison {
         bounds: Rect,
         scale: f32,
     ) -> Option<Self> {
+        Self::at_size(url, engines, leader, bounds, scale, PageSize::default())
+    }
+
+    pub fn at_size(
+        url: String,
+        engines: Adapters,
+        leader: usize,
+        bounds: Rect,
+        scale: f32,
+        page_size: PageSize,
+    ) -> Option<Self> {
+        if page_size.dimensions().is_some() && !Self::resizable(engines) {
+            return None;
+        }
         let count = engines.available().count();
         let replay = Replay::new(count, leader)?;
         let panes = engines
@@ -380,6 +405,7 @@ impl Comparison {
                     split(bounds, index, count),
                     scale,
                     engines.supports("Ladybird"),
+                    page_size,
                 )
             })
             .collect();
@@ -399,6 +425,9 @@ impl Comparison {
             start: Instant::now(),
             focus: leader,
             zoom: 100,
+            area: bounds,
+            scale,
+            page_size,
             char_key: None,
             mismatch: None,
             replay,
@@ -410,12 +439,13 @@ impl Comparison {
 
     pub fn restart(&mut self, bounds: Rect, scale: f32, cx: &mut App) {
         self.close(cx);
-        *self = Self::new(
+        *self = Self::at_size(
             self.original.clone(),
             self.engines,
             self.leader(),
             bounds,
             scale,
+            self.page_size,
         )
         .expect("preserve a valid engine selection");
     }
@@ -508,12 +538,33 @@ impl Comparison {
             self.pressed = None;
         }
     }
+    fn resizable(engines: Adapters) -> bool {
+        // AppKit still lays out the WKWebView at its displayed dimensions.
+        !(cfg!(target_os = "macos") && engines.supports("WebKit"))
+    }
+
+    pub fn page_size(&self) -> Option<PageSize> {
+        Self::resizable(self.engines).then_some(self.page_size)
+    }
+
+    pub fn set_page_size(&mut self, size: PageSize) -> bool {
+        if self.inspecting() || !Self::resizable(self.engines) {
+            return false;
+        }
+        if size != self.page_size {
+            self.page_size = size;
+            self.resize(self.area, self.scale);
+        }
+        true
+    }
+
     pub fn resize(&mut self, bounds: Rect, scale: f32) {
+        self.area = bounds;
+        self.scale = scale;
         let count = self.panes.len();
         for n in 0..count {
-            let (b, caption) = label(split(bounds, n, count));
+            let (b, caption, size) = self.page_size.layout(split(bounds, n, count), scale);
             self.panes[n].caption = caption;
-            let size = viewport(b).scaled(scale);
             if self.panes[n].size != size || self.panes[n].bounds != b {
                 self.invalidate(n, Reason::Layout);
                 let pane = &mut self.panes[n];
@@ -806,7 +857,7 @@ mod tests {
     #[test]
     fn resize_requires_a_fresh_frame_before_a_hit_can_be_replayed() {
         let bounds = rect(11., 7., 320., 460.);
-        let mut pane = Pane::new("Test", "", bounds, 1., false);
+        let mut pane = Pane::new("Test", "", bounds, 1., false, PageSize::default());
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;
@@ -834,7 +885,14 @@ mod tests {
 
     #[test]
     fn zoom_holds_input_until_a_new_frame_at_the_same_pixel_size() {
-        let mut pane = Pane::new("Test", "", rect(0., 0., 720., 486.), 1.5, false);
+        let mut pane = Pane::new(
+            "Test",
+            "",
+            rect(0., 0., 720., 486.),
+            1.5,
+            false,
+            PageSize::default(),
+        );
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;

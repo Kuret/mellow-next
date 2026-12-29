@@ -350,7 +350,14 @@ mod tests {
     use mellow_host::compare::Viewport;
 
     fn pane(value: u8) -> Pane {
-        let mut pane = Pane::new("Test", "", rect(0., 0., 320., 460.), 1., false);
+        let mut pane = Pane::new(
+            "Test",
+            "",
+            rect(0., 0., 320., 460.),
+            1.,
+            false,
+            Default::default(),
+        );
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;
