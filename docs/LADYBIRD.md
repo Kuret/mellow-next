@@ -156,8 +156,23 @@ Count CSS pixels from the top left of the page in the leading pane. Leave out th
 | `zoom 125` | Change page zoom in all panes. Use 50% to 200%. |
 | `key Tab` | Send a navigation key. Other choices are `BackTab`, `Left`, `Right`, `Up`, `Down`, `Home` and `End`. |
 | `wait 400` | Wait at least this many milliseconds. Use 1 to 5000 per step and up to 15 seconds in total. |
+| `differences` | Capture the frames and highlight differences from the leader. Use this as the final step. |
+| `differences exact` | Count every pixel difference, including alpha. |
 
 Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. Linked input pauses if the engines disagree on a control, a point falls outside the page or a field needs independent input. The launcher saves the paused view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
+
+### Highlight differences
+
+To see where engines drew different pixels, add `--step differences` at the end of the sequence.
+
+```sh
+./Mellow-Ladybird --site ./example --step click 280 340 \
+  --step scroll 145 595 720 --step differences --save ./changes.png
+```
+
+The PNG shows the leading pane in color as the reference. The other panes highlight differences in orange. The terminal prints the pixel counts for each comparison. By default, Mellow counts a pixel if any color or alpha channel differs by 16 or more on a scale of 0 to 255. Use `--step differences exact` to include them. In a live comparison, [**Compare pixels**](BROWSER.md#compare-pixels) lets you change the reference and switch between the original frames and the highlights.
+
+Add `--step wait 500` before `--step differences` to let an animation settle for half a second. The launcher’s `--delay` controls how long it waits to save the PNG after the frames have been captured.
 
 ## Build the standalone Linux lab
 

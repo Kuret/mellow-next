@@ -16,6 +16,8 @@ Try the included trail guide, then replace `./example` with the directory contai
 
 The last command selects **Ridge** and scrolls the list. Count CSS pixels from the top left of the page in the leading pane. Repeat `--step` for up to 32 actions. Run `./Mellow-Ladybird --help` for the list. If linked input pauses, the launcher saves the paused view, reports the step and engine and exits with status 1.
 
+Add `--step differences` as the last step to highlight pixels that differ from the leader. The terminal shows how many pixels differ in each pane from the leader. Use `--step differences exact` to count every pixel difference, including alpha. In a live comparison, press **Ctrl+D** to capture the frames, **Space** to toggle highlights and **Escape** to return to the pages.
+
 The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. You can follow links to other pages in that directory. For a single-page app, add `--spa` to start at `/` and load `index.html` for routes such as `/walks/ridge`. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
 
 ## Try linked input

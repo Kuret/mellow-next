@@ -516,7 +516,7 @@ Use CSS pixels from the top left of the page in the leading pane.
   zoom PERCENT    50 to 200
   wait MS         1 to 5000 milliseconds, up to 15 seconds in total
   differences     Highlight differences from the leader. Use this last.
-  differences exact   Include even the smallest color changes.""",
+  differences exact   Count every pixel difference, including alpha.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
