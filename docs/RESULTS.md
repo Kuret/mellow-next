@@ -505,6 +505,8 @@ This checked the shared sync code and enrollment flow. The owner subsequently co
 
 Two Kotlin sessions and a Swift peer used the generated bindings and the same relay on Linux. They reconciled offline edits, changed a split and observed a remote close. This verifies interoperability of those calls. It does not exercise Compose or SwiftUI.
 
+A [second test](BUILD.md#check-both-bindings-on-one-host) ran three Kotlin clients and two Swift clients with separate profiles over direct TLS. One Swift client went offline, renamed a protected tab and locked its Space. Another client navigated that tab. Ordinary and passwordless isolated Spaces kept receiving changes while the protected Space was locked. On reconnect and unlock, all five clients showed the new address and the name set offline. A Swift client then opened another protected tab and a Kotlin client closed it. Protected tabs stayed out of ordinary Spaces. The other clients’ local histories did not list those visits. The test passed four consecutive runs with a simulated 100–150 ms round trip per client.
+
 ## Limits of the original engine lab
 
 - A Firefox page initially loaded before uBO was ready. The managed test now waits for a rule to take effect on a harmless local page. Chromium initially missed service worker requests. The request context now filters those too. Keep the unfiltered controls in future runs.

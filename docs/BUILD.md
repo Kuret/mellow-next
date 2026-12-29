@@ -478,7 +478,9 @@ The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab
 
 The script packages the current commit. It compiles each static library from that same source, [checks its platform and architecture](https://developer.apple.com/documentation/xcode/creating-a-multiplatform-binary-framework-bundle) and checks the exported Swift bindings. The project selects the device or simulator library at build time. The two simulator slices share an archive. Look in `target/dist/apple` for both ZIPs. To include them in the personal downloads, pass that directory as the fifth argument to `scripts/prepare-personal.sh`. Restart the trial server between sessions so the download page offers the new files.
 
-**Check both bindings on one host** · With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses two Kotlin sessions and a Swift peer against one real relay. This exercises the language bindings separately from the native views.
+### Check both bindings on one host
+
+With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses Kotlin and Swift clients to check pairing, offline edits and split changes. A [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt) starts a separate relay over direct TLS and simulates a 100–150 ms round trip for each client. It checks that edits still arrive while a protected Space is locked and after it is unlocked. These tests exercise the language bindings separately from the native views.
 
 ## Signed releases
 
