@@ -61,7 +61,7 @@ def simulate(command, port, count, number):
             "counter packets " in line and "counter packets 0 " not in line
             for line in stats.splitlines()
         ):
-            raise RuntimeError("No traffic was lost during the test.")
+            raise RuntimeError("The test did not drop any relay packets.")
         checked("nft", "flush", "chain", "ip", "mellow", "tx")
 
 

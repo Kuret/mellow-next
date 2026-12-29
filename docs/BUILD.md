@@ -662,6 +662,17 @@ With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP pa
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 
+### Time a network switch
+
+Run this on Linux with `ip`, `ss`, `nft` and unprivileged user and network namespaces available. Put `--handoff` immediately after the trace path. The test creates a private network namespace with only a loopback interface. It runs the browsers without network administration privileges.
+
+```sh
+out=$(mktemp -d)
+scripts/hyprland-test.sh --timing "$out/handoff.jsonl" --handoff --clients 5 --direct-tls --engine Gecko --pairs 50 --traffic --rtt-ms 150
+```
+
+The test drops packets on the existing relay connections in both directions. It makes one edit, waits 330 ms and checks that only the sender shows the change. Timing begins when the test adds or removes an address on its private loopback interface. It ends when the last window shows the edit. The test leaves new connections alone and checks the packet counters after each trial. The trace measures recovery once a new route is available. The initial outage and time spent joining another network are outside that interval.
+
 ### Check a hidden sidebar
 
 `--hidden 50` runs 50 open and close pairs. Before each edit the test hides the receiving sidebar with Ctrl+B. After one second it checks the other windows, confirms the receiver is still hidden and presses Ctrl+B again. The test stops if the first nonblank capture shows the old tab list or the list is unreadable. It records the wait before the shortcut separately from the time to the first nonblank capture. A screen capture can miss a frame. Use [a camera](HARDWARE.md#score-a-camera-recording) to check the first frame on a physical display.
