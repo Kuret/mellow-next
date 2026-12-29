@@ -4158,6 +4158,7 @@ dependencies = [
  "mellow-model",
  "mellow-probe",
  "mellow-session",
+ "mellow-sites",
  "mellow-update",
  "naga",
  "objc2 0.6.5",

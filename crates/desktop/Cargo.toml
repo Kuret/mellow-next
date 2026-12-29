@@ -37,6 +37,7 @@ mellow-downloads = { path = "../downloads" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 mellow-session.workspace = true
+mellow-sites.workspace = true
 mellow-host = { path = "../host" }
 mellow-model.workspace = true
 mellow-probe.workspace = true
