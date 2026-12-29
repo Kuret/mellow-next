@@ -153,7 +153,7 @@ run_checks() {
         "${options[@]}" "${runtime[@]}" "${overlay[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
     if [[ $validate == 1 ]]; then
         grep -Fq 'Inserted device layer "VK_LAYER_KHRONOS_validation"' "$stage/runtime.log" || {
-            echo 'Vulkan validation did not run on the Ladybird device.' >&2
+            echo 'The Vulkan loader did not activate the validation layer in the Ladybird helper.' >&2
             exit 1
         }
         if grep -Eq 'Validation Error|VUID-|ERROR / SPEC' "$stage/runtime.log"; then

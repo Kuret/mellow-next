@@ -36,7 +36,7 @@ build_ladybird_skia() (
     local lib=vcpkg_installed/x64-linux-dynamic/lib/libskia.so
     test -s "$node/$lib"
     if cmp -s "Build/release/$lib" "$node/$lib"; then
-        echo 'The GPU test needs the patched Skia library.' >&2
+        echo 'The rebuilt Skia library matches the stock library.' >&2
         exit 1
     fi
     cp "$node/$lib" "$node/library"
