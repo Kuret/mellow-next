@@ -44,7 +44,13 @@ function page() {
         height: 200,
       }),
       matches(selector) {
-        return selector.split(",").includes(this.localName);
+        return selector.split(",").some((part) => {
+          const attr = /^\[([^=\]]+)(?:=([^\]]+))?\]$/.exec(part);
+          if (!attr) return part === this.localName;
+          return attr[2] == null
+            ? this.hasAttribute(attr[1])
+            : this.getAttribute(attr[1]) === attr[2];
+        });
       },
       closest(selector) {
         return this.matches(selector)
@@ -473,4 +479,138 @@ test("native WebKit sends each axis to the scroller chosen for replay", () => {
   doc.readyState = "loading";
   assert.equal(scrollNative(doc, 0, 0, 0, 60), false);
   assert.equal(calls.length, 3);
+});
+function samplePage(offset = 0, tag = "input") {
+  const { make, doc, sample } = page();
+  const field = make(tag, "search", offset);
+  const events = [];
+  doc.defaultView.InputEvent = class {
+    constructor(type, data) {
+      this.type = type;
+      Object.assign(this, data);
+    }
+  };
+  Object.assign(field, {
+    type: tag === "input" ? "search" : "textarea",
+    value: "",
+    isConnected: true,
+    maxLength: -1,
+    setRangeText(data, start, end, select) {
+      assert.equal(this.value, "");
+      assert.deepEqual([start, end, select], [0, 0, "end"]);
+      this.value = data;
+    },
+    dispatchEvent(e) {
+      events.push([e.type, e.inputType, e.data, e.bubbles, e.cancelable]);
+      return true;
+    },
+  });
+  return { make, doc, sample, field, events };
+}
+
+test("a sample uses matching empty fields, never ordinary click delivery or page text", () => {
+  for (const tag of ["input", "textarea"]) {
+    const a = samplePage(0, tag);
+    const b = samplePage(400, tag);
+    for (const p of [a, b]) {
+      assert.equal(
+        p.sample("Press", null, p === a ? 0.1 : 0.5).Err,
+        "Sensitive",
+      );
+      assert.equal(p.sample("InsertSample").Err, "Interrupted");
+    }
+    const source = a.sample("SampleField").Ok;
+    const mapped = b.sample("SampleField", source.target).Ok;
+    assert.ok(Math.abs(mapped.at.x - 32768) <= 1);
+    for (const [pane, hit] of [
+      [a, source],
+      [b, mapped],
+    ]) {
+      const insert = () =>
+        pane.sample(
+          "InsertSample",
+          hit.target,
+          hit.at.x / 65535,
+          hit.at.y / 65535,
+        );
+      assert.deepEqual(pane.events, []);
+      assert.equal(pane.field.value, "");
+      const answer = insert();
+      assert.ok(answer.Ok);
+      assert.doesNotMatch(JSON.stringify(answer), /Café|search|catalog/);
+      assert.equal(pane.field.value, "Café 42");
+      assert.equal(insert().Err, "Sensitive");
+      assert.deepEqual(pane.events, [
+        ["beforeinput", "insertText", "Café 42", true, true],
+        ["input", "insertText", "Café 42", true, false],
+      ]);
+    }
+  }
+});
+
+test("sample text leaves sensitive, populated, masked and submitted fields alone", () => {
+  for (const change of [
+    (f) => (f.type = "password"),
+    (f) => (f.type = "email"),
+    (f) => (f.type = "file"),
+    (f) => (f.type = "number"),
+    (f) => (f.value = "private"),
+    (f) => (f.readOnly = true),
+    (f) => (f.disabled = true),
+    (f) => (f.isConnected = false),
+    (f) => (f.maxLength = 6),
+    (f) => (f.form = {}),
+    (f) => (f.attrs.form = "profile"),
+    (f) => (f.attrs.autocomplete = "current-password"),
+    (f) => (f.attrs.autocomplete = "one-time-code"),
+    (f) => (f.attrs.autocomplete = "cc-number"),
+    (f) => (f.attrs.inputmode = "numeric"),
+    (f) => (f.attrs.name = "password"),
+    (f) => (f.attrs.name = "otp"),
+    (f) => (f.attrs.name = "PIN"),
+    (f) => (f.attrs["aria-label"] = "One time code"),
+    (f) => (f.attrs["aria-disabled"] = "true"),
+    (f) => (f.parentElement.localName = "form"),
+    (f) => (f.parentElement.localName = "dialog"),
+    (f) => (f.parentElement.shadowRoot = {}),
+    (f, doc) => (doc.defaultView.getComputedStyle = () => ({ opacity: "0" })),
+    (f, doc) =>
+      (doc.defaultView.getComputedStyle = () => ({
+        webkitTextSecurity: "disc",
+      })),
+  ]) {
+    const p = samplePage();
+    const check = p.sample("SampleField").Ok;
+    change(p.field, p.doc);
+    assert.equal(p.sample("SampleField").Err, "Sensitive", String(change));
+    const reply = p.sample("InsertSample", check.target);
+    assert.ok(reply.Err);
+    assert.doesNotMatch(JSON.stringify(reply), /private/);
+    assert.deepEqual(p.events, []);
+  }
+});
+
+test("nothing is inserted after a cancelled event or last-moment change", () => {
+  for (const mutate of [
+    () => false,
+    ({ field }) => (field.value = "user input"),
+    ({ field }) => (field.readOnly = true),
+    ({ field }) => (field.type = "password"),
+    ({ field }) => (field.id = "different"),
+    ({ doc }) => (doc.URL = "https://preview.test/other"),
+    ({ doc }) => (doc.activeElement = null),
+    ({ make }) => make("div", "cover"),
+  ]) {
+    const p = samplePage();
+    const checked = p.sample("SampleField").Ok;
+    let fired = 0;
+    p.field.dispatchEvent = (e) => {
+      assert.equal(e.type, "beforeinput");
+      ++fired;
+      return mutate(p);
+    };
+    assert.ok(p.sample("InsertSample", checked.target).Err);
+    assert.equal(fired, 1);
+    assert.notEqual(p.field.value, "Café 42");
+  }
 });

@@ -55,6 +55,10 @@ function mellowTarget(doc, query, guidePort) {
     );
     if (expected && !equal(page, expected.page)) return fail("Page");
 
+    const inserting = purpose === "InsertSample";
+    const sampling = inserting || purpose === "SampleField";
+    if (inserting && !expected) return fail("Interrupted");
+    if (sampling && guidePort !== undefined) return fail("Sensitive");
     const keyboard = purpose === "Keyboard";
     const align = purpose === "AlignX" || purpose === "AlignY";
     const scrolling = align || purpose === "ScrollX" || purpose === "ScrollY";
@@ -145,6 +149,57 @@ function mellowTarget(doc, query, guidePort) {
       return false;
     }
 
+    // Sample text is one public constant, never user input or a clipboard
+    // value. Leave forms, masked controls and existing edits alone. No
+    // field value is fingerprinted or returned to the calling process.
+    const example = "Café 42";
+    function emptyField(el) {
+      if (
+        !(
+          el.localName === "textarea" ||
+          (el.localName === "input" && ["text", "search"].includes(el.type))
+        ) ||
+        !el.isConnected ||
+        el.disabled ||
+        el.readOnly ||
+        el.form ||
+        el.hasAttribute("form") ||
+        el.hasAttribute("list") ||
+        el.matches(":disabled") ||
+        el.isContentEditable ||
+        el.closest(
+          "form,dialog,[popover],[inert],[hidden],[aria-hidden=true],[aria-disabled=true],[aria-readonly=true],[contenteditable],a,button,[role=button],[role=dialog],[role=alertdialog]",
+        ) ||
+        !/^(?:off)?$/i.test(el.getAttribute("autocomplete") || "") ||
+        !/^(?:text|search)?$/i.test(el.getAttribute("inputmode") || "") ||
+        (el.maxLength >= 0 && el.maxLength < example.length) ||
+        typeof el.setRangeText !== "function"
+      )
+        return false;
+      const sensitive =
+        /pass(word|code|phrase|wd)|secret|username|login|credit|card|token|ccnum|cv[cv]|csc|securitycode|onetime|otp|^pin(code|number)?$|verificationcode/i;
+      if (
+        [
+          el.id,
+          el.getAttribute("name"),
+          el.getAttribute("aria-label"),
+          el.getAttribute("placeholder"),
+        ].some((v) => v && sensitive.test(v.replace(/[-_\s]+/g, "")))
+      )
+        return false;
+      for (let e = el; e; e = e.parentElement) {
+        if (e.shadowRoot || e.localName.includes("-")) return false;
+        const style = view.getComputedStyle(e);
+        if (
+          style.opacity === "0" ||
+          style.visibility === "hidden" ||
+          (style.webkitTextSecurity && style.webkitTextSecurity !== "none")
+        )
+          return false;
+      }
+      return el.value === "";
+    }
+
     // Prefer a stable test id or element id. For plain markup keep the
     // sibling path to the nearest named ancestor. A button or link also
     // has to agree on its purpose, even when a framework reuses an id.
@@ -152,7 +207,14 @@ function mellowTarget(doc, query, guidePort) {
       if (el === root && scrolling && !isControl)
         return fingerprint("viewport");
       let parts = [];
-      if (isControl || (!scrolling && el.matches(control))) {
+      if (sampling && !isControl) {
+        parts.push(
+          el.type,
+          el.getAttribute("name"),
+          el.getAttribute("placeholder"),
+        );
+      }
+      if (isControl || sampling || (!scrolling && el.matches(control))) {
         parts.push(
           el.getAttribute("role"),
           el.getAttribute("aria-label"),
@@ -228,6 +290,7 @@ function mellowTarget(doc, query, guidePort) {
           : el.scrollHeight - el.clientHeight,
       );
     function region(el) {
+      if (sampling) return el;
       if (scrolling) {
         for (let e = el; e && e !== root; e = e.parentElement) {
           if (extent(e) > 0) {
@@ -248,6 +311,7 @@ function mellowTarget(doc, query, guidePort) {
       return { leaf, element: region(leaf) };
     }
     function allowed(leaf) {
+      if (sampling) return emptyField(leaf);
       if (scrolling || purpose === "Hover")
         return !leaf.closest("iframe,frame,object,embed,portal");
       return !unsafe(leaf);
@@ -256,16 +320,19 @@ function mellowTarget(doc, query, guidePort) {
       y = ys(at.y);
     let sample = keyboard ? { leaf: active, element: active } : hit(x, y);
     if (!sample) return fail("Layout");
-    if (!allowed(sample.leaf)) return fail("Sensitive");
+    // A follower's matching field can be elsewhere. Only the read-only
+    // check may locate it. Application needs the exact point just checked.
+    const locate = sampling && expected && !inserting;
+    if (!locate && !allowed(sample.leaf)) return fail("Sensitive");
     let element = sample.element;
     let node = identity(element, keyboard);
     let box = bounds(element);
-    if (expected && !keyboard) {
+    if (expected && !keyboard && !inserting) {
       if (!equal(node, expected.node)) {
         // Only search a bounded set of identifiable controls. Arbitrary
         // text, a hidden element or a matching label alone never wins.
         const alternatives = doc.querySelectorAll(
-          "[id],[data-testid]," + control,
+          sampling ? "input,textarea" : "[id],[data-testid]," + control,
         );
         let found = null;
         if (scrolling && equal(identity(root, false), expected.node))
@@ -293,6 +360,29 @@ function mellowTarget(doc, query, guidePort) {
     if (expected && !equal(node, expected.node)) return fail("Control");
     if (!keyboard && !(box.width > 0 && box.height > 0)) return fail("Layout");
 
+    if (inserting) {
+      // Revalidate after the page handles beforeinput. It can veto,
+      // populate, cover or replace the field synchronously. Do not send a
+      // click, move focus, submit a form or run an arbitrary keyboard event.
+      const event = (type) =>
+        new view.InputEvent(type, {
+          inputType: "insertText",
+          data: example,
+          bubbles: true,
+          composed: true,
+          cancelable: type === "beforeinput",
+        });
+      const input = event("input");
+      if (!element.dispatchEvent(event("beforeinput"))) return fail("Control");
+      if (!equal(fingerprint(doc.URL), page)) return fail("Page");
+      if (doc.activeElement !== active) return fail("Focus");
+      if (hit(x, y)?.leaf !== element) return fail("Layout");
+      if (!emptyField(element)) return fail("Sensitive");
+      if (!equal(identity(element, false), node)) return fail("Control");
+      element.setRangeText(example, 0, 0, "end");
+      element.dispatchEvent(input);
+      if (element.value !== example) return fail("Control");
+    }
     let offset = 0;
     if (scrolling) {
       const length = extent(element);
