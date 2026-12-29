@@ -2,7 +2,9 @@
 //! Wait for the DOM response and actual pixels. Launching a helper alone is
 //! insufficient, as is treating a failed write as evidence of isolation.
 use super::{Row, State};
-use mellow_host::{Button, Host, Input, SiteData, Size, Surface, WebAction, WebEvent};
+use mellow_host::{
+    Button, Host, Input, OpeningStatus, SiteData, Size, Surface, WebAction, WebEvent,
+};
 use mellow_probe::{Counters, Probe};
 use mellow_sites::Store;
 use std::time::{Duration, Instant};
@@ -271,6 +273,34 @@ enum Visit {
 }
 
 impl Visit {
+    /// Report only the last observable step. Never copy page data or
+    /// profile paths into a diagnostic that may be shared for support.
+    fn timeout(self, c: Counters, opening: Option<OpeningStatus>) -> &'static str {
+        let reload = matches!(self, Self::Reloaded);
+        if c.page == 0 {
+            return match opening {
+                Some(OpeningStatus::Queued) => "tab still queued",
+                Some(OpeningStatus::WaitingForHelper) => "waiting for the page helper",
+                Some(OpeningStatus::Prepared) => "page request still queued",
+                Some(OpeningStatus::Dispatched) | None => "no request for the test page",
+            };
+        }
+        if reload && c.page == 1 {
+            return "no reload request";
+        }
+        if c.control == 0 {
+            return "no request for the test script";
+        }
+        let prior = u32::from(reload);
+        if c.stored > prior {
+            "no response after saving site data"
+        } else if c.fresh + c.restored > prior {
+            "site data write unconfirmed"
+        } else {
+            "site data read unconfirmed"
+        }
+    }
+
     fn observed(self, c: Counters) -> Result<bool> {
         let (fresh, restored, reused, session) = match self {
             Self::Fresh => (1, 0, 0, 0),
@@ -306,11 +336,19 @@ async fn visit(host: &dyn Host, get: impl Fn() -> Option<Counters>, kind: Visit)
         if host.error().is_some() {
             return Err("engine stopped");
         }
-        if kind.observed(get().ok_or("test page unavailable")?)? {
+        let counters = get().ok_or("test page unavailable")?;
+        if kind.observed(counters)? {
             return Ok(());
         }
         if start.elapsed() >= COLD {
-            return Err("timed out");
+            if host
+                .events()
+                .iter()
+                .any(|e| matches!(e, WebEvent::Failure { .. }))
+            {
+                return Err("the test page failed to load");
+            }
+            return Err(kind.timeout(counters, host.opening_status()));
         }
         sleep(POLL).await;
     }
@@ -319,6 +357,53 @@ async fn visit(host: &dyn Host, get: impl Fn() -> Option<Counters>, kind: Visit)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_the_last_storage_step_without_counting_a_prior_visit() {
+        let mut c = Counters::default();
+        for (opening, reason) in [
+            (OpeningStatus::Queued, "tab still queued"),
+            (
+                OpeningStatus::WaitingForHelper,
+                "waiting for the page helper",
+            ),
+            (OpeningStatus::Prepared, "page request still queued"),
+            (OpeningStatus::Dispatched, "no request for the test page"),
+        ] {
+            assert_eq!(Visit::Reopened.timeout(c, Some(opening)), reason);
+        }
+        c.page = 1;
+        assert_eq!(
+            Visit::Sibling.timeout(c, None),
+            "no request for the test script"
+        );
+        c.control = 1;
+        assert_eq!(Visit::Fresh.timeout(c, None), "site data read unconfirmed");
+        c.fresh = 1;
+        assert_eq!(Visit::Fresh.timeout(c, None), "site data write unconfirmed");
+        c.stored = 1;
+        assert_eq!(
+            Visit::Fresh.timeout(c, None),
+            "no response after saving site data"
+        );
+        c.ready = 1;
+        assert_eq!(Visit::Reloaded.timeout(c, None), "no reload request");
+        c.page = 2;
+        assert_eq!(
+            Visit::Reloaded.timeout(c, None),
+            "site data read unconfirmed"
+        );
+        c.restored = 1;
+        assert_eq!(
+            Visit::Reloaded.timeout(c, None),
+            "site data write unconfirmed"
+        );
+        c.stored = 2;
+        assert_eq!(
+            Visit::Reloaded.timeout(c, None),
+            "no response after saving site data"
+        );
+    }
 
     #[test]
     fn require_storage_evidence_in_the_right_tab() {
