@@ -8,6 +8,7 @@ import subprocess as sp
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import hyprland_test
 
@@ -109,16 +110,27 @@ def windows(app_id="app.mellownext.lab"):
 
 
 def _private_bus(directory, start, env):
-    start(
+    # A default session daemon can autostart the system's document portal
+    # and leave a dangling FUSE mount behind when the test tears down.
+    # Start only services the fixture explicitly requests.
+    config = directory / "session.conf"
+    config.write_text(f"""<busconfig>
+      <type>session</type><auth>EXTERNAL</auth>
+      <listen>{escape(env["DBUS_SESSION_BUS_ADDRESS"])}</listen>
+      <policy context="default">
+        <allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/>
+      </policy>
+    </busconfig>""")
+    daemon = start(
         "bus-log",
         "dbus-daemon",
-        "--session",
         "--nofork",
         "--nopidfile",
-        "--address=" + env["DBUS_SESSION_BUS_ADDRESS"],
+        f"--config-file={config}",
         env=env,
     )
-    wait_for(lambda: (directory / "bus").is_socket())
+    wait_for(lambda: (directory / "bus").is_socket() or daemon.poll() is not None)
+    assert daemon.poll() is None
 
 
 def _private_keyring(directory, start):
