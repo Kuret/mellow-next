@@ -2704,15 +2704,21 @@ def exercise_uploads(root, mixed, *, webkit=False):
         import sys
         from xml.sax.saxutils import escape
 
-        folder = root / "Samples"
+        # Hyprland already needs a bus before launching this fixture.
+        # Keep the mock portal off the compositor's bus in both setups.
+        chooser = root / "mellow-browser-chooser"
+        chooser.mkdir(mode=0o700)
+        address = f"unix:path={chooser}/bus"
+        session = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+        folder = chooser / "Samples"
         folder.mkdir()
         (folder / "Trail notes.txt").write_text("Willow pass")
         (folder / "Ridge.csv").write_text("distance,altitude")
-        (root / "stand-in").touch()
+        (chooser / "stand-in").touch()
         config = root / "chooser.conf"
         config.write_text(f"""<busconfig>
           <type>session</type><auth>EXTERNAL</auth>
-          <listen>{escape(os.environ["DBUS_SESSION_BUS_ADDRESS"])}</listen>
+          <listen>{escape(address)}</listen>
           <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
         </busconfig>""")
         start(
@@ -2722,11 +2728,14 @@ def exercise_uploads(root, mixed, *, webkit=False):
             "--nopidfile",
             "--config-file=" + str(config),
         )
-        wait("private bus", lambda: (root / "bus").is_socket())
-        portal = start("portal", sys.executable, ROOT / "scripts/tests/file_chooser.py")
+        wait("private bus", lambda: (chooser / "bus").is_socket())
+        portal = start(
+            "portal", sys.executable, ROOT / "scripts/tests/file_chooser.py",
+            env=dict(session, XDG_RUNTIME_DIR=str(chooser)),
+        )
         wait(
             "portal startup",
-            lambda: (root / "portal-ready").exists() or portal.poll() is not None,
+            lambda: (chooser / "portal-ready").exists() or portal.poll() is not None,
         )
         assert portal.poll() is None, (root / "portal").read_text()
 
@@ -2738,6 +2747,7 @@ def exercise_uploads(root, mixed, *, webkit=False):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                env=session,
             )
 
         first = launch(1)
@@ -2789,25 +2799,25 @@ def exercise_uploads(root, mixed, *, webkit=False):
         def pick(seq, multiple=False):
             activate()
             try:
-                wait("file chooser", lambda: (root / f"asked-{seq}").is_file())
+                wait("file chooser", lambda: (chooser / f"asked-{seq}").is_file())
             except TimeoutError:
                 print((root / "portal").read_text()[-800:])
                 raise
-            assert (root / f"asked-{seq}").read_text() == (
+            assert (chooser / f"asked-{seq}").read_text() == (
                 "many" if multiple else "one"
             )
 
         def reply(seq, cancel=False):
             if cancel:
-                (root / f"cancel-{seq}").touch()
-            (root / f"send-{seq}").touch()
-            wait("file picker response", lambda: (root / f"answered-{seq}").is_file())
+                (chooser / f"cancel-{seq}").touch()
+            (chooser / f"send-{seq}").touch()
+            wait("file picker response", lambda: (chooser / f"answered-{seq}").is_file())
             time.sleep(0.44)
 
         ask()
         checked("wtype", "-k", "Return")
         left.pixel(background, x=850)
-        assert not (root / "asked-1").exists()
+        assert not (chooser / "asked-1").exists()
         ask()
         pick(1)
         reply(1, cancel=True)
