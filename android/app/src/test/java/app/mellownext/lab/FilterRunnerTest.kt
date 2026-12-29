@@ -1,0 +1,72 @@
+package app.mellownext.lab
+
+import app.mellownext.core.FilterOutcome
+import app.mellownext.core.Session
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URI
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class FilterRunnerTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    // Run the HTTP server and Kotlin/Rust bindings. The separate device test uses GeckoView.
+    @Test
+    fun pageCountsRemainLocalToTheSelectedProfileAndVisit() = runBlocking {
+        val records = StorageRecords(folder.newFolder())
+        val tabs = mutableListOf<MobileTab>()
+        val ids = mutableSetOf<String>()
+        Session.open(folder.newFolder().path, null).use { session ->
+            for (step in listOf(FilterStep.First, FilterStep.Private, FilterStep.Control)) {
+                val result =
+                    filterVisit(session, step, records) { tab, id ->
+                        tabs.add(tab)
+                        assertTrue(ids.add(id))
+                        assertEquals(step == FilterStep.Private, tab.privateContext != null)
+                        assertEquals(FilterOutcome.WAITING, session.filterReport(id)?.scripts)
+                        val source = URI(tab.url)
+                        assertEquals("127.0.0.1", source.host)
+                        fun get(path: String) {
+                            val http =
+                                source.resolve(path).toURL().openConnection(Proxy.NO_PROXY)
+                                    as HttpURLConnection
+                            try {
+                                http.instanceFollowRedirects = false
+                                http.connectTimeout = 3000
+                                http.readTimeout = 3000
+                                assertTrue(http.responseCode in 200..399)
+                            } finally {
+                                http.disconnect()
+                            }
+                        }
+                        get(source.path)
+                        get("/assets/$id/control.js")
+                        get("/via/$id")
+                        get("/worker-control/$id")
+                        get("/worker-via/$id")
+                        if (step != FilterStep.First) {
+                            get("/assets/$id/ads/cbr.js")
+                            get("/assets/$id/via/ads/cbr.js")
+                            get("/ads/!rotator/$id/direct")
+                            get("/ads/!rotator/$id/via")
+                        }
+                        get("/audit/$id/ready")
+                        get("/audit/$id/worker-done")
+                        get("/audit/$id/worker-result")
+                        checkNotNull(session.filterReport(id))
+                    }
+                assertEquals(CheckStatus.Passed, FilterSample(step, result).status)
+                assertFalse(tabs.last().alive)
+            }
+            assertEquals(3, ids.size)
+            assertEquals(FilterOutcome.BLOCKED, session.filterReport(ids.first())?.worker)
+            assertEquals(FilterOutcome.ALLOWED, session.filterReport(ids.last())?.worker)
+            assertEquals(tabs.first().sites?.key, tabs.last().sites?.key)
+            assertEquals(tabs.first().sites?.key, records.pending().single().second.key)
+        }
+    }
+}

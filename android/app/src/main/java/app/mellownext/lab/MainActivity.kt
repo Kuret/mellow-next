@@ -46,6 +46,8 @@ open class LabApplication : Application() {
         Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, settings), cacheDir)
     }
     internal val blocker by engine
+    internal val geckoStarted
+        get() = engine.isInitialized()
     internal val comparisons by lazy {
         ComparisonStores(
             File(noBackupFilesDir, "comparison-stores"),
