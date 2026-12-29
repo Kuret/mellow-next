@@ -41,6 +41,8 @@ TYPES = {
     "otf": "font/otf",
 }
 LIMIT = 16 * 1024 * 1024
+RESPONSE_LIMIT = 1024 * 1024
+RESPONSES = ".mellow-responses"
 POLICY = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
     "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; "
@@ -53,7 +55,7 @@ def mime(name):
     return TYPES.get(Path(name).suffix[1:].lower())
 
 
-def snapshot(site, stream):
+def snapshot(site, stream, responses=None):
     """Never bind a source directory into the browser or extract files by name."""
     if site.is_symlink() or not site.is_dir():
         raise ValueError("Choose a directory of built static files.")
@@ -101,6 +103,10 @@ def snapshot(site, stream):
                     archive.writestr(str(prefix / name), data)
         if "index.html" not in archive.namelist():
             raise ValueError("The site needs an index.html file at the top level.")
+        if responses is not None:
+            data = read_responses(responses, site)
+            parse_responses(data, set(archive.namelist()))
+            archive.writestr(RESPONSES, data)
     stream.seek(0)
 
 
@@ -134,6 +140,106 @@ def resource(path, items, app_route):
     return None
 
 
+def read_responses(path, site):
+    info = path.lstat()
+    if (
+        path.suffix.lower() != ".json"
+        or not stat.S_ISREG(info.st_mode)
+        or info.st_nlink != 1
+        or path.resolve().is_relative_to(site.resolve())
+    ):
+        raise ValueError(
+            "Choose a JSON file outside the site directory. Do not use a link or a special file."
+        )
+    with open_at(None, path) as source:
+        actual = os.fstat(source.fileno())
+        if not os.path.samestat(info, actual) or actual.st_nlink != 1:
+            raise ValueError("The responses file changed. Try again.")
+        return source.read(RESPONSE_LIMIT + 1)
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate key")
+    return result
+
+
+def valid_target(target, items):
+    path, separator, query = target.partition("?")
+    if separator and not query:
+        return False
+    if not re.fullmatch(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{1,2047}", target):
+        return False
+    if re.search(r"%(?![0-9a-fA-F]{2})", target) or re.search(
+        r"%(?:2f|3f|23)", path, re.IGNORECASE
+    ):
+        return False
+    try:
+        decoded = unquote(target, errors="strict")
+    except UnicodeError:
+        return False
+    if not decoded.isprintable() or "\\" in decoded:
+        return False
+    parts = decoded.partition("?")[0][1:].removesuffix("/").split("/")
+    return all(part and not part.startswith(".") for part in parts) and not resource(
+        path, items, False
+    )
+
+
+def parse_responses(data, items):
+    """Validate before launching the browser and again inside the private network."""
+    if len(data) > RESPONSE_LIMIT:
+        raise ValueError("Use a responses file of up to 1 MiB.")
+    try:
+        table = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+        # Reject non-finite numbers and unpaired surrogates, including in keys.
+        json.dumps(table, allow_nan=False, ensure_ascii=False).encode()
+    except (ValueError, RecursionError):
+        raise ValueError(
+            "Use valid UTF-8 JSON with unique keys for --responses."
+        ) from None
+    if not isinstance(table, dict) or not 1 <= len(table) <= 256:
+        raise ValueError("Use a JSON object with 1 to 256 response paths.")
+    responses = {}
+    for number, (target, spec) in enumerate(table.items(), 1):
+        if not valid_target(target, items):
+            raise ValueError(
+                f"Response {number} needs a root-relative path that does not match a site file or /case/compare."
+            )
+        if not isinstance(spec, dict) or spec.keys() - {"status", "json"}:
+            raise ValueError(f"Use only status and json in response {number}.")
+        status = spec.get("status", 200)
+        if type(status) is not int or (
+            status not in (200, 201, 202, 204) and not 400 <= status <= 599
+        ):
+            raise ValueError(
+                f"Use 200, 201, 202, 204 or a status from 400 to 599 in response {number}."
+            )
+        if status == 204:
+            if "json" in spec:
+                raise ValueError(f"Remove json from response {number} for status 204.")
+            body = None
+        else:
+            if "json" not in spec:
+                raise ValueError(f"Add a json value to response {number}.")
+            body = json.dumps(
+                spec["json"], ensure_ascii=False, separators=(",", ":")
+            ).encode()
+        responses.setdefault(target.partition("?")[0], {})[target] = (status, body)
+    return responses
+
+
+def configure(server, archive):
+    items = {entry.filename: entry for entry in archive.infolist()}
+    manifest = items.pop(RESPONSES, None)
+    server.responses = (
+        parse_responses(archive.read(manifest), items) if manifest else {}
+    )
+    server.items = items
+    server.archive = archive
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -146,9 +252,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         accept = self.headers.get("Accept", "")
         return any(item.strip().lower() == "text/html" for item in accept.split(","))
 
+    def reply(self, status, content_type=None, length=None):
+        self.send_response(status)
+        if length is not None:
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
+        self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
     def do_GET(self):
         host = f"127.0.0.1:{self.server.server_port}"
-        if self.headers.get_all("Host") != [host]:
+        if (
+            self.headers.get_all("Host") != [host]
+            or self.requestline.split()[1] != self.path
+        ):
             self.send_error(404)
             return
         if self.server.spa and self.path == "/case/compare":
@@ -158,6 +277,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
+        variants = self.server.responses.get(self.path.partition("?")[0])
+        if variants is not None:
+            if self.path not in variants:
+                self.send_error(404)
+                return
+            status, body = variants[self.path]
+            if body is None:
+                self.reply(status)
+            else:
+                self.reply(status, "application/json", len(body))
+                if self.command == "GET":
+                    self.wfile.write(body)
+            return
         item = resource(
             self.path, self.server.items, self.server.spa and self.wants_page()
         )
@@ -165,13 +297,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         entry = self.server.items[item]
-        self.send_response(200)
-        self.send_header("Content-Type", mime(item))
-        self.send_header("Content-Length", str(entry.file_size))
-        self.send_header("Content-Security-Policy", POLICY)
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+        self.reply(200, mime(item), entry.file_size)
         if self.command == "GET":
             self.wfile.write(self.server.archive.read(entry))
 
@@ -187,8 +313,7 @@ def serve(engines, zoom, spa, steps):
         ZipFile(sys.stdin.buffer) as archive,
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
-        server.items = {entry.filename: entry for entry in archive.infolist()}
-        server.archive = archive
+        configure(server, archive)
         server.spa = spa
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -439,7 +564,7 @@ def run(args, sandbox):
     if args.save and (args.save.suffix != ".png" or args.save.exists()):
         raise ValueError("Choose a new PNG file for --save.")
     with os.fdopen(os.memfd_create("static-assets"), "w+b") as site:
-        snapshot(args.site, site)
+        snapshot(args.site, site, args.responses)
         with display(bool(args.save), args.width, args.height) as (env, compositor):
             command = [
                 *sandbox,
@@ -521,6 +646,12 @@ Use CSS pixels from the top left of the page in the leading pane.
     )
     parser.add_argument(
         "--site", type=Path, required=True, help="directory with index.html"
+    )
+    parser.add_argument(
+        "--responses",
+        type=Path,
+        metavar="FILE",
+        help="use a JSON file outside the site directory for offline GET and HEAD responses",
     )
     parser.add_argument(
         "--spa",

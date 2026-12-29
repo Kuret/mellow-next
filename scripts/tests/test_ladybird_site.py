@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import runpy
 import tempfile
@@ -49,16 +50,153 @@ class Samples(unittest.TestCase):
             f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\n{extra}\r\n".encode()
         )
         with ZipFile(self.stream) as archive:
-            server = SimpleNamespace(
-                archive=archive,
-                items={item.filename: item for item in archive.infolist()},
-                server_port=8123,
-                spa=spa,
-            )
+            server = SimpleNamespace(server_port=8123, spa=spa)
+            driver["configure"](server, archive)
             driver["Handler"](sock, ("127.0.0.1", 42), server)
         headers, body = sock.response.getvalue().split(b"\r\n\r\n", 1)
         self.assertIn(f" {status} ".encode(), headers.splitlines()[0])
         return headers, body
+
+    def test_exact_responses_stay_local_to_the_archive(self):
+        path = self.site.parent / "offline data.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "/api/news?topic=fern&sort=time": {"json": ["Trèfle"]},
+                    "/api/news?topic=fern": {"json": None},
+                    "/api/empty": {"status": 204},
+                    "/api/hill/": {"status": 503, "json": {"reason": "fog"}},
+                }
+            )
+        )
+        snapshot(self.site, self.stream, path)
+        path.unlink()
+        for spa in (False, True):
+            with self.subTest(spa=spa):
+                url = "/api/news?topic=fern&sort=time"
+                headers, body = self.request(url, spa=spa)
+                self.assertEqual(json.loads(body), ["Trèfle"])
+                self.assertIn(b"Content-Type: application/json", headers)
+                self.assertIn(b"Cache-Control: no-store", headers)
+                self.assertIn(b"X-Content-Type-Options: nosniff", headers)
+                self.assertIn(b"Content-Security-Policy:", headers)
+                meta, empty = self.request(url, method="HEAD", spa=spa)
+                self.assertEqual(empty, b"")
+                self.assertIn(f"Content-Length: {len(body)}".encode(), meta)
+                _, body = self.request("/api/news?topic=fern", spa=spa)
+                self.assertEqual(body, b"null")
+                headers, body = self.request("/api/empty", 204, spa=spa)
+                self.assertNotIn(b"Content-Length:", headers)
+                self.assertEqual(body, b"")
+                _, body = self.request("/api/hill/", 503, spa=spa)
+                self.assertEqual(json.loads(body), {"reason": "fog"})
+                for missing in (
+                    "/api/news",
+                    "/api/news?sort=time&topic=fern",
+                    "/api/news?topic=Fern",
+                    "//api/news?topic=fern",
+                    "/.mellow-responses",
+                    "/%2Emellow-responses",
+                ):
+                    self.request(missing, 404, spa=spa)
+                self.request(url, 501, method="POST", spa=spa)
+                self.request(url, 404, host="other", spa=spa)
+                self.request(url, 404, extra="Host: 127.0.0.1:8123\r\n", spa=spa)
+                self.assertIn(b"Lake trail", self.request("/", spa=spa)[1])
+
+    def test_responses_do_not_hide_files_or_leave_the_site(self):
+        path = self.site.parent / "offline.json"
+        for key in (
+            "https://example.test/api",
+            "//example.test/api",
+            "missing/slash",
+            "/",
+            "/case/compare?extra",
+            "/%63ase/compare",
+            "/case/",
+            "/index.html",
+            "/case/index.html",
+            "/case/views/sample%20tile.svg",
+            "/folder/../api",
+            "/a/%2e%2e/b",
+            "/%2Ehidden",
+            "/%2fother",
+            "/a%3Fb",
+            "/a%23b",
+            "/a%5Cb",
+            "/a/%FF",
+            "/a//b",
+            "/a\\b",
+            "/#fragment",
+            "/api?%0d",
+            "/api?a b",
+            "/api?%zz",
+            "/api?",
+            "/" + "a" * 2048,
+        ):
+            with self.subTest(path=key):
+                path.write_text(json.dumps({key: {"json": 1}}))
+                with self.assertRaisesRegex(ValueError, "path"):
+                    snapshot(self.site, io.BytesIO(), path)
+
+    def test_responses_accept_only_bounded_json_documents(self):
+        path = self.site.parent / "offline.json"
+        for data in (
+            b"\xff",
+            b"[]",
+            b"{}",
+            b'{"missing"',
+            b'{"/a":{"json":"\\ud800"}}',
+            b'{"/a":{"json":1},"/a":{"json":2}}',
+            b'{"/a":{"json":{"k":1,"k":2}}}',
+            b'{"/a":{"json":NaN}}',
+            b'{"/a":{"json":1e999}}',
+            b"[" * 5000 + b"]" * 5000,
+            json.dumps({f"/n/{i}": {"json": i} for i in range(257)}).encode(),
+        ):
+            with self.subTest(data=data[:30]):
+                path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    snapshot(self.site, io.BytesIO(), path)
+        for spec in (
+            None,
+            {},
+            [],
+            {"status": 200},
+            {"json": 1, "redirect": "/"},
+            {"status": 204, "json": None},
+            *(
+                {"json": 1, "status": status}
+                for status in (100, 206, 300, 302, 399, 600, "200", 200.0, False)
+            ),
+        ):
+            with self.subTest(spec=spec):
+                path.write_text(json.dumps({"/sample": spec}))
+                with self.assertRaises(ValueError):
+                    snapshot(self.site, io.BytesIO(), path)
+        path.write_bytes(b" " * (1 << 20) + b'{"/n":{"json":2}}')
+        with self.assertRaisesRegex(ValueError, "MiB"):
+            snapshot(self.site, self.stream, path)
+
+    def test_response_source_cannot_be_a_public_asset_or_a_link(self):
+        inside = self.site / "response.json"
+        inside.write_text('{"/api":{"json":true}}')
+        with self.assertRaisesRegex(ValueError, "outside"):
+            snapshot(self.site, self.stream, inside)
+        source = self.site.parent / "values.txt"
+        inside.rename(source)
+        name = self.site.parent / "data.json"
+        with self.assertRaises(ValueError):
+            snapshot(self.site, io.BytesIO(), source)
+        for create in (
+            lambda: name.symlink_to(source),
+            lambda: name.hardlink_to(source),
+            lambda: os.mkfifo(name),
+        ):
+            create()
+            with self.assertRaises(ValueError):
+                snapshot(self.site, io.BytesIO(), name)
+            name.unlink()
 
     def test_assets_are_a_snapshot(self):
         snapshot(self.site, self.stream)
