@@ -215,6 +215,21 @@ The clock started just before sending Enter to open a tab, or a middle click in 
 
 **Resume after 200 missed edits** · One browser paused sync while a separate client made 199 edits in a second Space and one final visible change. The timer ran from Enter on **Resume sync** through capture of that last change. In 100 trials with two windows, p95 was 58.00 ms and the slowest took 61.38 ms. In 100 trials with five windows and a simulated 100–150 ms round trip per client, p95 was 399.21 ms and the slowest took 432.27 ms. All windows stayed awake.
 
+### Windows under Wine with Linux
+
+The [test](BUILD.md#time-windows-under-wine-with-linux) ran one Windows release build under Wine alongside one or four Linux release builds on a private Xvfb display. Each tab opened on one platform and closed on the other. Only the opening window requested the article. The timer started just before input and stopped on the first capture that showed the change on every other sidebar.
+
+| Browser windows | Engine | Added round trip per client | Actions | p95 | p99 | Slowest |
+|---:|---|---|---:|---:|---:|---:|
+| 2 | Chromium | None | 200 | 52.86 ms | 55.00 ms | 65.31 ms |
+| 2 | Gecko | None | 200 | 52.49 ms | 69.69 ms | 87.64 ms |
+| 5 | Chromium | 100–150 ms | 200 | 266.87 ms | 310.36 ms | 695.63 ms |
+| 5 | Gecko | 100–150 ms | 200 | 195.00 ms | 201.63 ms | 218.91 ms |
+
+The slowest edit was a close on Windows. The sender took 317 ms to show the change and the last Linux window took 696 ms. All 800 edits finished within a second with no reconnects. A preliminary run stopped between edits when Openbox ignored a focus request. The test now checks the active window before sending input.
+
+The windows took turns resuming sync after 200 missed edits, with a simulated 100–150 ms round trip per client. The p95 catch-up time was 384.35 ms with two windows and 397.48 ms with five windows. The slowest of the 100 trials took 404.38 ms. Each trial made one new connection. These measurements cover both builds on a single Linux host. Native Windows and real network tests remain open.
+
 ### Hyprland
 
 A [private Hyprland session](BUILD.md#run-on-hyprland) used a virtual output with GPU rendering. Both runs used the Chromium browser build with no added delay. Each run opened 5,000 tabs and closed them from another window. The measurements include the time to capture the last visible change.
