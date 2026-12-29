@@ -171,6 +171,15 @@ class TestBrowserTiming(unittest.TestCase):
         self.assertTrue(shows(["nested Bay"], nested[1], new, set()))
         self.assertTrue(shows([], new, set(), set()))
 
+    def test_folder_setup_requires_both_roots_before_the_empty_insert_position(self):
+        ready = timing["seeded_view"]
+        root = self.inserted[0]
+        self.assertTrue(ready(self.label, (root, root, *self.empty)))
+        self.assertFalse(ready(self.label, (root, root, *self.inserted)))
+        self.assertFalse(ready(self.label, (root, *self.empty, set())))
+        self.assertFalse(ready(self.label, (set(), root, *self.empty)))
+        self.assertFalse(ready(self.label, (root, root, self.label, root)))
+
     def test_only_the_offline_receiver_can_lag_before_resume(self):
         prepared = timing["prepared"]
         templates = [self.label] * 2

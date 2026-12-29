@@ -246,6 +246,8 @@ def resume_trials(
         author.stdin.write(b"batch\n")
         author.stdin.flush()
         target = (i + 1) * 200
+        if metadata.get("folder_tabs"):
+            target += metadata["folder_tabs"] + 2
         wait_for(
             lambda seq=target: author_progress(f"Applied {seq}".encode()), seconds=25
         )
@@ -336,7 +338,59 @@ def stall_renderer(process, engine, hold):
             raise RuntimeError("The page helper resumed before the round ended.")
 
 
-def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, metadata, stall=None):
+def seeded_view(template, rows):
+    # The archive and the final folder are both visible exactly when
+    # every edit has arrived and the large folder has been collapsed.
+    return (
+        len(rows) == 4
+        and min(map(len, rows[:2])) > 50
+        and visible(template, rows[2:], False)
+    )
+
+
+def seed_folder(root, relay, pointer, focus, templates, tabs, detach):
+    count = len(templates)
+    start = time.monotonic()
+
+    def progress(line):
+        if relay.poll() is not None:
+            raise RuntimeError("The test relay stopped while loading the folder.")
+        return line in (root / "relay").read_bytes().splitlines()
+
+    wait_for(lambda: progress(b"Ready"))
+    relay.stdin.write(f"folder {tabs}\n".encode())
+    relay.stdin.flush()
+    wait_for(lambda: progress(f"Seeded {tabs + 2}".encode()), seconds=185)
+    for i, template in enumerate(templates):
+        # Wait for one folder and at least two children before folding.
+        wait_for(
+            lambda index=i: min(map(len, capture(count, rows=3)[2][index])) > 50,
+            seconds=60,
+        )
+        focus(i)
+        control(pointer, f"move {i * WIDTH + 74} 137 {WIDTH * count} {HEIGHT}")
+        time.sleep(0.08)
+        control(pointer, "press")
+        time.sleep(0.05)
+        control(pointer, "release")
+        wait_for(
+            lambda index=i, label=template: seeded_view(
+                label, capture(count, rows=4)[2][index]
+            ),
+            seconds=60,
+        )
+    if detach:
+        # The author of the fixture must not be another observer of
+        # measured UI actions. Resume trials still need it to send edits.
+        relay.stdin.write(b"detach\n")
+        relay.stdin.flush()
+        wait_for(lambda: progress(b"Detached"))
+    return round(time.monotonic() - start, 2)
+
+
+def mixed_trials(
+    trace, rounds, templates, focus, title, pointer, articles, metadata, stall=None, offset=0
+):
     count = len(templates)
     base, loads = articles
     results = []
@@ -348,7 +402,7 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
         checked("wtype", "-k", "Return")
 
     def snapshot(expected):
-        end, cost, frame = capture(count, first=2, rows=3, columns=188)
+        end, cost, frame = capture(count, first=2 + offset, rows=3, columns=188)
         return (
             end,
             cost,
@@ -383,7 +437,7 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
 
     def drag(actor, index, x, y, kind, *expected):
         focus(actor)
-        origin = START + STEP * (2 + index) + 13
+        origin = START + STEP * (2 + offset + index) + 13
         move(actor, 85, origin)
         time.sleep(0.06)
         control(pointer, "press")
@@ -398,7 +452,8 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
     prepare("n", "Routes")
     enter()
     time.sleep(0.18)
-    move(0, 94, 139)
+    dy = STEP * offset
+    move(0, 94, 139 + dy)
     time.sleep(0.08)
     control(pointer, "right")
     time.sleep(0.14)
@@ -444,13 +499,13 @@ def mixed_trials(trace, rounds, templates, focus, title, pointer, articles, meta
         with stall(author) if stall else nullcontext():
             # Put both tabs in the same subfolder and reverse their order.
             # Drag Summit trail onto the live Bay page to split it.
-            drag(other, 1, 68, 175, "nest", "nested Bay", "Summit trail")
-            drag(author, 1, 68, 175, "nest", "nested Bay", "nested Summit trail")
-            drag(other, 0, 68, 257, "reorder", "nested Summit trail", "nested Bay")
+            drag(other, 1, 68, 175 + dy, "nest", "nested Bay", "Summit trail")
+            drag(author, 1, 68, 175 + dy, "nest", "nested Bay", "nested Summit trail")
+            drag(other, 0, 68, 257 + dy, "reorder", "nested Summit trail", "nested Bay")
             drag(author, 0, 528, 675, "split", "split Summit trail", "split Bay")
 
             focus(other)
-            move(other, 84, 211)
+            move(other, 84, 211 + dy)
             for remaining in [("nested Bay",), ()]:
                 time.sleep(0.075)
                 record(other, "close", lambda: control(pointer, "middle"), *remaining)
@@ -508,7 +563,7 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
 
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
-    stall_seconds=None,
+    stall_seconds=None, folder_tabs=0,
 ):
     metadata = dict(link_parameters(rtt_ms), engine=engine)
     if stall_seconds is not None:
@@ -522,7 +577,7 @@ def trial(
             WIDTH,
             HEIGHT,
             rtt_ms=rtt_ms,
-            author=bool(resumes),
+            author=bool(resumes or folder_tabs),
             traffic=traffic is not None,
         ) as (start, profiles, relay),
         ExitStack() as observations,
@@ -562,6 +617,22 @@ def trial(
             )
 
         time.sleep(0.65 + (rtt_ms or 0) * 0.004)
+        offset = 0
+        if folder_tabs:
+            initial = capture(count)[2]
+            labels = [first for first, _ in initial]
+            if not all(
+                len(label) >= 75 and visible(label, row, False)
+                for label, row in zip(labels, initial, strict=True)
+            ):
+                raise RuntimeError("Could not calibrate the empty browser sidebars.")
+            metadata.update(
+                folder_tabs=folder_tabs,
+                setup_s=seed_folder(
+                    root, relay, pointer, focus, labels, folder_tabs, not resumes
+                ),
+            )
+            offset = 2
         if engine == "Gecko":
             focus(0)
             checked(
@@ -597,14 +668,18 @@ def trial(
                 "Return",
             )
             time.sleep(0.6 + (rtt_ms or 0) * 0.003)
-        _, _, initial = capture(count)
+
+        def sample(n):
+            return capture(n, first=offset)
+
+        _, _, initial = sample(count)
         templates = [first for first, _ in initial]
         if min(map(len, templates)) < 75 or not all(
             visible(templates[0], row, False) for row in initial
         ):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
         observations.enter_context(
-            observe_traffic(relay, root, traffic, count + bool(resumes), rtt_ms)
+            observe_traffic(relay, root, traffic, count + bool(resumes or folder_tabs), rtt_ms)
         )
         if resumes:
             return resume_trials(
@@ -614,10 +689,10 @@ def trial(
                 templates,
                 resumes,
                 trace,
-                link_parameters(rtt_ms),
+                {k: v for k, v in metadata.items() if k != "engine"},
                 finder=wayland_finder,
                 enter=wayland_enter,
-                sample=capture,
+                sample=sample,
             )
         if mix:
             def pause(author):
@@ -627,6 +702,7 @@ def trial(
             return mixed_trials(
                 trace, mix, templates, focus, title, pointer, (base, loads), metadata,
                 stall=pause if stall_seconds is not None else None,
+                offset=offset,
             )
         return pair_trials(
             trace,
@@ -638,12 +714,13 @@ def trial(
             metadata,
             finder=wayland_finder,
             enter=wayland_enter,
-            sample=capture,
+            sample=sample,
             destination=lambda i, source, count: (
                 (source + 1 + i // count % (count - 1)) % count
             ),
             position=lambda closer: control(
-                pointer, f"move {closer * WIDTH + 74} 137 {WIDTH * count} {HEIGHT}"
+                pointer,
+                f"move {closer * WIDTH + 74} {137 + STEP * offset} {WIDTH * count} {HEIGHT}",
             ),
             middle=lambda: control(pointer, "middle"),
         )
@@ -802,8 +879,15 @@ def main():
         action="store_true",
         help="Count TCP payload bytes in both directions on the test relay",
     )
+    parser.add_argument(
+        "--folder-tabs",
+        type=int,
+        help="Load a folder with 2 to 10,000 tabs in the same Space before timing",
+    )
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
+    if args.folder_tabs is not None and not 2 <= args.folder_tabs <= 10_000:
+        parser.error("Choose between 2 and 10,000 tabs for the test folder.")
     if args.stall_renderer is not None and (
         args.mix is None or not 0 <= args.stall_renderer <= 60
     ):
@@ -843,6 +927,7 @@ def main():
             args.mix,
             traffic,
             args.stall_renderer,
+            args.folder_tabs,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -851,6 +936,8 @@ def main():
         "total_s": round(time.monotonic() - start, 2),
         "child_cpu_s": round(process.ru_utime + process.ru_stime, 2),
     }
+    if args.folder_tabs:
+        summary.update(folder_tabs=args.folder_tabs, setup_s=rows[0]["setup_s"])
     if args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
     else:
