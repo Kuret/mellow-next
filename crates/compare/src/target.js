@@ -16,9 +16,12 @@ function mellowTarget(doc, query) {
     // Report layout pixels, including any classic scrollbars. This is the
     // size a responsive layout sees, even when engine zoom is quantized.
     if (purpose === "Viewport") {
-      const width = view.innerWidth;
-      const height = view.innerHeight;
-      if (!(width > 0 && height > 0)) return fail("Layout");
+      // In Gecko the privileged actor sees fractional CSS pixels even
+      // when the page itself sees rounded integers.
+      const width = Math.round(view.innerWidth);
+      const height = Math.round(view.innerHeight);
+      if (!(width > 0 && width <= 65535 && height > 0 && height <= 65535))
+        return fail("Layout");
       return { id, viewport: { width, height } };
     }
 

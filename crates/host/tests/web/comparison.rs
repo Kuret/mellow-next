@@ -299,3 +299,21 @@ fn comparison_reads_each_css_viewport_at_the_active_zoom() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "Requires Gecko"]
+fn gecko_reports_whole_css_pixels_for_a_fractional_pane() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/gutter", site.origin);
+    let mut tab = Tab::gecko_at(&url, Size::new(347, 720))?;
+    tab.address(&url, true)?;
+    tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;
+    tab.host.web(A::Zoom(125));
+    tab.title("Resized")?;
+    thread::sleep(Duration::from_millis(100));
+    let query = Replay::new(2, 0).unwrap().viewport().unwrap();
+    tab.host.web(A::Compare(query));
+    tab.wait(|e| {
+        matches!(e, E::Compared(Reply::Viewport { id, viewport })
+        if *id == query.id && viewport.width.get() == 278 && viewport.height.get() == 576)
+    })
+}

@@ -298,11 +298,13 @@ test("pinching a page still maps into the smaller visible area", () => {
 test("viewport reports the layout size without a hit test", () => {
   const { doc } = page();
   doc.defaultView.visualViewport = { width: 580, height: 314, scale: 1 };
-  doc.defaultView.innerWidth = 610;
-  doc.defaultView.innerHeight = 344;
+  doc.defaultView.innerWidth = 609.6;
+  doc.defaultView.innerHeight = 344.3;
   doc.elementFromPoint = () => { throw Error("unexpected hit test"); };
   const measure = () => JSON.parse(evaluate(doc, { id: 8, purpose: "Viewport" }));
   assert.deepEqual(measure(), { id: 8, viewport: { width: 610, height: 344 } });
+  doc.defaultView.innerWidth = 65536;
+  assert.deepEqual(measure(), { id: 8, result: { Err: "Layout" } });
   doc.readyState = "loading";
   assert.deepEqual(measure(), { id: 8, result: { Err: "Page" } });
 });
