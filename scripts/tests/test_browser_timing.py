@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import runpy
 import sys
 import unittest
@@ -16,6 +17,14 @@ class TestBrowserTiming(unittest.TestCase):
         self.label = set(range(120))
         self.empty = (self.label, set())
         self.inserted = (set(range(100, 220)), self.label)
+
+    def test_packet_loss_is_distinct_from_relay_delay(self):
+        parameters = timing["link_parameters"]
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(parameters(150), {"rtt_ms": 150})
+            os.environ["MELLOW_TEST_NETEM"] = "1"
+            self.assertEqual(parameters(None), {"rtt_ms": None, "netem": True})
+            self.assertEqual(parameters(150), {"rtt_ms": 150, "netem": True})
 
     def test_only_a_complete_row_can_count(self):
         visible = timing["visible"]

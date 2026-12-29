@@ -27,10 +27,19 @@ if [[ -x "$bin/webkit/mellow-webkit" ]]; then
     runtime+=(--setenv MELLOW_WEBKIT /app/webkit/mellow-webkit)
 fi
 test_case=(scripts/browser-smoke.py)
+launcher=(bwrap --die-with-parent --new-session --unshare-all)
 if [[ ${1:-} == --timing ]]; then
     shift
     trace=${1:?Choose a new JSONL file for the timing trace.}
     shift
+    if [[ ${1:-} == --netem ]]; then
+        shift
+        # The outer command creates a new network namespace and checks it
+        # has only loopback. Keep that network while dropping its privileges
+        # before creating the remaining namespaces for the display.
+        launcher=(scripts/with-netem.sh setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "${launcher[@]}" --share-net)
+        runtime+=(--setenv MELLOW_TEST_NETEM 1)
+    fi
     if [[ -e "$trace" || -L "$trace" ]]; then
         printf 'Choose a new file for the timing trace.\n' >&2
         exit 2
@@ -47,7 +56,7 @@ if [[ ${1:-} == --timing ]]; then
     runtime+=(--bind "$stage" /results)
     test_case=(scripts/browser-timing.py --trace /results/trace.jsonl)
 fi
-bwrap --die-with-parent --new-session --unshare-all --clearenv \
+"${launcher[@]}" --clearenv \
     --setenv LANG C.UTF-8 --setenv TMPDIR /tmp --setenv XDG_RUNTIME_DIR /tmp \
     --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1 \
     --setenv MELLOW_BIN /app --setenv MELLOW_CEF_OSR /app/cef/mellowcef \

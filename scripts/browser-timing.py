@@ -207,6 +207,13 @@ def prepared(templates, samples, receiver, opening):
     )
 
 
+def link_parameters(rtt_ms):
+    fields = {"rtt_ms": rtt_ms}
+    if os.environ.get("MELLOW_TEST_NETEM") == "1":
+        fields["netem"] = True
+    return fields
+
+
 def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
     def finder(value):
         checked(
@@ -262,7 +269,7 @@ def resume_trials(root, author, focus, templates, rounds, trace, rtt_ms):
             "open" if opening else "close",
             templates,
             lambda: checked("wtype", "-k", "Return"),
-            {"rtt_ms": rtt_ms, "missed": 200, "through": target},
+            dict(link_parameters(rtt_ms), missed=200, through=target),
         )
         results.append(record)
     return results
@@ -472,7 +479,7 @@ def observe_traffic(relay, root, stats, peers, rtt_ms):
 
 
 def trial(root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None):
-    metadata = {"engine": engine, "rtt_ms": rtt_ms}
+    metadata = dict(link_parameters(rtt_ms), engine=engine)
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     with (
         site(mixed=bool(mix)) as (base, loads),
@@ -717,7 +724,7 @@ def main():
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
         "clients": args.clients,
-        "rtt_ms": args.rtt_ms,
+        **link_parameters(args.rtt_ms),
         "total_s": round(time.monotonic() - start, 2),
         "child_cpu_s": round(process.ru_utime + process.ru_stime, 2),
     }
