@@ -261,7 +261,11 @@ function startView({ extension, action }, owners) {
     emit({ Sound: { requested: muted, hidden, muted: browser.audioMuted } });
   }
   let current = "";
-  let committedGlobal = null;
+  // A WindowGlobalParent owns its network channel. A WebRequest wrapper on
+  // that channel can hold this browser element and its progress listener
+  // alive after close. The inner window ID identifies the same document
+  // without retaining the parent or depending on JS wrapper identity.
+  let committedWindowId = null;
   let share = false;
   let loading = false;
   function loadStatus() {
@@ -317,7 +321,8 @@ function startView({ extension, action }, owners) {
       const sameDocument = !!(
         flags & wp.LOCATION_CHANGE_SAME_DOCUMENT &&
         source &&
-        committedGlobal === source &&
+        committedWindowId !== null &&
+        committedWindowId === source.innerWindowId &&
         current
       );
       // Cancel the old document's input before awaiting the channel check.
@@ -334,7 +339,7 @@ function startView({ extension, action }, owners) {
       if (sameDocument) {
         if (share) method = "GET";
       } else {
-        committedGlobal = null;
+        committedWindowId = null;
         current = "";
         share = false;
         try {
@@ -351,7 +356,7 @@ function startView({ extension, action }, owners) {
         )
           return;
       }
-      committedGlobal = source;
+      committedWindowId = source?.innerWindowId ?? null;
       location(uri.spec, method, sameDocument);
       reportTitle();
     },

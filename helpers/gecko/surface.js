@@ -59,7 +59,9 @@ function makeSurface() {
   let activeUntil = 0;
   let last = 0;
   let failures = 0;
-  let observed;
+  // Match a validated viewport to the document without retaining the
+  // WindowGlobalParent and its network channel between draws.
+  let observedWindowId = null;
   let zoom = 1;
   let requested = 1;
   // layout.css.devPixelsPerPx is process-wide. In a shared process use
@@ -72,7 +74,7 @@ function makeSurface() {
     const ratio = 60 / Math.max(1, Math.round(Math.fround(units / target)));
     zoom = ratio / (60 / units);
     if (Math.abs(active.fullZoom - ratio) > 0.0001) {
-      observed = null;
+      observedWindowId = null;
       active.browsingContext.fullZoom = ratio;
       wake();
     }
@@ -85,7 +87,7 @@ function makeSurface() {
   let attempts = 0;
   async function ready(source) {
     rescale();
-    if (source === observed) return true;
+    if (source.innerWindowId === observedWindowId) return true;
     const rect = active.getBoundingClientRect();
     const viewportWidth = frames
       ? Math.round(width * density) / window.devicePixelRatio
@@ -198,7 +200,7 @@ function makeSurface() {
     last = Date.now();
     let snapshot;
     try {
-      if (observed !== source) {
+      if (observedWindowId !== source.innerWindowId) {
         const matched = await ready(source);
         if (
           before !== generation ||
@@ -212,7 +214,7 @@ function makeSurface() {
         }
         attempts = 0;
         previous = null;
-        observed = source;
+        observedWindowId = source.innerWindowId;
       }
       if (toolbox) {
         // Only while the tab's genuine local toolbox is present, paint the
@@ -325,7 +327,7 @@ function makeSurface() {
           "px, max(45vh, calc(100vh - 96px)))",
       );
       ++generation;
-      observed = null;
+      observedWindowId = null;
       attempts = 0;
       wake();
     },
@@ -356,7 +358,7 @@ function makeSurface() {
       prepare();
       attempts = 0;
       ++generation;
-      observed = null;
+      observedWindowId = null;
       wake();
     },
     compositionBounds(rect) {
@@ -395,7 +397,7 @@ function makeSurface() {
     show(next, origin = "") {
       menu.hide();
       ++generation;
-      observed = null;
+      observedWindowId = null;
       active = next;
       extensionOrigin = origin;
       attempts = 0;
@@ -407,7 +409,7 @@ function makeSurface() {
     zoom(percent) {
       menu.hide();
       ++generation;
-      observed = null;
+      observedWindowId = null;
       attempts = 0;
       requested = percent / 100;
       if (attached) rescale();
@@ -431,7 +433,7 @@ function makeSurface() {
         throw new Error("Invalid viewport size.");
       }
       ++generation;
-      observed = null;
+      observedWindowId = null;
       attempts = 0;
       width = size.width;
       height = size.height;
