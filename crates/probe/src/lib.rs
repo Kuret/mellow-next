@@ -43,13 +43,27 @@ pub struct Counters {
     pub worker_error: u32,
 }
 
+struct Visit {
+    marker: String,
+    counts: Counters,
+}
+
 #[derive(Clone, Default)]
-struct Visits(Arc<Mutex<BTreeMap<Uuid, Counters>>>);
+struct Visits(Arc<Mutex<BTreeMap<Uuid, Visit>>>);
 
 impl Visits {
+    fn marker(&self, id: Uuid) -> Result<String, StatusCode> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|v| v.marker.clone())
+            .ok_or(StatusCode::NOT_FOUND)
+    }
+
     fn touch(&self, id: Uuid, edit: impl FnOnce(&mut Counters)) -> Result<Counters, StatusCode> {
         let mut visits = self.0.lock().unwrap();
-        let counts = visits.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
+        let counts = &mut visits.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?.counts;
         edit(counts);
         Ok(*counts)
     }
@@ -77,6 +91,12 @@ impl Probe {
         self.case(if isolated { "isolated" } else { "ordinary" })
     }
 
+    /// Give each expected storage partition a fixed synthetic label. Two
+    /// already-populated isolated stores can otherwise trade places unnoticed.
+    pub fn storage(&self, slot: u8) -> (Uuid, String) {
+        self.case(&format!("store-{slot}"))
+    }
+
     /// The local interstitial has no subresources. It waits for the dedicated
     /// uBO policy rule before navigating to the first measured page.
     pub fn guarded(&self) -> (Uuid, String) {
@@ -85,15 +105,17 @@ impl Probe {
 
     fn case(&self, space: &str) -> (Uuid, String) {
         let id = Uuid::new_v4();
-        self.visits
-            .0
-            .lock()
-            .unwrap()
-            .insert(id, Counters::default());
+        self.visits.0.lock().unwrap().insert(
+            id,
+            Visit {
+                marker: space.to_owned(),
+                counts: Counters::default(),
+            },
+        );
         (id, format!("{}/case/{id}/{space}", self.base))
     }
     pub fn counters(&self, id: Uuid) -> Option<Counters> {
-        self.visits.0.lock().unwrap().get(&id).copied()
+        self.visits.0.lock().unwrap().get(&id).map(|v| v.counts)
     }
     pub fn clear(&self) {
         self.visits.0.lock().unwrap().clear();
@@ -146,13 +168,13 @@ async fn page(
     Path((id, space)): Path<(Uuid, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Html<String>, StatusCode> {
-    if space == "guard" {
-        visits.touch(id, |_| {})?;
+    let expected = visits.marker(id)?;
+    if space == "guard" && expected == "guard" {
         return Ok(Html(
             include_str!("guard.html").replace("@id", &id.to_string()),
         ));
     }
-    if space != "ordinary" && space != "isolated" {
+    if space != expected && !(expected == "guard" && space == "ordinary") {
         return Err(StatusCode::NOT_FOUND);
     }
     let version = headers
@@ -274,9 +296,20 @@ async fn audit(
     };
     let visit: fn(&mut Counters) = match event.as_str() {
         "fresh" if marker().next().is_none() => |c| c.fresh += 1,
-        "restored-ordinary" if marker().eq(["ordinary"]) => |c| c.restored += 1,
-        "restored-isolated" if marker().eq(["isolated"]) => |c| c.restored += 1,
-        "fresh" | "restored-ordinary" | "restored-isolated" => |_| {},
+        "fresh" => |_| {},
+        name if name.starts_with("restored-") => {
+            let expected = v.marker(id)?;
+            let previous = if expected == "guard" {
+                "ordinary"
+            } else {
+                &expected
+            };
+            if name.strip_prefix("restored-") == Some(previous) && marker().eq([previous]) {
+                |c| c.restored += 1
+            } else {
+                |_| {}
+            }
+        }
         "reused-tab" => |c| c.reused_tab += 1,
         "ready" => |c| c.ready += 1,
         "click" => |c| c.clicks += 1,
@@ -324,8 +357,8 @@ mod tests {
             ("restored-ordinary", "probe=ordinary; probe=isolated", 1, 0),
             ("restored-isolated", "other=probe=isolated", 1, 0),
             ("restored-ordinary", "other=x; probe=ordinary", 1, 1),
-            ("restored-isolated", "probe=isolated; other=x", 1, 2),
-            ("reused-tab", "probe=isolated", 1, 2),
+            ("restored-isolated", "probe=isolated; other=x", 1, 1),
+            ("reused-tab", "probe=isolated", 1, 1),
         ] {
             let req = Request::builder()
                 .uri(format!("/audit/{id}/{event}"))
@@ -338,6 +371,37 @@ mod tests {
             assert_eq!((result.fresh, result.restored), (fresh, restored));
         }
         assert_eq!(run.counters(id).unwrap().reused_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn a_different_isolated_store_cannot_count_as_restored() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.storage(1);
+        let router = routes(run.visits.clone());
+        for (marker, cookie, count) in [
+            ("store-2", "store-2", 0),
+            ("store-1", "store-2", 0),
+            ("store-1", "store-1", 1),
+        ] {
+            let request = Request::builder()
+                .uri(format!("/audit/{id}/restored-{marker}"))
+                .header(header::COOKIE, format!("probe={cookie}"))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                router.clone().oneshot(request).await.unwrap().status(),
+                StatusCode::OK
+            );
+            assert_eq!(run.counters(id).unwrap().restored, count);
+        }
+        let wrong = Request::builder()
+            .uri(format!("/case/{id}/store-2"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            router.oneshot(wrong).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
