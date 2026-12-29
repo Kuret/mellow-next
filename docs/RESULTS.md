@@ -94,6 +94,14 @@ In [the busy form test](../crates/host/tests/web/input_order.rs), a script delay
 
 Under Wine at 150% scaling, the two lists once stopped at 10.93% and 7.29% after a wheel gesture. In a [repeatable test](../crates/host/tests/web/comparison.rs), the leading list kept moving for 340 ms. Without a later check, the two lists stopped at 10% and 40%. Mellow now rechecks both list positions after the initial correction. Both lists reached 40% with one wheel event each in Chromium and Gecko on Linux and under Wine. A new click, a navigation, a different target or pausing the comparison cancels the extra check.
 
+### Linux windows
+
+On [X11 with Openbox](BUILD.md#run-on-x11), two Linux browser windows followed a live address change. A remote close preserved a draft. Chromium and Gecko scrolled the page and a nested list in both directions. The engine comparison passed hover, click, drag, scroll and mismatch checks. Both engines kept one sign-in across ordinary Spaces and another in an isolated Space through a restart. Clearing that Space left the ordinary sign-in intact.
+
+In full-screen tests on Linux X11 and in the Windows build under Wine, Chromium and Gecko filled the display with video from a split. The test checked for changing pixels at both edges of the display. Escape and the page control restored the original split. If F11 was already on, Escape left the window full screen and restored the split. Neither page reloaded. These runs used virtual displays. Physical monitors and native Windows remain untested.
+
+With [client-side decorations on Sway](BUILD.md#resize-a-floating-window), dragging the outer corner previously left the window in place. The browser now asks the compositor to resize the window. Three runs moved each edge and corner by 30 pixels. When the compositor draws the frame, it handles resizing and the browser hides its own window buttons.
+
 ### Gecko compositor experiment
 
 The [optional source build](BUILD.md#test-webrender-output-from-source) sends completed WebRender frames from a headless window. This build passed 39 Gecko host tests on Linux and 38 Windows Gecko tests under Wine. The Linux browser also passed checks for full-screen video, isolated Spaces, saved sign-ins and linked input. A scale test exposed a dropdown that could select the wrong option. The test now checks the selected value at 100%, 125%, 150% and 200% while a sibling pane animates.

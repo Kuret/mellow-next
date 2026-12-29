@@ -390,6 +390,40 @@ scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
 
 The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. The timing command needs a new filename and keeps the partial trace on failure. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
 
+### Run on X11
+
+The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Openbox session and keyring. It needs Xvfb, xauth, xprop, xdotool, Openbox with its themes, D-Bus, GNOME Keyring and Pillow with XCB support. Use a Vulkan driver that works on Xvfb. We ran the tests with Mesa’s Lavapipe.
+
+```sh
+export MELLOW_BIN=/absolute/path/to/Mellow-Next
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
+export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
+python3 scripts/x11-smoke.py --demo --scale 1.5
+python3 scripts/x11-smoke.py --scale 2
+python3 scripts/x11-smoke.py --linked --scale 1.5
+python3 scripts/x11-smoke.py --fullscreen Chromium --scale 1.5
+python3 scripts/x11-smoke.py --fullscreen Gecko
+python3 scripts/x11-smoke.py --device-sites Chromium --scale 1.25
+python3 scripts/x11-smoke.py --device-sites Gecko --scale 1.5
+```
+
+The [Windows check](../scripts/windows-ui.py) uses the same full-screen test under Wine. Both tests play a muted video from a local page in a split.
+
+```sh
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --fullscreen Chromium --scale 1.5
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --fullscreen Gecko --scale 1.5
+```
+
+### Resize a floating window
+
+Install Sway, `swaymsg`, `wtype` and a Vulkan driver that works on a headless output. The [resize test](../scripts/window-resize.py) sets [client-side decorations](https://man.archlinux.org/man/sway.5.en) so Mellow Next draws the window frame. It drags each side and corner, then checks the position and size after each gesture.
+
+```sh
+cargo build --locked -p mellow-wayland --example smoke-pointer
+cargo build --locked --release -p mellow-desktop -p mellow-lab
+python3 scripts/window-resize.py
+```
+
 ### Time the browser sidebar
 
 The [browser timing test](../scripts/browser-timing.py) starts two or five independent windows on a private Sway display. The test presses Enter to open a local article, then middle-clicks the tab in another window to close it. Each trace records the first capture in which every window shows the changed row and the **New tab** label. The test checks which engine requested the article and fails on duplicate loads.

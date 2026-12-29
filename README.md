@@ -12,7 +12,7 @@ Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Start
 
 ## Start a disposable two-window test
 
-- **Linux x64** · Extract the browser archive on a writable filesystem that supports hard links. In the extracted `Mellow-Next` folder, run `./Mellow-Next demo 2` under Wayland with a Vulkan driver, Python 3 and the usual Firefox and Chromium runtime libraries.
+- **Linux x64** · Extract the browser archive on a writable filesystem that supports hard links. In the extracted `Mellow-Next` folder, run `./Mellow-Next demo 2` under Wayland or X11 with a Vulkan driver, Python 3 and the usual Firefox and Chromium runtime libraries.
 - **Windows x64** · Extract the full desktop ZIP into a new folder. Open `Demo.cmd`. The private two-device package has a different launcher. Follow its [join instructions](docs/TWO-DEVICE.md).
 - **Linux source tree** · With the [build tools](docs/BUILD.md) installed, run the commands below. The first run downloads the engine components and Mozilla source. Skip the Python command for a Chromium-only test.
 
