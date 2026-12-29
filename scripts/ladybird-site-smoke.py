@@ -181,8 +181,10 @@ def local_keys(root, command):
 
         def verify(color):
             check(
-                lambda im: matches(im, "183460", [350, 765, 1150])
-                and matches(im, color, [1590])
+                lambda im: (
+                    matches(im, "183460", [350, 765, 1150])
+                    and matches(im, color, [1590])
+                )
             )
 
         verify("183460")
@@ -263,6 +265,106 @@ def capture(work, site, command, zoom, expected):
             raise RuntimeError("Expected the test page in both panes.")
 
 
+def replay(root, command, site):
+    panes = [350, 765, 1150, 1590]
+
+    def run(name, folder, steps, color, *args, stopped=""):
+        path = root / f"{name}.png"
+        result = sp.run(
+            [
+                command,
+                "--site",
+                folder,
+                "--save",
+                path,
+                *args,
+                *(arg for step in steps for arg in ("--step", *step.split())),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=110,
+        )
+        if result.returncode != int(bool(stopped)) or stopped not in result.stderr:
+            raise RuntimeError(
+                f"{name} exited with {result.returncode}. {result.stderr}"
+            )
+        with Image.open(path) as image:
+            if not matches(image, color, panes):
+                colors = [bytes(image.getpixel((x, 389))[:3]).hex() for x in panes]
+                raise RuntimeError(
+                    f"{name} expected {color} in all panes. Saw {colors}."
+                )
+
+    press = "click 125 100"
+    run("hover", site, ["hover 125 100"], "5544cc")
+    run(
+        "history",
+        site,
+        [
+            press,
+            "lead Gecko",
+            press,
+            "wait 200",
+            "lead Chromium",
+            press,
+            "lead WebKit",
+            press,
+        ],
+        "086c4e",
+    )
+    run("app", site, ["zoom 125", press], "826612", "--spa")
+    actions = root / "actions"
+    actions.mkdir()
+    (actions / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Move a marker</title>
+        <style>
+          body { background:#294452 }
+          #canvas { position:absolute; inset:50px 50px auto; height:140px }
+          input { position:absolute; inset:230px 50px auto; height:100px }
+        </style>
+        <div id="canvas"></div><input aria-label="Marker">
+        <script>
+          let state = 0
+          const canvas = document.querySelector('#canvas')
+          canvas.onmousedown = e => { if (e.clientX < 140) state++ }
+          canvas.onmousemove = e => { if (state === 1 && e.buttons === 1 && e.clientX > 160) state++ }
+          canvas.onmouseup = () => { if (state === 2) state++ }
+          document.onkeydown = e => {
+            document.body.style.background = state === 3 && e.key === 'ArrowRight' ? '#127f49' : '#f50000'
+          }
+          document.querySelector('input').onfocus = () => document.body.style.background = '#f50000'
+        </script>
+    """)
+    run("drag", actions, ["drag 90 100 180 130", "key Right"], "127f49")
+    # The waiting overlay dims the unchanged background. A stray click
+    # or key would turn it red before the capture.
+    run(
+        "field",
+        actions,
+        ["wait 50", "click 125 275", "key Right"],
+        "27404e",
+        stopped="step 2 in Ladybird",
+    )
+    run(
+        "outside",
+        actions,
+        ["lead Chromium", "drag 80 110 420 125", "key Right"],
+        "27404e",
+        stopped="step 2 in Chromium",
+    )
+
+    with (actions / "index.html").open("a") as page:
+        page.write("""
+          <script>
+            canvas.id = navigator.userAgent.includes("Firefox") ? "first" : "second"
+            canvas.style.cssText="position:absolute;inset:50px 50px auto;height:140px"
+            canvas.onmousedown = () => document.body.style.background = '#f50000'
+          </script>
+        """)
+    run("mismatch", actions, [press, "key Right"], "27404e", stopped="step 1 in Gecko")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     version = parser.add_mutually_exclusive_group()
@@ -313,6 +415,7 @@ def main():
         sample(site)
         capture(root, site, command, 100, "0878b3")
         capture(root, site, command, 125, "4b3573")
+        replay(root, command, site)
         interactive(root, controls, command, "--site", site)
         local_keys(root, command)
         route_test = root / "router"
