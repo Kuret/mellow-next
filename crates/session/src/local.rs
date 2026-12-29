@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 const PREFS: u32 = 1;
 const HISTORY: u32 = 2;
+// The renderer choice belongs to the desktop profile. It is not part of
+// the portable preferences record used by Kotlin and Swift.
+const ACCELERATION: u32 = 44;
 
 #[derive(Clone, Debug, Serialize, Deserialize, uniffi::Record)]
 #[serde(default)]
@@ -84,6 +87,22 @@ fn available_in(tab: &ClosedTab, space: Id, model: &Model) -> bool {
 }
 
 impl Session {
+    pub fn acceleration_preference(&self) -> bool {
+        !self.is_isolated()
+            && self.require_unlocked().is_ok()
+            && self.client.read_local(ACCELERATION).unwrap_or(false)
+    }
+
+    pub fn save_acceleration_preference(&self, enabled: bool) -> Result<(), LabError> {
+        self.require_unlocked()?;
+        if self.is_isolated() {
+            return Err(LabError::Save);
+        }
+        self.client
+            .replace_local(ACCELERATION, &enabled)
+            .map_err(|_| LabError::Save)
+    }
+
     pub(super) fn write_preferences(&self, prefs: Preferences) -> Result<(), LabError> {
         self.client
             .update_local(PREFS, |old| *old = prefs.normalized())
@@ -582,6 +601,29 @@ mod tests {
         s.close_at(b.id, Some(b.navigation_id.parse().unwrap()))
             .unwrap();
         assert_eq!(s.reopen(String::new()).unwrap().url, b.url);
+    }
+
+    #[test]
+    fn page_acceleration_is_local_to_this_desktop_profile() {
+        let d = tempfile::tempdir().unwrap();
+        let open = || Session::desktop(d.path(), None).unwrap();
+        let s = open();
+        assert!(!s.acceleration_preference());
+        let revision = s.sidebar().sequence;
+        s.save_acceleration_preference(true).unwrap();
+        assert_eq!(s.sidebar().sequence, revision);
+        s.save_preferences(Preferences::default()).unwrap();
+        drop(s);
+        let s = open();
+        assert!(s.acceleration_preference());
+        s.lock().unwrap();
+        assert!(!s.acceleration_preference());
+        assert!(s.save_acceleration_preference(false).is_err());
+        s.unlock().unwrap();
+        assert!(s.acceleration_preference());
+        s.save_acceleration_preference(false).unwrap();
+        drop(s);
+        assert!(!open().acceleration_preference());
     }
 
     #[test]
