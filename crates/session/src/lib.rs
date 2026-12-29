@@ -35,6 +35,8 @@ pub use close_selection::CloseReview;
 #[cfg(test)]
 mod peers;
 pub use local::{Preferences, Recent, SavedTab};
+mod filter_check;
+pub use filter_check::{FilterOutcome, FilterReport};
 mod layout;
 pub use layout::{Layout, Region, SplitEdge, split_edge};
 mod organize;
