@@ -67,6 +67,8 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[path = "web/storage_probe.rs"]
+mod storage_probe;
 #[cfg(all(
     target_os = "linux",
     any(feature = "extension-tests", feature = "ladybird-profiles")
