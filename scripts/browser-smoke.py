@@ -1619,6 +1619,12 @@ def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
     split()
     if docked:
         wait("inspector after leaving full screen", inspector)
+        tap(390)
+        verify()
+        checked("wtype", "-k", "F12")
+        native(False)
+        split()
+        wait("F12 restored the existing inspector", inspector)
     print("The page's exit control restored the original split.")
     checked("wtype", "-k", "F11")
     native(True)

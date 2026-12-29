@@ -65,6 +65,14 @@ impl Page {
             return false;
         }
         self.keep_current();
+        if self.fullscreen.is_some() && matches!(self.engine, "WebKit" | "Gecko") {
+            // F12 reveals an existing dock hidden by the video. Toggling
+            // that dock closed here would leave the shortcut with no effect.
+            self.leave_fullscreen();
+            if self.inspecting() && at.is_none() {
+                return true;
+            }
+        }
         self.host
             .as_deref()
             .is_some_and(|host| self.inspector.request(host, at))
