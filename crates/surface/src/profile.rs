@@ -53,6 +53,26 @@ impl ProfileCommand {
         Ok(message)
     }
 
+    /// Extra routing metadata for native Gecko only. Readers without
+    /// resize receipts must still see an ordinary, validated resize.
+    #[cfg(target_os = "linux")]
+    pub fn write_gecko_resize(&self, ticket: NonZeroU32, out: &mut impl Write) -> Result<()> {
+        self.validate()?;
+        ensure!(
+            matches!(
+                self,
+                Self::Send {
+                    command: Control::Input(super::Input::Resize(_)),
+                    ..
+                }
+            ),
+            "Expected a resize command."
+        );
+        let mut message = serde_json::to_value(self)?;
+        message["Send"]["resizeTicket"] = ticket.get().into();
+        write_command(&message, out)
+    }
+
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         self.validate()?;
         write_command(self, out)
@@ -107,6 +127,39 @@ mod tests {
     use super::*;
     use crate::{Frame, WebEvent};
     use std::io::Cursor;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn resize_receipts_keep_the_route_outside_the_document() -> Result<()> {
+        let id = ViewId::new(72).unwrap();
+        let size = Size::new(1280, 720).scaled(1.5);
+        let request = ProfileCommand::Send {
+            id,
+            command: Control::Input(super::super::Input::Resize(size)),
+        };
+        let mut bytes = vec![];
+        let ticket = NonZeroU32::MAX;
+        request.write_gecko_resize(ticket, &mut bytes)?;
+        assert_eq!(ProfileCommand::read(&mut bytes.as_slice())?, request);
+        assert!(std::str::from_utf8(&bytes)?.contains(r#""resizeTicket":4294967295"#));
+        bytes.clear();
+        assert!(
+            ProfileCommand::Prepare(id)
+                .write_gecko_resize(ticket, &mut bytes)
+                .is_err()
+        );
+        assert!(bytes.is_empty());
+        ProfileReply {
+            id,
+            packet: Some(Packet::GeckoPainted(ticket)),
+        }
+        .write(&mut bytes)?;
+        let reply = ProfileReply::read(&mut bytes.as_slice())?.unwrap();
+        assert_eq!(reply.id, id);
+        assert!(matches!(reply.packet, Some(Packet::GeckoPainted(n)) if n == ticket));
+        assert!(Packet::read(&mut &b"MLR1\0\0\0\0"[..]).is_err());
+        Ok(())
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

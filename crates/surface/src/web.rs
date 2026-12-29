@@ -367,6 +367,9 @@ pub enum Packet {
     /// A WebKit input request finished. False withholds the next native input.
     #[cfg(target_os = "linux")]
     EditHandled(bool),
+    /// The active Gecko document painted after a native viewport change.
+    #[cfg(target_os = "linux")]
+    GeckoPainted(std::num::NonZeroU32),
     #[cfg(target_os = "windows")]
     Direct3D(crate::direct3d::Offer),
     Event(WebEvent),
@@ -379,6 +382,14 @@ impl Packet {
             b"MLP1" => Ok(Self::Prepared),
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
+            #[cfg(target_os = "linux")]
+            b"MLR1" => {
+                let mut bytes = [0; 4];
+                reader.read_exact(&mut bytes)?;
+                let ticket = std::num::NonZeroU32::new(u32::from_le_bytes(bytes))
+                    .ok_or_else(|| anyhow::anyhow!("Invalid Gecko resize ticket."))?;
+                Ok(Self::GeckoPainted(ticket))
+            }
             #[cfg(target_os = "linux")]
             b"MLK1" => Ok(Self::EditHandled(true)),
             #[cfg(target_os = "linux")]
@@ -421,6 +432,13 @@ impl Packet {
             #[cfg(target_os = "linux")]
             Self::Texture => {
                 out.write_all(b"MLD1")?;
+                out.flush()?;
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Self::GeckoPainted(ticket) => {
+                out.write_all(b"MLR1")?;
+                out.write_all(&ticket.get().to_le_bytes())?;
                 out.flush()?;
                 Ok(())
             }
