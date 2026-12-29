@@ -1296,12 +1296,7 @@ impl Browser {
                 "Review conflicts",
                 "Two devices changed the same item. Choose an item to see both versions.",
             ),
-            ChooseEdit(choice) => {
-                return (
-                    choice.kind.clone(),
-                    format!("Current\n{}\n\nMy change\n{}", choice.current, choice.mine),
-                );
-            }
+            ChooseEdit(choice) => return (choice.kind.clone(), String::new()),
             SavedTabs(true) => (
                 "Offline addresses",
                 "Another device changed the same tab. Choose an address you visited offline to open it in a new tab.",
@@ -1484,8 +1479,9 @@ impl Browser {
             + origin
                 .as_ref()
                 .map_or(0., |text| (text.len() as f32 / 32.).ceil() * 18. + 54.)
-            + if matches!(panel, ChooseEdit(_)) {
-                65.
+            + if let ChooseEdit(choice) = panel {
+                let rows = |name: &str| (name.chars().count() as f32 / 38.).ceil().max(1.);
+                64. + 19. * (rows(&choice.current) + rows(&choice.mine))
             } else {
                 0.
             }
@@ -1558,6 +1554,26 @@ impl Browser {
             );
         }
         match panel {
+            ChooseEdit(choice) => {
+                for (label, name) in [("Current", &choice.current), ("My change", &choice.mine)] {
+                    header = header.child(
+                        vbox()
+                            .flex_none()
+                            .px(px(10.))
+                            .pb(px(10.))
+                            .gap(px(2.))
+                            .child(caption(label, p.sub).line_height(px(15.)))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
+                                    .text_color(p.ink)
+                                    .child(name.clone()),
+                            ),
+                    );
+                }
+                header = header.child(div().mx(px(7.)).my(px(4.)).h(px(1.)).bg(p.line));
+            }
             Media(state) => header = header.child(origin_row(state.origin(), p)),
             Passwords(target) => header = header.child(origin_row(&target.origin, p)),
             _ => {}
