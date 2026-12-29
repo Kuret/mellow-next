@@ -74,7 +74,8 @@ def suspended(browser, binary, pid):
     # refer to this process even if we restart it while it is suspended.
     fd = os.pidfd_open(pid)
     try:
-        assert pid in renderer_children(browser, binary)
+        if pid not in renderer_children(browser, binary):
+            raise RuntimeError("The renderer is no longer a child of this test window.")
         signal.pidfd_send_signal(fd, signal.SIGSTOP)
         try:
             yield fd
