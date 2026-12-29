@@ -638,9 +638,11 @@ def exercise_engine_checks(root, mixed):
         key("l", value="> check engines")
         enter()
         wait("disposable profile", lambda: renderer_children(first, cef) - original)
+        assert len(list(root.glob("mellow-check-*"))) == 1
         enter()
         wait("cancel diagnostic", lambda: renderer_children(first, cef) == original)
         wait("retry button", lambda: offered("runagain"))
+        assert not list(root.glob("mellow-check-*"))
         enter()
         wait("another disposable profile", lambda: renderer_children(first, cef) - original)
         checked("wtype", "-s", "60", "-k", "Escape")
@@ -651,6 +653,7 @@ def exercise_engine_checks(root, mixed):
         time.sleep(0.3)
         report = checked("wl-paste", "--no-newline").decode()
         assert "Engine checks" in report and "Failed" not in report, report
+        assert not list(root.glob("mellow-check-*"))
         expected = ["Chromium", "Gecko"]
         if os.getenv("MELLOW_WEBKIT"):
             expected.append("WebKit")

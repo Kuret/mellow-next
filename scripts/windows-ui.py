@@ -249,6 +249,7 @@ def check_engines(root, env):
             for row in report.splitlines()
         ), report
     assert not list((root / "wine/drive_c/users").glob("*/.mellow-next"))
+    assert not list((root / "wine/drive_c").rglob("mellow-check-*"))
 
 
 def check_registration(root, env, key):
