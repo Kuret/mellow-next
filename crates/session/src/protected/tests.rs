@@ -464,3 +464,14 @@ fn the_space_row_lists_only_partitions_entered_in_this_window() {
     assert!(main.directory().unwrap().isolated_labels.is_empty());
     assert!(main.open_spaces(ids).is_empty());
 }
+#[test]
+fn a_child_cannot_hold_an_unlocked_sibling_after_the_owner_exits() {
+    let dir = tempdir().unwrap();
+    let root = Session::desktop(dir.path(), None).unwrap();
+    let one = root.create_isolated("One".into()).unwrap();
+    let two = new_space(&root);
+    assert!(one.siblings.upgrade().is_some() && two.protected_active());
+    drop(root);
+    assert!(one.siblings.upgrade().is_none() && two.siblings.upgrade().is_none());
+    assert!(one.sidebar().locked && two.sidebar().locked);
+}

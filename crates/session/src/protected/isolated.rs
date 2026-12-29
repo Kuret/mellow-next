@@ -1,7 +1,7 @@
 //! Passwordless isolation is a separate browsing partition within the vault.
 //! A directory listing never creates a local database, fetches a page or
 //! opens a protected Space. Read the name only from an already open replica.
-use super::{Access, IsolatedEntry, LabError, Session};
+use super::{Access, Directory, IsolatedEntry, LabError, Session};
 use mellow_model::{HOME, Id, ProtectedSpace};
 use std::sync::Arc;
 
@@ -17,6 +17,29 @@ pub struct SpaceChoice {
     pub id: String,
     pub label: String,
     pub kind: SpaceKind,
+}
+
+impl Directory {
+    pub(super) fn isolated_label(&mut self, id: Id, number: usize) -> String {
+        let name = self
+            .children
+            .get(&id)
+            .filter(|child| matches!(child.access, Access::Isolated))
+            .and_then(|child| child.client.snapshot().model.clone())
+            .and_then(|m| {
+                m.spaces
+                    .get(&HOME)
+                    .filter(|space| !space.name.revision.is_nil())
+                    .map(|space| space.name.value.clone())
+            });
+        if let Some(name) = name {
+            self.isolated_labels.insert(id, name);
+        }
+        self.isolated_labels
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("Isolated Space {number}"))
+    }
 }
 
 #[uniffi::export]
@@ -123,29 +146,9 @@ impl Session {
             .iter()
             .filter(|e| e.format == ProtectedSpace::VAULT)
             .enumerate()
-            .map(|(index, entry)| {
-                let name = dir
-                    .children
-                    .get(&entry.id)
-                    .filter(|child| matches!(child.access, Access::Isolated))
-                    .and_then(|child| child.client.snapshot().model.clone())
-                    .and_then(|m| {
-                        m.spaces
-                            .get(&HOME)
-                            .filter(|space| !space.name.revision.is_nil())
-                            .map(|space| space.name.value.clone())
-                    });
-                if let Some(name) = name {
-                    dir.isolated_labels.insert(entry.id, name);
-                }
-                IsolatedEntry {
-                    id: entry.id.to_string(),
-                    label: dir
-                        .isolated_labels
-                        .get(&entry.id)
-                        .cloned()
-                        .unwrap_or_else(|| format!("Isolated Space {}", index + 1)),
-                }
+            .map(|(index, entry)| IsolatedEntry {
+                id: entry.id.to_string(),
+                label: dir.isolated_label(entry.id, index + 1),
             })
             .collect()
     }

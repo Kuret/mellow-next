@@ -220,6 +220,7 @@ impl Session {
         Ok(Self {
             client: Arc::new(client),
             vault: None,
+            siblings: Default::default(),
             moving: Default::default(),
             enrolling: Default::default(),
             files,

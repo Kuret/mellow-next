@@ -204,6 +204,9 @@ pub struct Evidence {
 pub struct Session {
     client: Arc<Client>,
     vault: Option<std::sync::Weak<Client>>,
+    // The directory owns its children. A transfer between siblings must
+    // neither keep the parent alive nor create a reference cycle.
+    siblings: std::sync::Weak<std::sync::Mutex<protected::Directory>>,
     moving: std::sync::Mutex<()>,
     enrolling: std::sync::Mutex<Option<enrollment::ServerPrompt>>,
     files: Files,

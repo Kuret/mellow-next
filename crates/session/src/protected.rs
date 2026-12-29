@@ -29,7 +29,7 @@ pub struct IsolatedEntry {
 }
 
 pub(crate) enum Access {
-    Ordinary(Mutex<Directory>),
+    Ordinary(Arc<Mutex<Directory>>),
     Isolated,
     Protected(Mutex<Option<Grant>>),
 }
@@ -145,7 +145,11 @@ impl Session {
                 None => Client::resume_locked_space(db, profile, stream, false),
             })?;
         child.client.inherit_delivery(&self.client)?;
+        let Access::Ordinary(directory) = &self.access else {
+            anyhow::bail!(LabError::Locked);
+        };
         child.vault = Some(Arc::downgrade(&self.client));
+        child.siblings = Arc::downgrade(directory);
         // A child has no credentials file. Its first-use policy comes from
         // the owner while its site store stays completely independent.
         child.fresh_on_device =
