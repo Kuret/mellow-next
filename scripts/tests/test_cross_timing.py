@@ -11,7 +11,7 @@ scripts = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(
     importlib.util.find_spec("Xlib") and importlib.util.find_spec("PIL"),
-    "Install python-xlib and Pillow for the mixed desktop driver.",
+    "Install python-xlib and Pillow for the Windows and Linux timing test.",
 )
 class TestCrossTiming(unittest.TestCase):
     @classmethod

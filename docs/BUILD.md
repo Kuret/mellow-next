@@ -571,6 +571,20 @@ With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP pa
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
 
+### Time Windows under Wine with Linux
+
+Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unpaired Windows desktop ZIP that contains `mellow-desktop.exe`. Install Wine, python-xlib and the [X11 test dependencies](#run-on-x11). The commands use the Linux release binaries from the sidebar test above. To test an extracted Linux package, set `MELLOW_BIN` to its directory and `MELLOW_CEF_OSR` to `"$MELLOW_BIN/cef/mellowcef"`, then omit `scripts/desktop-lab.sh`.
+
+```sh
+out=$(mktemp -d)
+win=target/dist/Mellow-Next-Windows.zip
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --pairs 100 --trace "$out/local.jsonl"
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --engine Gecko --pairs 100 --rtt-ms 150 --trace "$out/delay.jsonl"
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --resume 50 --rtt-ms 150 --trace "$out/resume.jsonl"
+```
+
+The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.
+
 ### Time the original sync lab
 
 Use new trace paths for each run. These commands create disposable directories for their databases. The JSONL files contain one record per edit or resume trial. `network` adds jitter and delay to the WebSocket byte streams on loopback. `burst` starts all writers together against one folder. `faults` uses a seeded delivery schedule.
