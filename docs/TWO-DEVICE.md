@@ -23,7 +23,9 @@ The first PC and first phone to join keep their slots for the rest of the test. 
 
 Open **Lake trail** from the download page in an ordinary Space. On the PC press **Ctrl+E**, choose **Compare with linked input…** and select **Lead with Gecko**. On Android, press and hold the tab, choose **Tab engine**, then **Compare with linked input…** and **Lead with Gecko**. The [comparison controls](BROWSER.md#compare-with-linked-input) operate on this device only.
 
-Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll inside the trail list and compare the two percentages. Select Chromium to lead and try again. Finally, try the ferry or bridge button. The labels differ between engines. The browser should pause before either page records a choice. The other device should still have only the original tab.
+Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll inside the trail list and compare the two percentages. Select Chromium to lead and try again. Choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text), then tap or click the empty **Trail note** field. Check that the same text appears once in each pane.
+
+Finally, try the ferry or bridge button. The labels differ between engines. The browser should pause before either page records a choice. The other device should still have only the original tab.
 
 On the PC, choose [**Compare pixels**](BROWSER.md#compare-pixels). Look for both positions of **Pass** in orange. Press **Space** to see the original frames. Change the reference by selecting an engine in the sidebar. Press **Escape** to return to the live pages. If the ferry or bridge button paused input, the comparison should still be paused.
 

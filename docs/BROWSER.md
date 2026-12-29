@@ -159,7 +159,11 @@ Android needs GeckoView and a System WebView that supports both named profiles a
 
 ### Try the same sample text
 
-On desktop, choose **Insert “Café 42”** or press **Ctrl+Shift+Y** (**⌘⇧Y** on Mac). Click an empty text field in the leading pane. Press **Escape** to cancel before you click a field. On Lake trail in the [two-device test](TWO-DEVICE.md#try-linked-input), try **Trail note**.
+On desktop, choose **Insert “Café 42”** or press **Ctrl+Shift+Y** (**⌘⇧Y** on Mac). Click an empty text field in the leading pane. Press **Escape** to cancel before you click a field.
+
+On Android, choose **Insert “Café 42”**. On a narrow screen, tap **Linked input** to find it. Tap an empty text field in the leading pane. To cancel before you tap a field, use **Back** or **Cancel**. With a keyboard, press **Ctrl+Shift+Y**.
+
+On Lake trail in the [two-device test](TWO-DEVICE.md#try-linked-input), insert the sample in **Trail note**.
 
 Mellow checks that the same field is empty in every pane before inserting the sample. Use a plain text field, search box or textarea outside a form. Password fields, masked fields and fields that already contain text are skipped. Mellow never sends your typing or clipboard contents to the other panes.
 
