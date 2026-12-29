@@ -8,24 +8,32 @@ pub(super) fn page(write: bool) -> Vec<u8> {
     <style>body{background:#1470d0}input{width:128px}</style>
     <input autofocus oninput="document.title='Typed '+this.value">
     <script>
+    // A storage failure can leave a promise pending indefinitely. Include
+    // the stalled operation in the tab's diagnostic events on timeout.
+    let pending = 'same-origin fetch';
+    const report = setInterval(() => {document.title='Waiting for '+pending;}, 1500);
     async function check() {
       const write = WRITE;
       // A Strict cookie may be withheld on a new top-level navigation.
       // Test a same-origin request instead of weakening the cookie.
       const authenticated = await fetch('/signed-in').then(r=>r.text());
+      pending='IndexedDB open';
       const db = await new Promise((ok,fail) => {
         const open = indexedDB.open('notes',1);
         open.onupgradeneeded = () => open.result.createObjectStore('log');
         open.onsuccess = () => ok(open.result);
         open.onerror = () => fail(open.error);
       });
+      pending='cache open';
       const cache = await caches.open('log');
       if (write) {
         localStorage.setItem('sign','local');
         sessionStorage.setItem('state','page');
+        pending='worker registration';
         const reg=await navigator.serviceWorker.register('/scope/sw.js');
         const worker=reg.active||reg.waiting||reg.installing;
         if(worker.state!=='activated'){
+          pending='worker activation';
           await new Promise((ok,fail) => {
             worker.onstatechange = () => {
               if(worker.state==='activated') ok();
@@ -33,7 +41,9 @@ pub(super) fn page(write: bool) -> Vec<u8> {
             };
           });
         }
+        pending='cache write';
         await cache.put('/entry',new Response('cache'));
+        pending='IndexedDB write';
         await new Promise((ok,fail) => {
           const t = db.transaction('log','readwrite');
           t.objectStore('log').put('index','entry');
@@ -41,18 +51,22 @@ pub(super) fn page(write: bool) -> Vec<u8> {
           t.onabort=fail;
         });
       }
+      pending='IndexedDB read';
       const entry = await new Promise((ok,fail)=>{
         const request=db.transaction('log').objectStore('log').get('entry');
         request.onsuccess = () => ok(request.result);
         request.onerror = () => fail(request.error);
       });
       db.close();
+      pending='cache read';
       const item = await cache.match('/entry');
+      pending='worker lookup';
       const registration = await navigator.serviceWorker.getRegistration('/scope/current');
+      pending='cache body';
       document.title=['Ready',authenticated,localStorage.getItem('sign')||'-',
         sessionStorage.getItem('state')||'-',entry||'-',item ? await item.text() : '-',registration?.active?'worker':'-'].join(' ');
     }
-    check().catch(e=>{document.title='Failed '+e.name});
+    check().catch(e=>{document.title='Failed '+e.name}).finally(()=>clearInterval(report));
     </script>"#;
     template.replace("WRITE", &write.to_string()).into_bytes()
 }
