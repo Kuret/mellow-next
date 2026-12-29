@@ -130,8 +130,8 @@ impl Check<'_> {
         for (stage, x, dx, dy, title) in [
             ("scroll down", 200., 0., 120., "Down"),
             ("scroll up", 200., 0., -180., "Top"),
-            ("nested scroll", 630., 0., 120., "Nested"),
-            ("nested scroll", 630., 0., -180., "Reset"),
+            ("nested scroll down", 630., 0., 120., "Nested"),
+            ("nested scroll up", 630., 0., -180., "Reset"),
             ("sideways scroll", 630., 120., 0., "Over"),
         ] {
             self.stage(stage);
