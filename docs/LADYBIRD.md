@@ -59,7 +59,7 @@ Choose **Ridge** in the Ladybird pane. Check that the other panes switch walks t
 
 Ladybird renders a compiled copy of the trail guide and photo. The other panes load the same trail guide from a temporary loopback server. The helper uses that server’s port to identify the comparison. It accepts no address, site files, extensions or saved profile.
 
-On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
+A separate Linux build from the unmodified snapshot passed three runs of the native check. The first frame arrived in 348–367 ms. On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
 
 The Rust code passed type checks for Windows and macOS. The native Ladybird build and the window still need testing on those systems. The guide does not add Ladybird to the browser’s saved engine choices.
 
@@ -93,10 +93,11 @@ The third command plays a video on `/lookout` next to a Chromium pane. The fourt
 
 Use this Linux lab for an app or component you can run entirely offline. Build a test copy in a directory such as `dist` with `index.html` at the top level. Remove API keys, personal data and build metadata. Use only sites you trust.
 
-Follow [Run the experiment](#run-the-experiment) and use the snapshot build. Install Sway, swaymsg, grim and a software Vulkan driver such as Mesa Lavapipe. Keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory. The interactive command runs inside a Wayland session. The last two commands work over SSH with no display.
+Follow [Run the experiment](#run-the-experiment) and use the snapshot build. Install Sway, swaymsg, grim and a software Vulkan driver such as Mesa Lavapipe. Keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory. Run the interactive commands in a Wayland session. All commands with `--save` also work over SSH with no display.
 
 ```sh
 scripts/ladybird-window.sh --site ./dist
+scripts/ladybird-window.sh --site ./dist --spa
 scripts/ladybird-window.sh --site ./dist --save ./engines.png
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --save ./pair.png
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
@@ -108,9 +109,13 @@ With `--save`, the launcher waits for all engines to display the same address an
 
 Use `--zoom` to start at a page zoom from 50% to 200%. The last two examples keep the window size constant so you can check where a responsive layout changes. The labels under the panes show each engine’s viewport width and height in CSS pixels. The [window test](../scripts/ladybird-site-smoke.py) verified that a CSS media query changed the background in both Gecko and Ladybird at 125% zoom.
 
-The [launcher](../scripts/ladybird_site.py) copies the site into memory. It accepts HTML, CSS, JavaScript, WebAssembly, JSON, web manifests, images and fonts. The limits are 16 MiB per file, 64 MiB total and 2,048 files and folders. Hidden files, symbolic links, hard links and special files stop the run. The site opens at `/case/compare`. Use relative or root-relative asset URLs and fragment links. Leaving that page stops Ladybird. Remote services, frames and form submissions are unavailable.
+The [launcher](../scripts/ladybird_site.py) copies the site into memory. It accepts HTML, CSS, JavaScript, WebAssembly, JSON, web manifests, images and fonts. The limits are 16 MiB per file, 64 MiB total and 2,048 files and folders. Hidden files, symbolic links, hard links and special files stop the run. Remote services, frames and form submissions are unavailable.
 
-The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images and verifies a hover and click in all four engines on a second private display.
+The site opens at `/case/compare`. Use relative or root-relative asset URLs. You can open other HTML files in the same site. A link to `/views/` loads `views/index.html`. The panes also follow address changes made with `history.pushState` and `history.replaceState`. Linked input pauses if the engines disagree on the destination.
+
+For a single-page app, add `--spa`. The lab starts at `/` and serves `index.html` for page requests to paths such as `/walks/ridge` when there is no matching file. Missing assets such as `/scripts/map.js` still return 404.
+
+The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display.
 
 ## Build the standalone Linux lab
 

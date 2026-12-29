@@ -13,7 +13,7 @@ Try the included trail guide, then replace `./example` with the directory contai
 ./Mellow-Ladybird --site ./example --engines Gecko Ladybird --zoom 125 --save ./pair.png
 ```
 
-The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
+The page opens at `/case/compare`. Keep assets in the site directory and use relative or root-relative paths. You can follow links to other pages in that directory. For a single-page app, add `--spa` to start at `/` and load `index.html` for routes such as `/walks/ridge`. The lab accepts up to 2,048 files and folders, 16 MiB per file and 64 MiB total. Remove hidden files, special files and links. The lab blocks external requests.
 
 ## Try linked input
 
