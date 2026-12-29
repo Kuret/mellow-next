@@ -300,12 +300,13 @@ def check(directory, system):
 
 
 def guide_options(parser, args, system):
-    enabled = args.guide or args.check_guide
-    if not args.guide and (args.engines or args.zoom is not None):
-        parser.error("Use --guide to select the engines or change the zoom.")
+    window = args.guide or args.verify_guide
+    enabled = window or args.check_guide
+    if not window and (args.engines or args.zoom is not None):
+        parser.error("Use --guide or --verify-guide to choose engines or set the zoom.")
     if enabled and args.alpha:
         parser.error("The trail guide comparison needs the newer Ladybird snapshot.")
-    if not args.guide:
+    if not window:
         return None
     names = args.engines or ["Ladybird", "Chromium"]
     if len(set(names)) != len(names) or len(names) < 2 or "Ladybird" not in names:
@@ -320,11 +321,15 @@ def guide_options(parser, args, system):
     return [",".join(names), str(zoom)]
 
 
-def compare(directory, system, jobs, options):
+def compare(directory, system, jobs, options, *, verify=False):
     binary = directory / "bin" / (GUIDE + (".exe" if system == "Windows" else ""))
     if not binary.is_file():
         raise FileNotFoundError(binary)
     env = dict(os.environ, MELLOW_LADYBIRD_GUIDE=str(binary))
+    if verify:
+        env["MELLOW_GUIDE_VERIFY"] = "1"
+    else:
+        env.pop("MELLOW_GUIDE_VERIFY", None)
     # Keep both the comparison app and its tests out of the packaging tree.
     flags = [
         "--release",
@@ -385,6 +390,11 @@ def main():
         action="store_true",
         help="compare the built-in trail guide in a temporary window",
     )
+    mode.add_argument(
+        "--verify-guide",
+        action="store_true",
+        help="check linked input with each engine in turn, then close the window",
+    )
     parser.add_argument(
         "--engines",
         nargs="+",
@@ -402,7 +412,7 @@ def main():
     system, machine = platform.system(), platform.machine()
     tools = toolchain(system, machine)
     options = guide_options(parser, args, system)
-    guide = args.guide or args.check_guide
+    guide = options is not None or args.check_guide
     if system == "Windows" and not os.getenv("VCINSTALLDIR"):
         parser.error("Use a Visual Studio developer shell with Clang-CL.")
     if system == "Linux" and not shutil.which("bwrap"):
@@ -431,7 +441,7 @@ def main():
                 flush=True,
             )
         if guide:
-            compare(directory, system, args.jobs, options)
+            compare(directory, system, args.jobs, options, verify=args.verify_guide)
 
 
 if __name__ == "__main__":

@@ -71,6 +71,12 @@ On a Mac, check hover in both panes and confirm that each click gets one respons
 
 A separate Linux build from the unmodified snapshot passed three runs of the native check. The first frame arrived in 348–367 ms. On Linux the [helper test](../crates/host/tests/web/ladybird_guide.rs) switched walks at 100%, 125% and 200% display scale. It worked with no HTTP server and made no connection to the guide port. We also ran the window with Chromium and Ladybird. In a separate four-engine test, Ladybird led a hover, a click and scrolling in both directions. The first run paused because the embedded page had a different address from its peers. Mellow now identifies this document by the guide’s exact loopback address. The other comparison checks still reject `about:srcdoc`. Three repeat runs passed on Sway and one on Hyprland.
 
+For an automated run, replace `--guide` with `--verify-guide` in any of the commands above. Keep the test window open and leave the pointer outside it. Each engine takes a turn leading the comparison. The check hovers over the other walk, clicks it once and scrolls the list of stops to the end and back. It checks every pane after each step. The window closes when the check finishes. An extra click, a mismatch or closing the window early fails the run.
+
+This check uses the [same input code](../crates/desktop/src/page/comparison/guide.rs) as the interactive comparison. The [test page](../helpers/ladybird/guide-check.html) reports which walk is selected, how many clicks it received, which button is under the pointer and where the list stopped. It uses a shorter header in small panes. Check window placement and try a physical mouse, keyboard and touchpad separately.
+
+On Linux, all four engines took the lead at 100%, 125% and 200% page zoom on Sway and at 125% on Hyprland. In a short pane, Chromium scrolled 49.3% of the list in one step. The other three panes stopped at the same point. The check now verifies each intermediate scroll position before scrolling again. Closing the window during startup failed the run as expected.
+
 The Rust code passed type checks for Windows and macOS. The native Ladybird build and the window still need testing on those systems. The guide does not add Ladybird to the browser’s saved engine choices.
 
 ## Run the experiment

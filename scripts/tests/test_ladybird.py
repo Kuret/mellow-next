@@ -90,6 +90,11 @@ class LadybirdNative(unittest.TestCase):
         for args in [
             ["--alpha", "--guide"],
             ["--alpha", "--check-guide"],
+            ["--alpha", "--verify-guide"],
+            ["--check-guide", "--verify-guide"],
+            ["--guide", "--verify-guide"],
+            ["--verify-guide", "--engines", "Ladybird", "file:///test"],
+            ["--verify-guide", "--zoom", "201"],
             ["--zoom", "120"],
             ["--check-guide", "--engines", "Gecko"],
             ["--guide", "--zoom", "0"],
@@ -141,6 +146,18 @@ class LadybirdNative(unittest.TestCase):
                     self.assertIn("--target-dir", step.args[0])
                     self.assertNotIn("--profile", step.args[0])
                 with patch.object(sp, "run") as run:
+                    compare(root, system, 2, ["Ladybird,Chromium", "125"], verify=True)
+                    self.assertEqual(len(run.call_args_list), 2)
+                    for step in run.call_args_list:
+                        self.assertEqual(step.kwargs["env"]["MELLOW_GUIDE_VERIFY"], "1")
+                with (
+                    patch.dict(os.environ, MELLOW_GUIDE_VERIFY="1"),
+                    patch.object(sp, "run") as run,
+                ):
+                    compare(root, system, 2, ["Ladybird,Chromium", "100"])
+                    for step in run.call_args_list:
+                        self.assertNotIn("MELLOW_GUIDE_VERIFY", step.kwargs["env"])
+                with patch.object(sp, "run") as run:
                     compare(root, system, 2, None)
                     self.assertEqual(run.call_count, 1)
                 with patch.object(
@@ -154,7 +171,12 @@ class LadybirdNative(unittest.TestCase):
         options = driver["guide_options"]
         parser = Mock()
         defaults = SimpleNamespace(
-            guide=True, check_guide=False, alpha=False, engines=None, zoom=None
+            guide=True,
+            verify_guide=False,
+            check_guide=False,
+            alpha=False,
+            engines=None,
+            zoom=None,
         )
         self.assertEqual(
             options(parser, defaults, "Windows"), ["Ladybird,Chromium", "100"]
@@ -164,6 +186,8 @@ class LadybirdNative(unittest.TestCase):
         self.assertEqual(
             options(parser, defaults, "Linux"), ["Gecko,Ladybird,WebKit", "125"]
         )
+        defaults.guide = False
+        defaults.verify_guide = True
         defaults.engines = ["Ladybird", "WebKit"]
         self.assertEqual(
             options(parser, defaults, "Darwin"), ["Ladybird,WebKit", "125"]
