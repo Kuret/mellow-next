@@ -6,10 +6,11 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
     task::{Context, Poll},
+    time::Instant,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -21,6 +22,7 @@ struct Totals {
     received: AtomicU64,
     sent: AtomicU64,
     connections: AtomicU64,
+    accepted: Mutex<Option<Instant>>,
 }
 
 #[derive(Default, Clone)]
@@ -29,6 +31,21 @@ pub(crate) struct Traffic(Arc<Totals>);
 impl Traffic {
     pub fn listen(&self, listener: TcpListener) -> impl Listener<Addr = SocketAddr> {
         Metered(listener, self.0.clone())
+    }
+
+    // Only attribute a connection time when a single socket was added.
+    pub fn accepted_since(&self, start: Instant, count: u64) -> Option<u128> {
+        let last = self.0.accepted.lock().unwrap();
+        if self.connections() != count + 1 {
+            return None;
+        }
+        (*last)?
+            .checked_duration_since(start)
+            .map(|d| d.as_micros())
+    }
+
+    pub fn connections(&self) -> u64 {
+        self.0.connections.load(Relaxed)
     }
 
     pub fn report(&self) -> io::Result<()> {
@@ -53,7 +70,11 @@ impl Listener for Metered<TcpListener> {
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         let (tcp, addr) = Listener::accept(&mut self.0).await;
         let _ = tcp.set_nodelay(true);
-        self.1.connections.fetch_add(1, Relaxed);
+        {
+            let mut last = self.1.accepted.lock().unwrap();
+            *last = Some(Instant::now());
+            self.1.connections.fetch_add(1, Relaxed);
+        }
         (Metered(tcp, self.1.clone()), addr)
     }
 
@@ -121,6 +142,23 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Metered<T> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn time_first_accept_only_during_an_unambiguous_reconnect() -> io::Result<()> {
+        let stats = Traffic::default();
+        let mut listener = stats.listen(TcpListener::bind("127.0.0.1:0").await?);
+        let addr = listener.local_addr()?;
+        let start = Instant::now();
+        assert_eq!(stats.accepted_since(start, 0), None);
+        for n in 0..2 {
+            let _sender = TcpStream::connect(addr).await?;
+            let _reader = listener.accept().await;
+            assert!(stats.accepted_since(start, n).is_some());
+        }
+        assert_eq!(stats.accepted_since(start, 0), None);
+        assert_eq!(stats.accepted_since(Instant::now(), 1), None);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn counts_completed_bytes_once_across_partial_reads_and_writes() -> io::Result<()> {

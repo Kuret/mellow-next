@@ -148,6 +148,7 @@ pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -
             client.edit(edit(i, client.snapshot().model.as_deref().unwrap()))?;
         }
         let target = offset + start + MISSED;
+        let mut connection = None;
         if queue {
             let state = client.snapshot();
             ensure!(
@@ -160,13 +161,24 @@ pub async fn sidebar(client: Client, traffic: Option<crate::traffic::Traffic>) -
                 lines.next().transpose()?.as_deref() == Some("reconnect"),
                 "Expected a reconnect request."
             );
+            let sockets = traffic.as_ref().map(|t| t.connections());
+            let start = std::time::Instant::now();
             client.set_online(true);
+            until(&client, |s| s.connection == Connection::Connected).await?;
+            connection = Some((sockets, start, start.elapsed().as_micros()));
         }
         let state = until(&client, |s| s.applied == target && s.pending == 0).await?;
         ensure!(
             state.conflicts == 0,
             "Unexpected conflict in display trial."
         );
+        if let Some((sockets, start, live)) = connection {
+            let accepted = sockets.and_then(|count| traffic.as_ref()?.accepted_since(start, count));
+            println!(
+                "Upload {target} {}",
+                serde_json::json!({"accept_us":accepted,"live_us":live,"confirmed_us":start.elapsed().as_micros()})
+            );
+        }
         println!("Applied {}", state.applied);
         io::stdout().flush()?;
     }
