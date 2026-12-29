@@ -1,4 +1,4 @@
-"""Generate a local WebM with visible frame numbers for playback checks."""
+"""Serve a local WebM with visible frame numbers and measure full-screen playback."""
 
 import itertools
 import re
@@ -231,7 +231,7 @@ def receive(reports, expected, timeout):
     if label == "wrong engine":
         raise RuntimeError("The page opened in a different engine.")
     if label != expected:
-        raise RuntimeError(f"Expected the {expected} report but received {label}.")
+        raise RuntimeError(f"Expected the {expected} report, but received {label}.")
     return counts, timestamp
 
 
@@ -242,8 +242,8 @@ def validate(initial, final, samples, rejected, elapsed, seconds, fps):
         b - a for a, b in zip(initial[:4], final[:4], strict=True)
     )
     print(
-        f"The player advanced {media / 1000:.2f} s at {fps} fps. "
-        f"It reported {total} frames, {dropped} drops and {callbacks} presentation callbacks."
+        f"The player’s clock advanced {media / 1000:.2f} s in a {fps} fps clip. "
+        f"It reported {total} frames, {dropped} dropped frames and {callbacks} presentation callbacks."
     )
     if not samples:
         raise RuntimeError("No frame numbers appeared on the display.")
@@ -258,7 +258,7 @@ def validate(initial, final, samples, rejected, elapsed, seconds, fps):
         f"Read {len(samples)} different frames on the display spanning {span} frame intervals. "
         f"The longest gap was {worst * 1000:.0f} ms. "
         f"The largest difference from the playback clock was {drift * 1000:.0f} ms. "
-        f"Unreadable samples {rejected}."
+        f"{rejected} unreadable samples."
     )
     if worst > 0.5 or rejected > 2:
         raise RuntimeError("Playback stalled or the display lost the video.")

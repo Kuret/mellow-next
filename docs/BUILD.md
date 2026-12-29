@@ -182,6 +182,30 @@ for engine in chromium gecko webkit; do
 done
 ```
 
+### Check full-screen playback
+
+The [playback test](../scripts/video-smoke.py) uses FFmpeg with libvpx to generate a silent 1920 × 1080 VP9 clip. A row of black and white squares in the video encodes the frame number. The test samples those squares on the display and compares them with the player’s clock. A page can report that it’s playing even when the picture is frozen.
+
+On Linux, point `MELLOW_BIN` at an extracted desktop build. Install Sway, swaymsg, wtype and grim. For [WebKit](#webkitgtk-on-linux), set `MELLOW_WEBKIT` to the packaged helper and install the matching runtime. For [GPU tests](#chromium-graphics-on-linux), set `MELLOW_TEST_RENDER_NODE` to your GPU’s render node and add `--gpu` to the Chromium or Gecko command.
+
+```sh
+export MELLOW_BIN=/path/to/Mellow-Next
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
+export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
+python3 scripts/video-smoke.py --engine Chromium --fps 60
+python3 scripts/video-smoke.py --engine Gecko --fps 60
+MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit" python3 scripts/video-smoke.py --engine WebKit
+```
+
+For the Windows build, use the desktop ZIP and the [window test](../scripts/windows-ui.py) dependencies listed under [Windows and macOS](#windows-and-macos). Use system Wine for Gecko. To test Chromium with DXVK, set `MELLOW_TEST_RENDER_NODE` and add `--proton "$PROTON_FILES"`.
+
+```sh
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --video Chromium --fps 60
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --video Gecko
+```
+
+Set `--fps` to 24, 30 or 60 and `--seconds` to a value from 5 through 30. By default the test starts one second after entering full screen and samples for eight seconds. It fails if the frame numbers run backwards, the picture stops advancing for more than half a second, the display falls more than half a second behind the playback clock or more than two samples are unreadable. Sampling can miss frames, so the count alone can’t measure the display’s refresh rate. Use the [audio checks](#linux-page-audio) to test sound separately.
+
 ### Gecko graphics on Linux
 
 With [the Linux Gecko helper](#desktop-gecko) installed, set `MELLOW_ACCELERATED=shared` and `MELLOW_GECKO_RENDER_NODE=/dev/dri/renderD129` before launching Mellow Next. Use the render node for your GPU. Mellow Next tries to share GPU buffers for ordinary and passwordless isolated Spaces. Preview and protected Spaces keep using shared memory. Unset `MELLOW_GECKO_RENDER_NODE` and restart to turn off the Gecko experiment.
