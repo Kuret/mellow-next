@@ -4,6 +4,7 @@
 use super::{Row, State};
 use mellow_host::{Button, Host, Input, SiteData, Size, Surface, WebAction, WebEvent};
 use mellow_probe::{Counters, Probe};
+use mellow_sites::Store;
 use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
@@ -162,33 +163,88 @@ impl Check<'_> {
             .await
     }
 
-    async fn exercise(&mut self) -> Result<()> {
-        let mut regular = SiteData::default();
-        self.input(&mut regular).await?;
-        let mut owners = [regular, SiteData::default(), SiteData::default()];
-        for (slot, owner) in owners.iter_mut().enumerate() {
-            self.stage(if slot == 0 {
-                "site data"
-            } else {
-                "Space isolation"
-            });
-            let (id, url) = self.site.storage(slot as u8);
-            let host = self.open(owner, url)?;
-            let read = || self.site.counters(id);
-            visit(&*host, read, Visit::Fresh).await?;
-            if slot == 0 {
-                self.stage("page reload");
-                host.web(WebAction::Reload { fresh: true });
-                visit(&*host, read, Visit::Reloaded).await?;
-            }
+    async fn storage(
+        &self,
+        owner: &mut SiteData,
+        slot: u8,
+        expected: Visit,
+        reload: bool,
+    ) -> Result<()> {
+        let (id, url) = self.site.saved_storage(slot);
+        let host = self.open(owner, url)?;
+        if owner.is_restricted() && (host.can_request_capture() || host.can_inspect()) {
+            return Err("Developer Tools or capture were available");
         }
-        self.stage("new tabs");
-        for (slot, owner) in owners.iter_mut().enumerate() {
-            let (id, url) = self.site.storage(slot as u8);
-            let host = self.open(owner, url)?;
-            visit(&*host, || self.site.counters(id), Visit::Sibling).await?;
+        let read = || self.site.counters(id);
+        visit(&*host, read, expected).await?;
+        if reload {
+            host.web(WebAction::Reload { fresh: true });
+            visit(&*host, read, Visit::Reloaded).await?;
         }
         Ok(())
+    }
+
+    async fn exercise(&mut self) -> Result<()> {
+        // Keep every test generation under a fresh directory, even when
+        // exercising the real on-disk store. The caller can cancel at any await.
+        let temp = tempfile::Builder::new()
+            .prefix("mellow-check-")
+            .tempdir()
+            .map_err(|_| "couldn’t create a test folder")?;
+        let reserve = || {
+            Store::reserve(temp.path(), mellow_model::Id::new_v4())
+                .map_err(|_| "couldn’t create a test profile")
+        };
+        let mut stores = [reserve()?, reserve()?, reserve()?];
+        // The optional Chromium build is not offered in protected Spaces.
+        // For that helper use two distinct passwordless isolated Spaces.
+        let restrict_last = self.row.engine != "Chromium + uBO";
+        let open_all = |stores: &[Store; 3]| {
+            [
+                SiteData::saved(stores[0].clone()),
+                SiteData::saved(stores[1].clone()),
+                if restrict_last {
+                    SiteData::restricted(Some(stores[2].clone()))
+                } else {
+                    SiteData::saved(stores[2].clone())
+                },
+            ]
+        };
+        let mut owners = open_all(&stores);
+        self.input(&mut owners[0]).await?;
+        self.stage("site data and reload");
+        self.storage(&mut owners[0], 0, Visit::Fresh, true).await?;
+        self.stage("isolated Spaces");
+        self.storage(&mut owners[1], 1, Visit::Fresh, false).await?;
+        self.storage(&mut owners[2], 2, Visit::Fresh, false).await?;
+        self.stage("new tabs");
+        for (slot, owner) in owners.iter_mut().enumerate() {
+            self.storage(owner, slot as u8, Visit::Sibling, false)
+                .await?;
+        }
+        self.stage("saving profiles");
+        drop(owners.each_mut().map(SiteData::retire));
+        self.stage("reopening profiles");
+        owners = open_all(&stores);
+        for (slot, owner) in owners.iter_mut().enumerate() {
+            self.storage(owner, slot as u8, Visit::Reopened, false)
+                .await?;
+        }
+        self.stage("clearing an isolated Space");
+        drop(owners[1].retire());
+        let next = reserve()?;
+        stores[1].erase().map_err(|_| "couldn’t clear site data")?;
+        stores[1] = next;
+        owners[1] = SiteData::saved(stores[1].clone());
+        self.storage(&mut owners[1], 1, Visit::Fresh, false).await?;
+        self.stage("other Spaces after clearing");
+        self.storage(&mut owners[2], 2, Visit::Sibling, false)
+            .await?;
+        self.storage(&mut owners[0], 0, Visit::Sibling, false)
+            .await?;
+        self.stage("removing test profiles");
+        drop(owners.each_mut().map(SiteData::retire));
+        temp.close().map_err(|_| "couldn’t remove the test folder")
     }
 }
 
@@ -197,20 +253,29 @@ enum Visit {
     Fresh,
     Reloaded,
     Sibling,
+    Reopened,
 }
 
 impl Visit {
     fn observed(self, c: Counters) -> Result<bool> {
-        let (fresh, restored, reused) = match self {
-            Self::Fresh => (1, 0, 0),
-            Self::Reloaded => (1, 1, 1),
-            Self::Sibling => (0, 1, 0),
+        let (fresh, restored, reused, session) = match self {
+            Self::Fresh => (1, 0, 0, 0),
+            Self::Reloaded => (1, 1, 1, 1),
+            Self::Sibling => (0, 1, 0, 1),
+            Self::Reopened => (0, 1, 0, 0),
         };
         if c.leaks != 0 {
             return Err("data crossed Spaces");
         }
         if c.ready < fresh + restored {
             return Ok(false);
+        }
+        if c.reused_session != session {
+            return Err(if session == 0 {
+                "session cookie survived"
+            } else {
+                "missing session cookie"
+            });
         }
         if (c.ready, c.stored, c.fresh, c.restored, c.reused_tab)
             != (fresh + restored, fresh + restored, fresh, restored, reused)
@@ -253,6 +318,10 @@ mod tests {
         assert!(Visit::Sibling.observed(c).is_err());
         c.fresh = 0;
         c.restored = 1;
+        assert!(Visit::Sibling.observed(c).is_err());
+        assert_eq!(Visit::Reopened.observed(c), Ok(true));
+        c.reused_session = 1;
+        assert!(Visit::Reopened.observed(c).is_err());
         assert_eq!(Visit::Sibling.observed(c), Ok(true));
         c.reused_tab = 1;
         assert!(Visit::Sibling.observed(c).is_err());

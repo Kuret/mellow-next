@@ -89,7 +89,7 @@ impl Checks {
 
     pub fn summary(&self) -> String {
         match self.state {
-            State::Idle => return "Mellow tests scrolling, typing and site data with local pages and temporary profiles. Results stay on this device.".into(),
+            State::Idle => return "Mellow tests scrolling, typing and saved site data on local pages. It creates temporary profiles on disk. Results stay on this device.".into(),
             State::Running if self.rows.is_empty() => return "Starting local checks…".into(),
             State::Cancelling => return "Closing test pages…".into(),
             State::Cancelled => return "Checks cancelled.".into(),
