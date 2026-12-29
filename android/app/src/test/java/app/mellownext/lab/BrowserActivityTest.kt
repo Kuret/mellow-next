@@ -78,8 +78,9 @@ class BrowserActivityTest {
                                 compose.onAllNodes(change).fetchSemanticsNodes().isNotEmpty()
                             }
                             compose.onNode(change).performClick()
+                            compose.onNode(hasText("Current") and hasText(name)).assertIsDisplayed()
                             compose
-                                .onNodeWithText("Current\n$name\n\nMy change\nFerry at dawn")
+                                .onNode(hasText("My change") and hasText("Ferry at dawn"))
                                 .assertIsDisplayed()
                         }
                         open(Card.Sync, "South crossing")

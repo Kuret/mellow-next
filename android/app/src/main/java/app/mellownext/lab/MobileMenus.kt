@@ -112,6 +112,20 @@ internal fun Note(value: String) {
 }
 
 @Composable
+private fun ReviewValue(label: String, value: String) {
+    val p = LocalShades.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 7.dp).semantics(
+            mergeDescendants = true
+        ) {},
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, color = p.sub, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = p.ink, fontSize = 16.sp, lineHeight = 22.sp)
+    }
+}
+
+@Composable
 internal fun EditReviewOptions(state: BrowserState, list: Boolean = false) {
     val side = state.side
     if (side.locked || (!list && side.conflicts == 0uL)) return
@@ -333,7 +347,9 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.ResolveEdit ->
                     sheet.review?.let { choice ->
                         if (choice.space == side.spaceId && !side.locked) {
-                            Note("Current\n${choice.current}\n\nMy change\n${choice.mine}")
+                            ReviewValue("Current", choice.current)
+                            ReviewValue("My change", choice.mine)
+                            Divider()
                             Option(R.drawable.ic_check, "Keep current") {
                                 state.resolveEdit(choice, false)
                             }
