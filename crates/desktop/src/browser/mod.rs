@@ -5,6 +5,7 @@ mod address_move;
 mod capture;
 mod close;
 mod command;
+mod connectivity;
 mod devices;
 mod dialog;
 mod downloads;
@@ -88,6 +89,7 @@ pub struct Browser {
     parked: isolated::Parked,
     space_swipe: workspaces::Swipe,
     core: Arc<Session>,
+    connectivity: Option<connectivity::Watch>,
     preview: Option<preview::Preview>,
     linked: Option<Box<mellow_desktop::page::comparison::Comparison>>,
     sidebar: Sidebar,
@@ -198,6 +200,7 @@ impl Browser {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             login: vault::Watch::start(&core, cx.background_executor()),
             core,
+            connectivity: None,
             inbox,
             closing: None,
             activated: window.is_window_active(),
@@ -560,6 +563,17 @@ impl Browser {
         {
             self.close_partition(cx);
             return 16;
+        }
+        if self.sidebar.paired {
+            if self
+                .connectivity
+                .get_or_insert_with(connectivity::Watch::start)
+                .poll()
+            {
+                self.ordinary_core().unwrap_or(&self.core).resume_sync();
+            }
+        } else {
+            self.connectivity = None;
         }
         if self.core.revision() != self.revision {
             self.update_side(cx);
