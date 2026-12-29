@@ -304,7 +304,7 @@ def guide_options(parser, args, system):
     if not args.guide and (args.engines or args.zoom is not None):
         parser.error("Use --guide to select the engines or change the zoom.")
     if enabled and args.alpha:
-        parser.error("The interactive guide needs the newer Ladybird snapshot.")
+        parser.error("The trail guide comparison needs the newer Ladybird snapshot.")
     if not args.guide:
         return None
     names = args.engines or ["Ladybird", "Chromium"]
@@ -313,7 +313,7 @@ def guide_options(parser, args, system):
             "Choose Ladybird and at least one other engine. List each engine once."
         )
     if system != "Linux" and "WebKit" in names:
-        parser.error("This guide can compare WebKit only on Linux.")
+        parser.error("This comparison can include WebKit only on Linux.")
     zoom = args.zoom if args.zoom is not None else 100
     if not 50 <= zoom <= 200:
         parser.error("Choose a zoom level from 50% to 200%.")
@@ -378,7 +378,7 @@ def main():
     mode.add_argument(
         "--check-guide",
         action="store_true",
-        help="test the guide helper without opening a window",
+        help="test the Ladybird guide helper without opening a window",
     )
     mode.add_argument(
         "--guide",

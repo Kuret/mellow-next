@@ -1,4 +1,4 @@
-"""Embed the bundled walk in the native comparison helper."""
+"""Embed the bundled trail guide in the native comparison helper."""
 
 import sys
 from base64 import b64encode
