@@ -1,0 +1,55 @@
+package app.mellownext.lab
+
+import app.mellownext.core.Session
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class StorageTrialTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun geckoContextLifetimes() = checkAssignments(Engine.Gecko)
+
+    @Test fun chromiumProfileLifetimes() = checkAssignments(Engine.Chromium)
+
+    private fun checkAssignments(engine: Engine) = runBlocking {
+        Session.open(folder.newFolder().path, null).use { session ->
+            val known = mutableSetOf<String>()
+            val visits = mutableSetOf<String>()
+            val retired = mutableSetOf<String>()
+            StorageTrial(
+                    session,
+                    engine,
+                    erase = { sites, _ ->
+                        assertTrue(retired.add(sites.key))
+                        true
+                    },
+                ) { tab, page, restored ->
+                    assertTrue(visits.add(page.id))
+                    assertEquals(page.url, tab.url)
+                    val sites = tab.sites
+                    val partition = tab.partition
+                    assertEquals(partition?.protectedSpace == true, sites == null)
+                    assertFalse(sites?.key in retired)
+                    val store =
+                        when (engine) {
+                            Engine.Gecko -> {
+                                assertEquals(partition?.context, tab.privateContext)
+                                tab.privateContext ?: checkNotNull(sites).gecko
+                            }
+                            Engine.Chromium -> {
+                                assertNull(tab.privateContext)
+                                partition?.let { checkNotNull(it.profile) }
+                                    ?: checkNotNull(sites).webView
+                            }
+                        }
+                    assertEquals(restored, !known.add(store))
+                }
+                .run()
+            assertEquals(16, visits.size)
+            assertEquals(if (engine == Engine.Gecko) 2 else 3, retired.size)
+        }
+    }
+}
