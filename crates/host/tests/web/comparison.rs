@@ -11,6 +11,10 @@ struct Pair {
 
 impl Pair {
     fn new(url: &str) -> Result<Self> {
+        Self::with_corner(url, [0xd0, 0x70, 0x14, 0xff])
+    }
+
+    fn with_corner(url: &str, bgra: [u8; 4]) -> Result<Self> {
         let chromium = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
         assert!(!chromium.can_inspect());
         assert!(!chromium.can_request_capture());
@@ -23,7 +27,7 @@ impl Pair {
         ];
         for tab in &mut tabs {
             tab.address(url, true)?;
-            tab.paint(|f| f.pixels[0..4] == [0xd0, 0x70, 0x14, 0xff])?;
+            tab.paint(|f| f.pixels[0..4] == bgra)?;
             tab.host.web(A::Focus(true));
         }
         Ok(Self {
@@ -138,6 +142,43 @@ impl Pair {
         assert!(self.replay.stop(0, Reason::Paused).is_empty());
         assert!(self.replay.resume(pane));
     }
+}
+
+// Use the same positions and page reports as Mellow Checks on Android.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires Chromium and Gecko"]
+async fn mobile_linked_input() -> Result<()> {
+    let site = mellow_probe::Probe::start().await?;
+    let (_, url) = site.linked();
+    let mut pair = Pair::with_corner(&url, [0xf1, 0xf4, 0xf4, 0xff])?;
+    pair.title("Linked 0 top")?;
+    for (leader, taps, before, dy, after) in
+        [(0, 1, "top", 600, "bottom"), (1, 2, "bottom", -600, "top")]
+    {
+        pair.change_leader(leader);
+        pair.apply(0.25, 0.2, Action::Press)?;
+        pair.apply(0.25, 0.2, Action::Release)?;
+        pair.title(&format!("Linked {taps} {before}"))?;
+        pair.scroll(dy)?;
+        pair.title(&format!("Linked {taps} {after}"))?;
+        pair.send(Point::from_ratio(0.75, 0.2).unwrap(), Action::Press)?;
+        assert_eq!(
+            pair.replay.stopped(),
+            Some(Stopped {
+                pane: leader,
+                reason: Reason::Sensitive
+            })
+        );
+    }
+    for tab in &mut pair.tabs {
+        tab.seen.extend(tab.host.events());
+        assert!(
+            !tab.seen
+                .iter()
+                .any(|e| matches!(e, E::Title { title, .. } if title == "Field touched"))
+        );
+    }
+    Ok(())
 }
 
 #[test]
