@@ -173,7 +173,10 @@ impl GuideCheck {
                 if !scene.can_inspect() {
                     return Ok(false);
                 }
-                ensure!(scene.inspect(true), "Couldn’t start a guide frame capture.");
+                ensure!(
+                    scene.inspect(true),
+                    "Couldn’t start capturing the guide frames."
+                );
                 Step::Capture
             }
             Step::Capture => {
@@ -192,13 +195,13 @@ impl GuideCheck {
                         pane.size
                             .accepts(mellow_host::Size::new(frame.width, frame.height))
                             && marked_frame(frame),
-                        "{} didn’t show both color markers at the expected scale ({} × {}).",
+                        "{} didn’t show both corner colors at the expected frame size ({} × {}).",
                         pane.engine,
                         frame.width,
                         frame.height
                     );
                 }
-                println!("Every captured frame showed both colors at the expected scale.");
+                println!("Every captured frame had the expected size and both corner colors.");
                 Step::Return
             }
             Step::Return => {

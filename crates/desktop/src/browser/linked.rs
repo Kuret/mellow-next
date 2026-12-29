@@ -372,9 +372,7 @@ impl Browser {
                     .px(px(10.))
                     .text_size(px(12.))
                     .text_color(p.danger)
-                    .child(
-                        "Couldn’t compare these frames. Try again after both panes finish loading.",
-                    ),
+                    .child("Couldn’t capture a frame from every pane. Try again."),
             );
         }
         if !short {
