@@ -10,6 +10,8 @@ pub use guide::GuideCheck;
 mod steps;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 pub use steps::SiteSteps;
+mod difference;
+pub use difference::Inspection;
 mod measurement;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod web_policy;
@@ -347,6 +349,7 @@ pub struct Comparison {
     pub char_key: Option<(u16, u32)>,
     pub edited: bool,
     pub site_input: bool,
+    inspection: Option<Inspection>,
     original: String,
     start: Instant,
     mismatch: Option<Instant>,
@@ -387,6 +390,7 @@ impl Comparison {
             engines,
             panes,
             site_input,
+            inspection: None,
             original: url,
             start: Instant::now(),
             focus: leader,
@@ -413,6 +417,7 @@ impl Comparison {
     }
 
     pub fn close(&mut self, cx: &mut App) {
+        self.exit_inspection(cx);
         for pane in &mut self.panes {
             pane.close(cx);
         }
@@ -430,6 +435,9 @@ impl Comparison {
         self.panes.iter().all(Pane::ready) && self.diverged().is_none()
     }
     pub fn interactive(&self, pane: usize) -> bool {
+        if self.inspection.is_some() {
+            return false;
+        }
         if self.linked() {
             pane == self.leader() && self.can_link()
         } else {
@@ -467,7 +475,7 @@ impl Comparison {
         self.replay.separate();
     }
     pub fn resume(&mut self, leader: usize) {
-        if self.pressed.is_some() || !self.can_link() {
+        if self.inspection.is_some() || self.pressed.is_some() || !self.can_link() {
             return;
         }
         self.pause(self.leader(), Reason::Paused);
@@ -515,7 +523,7 @@ impl Comparison {
 
     pub fn set_zoom(&mut self, percent: u16) {
         let zoom = percent.clamp(50, 200);
-        if zoom == self.zoom {
+        if self.inspection.is_some() || zoom == self.zoom {
             return;
         }
         self.invalidate(self.leader(), Reason::Layout);
@@ -664,7 +672,7 @@ impl Comparison {
     }
 
     pub fn navigate_key(&mut self, key: Key) {
-        if self.linked() {
+        if self.inspection.is_none() && self.linked() {
             self.gesture(self.leader(), Point::default(), Action::Navigation(key));
         }
     }
@@ -676,7 +684,8 @@ impl Comparison {
             // The input overlay only supplies checked gestures to AppKit.
             return None;
         }
-        (!self.linked()
+        (self.inspection.is_none()
+            && !self.linked()
             && !self.waiting()
             && (pane.engine != "Ladybird" || self.site_input)
             && !pane.failed
@@ -693,7 +702,7 @@ impl Comparison {
     }
 
     pub fn independent(&self, action: Web) {
-        if self.linked() || self.waiting() {
+        if self.inspection.is_some() || self.linked() || self.waiting() {
             return;
         }
         let pane = &self.panes[self.focus];
