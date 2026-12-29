@@ -298,6 +298,43 @@ def replay(root, command, site):
                     f"{name} expected {color} in all panes. Saw {colors}."
                 )
 
+    # Synthetic responses must work as same-origin requests. No page or
+    # renderer can read the entire manifest through the static server.
+    api = root / "api sample"
+    api.mkdir()
+    responses = root / "test responses.json"
+    responses.write_text("""
+        {
+          "/api/stops?walk=ridge": {"json": ["North", "South"]},
+          "/api/details": {"status": 503, "json": {"reason": "Offline"}},
+          "/api/note": {"status": 204}
+        }
+    """)
+    (api / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Offline results</title>
+        <body style="background:#ae4410"><script>
+        async function check() {
+            const url = '/api/stops?walk=ridge'
+            const stops = await fetch(url)
+            if (!stops.ok || (await stops.json())[1] !== 'South') return
+            const meta = await fetch(url, {method: 'HEAD'})
+            if (meta.status !== 200 || await meta.text() !== '') return
+            const details = await fetch('/api/details')
+            if (details.status !== 503 || (await details.json()).reason !== 'Offline') return
+            const note = await fetch('/api/note')
+            if (note.status !== 204 || await note.text() !== '') return
+            const unmatched = await fetch('/api/stops?walk=lake')
+            if (unmatched.status !== 404) return
+            const manifest = await fetch('/.mellow-responses')
+            if (manifest.status !== 404) return
+            document.body.style.background = '#0a7155'
+        }
+        check().catch(() => document.body.style.background = '#a82535')
+        </script>
+    """)
+    run("responses", api, ["wait 400"], "0a7155", "--spa", "--responses", responses)
+    print("All four panes received the expected offline responses.")
+
     # The one-level change covers the whole page only in Ladybird. It
     # should stay below the default threshold outside the 50×60 marker.
     pixels = root / "pixels"
