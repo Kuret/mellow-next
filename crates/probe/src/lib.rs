@@ -28,6 +28,9 @@ pub struct Counters {
     pub video: u32,
     pub keystrokes: u32,
     pub stored: u32,
+    pub fresh: u32,
+    pub restored: u32,
+    pub reused_tab: u32,
     pub cosmetic: u32,
     pub scriptlet: u32,
     pub engine_major: u32,
@@ -256,8 +259,25 @@ async fn worker_redirected(
 async fn audit(
     State(v): State<Visits>,
     Path((id, event)): Path<(Uuid, String)>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<Counters>, StatusCode> {
+    // The test page reports its previous values before writing a cookie.
+    // Count a clean or fully restored visit only when the server agrees.
+    // Never log or return cookie values.
+    let marker = || {
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|header| header.to_str().ok())
+            .flat_map(|line| line.split(';'))
+            .filter_map(|pair| pair.trim().strip_prefix("probe="))
+    };
     let visit: fn(&mut Counters) = match event.as_str() {
+        "fresh" if marker().next().is_none() => |c| c.fresh += 1,
+        "restored-ordinary" if marker().eq(["ordinary"]) => |c| c.restored += 1,
+        "restored-isolated" if marker().eq(["isolated"]) => |c| c.restored += 1,
+        "fresh" | "restored-ordinary" | "restored-isolated" => |_| {},
+        "reused-tab" => |c| c.reused_tab += 1,
         "ready" => |c| c.ready += 1,
         "click" => |c| c.clicks += 1,
         "leak" => |c| c.leaks += 1,
@@ -290,6 +310,34 @@ mod tests {
         assert_eq!(engine_major("Gecko/20100101 Firefox/162.0"), Some(162));
         assert_eq!(engine_major("AppleWebKit/605.1.15"), Some(605));
         assert_eq!(engine_major("unknown"), None);
+    }
+
+    #[tokio::test]
+    async fn a_storage_report_must_agree_with_the_request_cookie() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.open(false);
+        let router = routes(run.visits.clone());
+        for (event, cookie, fresh, restored) in [
+            ("fresh", "other=unrelated", 1, 0),
+            ("fresh", "probe=ordinary", 1, 0),
+            ("restored-ordinary", "probe=isolated", 1, 0),
+            ("restored-ordinary", "probe=ordinary; probe=isolated", 1, 0),
+            ("restored-isolated", "other=probe=isolated", 1, 0),
+            ("restored-ordinary", "other=x; probe=ordinary", 1, 1),
+            ("restored-isolated", "probe=isolated; other=x", 1, 2),
+            ("reused-tab", "probe=isolated", 1, 2),
+        ] {
+            let req = Request::builder()
+                .uri(format!("/audit/{id}/{event}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let result = run.counters(id).unwrap();
+            assert_eq!((result.fresh, result.restored), (fresh, restored));
+        }
+        assert_eq!(run.counters(id).unwrap().reused_tab, 1);
     }
 
     #[tokio::test]

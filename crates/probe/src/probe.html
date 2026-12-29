@@ -79,13 +79,19 @@ async function storage() {
     request.onerror=()=>reject(request.error)
   })
   db.close()
+  const restored=previous.every(v=>v===name)
+  const fresh=previous.every(v=>v==null)
+  if(restored) await signal('restored-'+name)
+  if(fresh) await signal('fresh')
+  if(sessionStorage.getItem('probe')) await signal('reused-tab')
+  sessionStorage.setItem('probe',name)
   localStorage.setItem('probe',name)
   document.cookie='probe='+name+'; Path=/; SameSite=Strict'
   const leak=previous.some(v=>v && v!==name)
   if(leak) await signal('leak')
   const saved=written===name && localStorage.getItem('probe')===name && document.cookie.includes('probe='+name)
   if(saved) await signal('stored')
-  label('storage',leak?'Crossed Spaces':!saved?'Unavailable':previous.every(Boolean)?'Same Space':'Fresh',saved&&!leak)
+  label('storage',leak?'Crossed Spaces':!saved?'Unavailable':restored?'Same Space':fresh?'Fresh':'Partial',saved&&!leak&&(restored||fresh))
 }
 let reported=false
 function cosmetic(){
