@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Record startup DNS lookups from a packaged Linux engine check on loopback only."""
+
 import argparse
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 # The region service, sponsored tiles and add-on catalog are unnecessary for
 # Mellow's chrome. Do not treat security data or filter updates as ads.
-UNEXPECTED = {"location.services.mozilla.com", "ads.mozilla.org", "services.addons.mozilla.org"}
+UNEXPECTED = {
+    "location.services.mozilla.com",
+    "ads.mozilla.org",
+    "services.addons.mozilla.org",
+}
 CONTROL = "mellow-resolver-check.invalid"
 
 
@@ -25,7 +30,7 @@ def question(data):
         if size > 63 or end + size >= len(data):
             return None
         end += 1
-        label = data[end:end + size]
+        label = data[end : end + size]
         if not label.replace(b"-", b"").isalnum():
             return None
         labels.append(label.decode("ascii").lower())
@@ -33,7 +38,7 @@ def question(data):
     if not labels or end + 5 > len(data) or end - 12 >= 255:
         return None
     # Return NXDOMAIN. Never forward a request, even for the control name.
-    reply = data[:2] + b"\x81\x83\0\1" + bytes(6) + data[12:end + 5]
+    reply = data[:2] + b"\x81\x83\0\1" + bytes(6) + data[12 : end + 5]
     return ".".join(labels), reply
 
 
@@ -44,7 +49,9 @@ def isolate(uid, gid):
         raise SystemExit("The DNS check needs Linux with Python 3.12 or later.")
     before = os.readlink("/proc/self/ns/net")
     os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
-    if os.readlink("/proc/self/ns/net") == before or socket.if_nameindex() != [(1, "lo")]:
+    if os.readlink("/proc/self/ns/net") == before or socket.if_nameindex() != [
+        (1, "lo")
+    ]:
         raise SystemExit("The DNS check needs a network namespace with only loopback.")
     Path("/proc/self/uid_map").write_text(f"0 {uid} 1\n")
     Path("/proc/self/setgroups").write_text("deny\n")
@@ -54,15 +61,56 @@ def isolate(uid, gid):
 
 def sandbox(package, root, uid, gid):
     args = [
-        "bwrap", "--clearenv", "--unshare-all", "--share-net",
-        "--uid", str(uid), "--gid", str(gid), "--new-session", "--die-with-parent",
-        "--hostname", "mellow-startup",
-        "--ro-bind", "/usr", "/usr", "--ro-bind", "/sys", "/sys",
-        "--ro-bind", "/etc/fonts", "/etc/fonts", "--proc", "/proc", "--dev", "/dev",
-        "--tmpfs", "/tmp", "--tmpfs", "/run", "--dir", "/tmp/home", "--dir", "/run/test",
-        "--ro-bind", str(package), "/kit", "--chdir", "/tmp",
-        "--setenv", "XDG_RUNTIME_DIR", "/run/test", "--setenv", "HOME", "/tmp/home",
-        "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8",
+        "bwrap",
+        "--clearenv",
+        "--unshare-all",
+        "--share-net",
+        "--uid",
+        str(uid),
+        "--gid",
+        str(gid),
+        "--new-session",
+        "--die-with-parent",
+        "--hostname",
+        "mellow-startup",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind",
+        "/sys",
+        "/sys",
+        "--ro-bind",
+        "/etc/fonts",
+        "/etc/fonts",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/run",
+        "--dir",
+        "/tmp/home",
+        "--dir",
+        "/run/test",
+        "--ro-bind",
+        str(package),
+        "/kit",
+        "--chdir",
+        "/tmp",
+        "--setenv",
+        "XDG_RUNTIME_DIR",
+        "/run/test",
+        "--setenv",
+        "HOME",
+        "/tmp/home",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
     ]
     for path in (Path("/bin"), Path("/lib"), Path("/lib64")):
         if path.is_symlink():
@@ -89,7 +137,7 @@ def run(dns, command, timeout):
                     raise TimeoutError("The offline engine check timed out.")
                 try:
                     data, peer = dns.recvfrom(4096)
-                except socket.timeout:
+                except TimeoutError:
                     continue
                 request = question(data)
                 if request:
@@ -128,12 +176,15 @@ def main():
         raise SystemExit(f"The renderer check exited with status {code}.")
     blocked = unexpected(names)
     if blocked:
-        raise SystemExit("Unexpected startup lookups for " + ", ".join(sorted(blocked)) + ".")
+        raise SystemExit(
+            "Unexpected startup lookups for " + ", ".join(sorted(blocked)) + "."
+        )
 
 
 def unexpected(names):
     return {
-        name for name in names
+        name
+        for name in names
         if any(name == host or name.endswith("." + host) for host in UNEXPECTED)
     }
 
