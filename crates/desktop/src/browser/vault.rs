@@ -2,6 +2,10 @@
 //! pages, storage, callbacks and Session move together when switching.
 mod clipboard;
 mod link;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(super) use self::linux::Watch;
 mod password;
 mod view;
 #[cfg(windows)]

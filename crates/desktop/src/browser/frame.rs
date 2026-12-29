@@ -248,6 +248,8 @@ impl Browser {
         }
         #[cfg(windows)]
         self.sync_windows_capture(w, cx);
+        #[cfg(target_os = "linux")]
+        self.check_linux_lock(cx);
         self.update_presentation(w);
         self.review_typing();
         self.review_composition(w);
