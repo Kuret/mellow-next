@@ -328,6 +328,25 @@ A [separate writer](BUILD.md#time-an-offline-upload) queued 200 edits offline. O
 
 With 45 ms delay, 5 ms jitter and 0.4% packet loss, nine of 400 trials with the larger window took at least a second. Six had already taken that long when the relay accepted the TCP connection. The client now starts a second TCP attempt after 250 ms if the first is still pending. Only the winner starts TLS or sends a request. In a repeat with 200 trials per window count, the relay accepted every connection within 395 ms. Eight uploads still took at least a second. The slowest took 1,182.75 ms, down from 1,776.14 ms. Random loss affects different packets in each run.
 
+#### Direct TLS
+
+The [direct TLS trials](BUILD.md#time-an-offline-upload) used fresh device credentials, a pinned relay and 200 edits per reconnect. A **resume** brings a browser back after it missed 200 edits. An **upload** reconnects the writer with 200 queued edits. We timed the last visible change in each case. The tests ran on one Linux host with private Hyprland displays.
+
+| Link | Windows | Trials of each kind | Resume p95 | Slowest resume | Upload p95 | Slowest upload | Uploads ≥1 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100–150 ms round trip | 2 | 100 | 484.72 ms | 507.20 ms | 633.02 ms | 670.85 ms | 0 |
+| 100–150 ms round trip | 5 | 100 | 505.41 ms | 530.56 ms | 653.00 ms | 667.24 ms | 0 |
+| 45 ms delay, 5 ms jitter, 0.4% loss | 2 | 200 | 607.31 ms | 982.88 ms | 712.23 ms | 1,039.74 ms | 1 |
+| 45 ms delay, 5 ms jitter, 0.4% loss | 5 | 200 | 586.38 ms | 931.61 ms | 864.32 ms | 1,015.43 ms | 3 |
+
+The relay and clients now send edits that are already waiting in one write when possible. A single edit goes out immediately. Before this change, 23 of 400 uploads in the packet loss test took at least a second. In the repeat, four did. Three of those took over 700 ms to establish a live session. In the fourth, the writer had confirmation at 601 ms and the last sidebar updated at 1,008 ms. Random loss varies between runs.
+
+We also [ran the Windows build under Wine with Linux](BUILD.md#time-windows-under-wine-with-linux) at 100–150 ms round trip over direct TLS. With one other window, p95 across 200 opens and closes was 205.51 ms in Chromium. With four other windows it was 246.13 ms in Gecko. Across the five windows, the slowest of 100 resumes was 620.17 ms and the slowest of 100 uploads was 783.58 ms. Native Windows and mobile timing still need hardware tests.
+
+#### Hidden sidebars
+
+We [hid the receiving sidebar](BUILD.md#check-a-hidden-sidebar) before opening or closing a tab on another window. One second later we revealed it. The first nonblank capture showed the current list in all 200 trials over direct TLS with 100–150 ms simulated round trips. The p95 from the shortcut to that capture was 48.14 ms with two Gecko windows and 66.25 ms with five Chromium windows and a collapsed folder of 10,000 tabs. These times measure the reveal. A capture can miss the first frame on screen.
+
 #### Sync with a suspended page helper
 
 In a [five-window test](BUILD.md#time-sync-while-a-page-helper-is-suspended), the test suspended the page helper in the window that opened the tabs for 12 seconds before the first drag. We added a simulated 100–150 ms round trip per window. The helper stayed suspended for 12 edits across two rounds in each engine. All five sidebars showed both moves, the new order, the split and both closes in each round. The slowest other sidebar updated within 184.81 ms with Chromium and 199.62 ms with Gecko. Neither run reconnected to the relay.
