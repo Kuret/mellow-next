@@ -665,6 +665,7 @@ def observe_failure(loads, path):
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
     stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
+    hidden=False,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
@@ -833,7 +834,12 @@ def trial(
                 f"move {closer * WIDTH + 74} {137 + STEP * offset} {WIDTH * count} {HEIGHT}",
             ),
             middle=lambda: control(pointer, "middle"),
+            toggle=wayland_toggle if hidden else None,
         )
+
+
+def wayland_toggle():
+    checked("wtype", "-M", "ctrl", "-k", "b", "-m", "ctrl")
 
 
 def wayland_enter():
@@ -861,6 +867,63 @@ def wayland_finder(value):
     )
 
 
+def collapsed(rows):
+    # The test site is solid blue below its title. The empty start page
+    # has no text at either tab position.
+    return all(len(row) < 10 for row in rows)
+
+
+def reveal_action(
+    trace, number, source, kind, templates, send, metadata, *, sample, hidden, focus, toggle
+):
+    """Time the first nonblank sidebar capture separately from delivery."""
+    count = len(templates)
+    opened = kind == "open"
+    dispatched = time.monotonic_ns()
+    send()
+    time.sleep(max(0, 1 - (time.monotonic_ns() - dispatched) / 1e9))
+    focus(hidden)
+    _, _, before = sample(count)
+    if not collapsed(before[hidden]):
+        raise RuntimeError("The test sidebar reopened before the shortcut.")
+    missing = [
+        i + 1 for i, row in enumerate(before)
+        if i != hidden and not visible(templates[i], row, opened)
+    ]
+    start = time.monotonic_ns()
+    toggle()
+    captures = 0
+    while True:
+        end, cost, frame = sample(count)
+        elapsed = (end - start) // 1000
+        captures += 1
+        row = frame[hidden]
+        if not collapsed(row) or elapsed >= TIMEOUT_US:
+            break
+    current = visible(templates[hidden], row, opened)
+    stale = visible(templates[hidden], row, not opened)
+    result = {
+        **metadata,
+        "action": number,
+        "kind": kind,
+        "clients": count,
+        "sender": source + 1,
+        "receiver": hidden + 1,
+        "hidden_us": (start - dispatched) // 1000,
+        "reveal_us": None if collapsed(row) else elapsed,
+        "capture_us": cost,
+        "samples": captures,
+        "timeout": collapsed(row),
+        "first_capture": "current" if current else "stale" if stale else "unreadable",
+        "other_windows_behind": missing,
+    }
+    trace.write(json.dumps(result) + "\n")
+    trace.flush()
+    if not current or missing:
+        raise RuntimeError("A sidebar missed the edit during the reveal test.", result)
+    return result
+
+
 def pair_trials(
     trace,
     pairs,
@@ -876,19 +939,31 @@ def pair_trials(
     destination,
     position,
     middle,
+    toggle=None,
 ):
     count = len(templates)
     base, loads = article
     engine = metadata["engine"]
     results = []
+
+    def hide(peer):
+        if toggle is None:
+            return {}
+        focus(peer)
+        toggle()
+        wait_for(lambda: collapsed(sample(count)[2][peer]))
+        return {"hidden": peer, "focus": focus, "toggle": toggle}
+
+    measure = reveal_action if toggle is not None else measure_action
     for i in range(pairs):
         source = i % count
         closer = destination(i, source, count)
+        receiver = hide(closer)
         focus(source)
         # Prepare the text before starting the timer. The measured
         # command is Enter, including launching the virtual input tool.
         finder(f"{base}/trail-{i + 1}")
-        record = measure_action(
+        record = measure(
             trace,
             2 * i + 1,
             source,
@@ -897,6 +972,7 @@ def pair_trials(
             enter,
             metadata,
             sample=sample,
+            **receiver,
         )
         results.append(record)
         # Page title and loading are outside the sync clock. Wait until
@@ -909,10 +985,11 @@ def pair_trials(
         )
         if len(loads) != i + 1 or loads[-1] != (i + 1, engine):
             raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
+        receiver = hide(source)
         focus(closer)
         position(closer)
         time.sleep(0.075)
-        record = measure_action(
+        record = measure(
             trace,
             2 * i + 2,
             closer,
@@ -921,6 +998,7 @@ def pair_trials(
             middle,
             metadata,
             sample=sample,
+            **receiver,
         )
         results.append(record)
         wait_for(lambda n=source: title(n, "Mellow Next"))
@@ -964,6 +1042,10 @@ def main():
     parser.add_argument("--clients", choices=[2, 5], type=int, required=True)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--pairs", type=int, default=10)
+    workload.add_argument(
+        "--hidden", type=int, metavar="PAIRS",
+        help="Reveal a collapsed sidebar one second after each edit",
+    )
     workload.add_argument(
         "--mix",
         type=int,
@@ -1020,7 +1102,7 @@ def main():
     sync_only = args.resume is not None or args.upload is not None
     if sync_only and args.engine is not None:
         parser.error(
-            "Resume and upload trials do not load pages. Use --engine with --pairs or --mix."
+            "Resume and upload trials do not load pages. Use --engine with --pairs, --hidden or --mix."
         )
     if not sync_only and args.engine is None:
         args.engine = "Chromium"
@@ -1030,6 +1112,8 @@ def main():
         parser.error("Choose between 1 and 1,000 upload trials.")
     if args.mix is not None and not 1 <= args.mix <= 2000:
         parser.error("Choose between 1 and 2,000 rounds of mixed edits.")
+    if args.hidden is not None:
+        args.pairs = args.hidden
     if not 1 <= args.pairs <= 10000:
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
@@ -1059,6 +1143,7 @@ def main():
             args.upload,
             args.direct_tls,
             args.failure_frame,
+            args.hidden is not None,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1082,6 +1167,12 @@ def main():
             summary["accepted"] = describe(rows, "accept_us")
     elif args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
+    elif args.hidden:
+        summary.update(
+            engine=args.engine,
+            hidden=describe(rows, "hidden_us"),
+            reveal=describe(rows, "reveal_us"),
+        )
     else:
         summary.update(
             engine=args.engine,

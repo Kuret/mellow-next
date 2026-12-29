@@ -19,6 +19,67 @@ class TestBrowserTiming(unittest.TestCase):
         self.empty = (self.label, set())
         self.inserted = (set(range(100, 220)), self.label)
 
+    def reveal(self, trace, frames, *, before=None, peer=None, opening=True):
+        measure = timing["reveal_action"]
+        clock = Mock()
+        clock.monotonic_ns.side_effect = [0, 100000000, 1000000000]
+        self.toggle = Mock()
+        self.focus = Mock()
+        blank = (set(), set())
+        window = self.inserted if opening else self.empty
+        sample = Mock(side_effect=[
+            (1000000000, 1000, [peer or window, before or blank]),
+            *((1000000000 + delay * 1000, 1200, [window, view]) for delay, view in frames),
+        ])
+        with patch.dict(measure.__globals__, time=clock):
+            result = measure(
+                trace, 3, 0, "open" if opening else "close", [self.label, self.label],
+                Mock(), {}, sample=sample, hidden=1, focus=self.focus, toggle=self.toggle,
+            )
+        clock.sleep.assert_called_once_with(0.9)
+        return result
+
+    def test_reveal_separates_wait_from_first_nonblank_capture(self):
+        for opening, expected in [(True, self.inserted), (False, self.empty)]:
+            trace = io.StringIO()
+            result = self.reveal(trace, [(7000, (set(), set())), (20000, expected)], opening=opening)
+            self.focus.assert_called_once_with(1)
+            self.toggle.assert_called_once_with()
+            self.assertEqual(json.loads(trace.getvalue()), result)
+            self.assertEqual(result["first_capture"], "current")
+            self.assertEqual(result["hidden_us"], 1000000)
+            self.assertEqual(result["reveal_us"], 20000)
+            self.assertEqual(result["receiver"], 2)
+            self.assertEqual(result["samples"], 2)
+
+    def test_reveal_fails_on_stale_first_capture_even_if_next_frame_matches(self):
+        trace = io.StringIO()
+        with self.assertRaises(RuntimeError):
+            self.reveal(trace, [(15000, self.empty), (32000, self.inserted)])
+        failed = json.loads(trace.getvalue())
+        self.assertEqual(failed["first_capture"], "stale")
+        self.assertEqual(failed["reveal_us"], 15000)
+        self.assertFalse(failed["timeout"])
+
+    def test_reveal_records_timeout_without_fabricating_a_latency(self):
+        trace = io.StringIO()
+        with self.assertRaises(RuntimeError):
+            self.reveal(trace, [(timing["TIMEOUT_US"], (set(), set()))])
+        failed = json.loads(trace.getvalue())
+        self.assertTrue(failed["timeout"])
+        self.assertIsNone(failed["reveal_us"])
+
+    def test_reveal_requires_collapsed_sidebar_before_toggle(self):
+        with self.assertRaisesRegex(RuntimeError, "reopened"):
+            self.reveal(io.StringIO(), [], before=self.empty)
+        self.toggle.assert_not_called()
+
+    def test_reveal_reports_other_windows_still_behind(self):
+        trace = io.StringIO()
+        with self.assertRaises(RuntimeError):
+            self.reveal(trace, [(20000, self.inserted)], peer=self.empty)
+        self.assertEqual(json.loads(trace.getvalue())["other_windows_behind"], [1])
+
     def test_preserve_first_failed_frame_only_inside_a_failing_trial(self):
         observe = timing["observe_failure"]
         calls = Mock(return_value=b"first")
