@@ -411,7 +411,11 @@ scripts/hyprland-test.sh --linked
 scripts/hyprland-test.sh --session-lock
 scripts/hyprland-test.sh --session-lock --mixed
 scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
+scripts/hyprland-test.sh --timing target/delay.jsonl --traffic --clients 5 --rtt-ms 150 --mix 1000
+scripts/hyprland-test.sh --timing target/loss.jsonl --netem --traffic --clients 5 --mix 1000
 ```
+
+Two windows send ten edits per round. The pair changes each round. `--rtt-ms 150` adds 50–75 ms per direction on the connection to the relay. For the packet loss test, put `--netem` immediately after the trace filename. The [network setup](../scripts/with-netem.sh) uses `unshare`, `setpriv`, `ip` and `tc` with the kernel’s netem queue. It adds 45 ms of delay with 5 ms of jitter and 0.4% random packet loss on the private loopback interface. This also affects requests to the local test site. Check the final netem queue statistics on standard error.
 
 The `--session-lock` checks need `dbus-daemon` and Python with PyGObject. A [test login manager](../scripts/session_lock_test.py) sends lock and sleep notifications on a private D-Bus socket. The test keeps the browser focused and checks that a protected page closes while an ordinary page stays open. It never locks the host or puts it to sleep.
 
