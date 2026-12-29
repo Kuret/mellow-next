@@ -46,12 +46,12 @@ pub(crate) fn guide(args: Vec<String>) -> Result<()> {
         mellow_host::guide::verifying(),
     ))?;
     let url = format!("http://127.0.0.1:{}/case/guide", guide.port);
-    show(Adapters::installed().for_guide(), url, names, zoom)
+    show(Adapters::installed().for_guide(), url, names, zoom, &[])
 }
 
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 pub(crate) fn run(args: Vec<String>) -> Result<()> {
-    let [port, names, zoom] = args.as_slice() else {
+    let [port, names, zoom, steps @ ..] = args.as_slice() else {
         anyhow::bail!("Start the comparison with --site DIR in the lab launcher.");
     };
     let port = port.parse::<std::num::NonZeroU16>()?;
@@ -60,10 +60,22 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
         "The comparison needs an isolated network with only the loopback interface."
     );
     let url = format!("http://127.0.0.1:{port}/case/compare");
-    show(Adapters::installed().for_comparison(&url), url, names, zoom)
+    show(
+        Adapters::installed().for_comparison(&url),
+        url,
+        names,
+        zoom,
+        steps,
+    )
 }
 
-fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()> {
+fn show(
+    available: Adapters,
+    url: String,
+    names: &str,
+    zoom: &str,
+    _steps: &[String],
+) -> Result<()> {
     let zoom = zoom.parse::<u16>()?;
     ensure!(
         (50..=200).contains(&zoom),
@@ -72,6 +84,8 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
     let (engines, leader) = available
         .fixture_group(names)
         .context("Choose Ladybird and at least one other installed engine.")?;
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+    let mut steps = mellow_desktop::page::comparison::SiteSteps::start(&url, engines, _steps)?;
     let root = tempfile::tempdir()?;
     let session = Arc::new(Session::from_path(root.path(), None)?);
     let updates = root.path().join("updates");
@@ -112,7 +126,7 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
                     cx.spawn(async move |entity, cx| {
                         #[cfg(feature = "ladybird-guide")]
                         let mut verify = verify;
-                        let mut last = "";
+                        let mut last = String::new();
                         let mut initial_zoom = (zoom != 100).then_some(zoom);
                         loop {
                             cx.background_executor()
@@ -139,7 +153,15 @@ fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()>
                                         }
                                     }
                                 }
-                                Some(check_status(scene))
+                                #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+                                if let Some(steps) = steps.as_mut() {
+                                    let state = steps.advance(scene);
+                                    if state != last {
+                                        cx.notify();
+                                    }
+                                    return Some(state);
+                                }
+                                Some(check_status(scene).to_owned())
                             }) else {
                                 cx.update(|cx| cx.quit());
                                 break;
