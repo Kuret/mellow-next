@@ -64,6 +64,7 @@ pub fn name(engine: Option<Engine>) -> String {
 
 fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<Row>) {
     let mut result = Vec::new();
+    let defaults = &model.spaces[&space];
     let mut positions = BTreeMap::new();
     for (&id, grid) in &model.grids {
         if grid.space != space {
@@ -100,28 +101,23 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
     while let Some((id, depth, recovered)) = stack.pop() {
         let node = &model.nodes[&id];
         let folder = matches!(node.item, Item::Folder(_));
-        let tab = model.tab(id);
+        let tab = node.tab();
+        let position = positions.get(&id);
         let url = tab.map(|t| t.url.value.as_str()).unwrap_or_default();
         let host = mellow_address::page(url)
             .map(|p| p.host)
             .unwrap_or_default();
         result.push(Row {
             id: id.to_string(),
-            title: model.label(id).unwrap_or_default().into(),
+            title: node.label().into(),
             folder,
             depth,
-            requested: name(model.requested_with_default(id, global)),
-            tab_engine: name(model.tab(id).and_then(|t| t.engine.value)),
-            split: positions.contains_key(&id),
-            grid_id: positions
-                .get(&id)
-                .map(|p| p.0.to_string())
-                .unwrap_or_default(),
-            pane_index: positions.get(&id).map_or(0, |p| p.1),
-            navigation_id: model
-                .tab(id)
-                .map(|t| t.url.revision.to_string())
-                .unwrap_or_default(),
+            requested: name(node.requested_in(defaults, global)),
+            tab_engine: name(tab.and_then(|t| t.engine.value)),
+            split: position.is_some(),
+            grid_id: position.map(|p| p.0.to_string()).unwrap_or_default(),
+            pane_index: position.map_or(0, |p| p.1),
+            navigation_id: tab.map(|t| t.url.revision.to_string()).unwrap_or_default(),
             recovered,
             url: url.into(),
             host,
@@ -130,14 +126,13 @@ fn flatten(model: &Model, space: Id, global: Option<Engine>) -> (Vec<Row>, Vec<R
                 _ => String::new(),
             },
             renamed: tab.is_some_and(|t| t.renamed),
-            vertical: positions.get(&id).is_some_and(|p| p.2 == Axis::Vertical),
-            first_percent: positions.get(&id).map_or(50, |p| p.3),
+            vertical: position.is_some_and(|p| p.2 == Axis::Vertical),
+            first_percent: position.map_or(50, |p| p.3),
             position_id: node.parent.revision.to_string(),
         });
-        if folder {
+        if let Item::Folder(children) = &node.item {
             stack.extend(
-                model
-                    .children(Parent::Folder(id))
+                children
                     .iter()
                     .rev()
                     .map(|&child| (child, depth + 1, recovered)),
