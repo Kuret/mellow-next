@@ -15,6 +15,7 @@ pub(crate) type Layout = BTreeMap<ViewId, Viewport>;
 
 #[derive(Default)]
 pub(crate) struct Channels {
+    pub render_node: Option<PathBuf>,
     pub pending: Mutex<Updates>,
     pub frames: Mutex<BTreeMap<ViewId, Surface>>,
 }
@@ -36,13 +37,24 @@ impl Profile {
     /// The caller gives the same one-use namespace to privileged GTK
     /// windows at launch. This is separate from the control socket secret.
     pub fn attach(directory: &Path, namespace: String) -> Result<Self> {
+        Self::attach_with_render_node(directory, namespace, None)
+    }
+
+    pub fn attach_with_render_node(
+        directory: &Path,
+        namespace: String,
+        render_node: Option<PathBuf>,
+    ) -> Result<Self> {
         ensure!(
             namespace.len() == 48 && namespace.bytes().all(|c| c.is_ascii_alphanumeric()),
             "Invalid window identifier."
         );
         let socket = ListeningSocket::bind_absolute(directory.join("wayland-0"))?;
         let size = Size::new(1280, 720);
-        let channels = Arc::new(Channels::default());
+        let channels = Arc::new(Channels {
+            render_node,
+            ..Channels::default()
+        });
         let target = channels.clone();
         let display = Host::start(
             size,

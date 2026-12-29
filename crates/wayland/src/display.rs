@@ -1,8 +1,10 @@
-//! A private xdg-shell compositor. Advertise only shared-memory buffers.
+//! A private xdg-shell compositor with an optional render node.
 //! Each seat, output and selection lives inside one disposable process group.
+mod graphics;
 mod windows;
 use crate::{Frame, Input, Size};
 use anyhow::Result;
+use smithay::wayland::dmabuf::DmabufState;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -67,6 +69,8 @@ pub struct Scene {
     compositor: CompositorState,
     shell: XdgShellState,
     shm: ShmState,
+    dmabuf: DmabufState,
+    graphics: Option<Box<graphics::Graphics>>,
     seats: SeatState<Self>,
     data: DataDeviceState,
     seat: Seat<Self>,
@@ -99,6 +103,8 @@ impl Scene {
             compositor: CompositorState::new::<Self>(display),
             shell: XdgShellState::new::<Self>(display),
             shm: ShmState::new::<Self>(display, []),
+            dmabuf: DmabufState::new(),
+            graphics: None,
             seats,
             seat,
             output,

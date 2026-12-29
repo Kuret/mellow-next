@@ -274,14 +274,18 @@ impl Scene {
                 Self::presented(window.top.wl_surface(), time);
                 continue;
             };
-            if !viewport.frozen
-                && let Some(frame) = Self::compose(&window.top, viewport.size, renderer, time)?
-            {
-                channels
-                    .frames
-                    .lock()
-                    .unwrap()
-                    .insert(id, Surface::Pixels(frame));
+            if viewport.frozen {
+                continue;
+            }
+            let frame = if let Some(graphics) = &mut self.graphics {
+                graphics
+                    .compose(&window.top, viewport.size, time)?
+                    .map(Surface::Texture)
+            } else {
+                Self::compose(&window.top, viewport.size, renderer, time)?.map(Surface::Pixels)
+            };
+            if let Some(frame) = frame {
+                channels.frames.lock().unwrap().insert(id, frame);
                 changed = true;
             }
         }

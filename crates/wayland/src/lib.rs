@@ -192,8 +192,11 @@ fn run(
     let mut display = Display::<Scene>::new()?;
     let mut handle = display.handle();
     let mut scene = Scene::new(&handle, size)?;
-    if let Some((namespace, _)) = &profile {
+    if let Some((namespace, channels)) = &profile {
         scene.share(namespace.clone());
+        if let Some(path) = &channels.render_node {
+            scene.accelerate(&handle, path);
+        }
     }
     let mut renderer = PixmanRenderer::new()?;
     let start = Instant::now();
