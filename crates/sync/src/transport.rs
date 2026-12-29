@@ -146,10 +146,7 @@ async fn active_network(
 }
 
 async fn send(socket: &mut Socket, request: Request) -> Result<()> {
-    send_text(socket, serde_json::to_string(&request)?).await
-}
-
-async fn send_text(socket: &mut Socket, raw: String) -> Result<()> {
+    let raw = serde_json::to_string(&request)?;
     timeout(IO, socket.send(Message::Text(raw.into()))).await??;
     Ok(())
 }
@@ -199,7 +196,7 @@ async fn connect(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME))
-        .write_buffer_size(0);
+        .write_buffer_size(16 * 1024);
 
     let handshake = async {
         let stream = dial::tcp(request.uri()).await?;

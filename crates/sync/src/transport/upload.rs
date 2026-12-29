@@ -1,7 +1,8 @@
 //! A reconnect has to drain the outbox while still reading receipts, key
 //! changes and edits from peers. Limit both the number of unconfirmed
 //! pushes and their serialized size. Never delay a single edit to fill a batch.
-use super::{MAX_FRAME, Request, Result, Shared, Socket, ensure, send_text};
+use super::{IO, MAX_FRAME, Message, Request, Result, Shared, Socket, ensure, timeout};
+use futures_util::SinkExt;
 use mellow_wire::Id;
 use std::{collections::BTreeMap, time::Instant};
 
@@ -60,10 +61,13 @@ impl Upload {
                     history.as_deref().map(|keys| (stream, keys)),
                 )?
             };
+            if pending.is_empty() {
+                return Ok(());
+            }
             let last = pending.len() < limit;
             for envelope in pending {
                 if self.room() == 0 || shared.continuity().paused() {
-                    return Ok(());
+                    break;
                 }
                 let header = envelope.header;
                 ensure!(
@@ -73,8 +77,11 @@ impl Upload {
                 let raw = serde_json::to_string(&Request::Push(envelope))?;
                 ensure!(raw.len() <= MAX_FRAME, "Edit too large.");
                 self.track(header.op, header.counter, raw.len());
-                send_text(socket, raw).await?;
+                timeout(IO, socket.feed(Message::Text(raw.into()))).await??;
             }
+            // Flush immediately, even when the page holds a single edit.
+            // No timer or future local write is needed to release a tail.
+            timeout(IO, socket.flush()).await??;
             if last {
                 return Ok(());
             }
