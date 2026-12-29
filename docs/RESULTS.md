@@ -29,7 +29,7 @@ The [guide check](BUILD.md#mac-webkit-comparison) now tests the frame size and t
 
 The [optional Linux helper](BUILD.md#webkitgtk-on-linux) ran with WebKitGTK 2.54.6 on a private Wayland display. The test host loaded the libraries from a separate staging directory. The Linux package relies on the target distribution to supply them.
 
-- All 57 helper integration tests passed. Ordinary Spaces shared a profile and two isolated Spaces kept separate cookies, local storage, IndexedDB, cache entries and service workers. The tests also exercised clearing and reopening profiles, Preview, wheel input, rapid edits, selection, history, muting, full-screen video and find in page.
+- All 59 helper integration tests passed. Ordinary Spaces shared a profile and two isolated Spaces kept separate cookies, local storage, IndexedDB, cache entries and service workers. The tests also exercised clearing and reopening profiles, Preview, wheel input, rapid edits, selection, history, muting, full-screen video and find in page.
 - [The HTTPS test](../scripts/webkit-sites.sh) checked the cookie sent to the server and four other storage markers. Two ordinary Spaces shared the same sign-in. An isolated Space kept a separate sign-in across lock and restart. Turning off saved site data there left the ordinary profile signed in. A protected Space kept a third sign-in across lock and unlock. WebKit also rejected a certificate for a different host and a certificate from an untrusted issuer. Neither [test server](../scripts/site_tls.py) received an HTTP request.
 - The [download test](../crates/host/tests/web/webkit.rs) rejected a response that ended after 64 KiB of a declared 256 KiB. WebKit had reported success. A response with no `Content-Length` downloaded correctly. In the two-window test, the original request carried the session cookie. Cancelling saved nothing. Repeating the save left the first file intact. The second window received only the source tab.
 - The [file picker checks](../crates/host/tests/web/uploads.rs) exercised single and multiple files, cancellation, a sandboxed frame, directory selection and a late reply after navigation. Replacing the file input during review cancelled the transfer. Closing the tab on another device stopped a late picker result from reaching a new tab.
@@ -178,6 +178,12 @@ The previous Linux archive required glibc 2.44. The [compatibility build](BUILD.
 On Xvfb with Openbox in that root, the extracted archive passed seven [X11 checks](BUILD.md#run-on-x11). Two windows followed a live address change and kept a draft on remote close. At 150% display scale, linked input and pixel inspection worked across Chromium and Gecko. Each engine shared a sign-in across two ordinary Spaces and kept a separate sign-in in an isolated Space through a lock and restart. Clearing that Space left both ordinary Spaces signed in. Both engines scrolled a nested list and restored the split after full-screen video.
 
 These tests used the host kernel, software rendering and synthetic sign-ins. The optional WebKit and Ladybird experiments were outside the Debian run.
+
+### Full-screen playback
+
+On Sway, the [playback test](BUILD.md#check-full-screen-playback) read frame numbers from 1080p VP9 video at 30 and 60 fps. In eight-second samples, the longest observed gap between different frames was 80 ms with software rendering in Chromium and Gecko, 66 ms with GPU imports in those two engines and 158 ms with WebKitGTK. These figures measure gaps between samples on a virtual display. Sampling can miss short stalls and individual dropped frames.
+
+WebKitGTK 2.54.6 could report that a video was playing while it stayed on its first frame, even after the whole file arrived. For this release of WebKitGTK, the helper selects [GStreamer’s playbin3](https://github.com/WebKit/WebKit/blob/webkitgtk-2.54.6/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp#L3590-L3602) for progressive downloads. All six full-screen runs completed with that change.
 
 ### Linux graphics
 
