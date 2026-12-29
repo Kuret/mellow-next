@@ -30,6 +30,15 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+# A desktop entry calls this mode with either no URL (app menu) or one
+# URL. Keep the optional field out of both option parsers, even on failure.
+if [[ ${1:-} == --desktop-link ]]; then
+    case "$#" in
+        1) exec "$root/mellow-desktop" ;;
+        2) exec "$root/mellow-desktop" --preview "$2" ;;
+        *) exit 2 ;;
+    esac
+fi
 # The managed kiosk is used only by the synthetic lab. A normal browser
 # launch, including a URL handed to an existing window, needs no writes here.
 lab=0

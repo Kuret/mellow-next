@@ -32,6 +32,25 @@ class LinuxBlocker(unittest.TestCase):
             timeout=5,
         )
 
+    def test_desktop_entries_only_open_the_app_or_offer_one_preview_address(self):
+        menu = self.invoke("--desktop-link")
+        menu.check_returncode()
+        self.assertEqual(len(menu.stdout.splitlines()), 2)
+        for url in (
+            "https://example.test/a%20x?x=3&y=%2B#here",
+            "--lab",
+            "--chromium-ubo",
+            "--import-zen",
+            "demo",
+            "a file",
+        ):
+            link = self.invoke("--desktop-link", url)
+            link.check_returncode()
+            self.assertEqual(link.stdout.splitlines()[2:], ["--preview", url])
+        extra = self.invoke("--desktop-link", "--profile", "other")
+        self.assertNotEqual(extra.returncode, 0)
+        self.assertEqual(extra.stdout, "")
+
     def test_only_opt_in_uses_the_second_helper(self):
         helper = self.app / "cef-ubo/mellowcef"
         helper.parent.mkdir()

@@ -38,6 +38,7 @@ cp vendor/gpui_renderer_wgpu/LICENSE-APACHE "$app/credits/gpui-renderer-wgpu.txt
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$app/credits/"
 cp target/release/mellow-{desktop,lab,relay,rescue} "$app/"
 cp scripts/linux-launch.sh "$app/Mellow-Next"
+cp artwork/dusk.svg "$app/mellow-next.svg"
 cp scripts/mellow-sync docs/PERSONAL-SYNC.md "$app/"
 cp scripts/firefox-policy.py "$app/"
 firefox=$(dirname "$MELLOW_FIREFOX")
