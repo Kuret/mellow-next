@@ -1,5 +1,6 @@
 mod admission;
 mod checkpoint;
+mod delivery;
 mod direct;
 use direct::Generation;
 #[cfg(feature = "lab")]
@@ -159,7 +160,7 @@ async fn upgrade(
     Ok(ws
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
-        .write_buffer_size(0)
+        .write_buffer_size(delivery::BUFFER)
         .on_upgrade(move |mut ws| {
             relay.generation.clone().during(async move {
                 let _lease = lease;
@@ -213,10 +214,12 @@ async fn catch_up(
                 .await?,
         )
         .await?;
-        for entry in entries {
-            *cursor = entry.seq;
-            send(ws, &Reply::Entry(entry)).await?;
-        }
+        let through = entries
+            .last()
+            .ok_or_else(|| anyhow!("Missing replay entries."))?
+            .seq;
+        delivery::send_ready(ws, entries.into_iter().map(Reply::Entry)).await?;
+        *cursor = through;
     }
     send(
         ws,
@@ -399,27 +402,26 @@ async fn session(
                 }
                 if !incoming.is_empty() {
                     let result = append(relay, device, stream, incoming).await?;
-                    for receipt in checked(ws, result).await? {
-                        send(ws, &receipt).await?;
-                    }
+                    let receipts = checked(ws, result).await?;
+                    delivery::send_ready(ws, receipts).await?;
                 }
                 if ping { catch_up(relay, ws, device, stream, &mut cursor,None).await?; }
             }
             event = live.recv() => {
                 let ws = socket.get_mut();
-                match event {
-                    Ok(entry) if entry.envelope.header.stream != stream || entry.seq <= cursor => {}
-                    Ok(entry) if entry.seq == cursor + 1 => {
-                        let seq = entry.seq;
-                        let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
-                        checked(ws, permission).await?;
-                        send(ws, &Reply::Entry((*entry).clone())).await?;
-                        cursor = seq;
-                    }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        catch_up(relay, ws, device, stream, &mut cursor,None).await?;
-                    }
+                let group = match event {
+                    Ok(first) => delivery::consecutive(first, &mut live, stream, cursor),
+                    Err(broadcast::error::RecvError::Lagged(_)) => None,
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                };
+                if let Some(entries) = group {
+                    let Some(seq) = entries.last().map(|e| e.seq) else { continue };
+                    let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
+                    checked(ws, permission).await?;
+                    delivery::send_ready(ws, entries.into_iter().map(|e| Reply::Entry((*e).clone()))).await?;
+                    cursor = seq;
+                } else {
+                    catch_up(relay, ws, device, stream, &mut cursor,None).await?;
                 }
             },
             _ = heartbeat.tick() => catch_up(relay, socket.get_mut(), device, stream, &mut cursor,None).await?,
