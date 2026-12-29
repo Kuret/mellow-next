@@ -3881,9 +3881,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         # One of the restored tabs has been selected. Restarting its
         # stalled helper should wait for this Space's writer lease to end.
         # The ordinary profile must stay untouched throughout.
-        (old,) = renderer_children(third, binary) - main_profile
-        before = visits.copy()
-        with suspended(third, binary, old):
+        def confirm_restart():
             wait(
                 "protected stall warning",
                 lambda: checked("grim", "-g", "550,140 1x1", "-t", "ppm", "-")[-3:].hex()
@@ -3891,12 +3889,43 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
             )
             key("r")
             checked("wtype", "-s", "120", "-k", "Down", "-s", "80", "-k", "Return")
+
+        (old,) = renderer_children(third, binary) - main_profile
+        before = visits.copy()
+        with suspended(third, binary, old):
+            confirm_restart()
             wait("old protected helper retired", lambda: old not in renderer_children(third, binary))
             window.pixel(GREEN)
         assert main_profile <= renderer_children(third, binary)
         assert visits == before + Counter({"/field-check": 1}), (before, visits)
         assert marker_counts(requests) == [3, 3, 4], requests
         print("Restarting a stalled tab kept the protected sign-in and loaded the page once.")
+
+        key("t", value=base + "/field-check")
+        window.pixel(GREEN)
+        (saved,) = renderer_children(third, binary) - main_profile
+        before = visits.copy()
+        with suspended(third, binary, saved):
+            confirm_restart()
+            window.pixel(PLUM)
+            both = renderer_children(third, binary)
+            assert saved in both and len(both - main_profile) == 2
+        if path := os.environ.get("MELLOW_RESTART_SCREEN"):
+            key("t", value="> site data")
+            time.sleep(0.35)
+            checked("grim", path)
+            checked("wtype", "-k", "Escape")
+        key("2")
+        window.pixel(GREEN)
+        # Allow one full pulse interval in the recovered sibling.
+        time.sleep(2.2)
+        key("t", value=base + "/field-check")
+        window.pixel(GREEN)
+        key("3")
+        window.pixel(PLUM)
+        assert renderer_children(third, binary) == both
+        assert visits == before + Counter({"/field-check": 2}), (before, visits)
+        assert marker_counts(requests) == [3, 4, 5], requests
         key("q")
         assert third.wait(timeout=12) == 0
         print("Saving site data during setup kept the protected Space signed in.")
