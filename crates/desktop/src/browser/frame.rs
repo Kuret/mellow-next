@@ -248,7 +248,7 @@ impl Browser {
         }
         #[cfg(windows)]
         self.sync_windows_capture(w, cx);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.check_device_lock(cx);
         self.update_presentation(w);
         self.review_typing();

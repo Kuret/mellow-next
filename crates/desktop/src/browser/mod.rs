@@ -67,7 +67,7 @@ pub struct Browser {
     activated: bool,
     #[cfg(windows)]
     shield: vault::Shield,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     login: vault::Watch,
     releasing_media: bool,
     typing: Option<login::Typing>,
@@ -174,7 +174,7 @@ impl Browser {
         // destination. A local gesture connects the browser to the tab.
         let active = prefs.selected_tab.clone();
         let mut this = Self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             login: vault::Watch::start(&core, cx.background_executor()),
             core,
             inbox,
@@ -515,7 +515,7 @@ impl Browser {
     fn tick(&mut self, cx: &mut Cx) -> u64 {
         #[cfg(windows)]
         self.check_windows_lock(cx);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.check_device_lock(cx);
         if self.core.is_protected()
             && !self.core.protected_display(

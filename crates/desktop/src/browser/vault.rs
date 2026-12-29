@@ -6,6 +6,10 @@ mod link;
 mod linux;
 #[cfg(target_os = "linux")]
 use self::linux as system;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use self::macos as system;
 mod password;
 mod view;
 #[cfg(windows)]
@@ -18,13 +22,13 @@ use mellow_session::ProtectedEntry;
 use password::Password;
 use zeroize::Zeroizing;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) struct Watch {
     pending: Arc<std::sync::atomic::AtomicBool>,
     _listener: system::Listener,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Watch {
     pub(super) fn start(root: &Arc<Session>, executor: &BackgroundExecutor) -> Self {
         let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -117,7 +121,7 @@ impl Gate {
 }
 
 impl Browser {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn check_device_lock(&mut self, cx: &mut Cx) {
         if self
             .login
