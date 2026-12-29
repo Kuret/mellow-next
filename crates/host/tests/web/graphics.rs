@@ -212,7 +212,12 @@ fn measure_animation(
                 {
                     ensure!(
                         f.pixels.ends_with(sample),
-                        "Unexpected color along the far edge"
+                        "Unexpected far edge at {scale}x after {:?} on frame {count} ({:?}). Top left {sample:?}, top right {:?}, bottom left {:?}, bottom right {:?}",
+                        start.elapsed(),
+                        f.size,
+                        &f.pixels[f.size.width() as usize * 4 - 4..f.size.width() as usize * 4],
+                        &f.pixels[f.pixels.len() - f.size.width() as usize * 4..][..4],
+                        &f.pixels[f.pixels.len() - 4..]
                     );
                     if distinct.is_empty() && scale == 1. {
                         eprintln!("First complete animation frame in {:.1?}", launch.elapsed());
