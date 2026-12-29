@@ -388,8 +388,14 @@ impl Browser {
         let lead = scene.linked() && scene.leader() == i;
         let paused = scene.waiting() && scene.stopped().is_some_and(|stop| stop.pane == i);
         let switch = scene.linked() && !lead && scene.can_link();
-        let size = pane.viewport_size();
+        let dimensions = pane
+            .css_viewport()
+            .map(|(width, height)| format!("{width} × {height}"));
         let title = format!("{}  {}", pane.engine, engine_version(pane));
+        let accessible_name = match &dimensions {
+            Some(size) => format!("{title}, {size} CSS pixels"),
+            None => title.clone(),
+        };
         let color = if paused {
             p.danger
         } else if lead || switch {
@@ -424,17 +430,15 @@ impl Browser {
                     .text_color(p.ink)
                     .font_weight(FontWeight::MEDIUM),
             )
-            .when(bounds.size.width >= px(280.), |el| {
-                el.child(caption(
-                    format!("{} × {}", size.width(), size.height()),
-                    p.sub,
-                ))
-            })
+            .when_some(
+                dimensions.filter(|_| bounds.size.width >= px(280.)),
+                |el, size| el.child(caption(size, p.sub).flex_none()),
+            )
             .child(caption(action, color));
         if switch {
             label = label
                 .role(Role::Button)
-                .aria_label(format!("Lead with {title}"))
+                .aria_label(format!("Lead with {accessible_name}"))
                 .cursor_pointer()
                 .hover(move |el| el.bg(p.hover))
                 .on_click(cx.listener(move |this, _, w, cx| {
@@ -446,7 +450,7 @@ impl Browser {
         } else {
             label = label
                 .role(Role::Label)
-                .aria_label(format!("{title} {action}"));
+                .aria_label(format!("{accessible_name} {action}"));
         }
         label
     }

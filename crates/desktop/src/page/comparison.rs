@@ -1,5 +1,8 @@
 //! A linked comparison owns disposable browser processes. It cannot reach
 //! the session, the normal profile, shared layout, clipboard or sync.
+mod measurement;
+use measurement::Measurement;
+
 use super::{Adapters, TextFocus, cursor, health::Health, image, viewport};
 use crate::layout::{GAP, Pos, Rect, rect};
 use gpui::{App, CursorStyle, RenderImage};
@@ -24,6 +27,7 @@ pub struct Pane {
     pub failed: bool,
     host: Option<Box<dyn Host>>,
     size: Size,
+    measurement: Measurement,
     text_focus: TextFocus,
     port: ComparisonPort,
     health: Health,
@@ -76,8 +80,10 @@ fn label(cell: Rect) -> (Rect, Option<Rect>) {
 }
 
 impl Pane {
-    pub fn viewport_size(&self) -> Size {
-        self.size
+    pub fn css_viewport(&self) -> Option<(u16, u16)> {
+        let size = self.measurement.size?;
+        self.ready()
+            .then_some((size.width.get(), size.height.get()))
     }
 
     fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32) -> Self {
@@ -110,6 +116,7 @@ impl Pane {
             failed: host.is_none(),
             host,
             size,
+            measurement: Measurement::new(Instant::now()),
             text_focus: TextFocus::default(),
             port: ComparisonPort::default(),
             health: Health::default(),
@@ -160,6 +167,7 @@ impl Pane {
             // Display the previous image during resize, but never let a
             // click on it authorize a hit against the new layout.
             self.awaiting_frame = true;
+            self.measurement = Measurement::new(Instant::now());
             self.size = size;
             if let Some(host) = self.host.as_mut() {
                 host.send(Input::Resize(size));
@@ -367,14 +375,19 @@ impl Comparison {
         }
     }
     pub fn change_zoom(&mut self, delta: i16) {
-        self.invalidate(self.leader(), Reason::Layout);
-        self.zoom = if delta == 0 {
+        let zoom = if delta == 0 {
             100
         } else {
             (self.zoom as i16 + delta).clamp(50, 200) as u16
         };
+        if zoom == self.zoom {
+            return;
+        }
+        self.invalidate(self.leader(), Reason::Layout);
+        self.zoom = zoom;
         for pane in &mut self.panes {
             pane.port.reset();
+            pane.measurement = Measurement::new(Instant::now());
             pane.web(Web::Zoom(self.zoom));
         }
     }
@@ -392,8 +405,10 @@ impl Comparison {
         for (i, event) in events {
             match event {
                 Event::Compared(reply) => {
-                    answers.push((i, reply));
-                    continue;
+                    if !self.panes[i].measurement.accept(reply) {
+                        answers.push((i, reply));
+                        continue;
+                    }
                 }
                 Event::Address {
                     url,
@@ -404,6 +419,7 @@ impl Comparison {
                     let pane = &mut self.panes[i];
                     pane.port.reset();
                     if !same_document {
+                        pane.measurement = Measurement::new(Instant::now());
                         pane.text_focus.reset();
                     }
                     pane.url = url;
@@ -415,6 +431,7 @@ impl Comparison {
                 Event::Loading { running, .. } => {
                     if running {
                         self.invalidate(i, Reason::Page);
+                        self.panes[i].measurement = Measurement::new(Instant::now());
                     }
                     self.panes[i].loading = running;
                 }
@@ -445,6 +462,14 @@ impl Comparison {
                 _ => continue,
             }
             changed = true;
+        }
+        let now = Instant::now();
+        for pane in &mut self.panes {
+            if pane.ready()
+                && let Some(query) = pane.measurement.query(now, &mut self.replay)
+            {
+                pane.web(Web::Compare(query));
+            }
         }
         if let Some(i) = self.panes.iter().position(|p| p.failed || p.stalled()) {
             self.pause(i, Reason::Interrupted);
@@ -609,9 +634,14 @@ mod tests {
         pane.failed = false;
         pane.image = image(1, 1, vec![0; 4]);
         pane.awaiting_frame = false;
-        let size = pane.viewport_size();
+        let size = pane.size;
         pane.resize(size);
         assert!(pane.ready());
+        pane.measurement.size = Some(mellow_host::compare::Viewport {
+            width: 320.try_into().unwrap(),
+            height: 434.try_into().unwrap(),
+        });
+        assert_eq!(pane.css_viewport(), Some((320, 434)));
         pane.resize(size.scaled(2.));
         assert!(pane.image.is_some());
         assert!(!pane.ready());
@@ -621,6 +651,7 @@ mod tests {
         assert!(!pane.ready());
         pane.awaiting_frame = false;
         assert!(pane.ready());
+        assert_eq!(pane.css_viewport(), None);
     }
 
     #[test]
