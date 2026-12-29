@@ -67,13 +67,15 @@ def start_x(root, start, gpu, width, height):
     display = wait_for(ready)
     authorize(display)
     os.environ.update(DISPLAY=display, XAUTHORITY=str(auth), HOME=str(root / "home"))
-    start("openbox", "openbox", "--sm-disable")
-    # Openbox claims the root before it is ready to map a new window.
-    wait_for(
-        lambda: (
-            b"_NET_CLIENT_LIST(WINDOW)" in checked("xprop", "-root", "_NET_CLIENT_LIST")
-        )
-    )
+    manager = start("openbox", "openbox", "--sm-disable")
+
+    def managing():
+        # Openbox claims the root before it is ready to map a new window.
+        if manager.poll() is not None:
+            raise RuntimeError("The test window manager stopped.")
+        return b"_NET_CLIENT_LIST(WINDOW)" in checked("xprop", "-root", "_NET_CLIENT_LIST")
+
+    wait_for(managing)
 
 
 def locate(alive):
