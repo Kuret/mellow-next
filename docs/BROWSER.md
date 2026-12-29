@@ -197,7 +197,9 @@ On desktop, press **Space** to switch between the original frames and the highli
 
 Open **Page protections** from the shield in the sidebar. On a loaded page, check the engine and the full origin, including the protocol and any non-default port. **Copy origin** leaves out the path, query and fragment. For example, `https://dev.test:9000/app?step=3` becomes `https://dev.test:9000`.
 
-Use **Mute tab** in Page protections or the tab menu. Android shows this option when the current engine supports it. On iPhone and iPad, **Suspend media** pauses playback, including video. Sound choices apply only on this device for the current session. Muting a tab doesn’t stop a microphone.
+Use **Mute tab** in Page protections or the tab menu. On desktop you can also press **Ctrl+M**. Android shows this option when the current engine supports it. On iPhone and iPad, **Suspend media** pauses playback, including video. Sound choices apply only on this device for the current session. Muting a tab doesn’t stop a microphone.
+
+On Linux, page sound needs a local PulseAudio service or PipeWire with PulseAudio support. Chromium, Gecko and WebKit can play page sound. Gecko needs the [Linux audio build](BUILD.md#linux-page-audio). Older Gecko builds stay silent because they can send a page title or address to the system mixer.
 
 ## Try Android Autofill
 

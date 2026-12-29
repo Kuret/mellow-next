@@ -82,6 +82,8 @@ In the personal Windows build, use a test account and choose **Settings → Wind
 
 Use two controlled pages with separate audio controls. Open **Page protections** on each one. Check the origin and engine. Where **Copy origin** is available, check that the clipboard omits the path, query and fragment. Choose **Mute tab** on one page and confirm the other can still play. On iPhone and iPad, check that **Suspend media** also pauses video. Switch tabs twice and check that the first page is still muted or paused on this device. The peer should have its own sound setting.
 
+In a protected Space, start a video with sound at low volume. Switch to full screen, then exit. On desktop, check **Ctrl+M** twice. Change the page title while it plays. On Linux, check the system mixer for the title or address. Neither should appear. Lock the Space and check that sound stops. Try unplugging headphones and switching outputs while the Space stays locked.
+
 Test website permissions only with a [simulated camera and microphone](BUILD.md).
 
 ## Check a page with a screen reader

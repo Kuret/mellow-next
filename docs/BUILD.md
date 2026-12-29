@@ -115,6 +115,27 @@ Use the second command after JavaScript-only changes. See the [Gecko build notes
 
 On Linux each Gecko profile connects to a private Wayland compositor. Each page uses shared memory by default. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
 
+### Linux page audio
+
+The desktop app looks for the local socket at `$XDG_RUNTIME_DIR/pulse/native`. It accepts a [Unix socket](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/ServerStrings/) owned by the current user in a private runtime directory. Both PulseAudio and [PipeWire’s PulseAudio service](https://docs.pipewire.org/page_module_protocol_pulse.html) can provide it. The app ignores `PULSE_SERVER` and other custom PulseAudio addresses. It keeps the renderer’s home and runtime directories separate.
+
+For Gecko, use the [native build prerequisites](#test-webrender-output-from-source) for Linux. The [audio patch](../helpers/gecko/compositor/audio.patch) names new and renamed streams `Mellow Next audio`. The browser checks the installed library against its build stamp before connecting Gecko to the mixer. Artifact builds and the separate WebRender experiment stay silent. The audio build uses `target/gecko-audio`. For a local launch, set `MELLOW_GECKO` to the absolute path of `target/gecko-audio/linux/dist/firefox/firefox`.
+
+```sh
+MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh
+# Refresh just the browser modules after a JavaScript change.
+python3 helpers/gecko/compositor.py linux --audio --refresh
+```
+
+Extract the archive before testing. The [audio checks](../scripts/test-audio.sh) need bubblewrap, D-Bus, PipeWire, pipewire-pulse, WirePlumber, pactl, parec and FFmpeg with libvpx and libopus. The window test also uses the Sway tools from the [browser checks](#reproduce-the-checks). Both tests use a private PipeWire output and cannot reach the machine’s sound devices.
+
+```sh
+scripts/test-audio.sh /path/to/Mellow-Next
+for engine in chromium gecko webkit; do
+    scripts/test-audio.sh /path/to/Mellow-Next --window "$engine"
+done
+```
+
 ### Gecko graphics on Linux
 
 With [the Linux Gecko helper](#desktop-gecko) installed, set `MELLOW_ACCELERATED=shared` and `MELLOW_GECKO_RENDER_NODE=/dev/dri/renderD129` before launching Mellow Next. Use the render node for your GPU. Mellow Next tries to share GPU buffers for ordinary and passwordless isolated Spaces. Preview and protected Spaces keep using shared memory. Unset `MELLOW_GECKO_RENDER_NODE` and restart to turn off the Gecko experiment.
