@@ -14,6 +14,7 @@
 #include "extension_guard.h"
 #include "graphics.h"
 #include "file_picker.h"
+#include "download.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -35,7 +36,7 @@ bool profile_fixture(URL::URL const& url)
         || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/dynamic"sv || path == "/picker"sv || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv || path == "/animation"sv
-        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv || path == "/uploads"sv;
+        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv || path == "/uploads"sv || path == "/files"sv;
 }
 
 struct ProfilePane {
@@ -56,6 +57,7 @@ public:
     MarkedText composition;
     Optional<HistoryProbe> history;
     Optional<PickerProbe> picker;
+    Optional<DownloadProbe> download;
     Optional<ToolbarProbe> toolbar;
 };
 
@@ -213,6 +215,8 @@ struct ProfileTest {
             // Report the renderer that actually painted this page. The
             // zygote has the same executable name, so matching by name
             // alone would check the wrong process.
+            if (expected.serialize_path() == "/files"sv && exchange(observed, true))
+                return;
             if (expected.serialize_path() == "/observe"sv) {
                 // An attachment can finish a load on the original page.
                 // It did not commit a second document or renderer.
@@ -247,6 +251,8 @@ struct ProfileTest {
         auto pane = make<ProfilePane>(move(view));
         pane->bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
+        if (url->serialize_path() == "/files"sv)
+            pane->download.emplace(page, stream, id, *url);
         if (url->serialize_path() == "/uploads"sv) {
             if (!WebView::Application::the().profile().is_temporary() || Core::Environment::get("MELLOW_FILTER"sv).has_value())
                 return false;
@@ -288,6 +294,11 @@ struct ProfileTest {
             return false;
         if (auto pulse = command->get_object("Pulse"sv); pulse.has_value())
             return Comparison::pulse(page, stream, *pulse, id);
+        if (auto reply = command->get_object("Download"sv); reply.has_value()) {
+            if (pane.download.has_value())
+                pane.download->answer(*reply);
+            return true;
+        }
         if (auto answer = command->get_object("Upload"sv); answer.has_value()) {
             if (pane.picker.has_value())
                 pane.picker->answer(*answer);
@@ -296,6 +307,8 @@ struct ProfileTest {
         if (auto hidden = command->get_bool("Freeze"sv); hidden.has_value()) {
             if (pane.picker.has_value())
                 pane.picker->hide(*hidden);
+            if (pane.download.has_value())
+                pane.download->hide(*hidden);
             if (*hidden) {
                 pane.composition.cancel();
                 if (pane.toolbar.has_value()) {
@@ -383,6 +396,8 @@ struct ProfileTest {
                     return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
                 if (down.value_or(false) && pane.picker.has_value())
                     pane.picker->activate();
+                if (down.value_or(false) && pane.download.has_value())
+                    pane.download->activate();
                 return down.has_value() && pane.controls.press(*down);
             }
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
@@ -516,6 +531,14 @@ ErrorOr<int> run_profile_probe()
     }
     FramePublisher frames(input);
     ProfileTest test { loop, stream, frames, {} };
+    WebView::MellowDownload::set_handler([&test](u64 view, auto const& url, auto const& name, auto size, auto reply) {
+        for (auto& entry : test.panes) {
+            auto& pane = *entry.value;
+            if (pane.view->view_id() == view && pane.download.has_value())
+                return pane.download->offer(url, name, size, move(reply));
+        }
+        (void)reply({});
+    });
     app->open_tool = [&test](auto const& source) { return test.open_tool(source); };
     WebView::ExtensionTabs::set_ui_window_request_handler([&test](auto const& request, auto respond) {
         if (auto key = test.open_popup(request); key.has_value())
@@ -539,6 +562,7 @@ ErrorOr<int> run_profile_probe()
     auto status = run_commands(loop, input, [&](StringView command) { return test.handle(command); });
     heartbeat->stop();
     WebView::ExtensionTabs::set_ui_window_request_handler(nullptr);
+    WebView::MellowDownload::set_handler(nullptr);
     app->open_tool = nullptr;
     test.panes.clear();
     if (saved.has_value()) {

@@ -51,8 +51,8 @@ class ProbeApp final : public WebView::Application {
     }
     bool should_coordinate_browser_process() const override { return owns_profile(); }
 
-    // LibWebView can choose a destination without ever prompting. Neither
-    // helper implements Mellow's download approval and transfer protocol.
+    // Never let LibWebView choose a destination without a prompt. Only
+    // the offline profile test accepts an explicit response handoff.
 #ifdef MELLOW_LADYBIRD_LINKED
     ErrorOr<ByteString> default_download_directory() const override { return Error::from_errno(ECANCELED); }
 #elif defined(MELLOW_LADYBIRD_ALPHA)

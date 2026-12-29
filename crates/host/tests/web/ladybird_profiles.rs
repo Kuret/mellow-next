@@ -12,6 +12,18 @@ fn launch(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Hos
 
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_downloads() -> Result<()> {
+    downloads::exercise(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_downloads_restricted() -> Result<()> {
+    downloads::restricted(launch)
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_partition() -> Result<()> {
     partitions::exercise(launch)
 }
