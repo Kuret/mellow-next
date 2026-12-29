@@ -17,6 +17,16 @@ body { margin: auto; width: min(660px, 100% - 28px) }
 header, .line, .light { display: flex; align-items: center; gap: 12px }
 header { padding-block: 14px }
 header a { display: flex }
+.readout { display: flex; align-items: baseline; gap: 16px; font-variant-numeric: tabular-nums }
+#viewport { color: var(--sub); font-size: 13px }
+@media (max-width: 395px) {
+  header { gap: 8px }
+  .readout { flex-direction: column-reverse; gap: 0; align-items: flex-end; line-height: 1.15 }
+}
+@media (max-width: 290px) {
+  header { flex-wrap: wrap }
+  .readout { width: 100%; flex-direction: row; justify-content: space-between }
+}
 h1, h2 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.025em }
 h1 { flex: 1 }
 output { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums }

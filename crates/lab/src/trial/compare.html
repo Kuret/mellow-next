@@ -13,7 +13,10 @@
   <header>
     <a href="/" aria-label="Mellow Next"><img src="/mark.svg" alt="" width="31" height="31"></a>
     <h1>Lake trail</h1>
-    <output id="count" aria-live="polite">0 picks</output>
+    <div class="readout">
+      <span id="viewport"></span>
+      <output id="count" aria-live="polite">0 picks</output>
+    </div>
   </header>
   <main>
     <section class="view" aria-label="Route map">
@@ -36,6 +39,10 @@
         <li>Cloud Bridge</li><li>West Meadow</li><li>Granite Falls</li><li>Mirror Pool</li>
         <li>Spruce Bend</li><li>East Quarry</li><li>High Saddle</li><li>Marble Ridge</li>
       </ol>
+    </section>
+    <section>
+      <h2>Try a different viewport size</h2>
+      <p>Pick a stop. On Windows, press <strong>Ctrl + Shift + M</strong> to change the viewport size. On the Fold, rotate the screen or unfold the phone. Check the size in CSS pixels beside the title. The stop should stay selected in both panes.</p>
     </section>
     <section>
       <h2>Check where input stops</h2>

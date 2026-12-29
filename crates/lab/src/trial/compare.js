@@ -38,7 +38,13 @@ function distance() {
   byId("distance").textContent = percent + "%";
 }
 trail.addEventListener("scroll", distance);
-window.addEventListener("resize", distance);
+function measure() {
+  byId("viewport").textContent =
+    Math.round(window.innerWidth) + " × " + Math.round(window.innerHeight) + " CSS px";
+  distance();
+}
+measure();
+window.addEventListener("resize", measure);
 const detour = byId("detour");
 detour.textContent = gecko ? "Take the ferry" : "Cross the bridge";
 detour.addEventListener("click", () => {

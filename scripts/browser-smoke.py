@@ -292,6 +292,19 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False):
                     stop.addEventListener("pointerenter",()=>signal("trailhover"));
                     stop.addEventListener("click",()=>signal("trailclick"));
                     light.addEventListener("input",()=>signal("traillight"));
+                    function size() {
+                      const label=document.getElementById("viewport").textContent;
+                      const w=Math.round(window.innerWidth);
+                      const h=Math.round(window.innerHeight);
+                      if (label!==w+" "+String.fromCharCode(215)+" "+h+" CSS px") {
+                        signal("badsize");
+                        return;
+                      }
+                      if (stop.getAttribute("aria-pressed")==="true")
+                        signal("retained/"+w+"/"+h);
+                    }
+                    size();
+                    window.addEventListener("resize",size);
                     signal("trailready");
                   });
                 </script>"""
@@ -2089,6 +2102,13 @@ def exercise_linked(left, right, send, base, visits, mixed):
         both("traillight")
         time.sleep(0.3)
         capture("light")
+        if mixed:
+            for dimensions in ("390/844", "844/390"):
+                key("m", shift=True)
+                both("retained/" + dimensions)
+                time.sleep(0.35)
+                capture("trail-" + dimensions.replace("/", "x"))
+        assert not any(path.endswith("/badsize") for path in visits)
         assert all(visits[f"/observe/{i}/trailclick"] == 1 for i in [0, 1])
     except Exception:
         capture("error")
