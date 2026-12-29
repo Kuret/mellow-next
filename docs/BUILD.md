@@ -182,6 +182,8 @@ for engine in chromium gecko webkit; do
 done
 ```
 
+When testing Windows under Wine, add `--failure-frame "$out/failure.png"` to the `scripts/windows-ui.py` command to save a PNG of the private test display on failure. Set `out` to an existing directory and use a new filename.
+
 ### Check full-screen playback
 
 The [playback test](../scripts/video-smoke.py) uses FFmpeg with libvpx to generate a silent 1920 × 1080 VP9 clip. A row of black and white squares in the video encodes the frame number. The test samples those squares on the display and compares them with the player’s clock. A page can report that it’s playing even when the picture is frozen.

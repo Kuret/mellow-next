@@ -497,7 +497,7 @@ def check_window(options, start, env, root):
             except TimeoutError as error:
                 image = snapshot()
                 colors = [pixel(image, width * x, height * 0.06) for x in (0.4, 0.8)]
-                error.add_note(f"Comparison pane samples at {width}×{height}: {colors}")
+                error.add_note(f"Comparison pane colors at {width}×{height}: {colors}")
                 raise
 
         check_linked(
