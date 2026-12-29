@@ -11,7 +11,7 @@ import kotlinx.coroutines.*
 internal enum class GestureStage(val task: String) {
     Load("Opening the local test page in both engines"),
     FirstTap("Tapping in Chromium"),
-    Viewport("Resizing both panes and checking the page dimensions"),
+    Viewport("Resizing both panes and checking the page size"),
     Down("Scrolling down in Chromium"),
     FirstField("Checking that Chromium pauses at a text field"),
     SecondTap("Tapping in GeckoView"),
@@ -27,7 +27,7 @@ internal enum class GestureIssue(val explanation: String) {
     Timeout("The engines didn’t finish the step in time."),
     Stopped("Linked input paused too early."),
     Tap("A tap was missed or counted more than once."),
-    Viewport("A page didn’t report its new size after the panes changed height."),
+    Viewport("A page didn’t report its size after the panes changed height."),
     Scroll("The lists didn’t reach the expected end."),
     Frames("The capture didn’t show the expected button and field colors."),
     Guard("Input reached the text field or didn’t pause before it."),

@@ -334,7 +334,7 @@ private fun ComparisonPane(
                                 Modifier.clearAndSetSemantics {
                                     text =
                                         AnnotatedString(
-                                            "${size.width} by ${size.height} CSS pixels"
+                                            "Viewport ${size.width} by ${size.height} CSS pixels"
                                         )
                                 },
                             fontSize = 11.sp,

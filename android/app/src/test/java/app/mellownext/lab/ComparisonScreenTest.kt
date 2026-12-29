@@ -93,10 +93,10 @@ class ComparisonScreenTest {
                 assertSame(original, state.current)
                 compose.mainClock.advanceTimeBy(400)
                 compose
-                    .onNode(hasText("Chromium") and hasText("390 by 436 CSS pixels"))
+                    .onNode(hasText("Chromium") and hasText("Viewport 390 by 436 CSS pixels"))
                     .assertIsDisplayed()
                 compose
-                    .onNode(hasText("Gecko") and hasText("980 by 436 CSS pixels"))
+                    .onNode(hasText("Gecko") and hasText("Viewport 980 by 436 CSS pixels"))
                     .assertIsDisplayed()
                 compose.onRoot().saveScreen(screen)
                 activity.windowFocusChanged(true)
