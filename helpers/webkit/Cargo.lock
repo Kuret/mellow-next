@@ -861,6 +861,7 @@ dependencies = [
  "mellow-blocking",
  "mellow-surface",
  "pkg-config",
+ "serde_json",
  "webkit6",
 ]
 
