@@ -120,6 +120,11 @@ impl Replay {
     pub fn leader(&self) -> usize {
         self.leader
     }
+    /// No gesture, hit test or correction is outstanding. A leader change
+    /// here cannot interrupt an in-flight button or a settling scroll.
+    pub fn settled(&self) -> bool {
+        !self.down && self.pending.is_none() && self.queue.is_empty() && self.settle.is_none()
+    }
     pub fn stopped(&self) -> Option<Stopped> {
         self.stopped
     }

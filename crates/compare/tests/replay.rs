@@ -225,14 +225,17 @@ fn a_credential_prompt_stops_input_even_if_the_other_page_is_safe() {
 #[test]
 fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     let mut r = Replay::new(2, 0).unwrap();
+    assert!(r.settled());
     let wheel = Action::Wheel { dx: 0, dy: 80 };
     assert_eq!(cycle(&mut r, 0, wheel, Purpose::ScrollY), sent(wheel));
+    assert!(!r.settled());
     assert!(r.tick(220).is_empty());
     let p = inspect(&r.tick(250), 0);
     assert_eq!(p.purpose, Purpose::AlignY);
     let next = inspect(&r.answer(260, 0, ok(p, HERE)), 1);
     assert_eq!(next.expected, Some(MARK));
     assert!(r.answer(270, 1, ok(next, THERE)).is_empty());
+    assert!(!r.settled());
     assert!(r.tick(420).is_empty());
     let last = inspect(&r.tick(460), 0);
     assert_eq!(last.purpose, Purpose::AlignY);
@@ -240,7 +243,9 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     sample(&mut changed).target.offset = 11800;
     let check = inspect(&r.answer(470, 0, changed), 1);
     assert_eq!(check.expected.unwrap().offset, 11800);
+    assert!(!r.settled());
     assert!(r.answer(480, 1, ok(check, THERE)).is_empty());
+    assert!(r.settled());
     assert!(r.tick(678).is_empty());
     assert_eq!(r.stopped(), None);
     let horizontal = Action::Wheel { dx: -90, dy: 0 };
