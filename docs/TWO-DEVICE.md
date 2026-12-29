@@ -19,6 +19,15 @@ The private page shows connections and the latest edit committed in the ordinary
 
 The first PC and first phone to join keep their slots for the rest of the test. The browser keeps each trial in a separate directory under `%USERPROFILE%\.mellow-next\trials`. Each Android test build gets its own application ID. If joining fails, open the private page on that device and retry from the same installation. Clearing app data, reinstalling or changing devices can leave a slot tied to the previous installation. Use a fresh test in that case.
 
+## Resolve two offline edits
+
+1. Open a test tab on the PC and wait for it to appear on the phone. On the phone, choose **Sync → Work offline**. Hold the tab, choose **Rename** and call it *Morning walk*.
+2. On the PC, select the same tab, press **F2** and name it *Lake walk*. Wait for the PC to finish syncing.
+3. On the phone, choose **Reconnect**. Both devices should show *Lake walk*. In that Space, open **Sync → Review conflicts** on the phone. Check that you can see both names.
+4. Choose **Use my change**. Both sidebars should now show *Morning walk*. Repeat the test with different names, then choose **Keep current**. Both sidebars should keep the PC’s name.
+
+You can also [review competing moves and changes to a split](BROWSER.md#when-two-devices-change-the-same-tab). Try renaming the tab again on the PC while both names are on screen. Check that the phone shows the newer name or asks you to reopen the review before applying a choice.
+
 ## Check sound and full screen
 
 Open **Field checks** from the private page. Use **Compare with Gecko** or **Compare with Chromium** to show the page in a split. Play the video and use its full-screen button. The sidebar and both panes should disappear. Leave full screen and check that the split returns.
