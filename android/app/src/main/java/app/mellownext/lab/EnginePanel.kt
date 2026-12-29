@@ -127,14 +127,14 @@ internal fun EnginePanel(
                                 pages[pane.id] = page.id
                                 onDispose { pages.remove(pane.id, page.id) }
                             }
+                            val engine = if (pane.chromium) Engine.Chromium else Engine.Gecko
                             val label =
-                                if (pane.chromium)
-                                    "WebView " +
-                                        (WebView.getCurrentWebViewPackage()
-                                            ?.versionName
-                                            ?.substringBefore('.') ?: "")
-                                else "GeckoView 162"
-                            val actual = if (pane.chromium) "Chromium" else "Gecko"
+                                remember(engine) {
+                                    engine.runtimeLabel(
+                                        engine.runtimeVersion()?.substringBefore('.')
+                                    )
+                                }
+                            val actual = engine.name
                             Row(
                                 Modifier.fillMaxWidth()
                                     .background(

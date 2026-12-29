@@ -280,15 +280,7 @@ private fun ComparisonPane(
     }
     val lead = pair.leader == i
     val driving = lead && pair.reason == null
-    val version =
-        remember(page) {
-            when (page.engine) {
-                Engine.Gecko -> org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION
-                Engine.Chromium ->
-                    runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }
-                        .getOrNull()
-            }
-        }
+    val version = remember(page) { page.engine.runtimeVersion() }
     val accent =
         when {
             pair.problem == i && !pair.separate -> p.error
