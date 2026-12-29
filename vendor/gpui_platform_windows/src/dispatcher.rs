@@ -1,3 +1,4 @@
+// Modified by Mellow Next to rearm the UI queue after a nested message.
 use std::{
     ffi::c_void,
     ptr::NonNull,
@@ -89,6 +90,21 @@ impl WindowsDispatcher {
     }
 
     #[inline(always)]
+    pub(crate) fn post_wake(&self) {
+        let result = unsafe {
+            PostMessageW(
+                Some(self.platform_window_handle.as_raw()),
+                WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                WPARAM(self.validation_number),
+                LPARAM(0),
+            )
+        };
+        if let Err(error) = result {
+            self.wake_posted.store(false, Ordering::Release);
+            log::error!("Failed to wake the foreground queue: {error}");
+        }
+    }
+
     pub(crate) fn execute_runnable(runnable: RunnableVariant) {
         let location = runnable.metadata().location;
         let spawned = runnable.metadata().spawned;
@@ -119,15 +135,7 @@ impl PlatformDispatcher for WindowsDispatcher {
         match self.main_sender.send(priority, runnable) {
             Ok(_) => {
                 if !self.wake_posted.swap(true, Ordering::AcqRel) {
-                    unsafe {
-                        PostMessageW(
-                            Some(self.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        )
-                        .log_err();
-                    }
+                    self.post_wake();
                 }
             }
             Err(runnable) => {

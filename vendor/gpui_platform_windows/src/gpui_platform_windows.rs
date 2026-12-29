@@ -7,6 +7,8 @@ mod direct_manipulation;
 mod direct_write;
 mod dispatcher;
 mod display;
+// Mellow Next shares the draw guard with the foreground task dispatcher.
+mod draw_coordinator;
 mod events;
 mod graphics;
 mod keyboard;
@@ -23,6 +25,7 @@ pub(crate) use destination_list::*;
 pub(crate) use direct_write::*;
 pub(crate) use dispatcher::*;
 pub(crate) use display::*;
+pub(crate) use draw_coordinator::DrawCoordinator;
 pub(crate) use events::*;
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;

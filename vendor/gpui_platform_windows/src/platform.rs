@@ -1330,6 +1330,16 @@ impl WindowsPlatformInner {
     #[inline]
     fn run_foreground_task(&self) -> Option<isize> {
         const MAIN_TASK_TIMEOUT: u128 = 10;
+        // Modified by Mellow Next. A nested message pump can consume the
+        // queue's only wake while drawing. Leave wake_posted set and post
+        // it once when the outer frame exits, without spinning in Present.
+        if self.state.draw_coordinator.is_drawing() {
+            let dispatcher = self.dispatcher.clone();
+            self.state
+                .draw_coordinator
+                .defer_wake(move || dispatcher.post_wake());
+            return Some(0);
+        }
 
         let start = std::time::Instant::now();
         'tasks: loop {
@@ -1358,16 +1368,7 @@ impl WindowsPlatformInner {
                         process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
-                    unsafe {
-                        if let Err(_) = PostMessageW(
-                            Some(self.dispatcher.platform_window_handle.as_raw()),
-                            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
-                            WPARAM(self.validation_number),
-                            LPARAM(0),
-                        ) {
-                            self.dispatcher.wake_posted.store(false, Ordering::Release);
-                        };
-                    }
+                    self.dispatcher.post_wake();
                     break 'tasks;
                 }
                 let mut main_receiver = self.main_receiver.clone();

@@ -1083,6 +1083,9 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn draw(&self, scene: &Scene) {
+        // GPUI can also present synchronously outside the paint callback.
+        // When the outer callback owns the guard, leave it in place.
+        let _guard = self.state.draw_coordinator.try_begin_draw();
         self.state
             .renderer
             .borrow_mut()

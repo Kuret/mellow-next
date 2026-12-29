@@ -1,5 +1,5 @@
 // Modified by Mellow Next. Service gesture events only with a live provider.
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{rc::Rc, sync::atomic::Ordering};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -33,52 +33,6 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_GPUI_GPU_DEVICE_LOST + 1;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_GPUI_DISPLAYS_CHANGED + 1;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
-
-/// Coordinates window draws on the UI thread. Owned by the platform and
-/// shared with every window (like `WindowsPlatformState::cursor_visible`),
-/// because the coordination is inherently cross-window: while window A is
-/// drawing, a re-entrant paint request for window B must be deferred.
-pub(crate) struct DrawCoordinator {
-    /// Whether some window is currently inside `draw_window`. Win32 can
-    /// re-enter the window procedure while a draw is in progress (e.g.
-    /// cross-thread `SendMessage` dispatch during message pumping, or modal
-    /// message loops entered by COM calls), and drawing re-entrantly would
-    /// nest GPUI draws. Nested draws are wasted work whose output is
-    /// immediately redrawn, so we defer them instead.
-    drawing: Cell<bool>,
-}
-
-impl DrawCoordinator {
-    pub(crate) fn new() -> Self {
-        Self {
-            drawing: Cell::new(false),
-        }
-    }
-
-    fn try_begin_draw(&self) -> Option<DrawWindowGuard<'_>> {
-        // This only covers the `draw_window` span (which extends past the GPUI
-        // draw, through presentation and IME updates). Requests that arrive
-        // re-entrantly during GPUI-initiated draws (e.g. key dispatch or
-        // opening a window draws synchronously) are deferred by GPUI's
-        // `on_request_frame` callback itself, which no-ops in that case.
-        if self.drawing.get() {
-            None
-        } else {
-            self.drawing.set(true);
-            Some(DrawWindowGuard { coordinator: self })
-        }
-    }
-}
-
-struct DrawWindowGuard<'a> {
-    coordinator: &'a DrawCoordinator,
-}
-
-impl Drop for DrawWindowGuard<'_> {
-    fn drop(&mut self) {
-        self.coordinator.drawing.set(false);
-    }
-}
 
 impl WindowsWindowInner {
     pub(crate) fn handle_msg(
@@ -302,6 +256,9 @@ impl WindowsWindowInner {
 
     fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
+            if self.state.draw_coordinator.is_drawing() {
+                return Some(0);
+            }
             let mut runnables = self.main_receiver.clone().try_iter();
             while let Some(Ok(runnable)) = runnables.next() {
                 WindowsDispatcher::execute_runnable(runnable);
