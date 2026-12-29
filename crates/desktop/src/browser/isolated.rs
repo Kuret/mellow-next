@@ -209,7 +209,7 @@ impl Browser {
         self.prefs.space_id = self.sidebar.space_id.clone();
         for page in self.pages.values_mut() {
             page.cancel_switch(cx);
-            page.display(false, false, page.bounds, self.scale);
+            page.hide();
         }
         self.selection.clear();
         swap(&mut self.core, &mut other.core);

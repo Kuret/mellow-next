@@ -637,7 +637,17 @@ impl Page {
         }
     }
 
-    pub fn display(&mut self, visible: bool, focused: bool, bounds: Bounds<Pixels>, scale: f32) {
+    pub fn hide(&mut self) {
+        self.display(false, false, self.bounds, None);
+    }
+
+    pub fn display(
+        &mut self,
+        visible: bool,
+        focused: bool,
+        bounds: Bounds<Pixels>,
+        scale: Option<f32>,
+    ) {
         if !visible {
             self.read_page(false);
             self.leave_fullscreen();
@@ -659,8 +669,9 @@ impl Page {
         let Some(host) = &mut self.host else { return };
         if visible {
             self.bounds = bounds;
-            let size = viewport(bounds).scaled(scale);
-            if size != self.size {
+            if let Some(size) = scale.map(|s| viewport(bounds).scaled(s))
+                && size != self.size
+            {
                 self.size = size;
                 host.send(Input::Resize(size));
             }

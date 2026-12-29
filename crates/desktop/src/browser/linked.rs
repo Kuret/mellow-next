@@ -108,7 +108,7 @@ impl Browser {
         self.outlet = None;
         self.message = None;
         for page in self.pages.values_mut() {
-            page.display(false, false, page.bounds, w.scale_factor());
+            page.hide();
         }
         self.linked = Some(Box::new(scene));
         cx.notify();

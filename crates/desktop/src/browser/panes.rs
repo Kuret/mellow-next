@@ -430,7 +430,7 @@ impl Browser {
                 shown.is_some(),
                 focused,
                 shown.unwrap_or_default(),
-                self.scale,
+                self.presentation.resize_scale(self.scale),
             );
             page.read_page(reading);
         }

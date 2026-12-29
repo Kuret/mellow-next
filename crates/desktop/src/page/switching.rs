@@ -67,7 +67,7 @@ impl FirstPaint {
 }
 
 impl Switch {
-    pub(super) fn resize(&mut self, visible: bool, bounds: Bounds<Pixels>, scale: f32) {
+    pub(super) fn resize(&mut self, visible: bool, bounds: Bounds<Pixels>, scale: Option<f32>) {
         if !visible {
             self.cancelled = true;
             return;
@@ -181,7 +181,7 @@ impl Page {
                 let mut previous = std::mem::replace(self, *pending.next);
                 if previous.needs_recovery() && !previous.crashed() {
                     previous.document.detach();
-                    previous.display(false, false, previous.bounds, previous.size.factor());
+                    previous.hide();
                     out.push(Signal::Preserve(Box::new(previous)));
                 } else {
                     previous.retire(cx);

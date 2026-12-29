@@ -83,7 +83,12 @@ impl Browser {
             self.saved();
         }
         if let Some(page) = self.pages.get_mut(&tab) {
-            page.display(true, true, page.bounds, self.scale);
+            page.display(
+                true,
+                true,
+                page.bounds,
+                self.presentation.resize_scale(self.scale),
+            );
             page.action(Web::Assist {
                 generation,
                 id,

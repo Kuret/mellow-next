@@ -71,6 +71,17 @@ impl WindowMode {
 }
 
 impl Presentation {
+    // Removing the sidebar before the OS resizes the window would send
+    // two resizes within one frame. Chromium can stop delivering video
+    // frames during that second resize. Paint at the new bounds now but
+    // keep the engine viewport until the native transition completes.
+    pub(super) fn resize_scale(&self, scale: f32) -> Option<f32> {
+        match self.window {
+            WindowMode::Entering(_) | WindowMode::Restoring(_) => None,
+            WindowMode::Inline | WindowMode::Owned | WindowMode::Borrowed => Some(scale),
+        }
+    }
+
     pub(super) fn hide_notice(&mut self) -> bool {
         if self
             .notice
@@ -190,8 +201,31 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action::*, TIMEOUT, WindowMode};
+    use super::{Action::*, Presentation, TIMEOUT, WindowMode};
     use std::time::Instant;
+
+    #[test]
+    fn only_resize_the_page_at_the_settled_window_size() {
+        let mut p = Presentation::default();
+        let now = Instant::now();
+        assert_eq!(p.resize_scale(1.0), Some(1.0));
+        assert_eq!(p.window.update(true, false, now), Toggle);
+        assert_eq!(p.resize_scale(1.0), Option::None);
+        assert_eq!(p.window.update(true, false, now), Wait);
+        assert_eq!(p.resize_scale(1.0), Option::None);
+        assert_eq!(p.window.update(true, true, now), None);
+        assert_eq!(p.resize_scale(1.5), Some(1.5));
+        assert_eq!(p.window.update(false, true, now), Toggle);
+        assert_eq!(p.resize_scale(1.5), Option::None);
+        assert_eq!(p.window.update(false, false, now), None);
+        assert_eq!(p.resize_scale(1.0), Some(1.0));
+        assert_eq!(p.window.update(true, true, now), None);
+        assert_eq!(p.resize_scale(1.0), Some(1.0));
+        assert_eq!(p.window.update(false, true, now), None);
+        assert_eq!(p.window.update(true, false, now), Toggle);
+        assert_eq!(p.window.update(true, false, now + TIMEOUT), ExitPage);
+        assert_eq!(p.resize_scale(1.0), Some(1.0));
+    }
 
     #[test]
     fn one_toggle_per_os_transition_including_early_escape() {
