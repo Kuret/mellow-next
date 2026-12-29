@@ -61,7 +61,7 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 gpui_renderer_wgpu = "=0.3.0"
 ash = { version = "0.38", default-features = false }
-rustix = { version = "1", features = ["time"] }
+rustix = { version = "1", features = ["fs", "process", "time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 arboard = { version = "3.7.0", default-features = false }
 raw-window-handle = "0.6"
