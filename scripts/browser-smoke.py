@@ -1983,6 +1983,14 @@ def exercise_linked(left, right, send, base, visits, mixed):
         time.sleep(0.4)
         capture("mismatch")
         assert not any("wrong" in path for path in visits), visits
+        # Reviewing a mismatch must not enable a paused control, clear
+        # the mismatch or change the current input leader.
+        key("d")
+        left.pixel("373737", x=480 if mixed else 840, y=50)
+        click(x + 181, 674)
+        checked("wtype", "-s", "75", "-k", "Escape")
+        time.sleep(0.18)
+        left.title("Compare engines · Mellow Next")
         # A hover mismatch must hold even a slightly delayed click until
         # the user explicitly chooses to work separately. The caption of
         # the other pane cannot implicitly authorize a retry either.
