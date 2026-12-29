@@ -37,6 +37,24 @@ impl Drop for Guide {
 const DOCUMENT: &str = include_str!("../../../helpers/ladybird/example.html");
 const PHOTO: &[u8] = include_bytes!("../../../artwork/stillwater.jpg");
 
+/// Build the same self-contained document as the native C++ helper. No
+/// URL or file name supplied by the user reaches the native web view.
+pub fn inline_document() -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    const POLICY: &str = include_str!("../../../helpers/ladybird/guide-policy.txt");
+    const META: &str = r#"<meta charset="utf-8">"#;
+    const IMAGE: &str = r#""/stillwater.jpg""#;
+    if DOCUMENT.matches(META).count() != 1 || DOCUMENT.matches(IMAGE).count() != 1 {
+        return None;
+    }
+    let head = format!(
+        r#"{META}<meta http-equiv="Content-Security-Policy" content="{}">"#,
+        POLICY.trim()
+    );
+    let src = format!(r#""data:image/jpeg;base64,{}""#, STANDARD.encode(PHOTO));
+    Some(DOCUMENT.replace(META, &head).replace(IMAGE, &src))
+}
+
 fn routes(port: NonZeroU16) -> Router {
     let host = HeaderValue::try_from(format!("127.0.0.1:{port}")).unwrap();
     Router::new()
@@ -70,6 +88,17 @@ mod tests {
     use super::*;
     use axum::body::{Body, to_bytes};
     use tower::ServiceExt;
+
+    #[test]
+    fn embedded_page_needs_no_loopback_connection() {
+        let html = inline_document().unwrap();
+        assert_eq!(html.matches("data:image/jpeg;base64,").count(), 1);
+        assert!(html.contains("img-src data:"));
+        assert!(html.contains("default-src 'none'"));
+        assert!(html.contains("connect-src 'none'"));
+        assert!(!html.contains("/stillwater.jpg"));
+        assert!(!html.contains("http:") && !html.contains("https:"));
+    }
 
     #[tokio::test]
     async fn only_two_built_in_assets_are_available_on_this_origin() {

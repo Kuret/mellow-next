@@ -9,10 +9,7 @@ def document(directory):
     html = (directory / "example.html").read_text(encoding="utf-8")
     photo = (directory.parents[1] / "artwork" / "stillwater.jpg").read_bytes()
     marker = '<meta charset="utf-8">'
-    policy = (
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
-    )
+    policy = (directory / "guide-policy.txt").read_text(encoding="ascii").strip()
     if html.count(marker) != 1 or html.count('"/stillwater.jpg"') != 1:
         raise ValueError("Check the trail guide markup before embedding it.")
     return html.replace(
