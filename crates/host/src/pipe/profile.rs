@@ -1074,6 +1074,14 @@ fn supervise(
                 );
                 process.env("MELLOW_SITES", lease.path());
             }
+            if lease.is_none()
+                && filter.is_none()
+                && std::env::var("MELLOW_LADYBIRD_VALIDATE").as_deref() == Ok("1")
+            {
+                process
+                    .env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation")
+                    .env("VK_LOADER_DEBUG", "layer");
+            }
             if textures && lease.is_none() && filter.is_none() {
                 hub.graphics_connection(&mut process)?
             } else {

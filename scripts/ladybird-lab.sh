@@ -28,6 +28,10 @@ case "$#:$*" in
         exit 2
         ;;
 esac
+if [[ ${MELLOW_LADYBIRD_VALIDATE:-} == 1 && ( $linked != ON || -z ${MELLOW_TEST_RENDER_NODE:-} ) ]]; then
+    echo 'Vulkan validation needs --snapshot and MELLOW_TEST_RENDER_NODE.' >&2
+    exit 2
+fi
 pins=helpers/ladybird/pins.json
 revision=$(jq -er ".$pin.revision" "$pins")
 digest=$(jq -er ".$pin.sha256" "$pins")
@@ -103,6 +107,7 @@ done
 run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird xpi=ublock.xpi
+    local validate=0
     local -a options=() overlay=() tests=(ladybird_ --skip ::ladybird_extension_upgrade --skip graphics::ladybird_animation)
     if [[ ${3:-} == frames || ${3:-} == textures ]]; then
         # The CPU and memory samples must only include this helper tree.
@@ -115,6 +120,10 @@ run_checks() {
             source scripts/tests/render-node.sh
             bind_test_render_node options
             bind_ladybird_skia overlay "$root"
+            if [[ ${MELLOW_LADYBIRD_VALIDATE:-} == 1 ]]; then
+                validate=1
+                options+=(--setenv MELLOW_LADYBIRD_VALIDATE 1)
+            fi
             local match=${MELLOW_RENDERER_MATCH:?Set MELLOW_RENDERER_MATCH to part of the GPU name.}
             options+=(--setenv MELLOW_RENDERER_MATCH "$match")
         fi
@@ -142,6 +151,16 @@ run_checks() {
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
         --ro-bind "$testbin" /test --ro-bind "$root/$xpi" /mellow-fixture/ublock.xpi \
         "${options[@]}" "${runtime[@]}" "${overlay[@]}" --chdir /tmp -- /test --nocapture --ignored --test-threads=1 "${tests[@]}" 2>&1 | tee "$stage/runtime.log"
+    if [[ $validate == 1 ]]; then
+        grep -Fq 'Inserted device layer "VK_LAYER_KHRONOS_validation"' "$stage/runtime.log" || {
+            echo 'Vulkan validation did not run on the Ladybird device.' >&2
+            exit 1
+        }
+        if grep -Eq 'Validation Error|VUID-|ERROR / SPEC' "$stage/runtime.log"; then
+            echo 'Vulkan validation failed in the Ladybird test.' >&2
+            exit 1
+        fi
+    fi
     if grep -q 'self.wrappedJSObject' "$stage/runtime.log"; then
         echo 'Ladybird reported an extension compatibility error despite the filter results.' >&2
         [[ $linked == OFF ]] || exit 1

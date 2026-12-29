@@ -106,6 +106,8 @@ def animate(root, options):
             env.update(MELLOW_GECKO_RENDER_NODE=env["MELLOW_TEST_RENDER_NODE"])
         if options.validate:
             env.update(VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation")
+            if options.ladybird:
+                env.update(MELLOW_LADYBIRD_VALIDATE="1")
         if options.window_icd:
             env.update(VK_DRIVER_FILES=str(options.window_icd.resolve(strict=True)))
         log = root / "peer-1"
@@ -147,8 +149,13 @@ def animate(root, options):
             helper = Path(env["MELLOW_LADYBIRD"]).resolve(strict=True)
             assert len(renderer_children(process, helper)) == 1
             assert env["MELLOW_RENDERER_MATCH"] in window()["name"]
+            if options.validate:
+                marker = 'Inserted device layer "VK_LAYER_KHRONOS_validation"'
+                wait_for(lambda: marker in inspect(log))
         if options.gecko:
-            helper = Path(env.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve(strict=True)
+            helper = Path(env.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve(
+                strict=True
+            )
             if helper.with_name("firefox-bin").exists():
                 helper = helper.with_name("firefox-bin")
             assert len(renderer_children(process, helper)) == 1
@@ -171,6 +178,7 @@ def animate(root, options):
         if process.poll() is not None:
             raise RuntimeError("The browser exited during the scale test.")
         print("Opened and dismissed Finder over the page at each scale.")
+    inspect(log)
 
 
 if __name__ == "__main__":
