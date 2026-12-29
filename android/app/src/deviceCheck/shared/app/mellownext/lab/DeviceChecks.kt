@@ -8,6 +8,7 @@ internal enum class CheckKind(val title: String) {
     Sites("Site data"),
     Input("Linked input"),
     Restart("Restart"),
+    Filters("uBlock Origin"),
 }
 
 internal class GestureChecks {
@@ -81,36 +82,62 @@ internal class GestureChecks {
     }
 }
 
-internal class DeviceChecks(phase: RestartPhase = RestartPhase.Empty) {
+internal class DeviceChecks(
+    phase: RestartPhase = RestartPhase.Empty,
+    filter: FilterPhase = FilterPhase.Install,
+) {
     val restart = RestartChecks(phase)
+    val filters = FilterChecks(filter)
     val sites = SiteChecks()
     val gestures = GestureChecks()
     var selected by
-        mutableStateOf(if (phase == RestartPhase.Empty) CheckKind.Sites else CheckKind.Restart)
+        mutableStateOf(
+            when {
+                filter != FilterPhase.Install -> CheckKind.Filters
+                phase != RestartPhase.Empty -> CheckKind.Restart
+                else -> CheckKind.Sites
+            }
+        )
         private set
 
     val running
-        get() = sites.running || gestures.status == CheckStatus.Running || restart.running
+        get() =
+            sites.running ||
+                gestures.status == CheckStatus.Running ||
+                restart.running ||
+                filters.running
 
     val closingTest
-        get() = selected == CheckKind.Restart && restart.phase == RestartPhase.Close
+        get() =
+            (selected == CheckKind.Restart && restart.phase == RestartPhase.Close) ||
+                (selected == CheckKind.Filters && filters.closing)
 
     val hasReport
         get() =
             !running &&
                 when (selected) {
+                    CheckKind.Filters -> filters.hasReport
                     CheckKind.Restart -> restart.hasReport
                     CheckKind.Sites -> sites.hasReport
                     CheckKind.Input -> gestures.status != CheckStatus.Idle
                 }
 
+    fun canSelect(kind: CheckKind) =
+        !running && (filters.phase == FilterPhase.Install || kind == CheckKind.Filters)
+
     fun select(kind: CheckKind) {
-        if (!running) selected = kind
+        if (canSelect(kind)) selected = kind
     }
 
     suspend fun run(host: FrameLayout) {
         if (running) return
         when (selected) {
+            CheckKind.Filters -> {
+                val trial = (host.context.applicationContext as LabApplication).filterTrial
+                filters.run(trial::phase) { phase, remove, update, record ->
+                    checkFilters(host, phase, remove, update, record)
+                }
+            }
             CheckKind.Restart -> {
                 val storage = (host.context.applicationContext as LabApplication).restartTests
                 restart.run(storage::state) { stage, update -> checkRestart(host, stage, update) }
@@ -125,6 +152,7 @@ internal class DeviceChecks(phase: RestartPhase = RestartPhase.Empty) {
     fun report(sdk: Int): String {
         check(hasReport)
         return when (selected) {
+            CheckKind.Filters -> filters.report(sdk)
             CheckKind.Restart -> restart.report(sdk)
             CheckKind.Sites -> sites.report(sdk)
             CheckKind.Input -> gestures.report(sdk)

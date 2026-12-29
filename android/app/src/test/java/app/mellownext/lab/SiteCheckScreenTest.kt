@@ -5,6 +5,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import app.mellownext.core.FilterOutcome.*
+import app.mellownext.core.FilterReport
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -164,6 +166,82 @@ class SiteCheckScreenTest {
             compose.onNodeWithText("Unavailable").assertExists()
             compose.onNodeWithText("Copy results").performScrollTo().assertIsDisplayed()
             compose.onRoot().saveScreen("checks-small")
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h690dp-mdpi")
+    fun signedFilteringRequiresRestartAndACleanControl() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val open = androidx.compose.runtime.mutableStateOf(DeviceChecks())
+        var copied = ""
+        try {
+            screen.get().setContent {
+                val checks = open.value
+                MellowTheme("Mist") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            if (checks.closingTest)
+                                open.value = DeviceChecks(filter = FilterPhase.Verify)
+                            else
+                                runBlocking {
+                                    val first = checks.filters.phase == FilterPhase.Install
+                                    checks.filters.run({
+                                        if (first) FilterPhase.Close else FilterPhase.Install
+                                    }) { phase, remove, _, record ->
+                                        assertFalse(remove)
+                                        if (phase == FilterPhase.Verify) {
+                                            record(
+                                                FilterSample(
+                                                    FilterStep.First,
+                                                    FilterReport(BLOCKED, BLOCKED, false),
+                                                )
+                                            )
+                                            record(
+                                                FilterSample(
+                                                    FilterStep.Private,
+                                                    FilterReport(ALLOWED, UNAVAILABLE, false),
+                                                )
+                                            )
+                                            record(
+                                                FilterSample(
+                                                    FilterStep.Control,
+                                                    FilterReport(ALLOWED, ALLOWED, false),
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                        },
+                        stop = {},
+                        copy = { copied = checks.report(35) },
+                    )
+                }
+            }
+            compose.onNodeWithText("uBlock Origin").performClick().assertIsSelected()
+            compose.onRoot().saveScreen("checks-filter")
+            compose
+                .onNodeWithText("Install uBlock Origin for this test")
+                .performScrollTo()
+                .performClick()
+            compose.onNodeWithText("Site data").assertIsNotEnabled()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+            compose.onNodeWithText("Remove test extension").assertExists()
+            compose.onNodeWithText("Close Mellow Checks").performScrollTo().performClick()
+            compose.onNodeWithText("uBlock Origin").assertIsSelected()
+            compose.onNodeWithText("Check first page").performScrollTo().performClick()
+            compose.onNodeWithText("After removal").assertExists()
+            compose.onRoot().saveScreen("checks-filter-report")
+            compose.onNodeWithText("Copy results").performScrollTo().performClick()
+            assertTrue(copied.contains("First page after restart · Passed"))
+            assertTrue(copied.contains("Service worker · unavailable"))
+            assertTrue(copied.contains("After removal · Passed"))
+            assertTrue(copied.contains(UBO_VERSION))
+            compose.onNodeWithText("Site data").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
         } finally {
             screen.pause().stop().destroy()
         }

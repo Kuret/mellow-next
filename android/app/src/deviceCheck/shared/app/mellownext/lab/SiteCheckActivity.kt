@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,8 +42,10 @@ class SiteCheckActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         lifecycleScope.launch {
-            val state = (application as LabApplication).restartTests.state()
-            if (!isFinishing && !isDestroyed) showChecks(DeviceChecks(state))
+            val app = application as LabApplication
+            val state = app.restartTests.state()
+            val filter = app.filterTrial.phase()
+            if (!isFinishing && !isDestroyed) showChecks(DeviceChecks(state, filter))
         }
     }
 
@@ -146,36 +149,64 @@ internal fun CheckScreen(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
             )
-            Row(
+            BoxWithConstraints(
                 Modifier.fillMaxWidth()
                     .selectableGroup()
                     .background(p.edge, RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
-                for (kind in CheckKind.entries) {
-                    val chosen = checks.selected == kind
-                    Box(
-                        Modifier.weight(1f)
-                            .clip(RoundedCornerShape(11.dp))
-                            .then(if (chosen) Modifier.background(p.panel) else Modifier)
-                            .selectable(chosen, enabled = !checks.running, role = Role.Tab) {
-                                checks.select(kind)
+                val columns = if (maxWidth < 352.dp * LocalDensity.current.fontScale) 2 else 4
+                Column {
+                    for (row in CheckKind.entries.chunked(columns)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (kind in row) {
+                                val chosen = checks.selected == kind
+                                Box(
+                                    Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .then(
+                                            if (chosen) Modifier.background(p.panel) else Modifier
+                                        )
+                                        .selectable(
+                                            chosen,
+                                            enabled = checks.canSelect(kind),
+                                            role = Role.Tab,
+                                        ) {
+                                            checks.select(kind)
+                                        }
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        kind.title,
+                                        textAlign = TextAlign.Center,
+                                        fontWeight =
+                                            if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                        color =
+                                            if (chosen) p.ink
+                                            else if (checks.canSelect(kind)) p.sub else p.quiet,
+                                        fontSize = 15.sp,
+                                    )
+                                }
                             }
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            kind.title,
-                            textAlign = TextAlign.Center,
-                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (chosen) p.ink else p.sub,
-                            fontSize = 15.sp,
-                        )
+                        }
                     }
                 }
             }
-            if (checks.selected == CheckKind.Restart) {
+            if (checks.selected == CheckKind.Filters) {
+                val run = checks.filters
+                CheckCard(
+                    run.version,
+                    run.status,
+                    run.detail,
+                    run.issue?.explanation,
+                    null,
+                )
+                for (sample in run.samples) {
+                    CheckCard(sample.step.label, sample.status, sample.summary, null, 0f)
+                }
+            } else if (checks.selected == CheckKind.Restart) {
                 val restart = checks.restart
                 Text(
                     "Check which cookies and site data survive a restart. Closing Mellow Checks leaves your browser open.",
@@ -229,7 +260,13 @@ internal fun CheckScreen(
                     page()
                 }
             } else {
-                if (!checks.hasReport && checks.selected != CheckKind.Restart)
+                if (checks.selected == CheckKind.Filters) {
+                    if (checks.filters.phase == FilterPhase.Install)
+                        Text(
+                            "Download uBlock Origin $UBO_VERSION from Mozilla. The extension can read and change ordinary test pages and update its filter lists. It runs only in Mellow Checks. The test removes it before the final visit.",
+                            color = p.sub,
+                        )
+                } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
                         if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
@@ -246,12 +283,23 @@ internal fun CheckScreen(
                 ) {
                     Text(
                         when {
+                            checks.selected == CheckKind.Filters -> checks.filters.button
                             checks.selected == CheckKind.Restart -> checks.restart.button
                             checks.hasReport -> "Run again"
                             else -> "Run checks"
                         }
                     )
                 }
+                if (checks.selected == CheckKind.Filters && checks.filters.canRemove)
+                    OutlinedButton(
+                        onClick = {
+                            checks.filters.requestRemoval()
+                            start()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Remove test extension")
+                    }
                 if (checks.hasReport) {
                     OutlinedButton(
                         onClick = {
@@ -274,7 +322,7 @@ private fun CheckCard(
     status: CheckStatus,
     detail: String,
     issue: String?,
-    progress: Float,
+    progress: Float?,
     label: String = status.label,
 ) {
     val p = LocalShades.current
@@ -285,7 +333,11 @@ private fun CheckCard(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 name,
                 modifier = Modifier.weight(1f),
@@ -295,16 +347,16 @@ private fun CheckCard(
             Text(
                 label,
                 fontWeight = FontWeight.Medium,
-                color = if (issue != null) p.error else p.accent,
+                color = if (issue != null || status == CheckStatus.Failed) p.error else p.accent,
                 fontSize = 14.sp,
             )
         }
         Text(detail, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp)
         issue?.let { Text(it, color = p.error) }
-        if (status == CheckStatus.Running)
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (status == CheckStatus.Running) {
+            if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            else
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
