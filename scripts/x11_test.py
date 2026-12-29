@@ -73,7 +73,9 @@ def start_x(root, start, gpu, width, height):
         # Openbox claims the root before it is ready to map a new window.
         if manager.poll() is not None:
             raise RuntimeError("The test window manager stopped.")
-        return b"_NET_CLIENT_LIST(WINDOW)" in checked("xprop", "-root", "_NET_CLIENT_LIST")
+        return b"_NET_CLIENT_LIST(WINDOW)" in checked(
+            "xprop", "-root", "_NET_CLIENT_LIST"
+        )
 
     wait_for(managing)
 
@@ -159,6 +161,110 @@ def check_wheel(key, left, top, width, height, window, snapshot, pixel):
             wheel(4, 0.9)
             check_color((55, 91, 128), x=0.9)
             print(f"{engine} scrolled the page and a nested region in both directions.")
+
+
+def check_fullscreen(engine, key, window, left, top, width, height, scale, snapshot):
+    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+    screen = snapshot().size
+    size = (width, height)
+    assert screen[0] > width and screen[1] > height
+    pink, teal, purple = ("f01e72", "12d4e5", checks["PLUM"])
+
+    def enter(shortcut, value):
+        key(shortcut)
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    def click(x, y):
+        checked(
+            "xdotool",
+            "mousemove",
+            str(round(x)),
+            str(round(y)),
+            "sleep",
+            "0.12",
+            "click",
+            "1",
+        )
+
+    def dimensions():
+        geometry = dict(
+            line.split("=", 1)
+            for line in checked("xdotool", "getwindowgeometry", "--shell", window)
+            .decode()
+            .splitlines()
+        )
+        return int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+
+    def color(image, point, value):
+        rgb = image.getpixel(tuple(map(round, point)))
+        return all(
+            abs(a - b) <= 7 for a, b in zip(rgb, bytes.fromhex(value), strict=True)
+        )
+
+    def restored():
+        wait_for(lambda: dimensions() == size)
+        wait_for(
+            lambda: color(snapshot(), (left + 390 * scale, top + height / 2), teal)
+        )
+        wait_for(
+            lambda: color(
+                snapshot(), (left + width - 80 * scale, top + height / 2), purple
+            )
+        )
+
+    def movie():
+        wait_for(lambda: dimensions() == screen)
+        for value in (pink, teal):
+
+            def both_edges(value=value):
+                image = snapshot()
+                return all(
+                    color(image, (x, screen[1] / 2), value)
+                    for x in (32, screen[0] - 32)
+                )
+
+            wait_for(both_edges, 15)
+
+    with checks["site"]() as (base, visits, _):
+        if engine == "Gecko":
+            enter("ctrl+t", "> default engine")
+            key("Down")
+            key("Down")
+            key("Return")
+        enter("ctrl+t", base + "/ridge")
+        center = (left + width / 2, top + height / 2)
+        wait_for(lambda: color(snapshot(), center, purple), 25)
+        enter("ctrl+t", base + "/lookout")
+        wait_for(lambda: color(snapshot(), center, teal), 25)
+        enter("ctrl+shift+s", "ridge")
+        restored()
+        for exit_with_escape in (True, False):
+            click(left + 390 * scale, top + height / 2)
+            movie()
+            if exit_with_escape:
+                key("Escape")
+            else:
+                click(screen[0] / 2, screen[1] / 2)
+            restored()
+        key("F11")
+        wait_for(lambda: dimensions() == screen)
+        wait_for(
+            lambda: color(snapshot(), (screen[0] - 80 * scale, screen[1] / 2), purple)
+        )
+        click(390 * scale, screen[1] / 2)
+        movie()
+        key("Escape")
+        wait_for(
+            lambda: color(snapshot(), (screen[0] - 80 * scale, screen[1] / 2), purple)
+        )
+        assert dimensions() == screen
+        key("F11")
+        restored()
+        assert visits == {"/lookout": 1, "/ridge": 1}, visits
+        print(
+            f"{engine} video filled the display. Escape and the page control restored the split, including in F11 mode."
+        )
 
 
 def check_linked(key, left, top, width, height, scale, wait_page, read_title):

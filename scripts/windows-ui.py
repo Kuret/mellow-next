@@ -16,7 +16,14 @@ from PIL import ImageGrab
 from typing_test import PRACTICE
 from wayland_test import ROOT, checked, headless_display, wait_for
 from webgl_test import PAGE, matches, site
-from x11_test import check_linked, check_site_data, check_wheel, locate, start_x
+from x11_test import (
+    check_fullscreen,
+    check_linked,
+    check_site_data,
+    check_wheel,
+    locate,
+    start_x,
+)
 
 SOFTWARE = b"""<!doctype html>
 <title>Software fallback</title>
@@ -349,6 +356,14 @@ def check_window(options, start, env, root):
             and not covered(image)
         )
 
+    if options.fullscreen:
+        check_fullscreen(
+            options.fullscreen, key, window, left, top, width, height, scale, snapshot
+        )
+        key("alt+F4")
+        wait_closed(12)
+        return
+
     if options.device_sites:
 
         def restart():
@@ -594,6 +609,7 @@ if __name__ == "__main__":
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
+    mode.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--login", action="store_true")

@@ -10,7 +10,14 @@ from pathlib import Path
 from PIL import ImageGrab
 from wayland_test import BIN, checked, wait_for, window_session
 from webgl_test import matches
-from x11_test import check_linked, check_site_data, check_wheel, locate, start_x
+from x11_test import (
+    check_fullscreen,
+    check_linked,
+    check_site_data,
+    check_wheel,
+    locate,
+    start_x,
+)
 
 
 def key(combo):
@@ -58,7 +65,11 @@ def test(root, start, options):
 
     child, window, left, top, width, height = open_browser("peer-1")
     print(f"X11 window of {width}x{height} at {scale}x.")
-    if options.device_sites:
+    if options.fullscreen:
+        check_fullscreen(
+            options.fullscreen, key, window, left, top, width, height, scale, snapshot
+        )
+    elif options.device_sites:
         check_site_data(
             options.device_sites,
             key,
@@ -87,6 +98,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 2), default=1)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
     group.add_argument("--linked", action="store_true")
     group.add_argument("--device-sites", choices=("Chromium", "Gecko"))
     args = parser.parse_args()
