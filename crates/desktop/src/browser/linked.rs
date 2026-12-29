@@ -496,7 +496,7 @@ impl Browser {
                         .rounded(radius),
                 );
             }
-            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            #[cfg(all(target_os = "macos", feature = "native-webkit"))]
             if let Some(view) = pane.native_view(w, cx) {
                 // Capture physical input in GPUI. Replaying a checked event
                 // directly in WKWebView must not also deliver its raw click.

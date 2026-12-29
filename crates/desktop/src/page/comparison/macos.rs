@@ -1,5 +1,9 @@
-//! Native WKWebView under GPUI for the compiled trail guide only. This
+//! Native WKWebView under GPUI for disposable comparisons. This
 //! main-thread view has no connection to ordinary adapters, files or sync.
+#[cfg(feature = "mac-webkit")]
+mod navigation;
+#[cfg(feature = "mac-webkit")]
+mod rules;
 use super::{Action, Command, Event, Key, Point, Reason, Web};
 use block2::RcBlock;
 use gpui::{App, NativeView, Window};
@@ -22,18 +26,23 @@ use std::{
 };
 
 enum Note {
-    Visible(u64, bool),
+    Visible(bool),
     Event(Event),
     Done,
     Failed,
 }
 
-pub(super) struct Guide {
+pub(super) struct NativePane {
     view: Retained<WKWebView>,
+    #[cfg(feature = "mac-webkit")]
+    network: Option<navigation::Network>,
+    #[cfg(feature = "mac-webkit")]
+    stamp: u64,
+    same_document: bool,
     appkit: OnceCell<NativeView>,
     address: String,
-    send: SyncSender<Note>,
-    receive: Receiver<Note>,
+    send: SyncSender<(u64, Note)>,
+    receive: Receiver<(u64, Note)>,
     failed: Arc<AtomicBool>,
     generation: u64,
     measuring: bool,
@@ -44,31 +53,55 @@ pub(super) struct Guide {
     serial: Cell<isize>,
 }
 
-impl Guide {
-    pub(super) fn new(address: &str) -> Option<Self> {
-        // The same exact address is used as the label of Ladybird's copy.
-        // Never ask WebKit to fetch it. Both engines have an embedded image.
-        mellow_host::guide::port(address)?;
+impl NativePane {
+    pub(super) fn new(address: &str, embedded: bool) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let base = NSURL::URLWithString(&NSString::from_str(address))?;
-        let html =
-            NSString::from_str(&mellow_probe::guide::embed(mellow_host::guide::verifying())?);
-        // SAFETY: Create an unattached view on the main thread. The private
-        // data store and the immutable built-in document outlive these calls.
-        let view = unsafe {
+        // SAFETY: Create a separate store on the application thread before
+        // constructing the view. Never fall back to the default store.
+        let config = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
-            config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
-            let view = WKWebView::initWithFrame_configuration(
-                WKWebView::alloc(mtm),
-                NSRect::ZERO,
-                &config,
-            );
-            view.loadHTMLString_baseURL(&html, Some(&base))?;
-            view
+            let store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
+            if store.isPersistent() {
+                return None;
+            }
+            config.setWebsiteDataStore(&store);
+            config
         };
+        #[cfg(feature = "mac-webkit")]
+        let network = if embedded {
+            None
+        } else {
+            Some(navigation::Network::prepare(&config, address, mtm)?)
+        };
+        #[cfg(not(feature = "mac-webkit"))]
+        if !embedded {
+            return None;
+        }
+        // SAFETY: The configuration has a separate, nonpersistent store.
+        let view = unsafe {
+            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config)
+        };
+        if embedded {
+            // Never fetch the URL label of Ladybird’s embedded guide.
+            mellow_host::guide::port(address)?;
+            let base = NSURL::URLWithString(&NSString::from_str(address))?;
+            let html =
+                NSString::from_str(&mellow_probe::guide::embed(mellow_host::guide::verifying())?);
+            // SAFETY: The compiled page is the only HTML supplied here.
+            unsafe { view.loadHTMLString_baseURL(&html, Some(&base))? };
+        }
+        #[cfg(feature = "mac-webkit")]
+        if let Some(network) = &network {
+            network.bind(&view);
+        }
         let (send, receive) = sync_channel(64);
         Some(Self {
             view,
+            #[cfg(feature = "mac-webkit")]
+            network,
+            #[cfg(feature = "mac-webkit")]
+            stamp: 0,
+            same_document: false,
             appkit: OnceCell::new(),
             address: address.to_owned(),
             send,
@@ -78,7 +111,7 @@ impl Guide {
             measuring: false,
             visible: false,
             reported: false,
-            check_title: mellow_host::guide::verifying().then(String::new),
+            check_title: (embedded && mellow_host::guide::verifying()).then(String::new),
             down: Cell::new(false),
             serial: Cell::new(0),
         })
@@ -108,6 +141,7 @@ impl Guide {
     // The callback owns its channel, never the view or its parent window.
     fn evaluate(&self, script: &str, then: impl Fn(&str) -> Note + Send + Sync + 'static) {
         let send = self.send.clone();
+        let generation = self.generation;
         let failed = self.failed.clone();
         let completion = RcBlock::new(move |value: *mut AnyObject, err: *mut NSError| {
             // SAFETY: WebKit lends the block an optional Objective-C value
@@ -115,10 +149,10 @@ impl Guide {
             let result = unsafe { value.as_ref() }
                 .filter(|_| err.is_null())
                 .and_then(|v| v.downcast_ref::<NSString>())
-                .filter(|s| s.length() <= 1024)
+                .filter(|s| s.length() <= mellow_address::MAX_ADDRESS)
                 .map(|s| then(&s.to_string()))
                 .unwrap_or(Note::Failed);
-            if !matches!(result, Note::Done) && send.try_send(result).is_err() {
+            if !matches!(result, Note::Done) && send.try_send((generation, result)).is_err() {
                 failed.store(true, Ordering::Release);
             }
         });
@@ -155,9 +189,16 @@ impl Guide {
         events: &mut Vec<(usize, Event)>,
         size: gpui::Size<gpui::Pixels>,
     ) -> bool {
-        for note in self.receive.try_iter() {
+        #[cfg(feature = "mac-webkit")]
+        if self.network.is_some() && self.poll_network(lane, events).is_err() {
+            self.failed.store(true, Ordering::Release);
+        }
+        for (generation, note) in self.receive.try_iter() {
+            if generation != self.generation {
+                continue;
+            }
             match note {
-                Note::Visible(generation, ready) if generation == self.generation => {
+                Note::Visible(ready) => {
                     self.visible = ready;
                     self.measuring = false;
                     if ready && !self.reported {
@@ -168,7 +209,7 @@ impl Guide {
                             Event::Address {
                                 url: self.address.clone(),
                                 share: true,
-                                same_document: false,
+                                same_document: self.same_document,
                             },
                         ));
                         events.push((
@@ -194,6 +235,10 @@ impl Guide {
                     code: -1,
                 },
             ));
+            return false;
+        }
+        #[cfg(feature = "mac-webkit")]
+        if self.network.as_ref().is_some_and(|n| !n.ready()) {
             return false;
         }
         if self.visible
@@ -232,13 +277,73 @@ impl Guide {
             return false;
         }
         self.measuring = true;
-        let generation = self.generation;
         let address = self.address.clone();
-        self.evaluate(
-            "document.readyState === 'complete' && document.images[0]?.naturalWidth > 0 && innerWidth && innerHeight ? document.URL : ''",
-            move |url| if url.is_empty() || url == address { Note::Visible(generation, !url.is_empty()) } else { Note::Failed }
-        );
+        let script = if self.embedded() {
+            "document.readyState === 'complete' && document.images[0]?.naturalWidth > 0 && innerWidth && innerHeight ? document.URL : ''"
+        } else {
+            "document.readyState === 'complete' && innerWidth && innerHeight ? document.URL : ''"
+        };
+        self.evaluate(script, move |url| {
+            if url.is_empty() || url == address {
+                Note::Visible(!url.is_empty())
+            } else {
+                Note::Failed
+            }
+        });
         false
+    }
+
+    fn embedded(&self) -> bool {
+        #[cfg(feature = "mac-webkit")]
+        return self.network.is_none();
+        #[cfg(not(feature = "mac-webkit"))]
+        true
+    }
+
+    #[cfg(feature = "mac-webkit")]
+    fn poll_network(&mut self, lane: usize, events: &mut Vec<(usize, Event)>) -> Result<(), ()> {
+        let network = self.network.as_mut().ok_or(())?;
+        network.advance(&self.view)?;
+        if network.refused() {
+            events.push((lane, Event::Refused));
+        }
+        let stamp = network.stamp();
+        let address = if network.ready() {
+            Some(network.committed(&self.view).ok_or(())?)
+        } else {
+            None
+        };
+        let reloaded = stamp != self.stamp;
+        if reloaded || address.as_ref().is_some_and(|url| url != &self.address) {
+            self.stamp = stamp;
+            self.invalidate();
+            self.same_document = !reloaded && self.reported;
+            self.reported = false;
+            self.down.set(false);
+            if let Some(address) = address {
+                self.address = address;
+            }
+            events.push((
+                lane,
+                Event::Loading {
+                    running: true,
+                    back: false,
+                    forward: false,
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    fn current(&self) -> bool {
+        #[cfg(feature = "mac-webkit")]
+        if let Some(network) = &self.network {
+            // SAFETY: Never replay a checked event into a provisional page.
+            return network.stamp() == self.stamp
+                && !unsafe { self.view.isLoading() }
+                && network.committed(&self.view).as_deref() == Some(self.address.as_str());
+        }
+        true
     }
 
     pub(super) fn pulse(&self, id: NonZeroU32) {
@@ -278,6 +383,12 @@ impl Guide {
             Command::Inspect(q) => self.inspect(q),
             Command::Cancel => self.leave(true),
             Command::Deliver(gesture) => {
+                if !self.current() {
+                    let _ = self
+                        .send
+                        .try_send((self.generation, Note::Event(Event::InputInterrupted)));
+                    return;
+                }
                 if !self.visible || !self.deliver(gesture.at, gesture.action) {
                     self.failed.store(true, Ordering::Release);
                 }
@@ -286,13 +397,25 @@ impl Guide {
     }
 }
 
-impl Drop for Guide {
+impl Drop for NativePane {
     fn drop(&mut self) {
+        #[cfg(feature = "mac-webkit")]
+        if let Some(network) = &self.network {
+            network.close();
+        }
         // SAFETY: Stop loading before dropping this view on the UI thread.
-        unsafe { self.view.stopLoading() }
+        unsafe {
+            self.view.stopLoading();
+            #[cfg(feature = "mac-webkit")]
+            if self.network.is_some() {
+                self.view.setHidden(true);
+                self.view.setUIDelegate(None);
+                self.view.setNavigationDelegate(None);
+            }
+        }
     }
 }
-impl Guide {
+impl NativePane {
     fn deliver(&self, at: Point, action: Action) -> bool {
         let bounds = self.view.bounds();
         let size = bounds.size;

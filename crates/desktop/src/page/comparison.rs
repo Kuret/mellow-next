@@ -2,7 +2,7 @@
 //! the session, the normal profile, shared layout, clipboard or sync.
 #[cfg(feature = "ladybird-guide")]
 mod guide;
-#[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+#[cfg(all(target_os = "macos", feature = "native-webkit"))]
 mod macos;
 #[cfg(feature = "ladybird-guide")]
 pub use guide::GuideCheck;
@@ -11,7 +11,7 @@ mod steps;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 pub use steps::SiteSteps;
 mod measurement;
-#[cfg(test)]
+#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod web_policy;
 use measurement::Measurement;
 
@@ -40,8 +40,8 @@ pub struct Pane {
     pub loading: bool,
     pub failed: bool,
     host: Option<Box<dyn Host>>,
-    #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
-    native: Option<macos::Guide>,
+    #[cfg(all(target_os = "macos", feature = "native-webkit"))]
+    native: Option<macos::NativePane>,
     size: Size,
     measurement: Measurement,
     text_focus: TextFocus,
@@ -119,7 +119,7 @@ impl Pane {
             .then_some((size.width.get(), size.height.get()))
     }
 
-    fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32) -> Self {
+    fn new(engine: &'static str, url: &str, bounds: Rect, scale: f32, _embedded: bool) -> Self {
         let (bounds, caption) = label(bounds);
         let size = viewport(bounds).scaled(scale);
         let host = match engine {
@@ -137,12 +137,12 @@ impl Pane {
                 .and_then(|path| mellow_host::browse_webkit(path, url.into(), size).ok()),
             _ => None,
         };
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         let native = (engine == "WebKit")
-            .then(|| macos::Guide::new(url))
+            .then(|| macos::NativePane::new(url, _embedded))
             .flatten();
         let failed = host.is_none();
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         let failed = failed && native.is_none();
         if let Some(renderer) = host.as_ref() {
             renderer.web(Web::Focus(true));
@@ -161,7 +161,7 @@ impl Pane {
             loading: true,
             failed,
             host,
-            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            #[cfg(all(target_os = "macos", feature = "native-webkit"))]
             native,
             size,
             measurement: Measurement::new(Instant::now()),
@@ -172,12 +172,12 @@ impl Pane {
             shared: false,
         }
     }
-    #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+    #[cfg(all(target_os = "macos", feature = "native-webkit"))]
     pub fn native_view(&self, w: &mut gpui::Window, cx: &mut App) -> Option<gpui::NativeView> {
         self.native.as_ref()?.mount(w, cx)
     }
     fn web(&self, action: Web) {
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &self.native {
             view.web(&action);
         }
@@ -188,7 +188,7 @@ impl Pane {
         }
     }
     fn send(&mut self, command: Command) {
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &self.native {
             view.send(command);
         }
@@ -214,7 +214,7 @@ impl Pane {
 
     fn close(&mut self, cx: &mut App) {
         self.clear(cx);
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         self.native.take();
         if let Some(host) = self.host.take() {
             host.stop();
@@ -231,7 +231,7 @@ impl Pane {
             self.awaiting_frame = true;
             self.measurement = Measurement::new(Instant::now());
             self.size = size;
-            #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+            #[cfg(all(target_os = "macos", feature = "native-webkit"))]
             if let Some(view) = &mut self.native {
                 view.invalidate();
             }
@@ -250,7 +250,7 @@ impl Pane {
             drop(host.take_surface());
         }
         self.awaiting_frame = true;
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &mut self.native {
             view.invalidate();
         }
@@ -258,7 +258,7 @@ impl Pane {
     }
 
     pub fn has_content(&self) -> bool {
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if self.native.is_some() {
             return !self.awaiting_frame;
         }
@@ -277,7 +277,7 @@ impl Pane {
     }
 
     fn poll(&mut self, events: &mut Vec<(usize, Event)>, lane: usize, cx: &mut App) -> bool {
-        #[cfg(all(target_os = "macos", feature = "ladybird-guide"))]
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &mut self.native {
             let before = self.awaiting_frame;
             let stalled = self.health.stalled().is_some();
@@ -358,7 +358,15 @@ impl Comparison {
         let panes = engines
             .available()
             .enumerate()
-            .map(|(index, engine)| Pane::new(engine, &url, split(bounds, index, count), scale))
+            .map(|(index, engine)| {
+                Pane::new(
+                    engine,
+                    &url,
+                    split(bounds, index, count),
+                    scale,
+                    engines.supports("Ladybird"),
+                )
+            })
             .collect();
         #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
         let site_input =
@@ -653,6 +661,11 @@ impl Comparison {
 
     pub fn text_focus(&self) -> Option<&TextFocus> {
         let pane = &self.panes[self.focus];
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
+        if pane.native.is_some() {
+            // The input overlay only supplies checked gestures to AppKit.
+            return None;
+        }
         (!self.linked()
             && !self.waiting()
             && (pane.engine != "Ladybird" || self.site_input)
@@ -767,7 +780,7 @@ mod tests {
     #[test]
     fn resize_requires_a_fresh_frame_before_a_hit_can_be_replayed() {
         let bounds = rect(11., 7., 320., 460.);
-        let mut pane = Pane::new("Test", "", bounds, 1.);
+        let mut pane = Pane::new("Test", "", bounds, 1., false);
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;
@@ -795,7 +808,7 @@ mod tests {
 
     #[test]
     fn zoom_holds_input_until_a_new_frame_at_the_same_pixel_size() {
-        let mut pane = Pane::new("Test", "", rect(0., 0., 720., 486.), 1.5);
+        let mut pane = Pane::new("Test", "", rect(0., 0., 720., 486.), 1.5, false);
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;
