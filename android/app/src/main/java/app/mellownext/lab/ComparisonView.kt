@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.view.*
 import android.widget.FrameLayout
@@ -93,9 +94,9 @@ internal class ComparisonView(
                 leading &&
                 !blocked &&
                 event.pointerCount == 1 &&
-                event.flags and
-                    (MotionEvent.FLAG_WINDOW_IS_OBSCURED or
-                        MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) == 0 &&
+                event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED == 0 &&
+                (Build.VERSION.SDK_INT < 29 ||
+                    event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED == 0) &&
                 event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() == 0 &&
                 action != MotionEvent.ACTION_CANCEL &&
                 event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() &&
