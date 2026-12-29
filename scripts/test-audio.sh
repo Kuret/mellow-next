@@ -53,6 +53,11 @@ fi
 if [[ -n ${MELLOW_TEST_SWRAST:-} ]]; then
     mounts+=(--ro-bind "$MELLOW_TEST_SWRAST" /display)
 fi
+if [[ ${1:-} == --windows || ${1:-} == --window ]]; then
+    for name in field.html field.js; do
+        mounts+=(--ro-bind "$PWD/crates/lab/src/trial/$name" "/project/field/$name")
+    done
+fi
 libs=()
 if [[ ${1:-} != --windows && -n ${MELLOW_TEST_WEBKIT_LIBDIR:-} ]]; then
     libs=(--overlay-src /usr/lib --overlay-src "$MELLOW_TEST_WEBKIT_LIBDIR" --ro-overlay /usr/lib)

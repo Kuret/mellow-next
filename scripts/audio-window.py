@@ -26,7 +26,7 @@ from wayland_test import (
 )
 
 
-def expect_sound(expected):
+def expect_sound(expected, hz=None):
     # Start a new monitor for each step. No samples survive the process.
     with sp.Popen(
         [
@@ -43,6 +43,8 @@ def expect_sound(expected):
         try:
             end = time.monotonic() + 5
             duration = 0
+            crossings = 0
+            positive = False
             while (
                 time.monotonic() < end and select.select([capture.stdout], [], [], 2)[0]
             ):
@@ -50,12 +52,32 @@ def expect_sound(expected):
                 if not data:
                     break
                 level = max(map(abs, data))
-                if (expected and level > 500) or (not expected and level < 20):
+                if (expected and level > (190 if hz else 500)) or (
+                    not expected and level < 20
+                ):
                     duration += len(data)
+                    if hz:
+                        for value in data:
+                            if value > 80 and not positive:
+                                crossings += 1
+                                positive = True
+                            elif value < -80:
+                                positive = False
                     if duration >= 24000:
+                        if hz:
+                            measured = crossings * 48000 / duration
+                            if abs(measured - hz) > hz * 0.04:
+                                # The audio device can still be playing
+                                # the tail of the previous tone.
+                                duration = crossings = 0
+                                positive = False
+                                continue
                         return
                 else:
-                    duration = 0
+                    duration = crossings = 0
+                    positive = False
+            if hz:
+                raise RuntimeError("Missing test tone.", hz)
             raise RuntimeError(
                 "Expected playback." if expected else "Expected silence."
             )
@@ -85,7 +107,35 @@ def page():
         </script>
     """)
 
+    # Serve the same two players and blob-only media policy as the private
+    # page. Let a real input event activate each player in turn.
+    field = Path("/project/field")
+    (folder / "field.html").write_text(
+        (field / "field.html")
+        .read_text()
+        .replace("</head>", '<script src="/next.js" defer></script></head>')
+    )
+    (folder / "field.js").write_bytes((field / "field.js").read_bytes())
+    (folder / "next.js").write_text("""
+        let index = 0;
+        const tracks = document.querySelectorAll("audio");
+        document.onclick = () => tracks[index++].play();
+        document.body.classList.add("ready");
+    """)
+    (folder / "page.css").write_text("""
+        body > * { display: none }
+        body.ready { background: #196c83; min-height: 100vh }
+    """)
+
     class Clip(SimpleHTTPRequestHandler):
+        def end_headers(self):
+            if self.path == "/field.html":
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; connect-src 'none'",
+                )
+            super().end_headers()
+
         def do_GET(self):
             if self.path == "/tone-a":
                 self.path = "/index.html"
@@ -93,6 +143,14 @@ def page():
 
     serve = partial(Clip, directory=folder)
     return ThreadingHTTPServer(("127.0.0.1", 0), serve)
+
+
+def check_tones(click):
+    expect_sound(False)
+    for hz in (400, 1000):
+        click()
+        expect_sound(True, hz)
+    print("Both test tones played at the expected frequencies.")
 
 
 def wine_sound(engine, key, window, left, top, width, height, snapshot):
@@ -140,6 +198,13 @@ def wine_sound(engine, key, window, left, top, width, height, snapshot):
         expect_sound(True)
         key("ctrl+w")
         wait_for(lambda: "Field recording" not in title())
+        expect_sound(False)
+        enter(f"http://127.0.0.1:{server.server_port}/field.html")
+        wait_for(lambda: "Field checks" in title(), 15)
+        checked("xdotool", "mousemove", str(left + width // 2), str(top + height // 2))
+        check_tones(lambda: checked("xdotool", "click", "1"))
+        key("ctrl+w")
+        wait_for(lambda: "Field checks" not in title())
         expect_sound(False)
         server.shutdown()
         print(engine, "muted, restored sound and stopped on tab close")
@@ -193,6 +258,32 @@ def run(engine):
         time.sleep(0.35)
         if engine in ("gecko", "webkit"):
             default_engine(engine == "gecko", webkit=engine == "webkit")
+
+        def click():
+            bounds = left.get()["rect"]
+            for command in [
+                f"move {bounds['x'] + 512} 225 {width * 2} {bounds['height']}",
+                "press",
+                "release",
+            ]:
+                pointer.stdin.write((command + "\n").encode())
+                pointer.stdin.flush()
+                time.sleep(0.06)
+
+        if engine != "ladybird":
+            key("t", value=f"http://127.0.0.1:{pages.server_port}/field.html")
+            left.pixel("196c83", x=512, y=225, tolerance=7)
+            check_tones(click)
+            key("w")
+            left.title(smoke["EMPTY"])
+            expect_sound(False)
+        if engine == "ladybird":
+            binary = Path(os.environ["MELLOW_LADYBIRD"]).resolve()
+        elif engine == "webkit":
+            binary = BIN / "webkit/mellow-webkit"
+        else:
+            binary = smoke["helper_binary"](engine == "gecko")
+        earlier = renderer_children(process, binary)
         smoke["start_password_setup"]()
         smoke["type_password"]()
         smoke["type_password"]()
@@ -201,22 +292,8 @@ def run(engine):
         key("t", value=f"http://127.0.0.1:{pages.server_port}/{path}")
         left.pixel("808080", x=512, y=225, tolerance=7)
         left.title(smoke["PROTECTED_TITLE"])
-        if engine == "ladybird":
-            binary = Path(os.environ["MELLOW_LADYBIRD"]).resolve()
-        elif engine == "webkit":
-            binary = BIN / "webkit/mellow-webkit"
-        else:
-            binary = smoke["helper_binary"](engine == "gecko")
-        (pid,) = renderer_children(process, binary)
-        bounds = left.get()["rect"]
-        for command in [
-            f"move {bounds['x'] + 512} 225 {width * 2} {bounds['height']}",
-            "press",
-            "release",
-        ]:
-            pointer.stdin.write((command + "\n").encode())
-            pointer.stdin.flush()
-            time.sleep(0.06)
+        (pid,) = renderer_children(process, binary) - earlier
+        click()
         wait_for(lambda: left.get()["fullscreen_mode"])
         left.pixel("808080", x=52, y=128, tolerance=7)
         expect_sound(True)
