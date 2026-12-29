@@ -155,7 +155,7 @@ internal fun CheckScreen(
                     .background(p.edge, RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
-                val columns = if (maxWidth < 352.dp * LocalDensity.current.fontScale) 2 else 4
+                val columns = if (maxWidth < 480.dp * LocalDensity.current.fontScale) 2 else 4
                 Column {
                     for (row in CheckKind.entries.chunked(columns)) {
                         Row(Modifier.fillMaxWidth()) {
