@@ -516,7 +516,7 @@ impl Browser {
         #[cfg(windows)]
         self.check_windows_lock(cx);
         #[cfg(target_os = "linux")]
-        self.check_linux_lock(cx);
+        self.check_device_lock(cx);
         if self.core.is_protected()
             && !self.core.protected_display(
                 self.activated

@@ -5,7 +5,7 @@ mod link;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(super) use self::linux::Watch;
+use self::linux as system;
 mod password;
 mod view;
 #[cfg(windows)]
@@ -17,6 +17,33 @@ use super::*;
 use mellow_session::ProtectedEntry;
 use password::Password;
 use zeroize::Zeroizing;
+
+#[cfg(target_os = "linux")]
+pub(super) struct Watch {
+    pending: Arc<std::sync::atomic::AtomicBool>,
+    _listener: system::Listener,
+}
+
+#[cfg(target_os = "linux")]
+impl Watch {
+    pub(super) fn start(root: &Arc<Session>, executor: &BackgroundExecutor) -> Self {
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = pending.clone();
+        let root = Arc::downgrade(root);
+        let listener = system::listen(executor, move || {
+            // Invalidate pending password checks and grants even when
+            // the compositor has stopped asking for frames.
+            flag.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(main) = root.upgrade() {
+                let _ = main.lock_protected_spaces();
+            }
+        });
+        Self {
+            pending,
+            _listener: listener,
+        }
+    }
+}
 
 pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 
@@ -90,6 +117,23 @@ impl Gate {
 }
 
 impl Browser {
+    #[cfg(target_os = "linux")]
+    pub(super) fn check_device_lock(&mut self, cx: &mut Cx) {
+        if self
+            .login
+            .pending
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.lock_session(cx);
+        }
+    }
+
+    pub(super) fn lock_session(&mut self, cx: &mut Cx) {
+        self.release_gate(cx);
+        self.expire_partitions(true, cx);
+        cx.notify();
+    }
+
     pub(super) fn guard_window(&self, window: &mut Window, cx: &mut Cx) {
         cx.observe_window_activation(window, |this, w, cx| {
             if w.is_window_active() {

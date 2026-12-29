@@ -73,9 +73,7 @@ impl Browser {
         let n = GENERATION.load(Ordering::Acquire);
         if self.shield.registered && n != self.shield.seen {
             self.shield.seen = n;
-            self.release_gate(cx);
-            self.expire_partitions(true, cx);
-            cx.notify();
+            self.lock_session(cx);
         }
     }
 

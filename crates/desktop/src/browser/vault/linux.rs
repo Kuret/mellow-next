@@ -1,12 +1,8 @@
 //! Supplement focus loss and the session watchdog with compositor-independent
 //! sleep and screen-lock notifications. This never acquires an inhibitor.
-use super::{Arc, Browser, Cx, Session};
 use futures_util::StreamExt;
 use gpui::{BackgroundExecutor, Task};
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 use zbus::{
     Connection, Proxy,
     fdo::PropertiesProxy,
@@ -17,54 +13,27 @@ use zbus::{
 const LOGIN: &str = "org.freedesktop.login1";
 const SESSION: &str = "org.freedesktop.login1.Session";
 
-pub(in super::super) struct Watch {
-    pending: Arc<AtomicBool>,
-    _task: Task<()>,
-}
+pub(super) type Listener = Task<()>;
 
-impl Watch {
-    pub(in super::super) fn start(root: &Arc<Session>, executor: &BackgroundExecutor) -> Self {
-        let pending = Arc::new(AtomicBool::new(false));
-        let flag = pending.clone();
-        let root = Arc::downgrade(root);
-        let timer = executor.clone();
-        let task = executor.spawn(async move {
-            let lock = || {
-                // Invalidate pending password checks and grants even when
-                // the compositor has stopped asking for frames.
-                flag.store(true, Ordering::Release);
-                if let Some(main) = root.upgrade() {
-                    let _ = main.lock_protected_spaces();
-                }
-            };
-            let mut retry = 1;
-            loop {
-                // A system bus is optional, e.g. inside a container. Failure
-                // to connect must not periodically discard a user's work.
-                if let Ok(bus) = Connection::system().await
-                    && watch(&bus, &lock).await.is_ok()
-                {
-                    retry = 1;
-                }
-                timer.timer(Duration::from_secs(retry)).await;
-                retry = (retry * 2).min(60);
+pub(super) fn listen(
+    executor: &BackgroundExecutor,
+    lock: impl Fn() + Send + Sync + 'static,
+) -> Listener {
+    let timer = executor.clone();
+    executor.spawn(async move {
+        let mut retry = 1;
+        loop {
+            // A system bus is optional, e.g. inside a container. Failure
+            // to connect must not periodically discard a user's work.
+            if let Ok(bus) = Connection::system().await
+                && watch(&bus, &lock).await.is_ok()
+            {
+                retry = 1;
             }
-        });
-        Self {
-            pending,
-            _task: task,
+            timer.timer(Duration::from_secs(retry)).await;
+            retry = (retry * 2).min(60);
         }
-    }
-}
-
-impl Browser {
-    pub(in super::super) fn check_linux_lock(&mut self, cx: &mut Cx) {
-        if self.login.pending.swap(false, Ordering::AcqRel) {
-            self.release_gate(cx);
-            self.expire_partitions(true, cx);
-            cx.notify();
-        }
-    }
+    })
 }
 
 async fn watch(bus: &Connection, lock: &impl Fn()) -> zbus::Result<()> {
