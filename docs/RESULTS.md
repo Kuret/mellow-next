@@ -171,6 +171,10 @@ A [private Hyprland session](BUILD.md#run-on-hyprland) used a virtual output wit
 
 In the two-window run, the relay counted [TCP payloads](BUILD.md#time-the-browser-sidebar) in both directions after both clients connected. The relay received 8,500,464 bytes and sent 19,064,448 bytes, about 2.76 kB per action in total. Neither client reconnected. This includes heartbeats and WebSocket framing. Article loads, IP and TCP headers and the initial handshakes are excluded. The test ran for 3,029 seconds and used 627 CPU seconds across its child processes. The five-window run took 3,269 seconds and used 1,099 CPU seconds. These results cover one Linux host. The next check is the same workload on separate devices.
 
+### Camera tool check
+
+The [camera tool](HARDWARE.md#score-a-camera-recording) read a 12-frame MP4 with variable frame intervals with a deliberate gap. A change from frame 1 to frame 4 took between 40 and 60 ms including frame uncertainty. In a separate recording of two X11 browser windows at 60 frames per second, the receiving sidebar showed the new tab one frame after a pointer marker. Closing from the second window also took one frame, and the first window kept the draft. The marker accompanied a simulated keypress. This checked frame numbering and scoring on one host. Physical input, display latency and camera timing still need a device run.
+
 ## Original sync lab timing
 
 Every percentile uses the slowest other peer for each edit, with nearest-rank percentiles across those edits. The resume row times the returning client. All times are in milliseconds. Use the rows separately because the clocks stop at different points.

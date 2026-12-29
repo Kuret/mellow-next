@@ -127,3 +127,35 @@ Run with two devices and again with five. Use 10,000 mixed edits in each baselin
 | Warm resume after 200 small missed edits | The first frame shows only local state that is safe to display. Catch up within one second in 95% of trials. |
 
 Investigate every one-second miss. Record cold launch separately. For each run, keep the build, OS, device, engine version, presentation mode, profile, blocker, result and a description of any failure. The [local results](RESULTS.md) cover one host only.
+### Score a camera recording
+
+Use [camera-timing.py](../scripts/camera-timing.py) with Python 3 and FFmpeg including `ffprobe`, `ffplay` and the `drawtext` filter. Keep the original MP4 or MOV on the test machine. Use made-up data and record only the devices. Check the recording against a clock in the shot. Record in real time, without slow motion, speed changes or frame interpolation.
+
+Use two to five devices and number them starting at 1. Keep each in the same position throughout the run. Make one change at a time and wait for every screen to settle before the next gesture. Set a timeout in advance and record every attempt, including failures.
+
+```sh
+python3 scripts/camera-timing.py view run.mp4
+```
+
+The viewer numbers frames from zero and plays eight per second. Press the spacebar to pause, S to step forward and Q to close. To start from a later frame, add `--first-frame 120`. Scoring uses the presentation timestamp of each frame in the original file, even when frame intervals vary.
+
+Make a CSV file for each clip. In this example, device 1 sends the first edit. The gesture first appears in frame 43 and device 2 shows the change in frame 49.
+
+```csv
+edit,sender,gesture,1,2
+1,1,43,-,49
+2,2,100:102,111,-
+3,1,156,-,timeout
+```
+
+- Number edits from 1 in each clip. For five devices, append `,3,4,5` to the header and add those observations to every row. Put `-` in the sender’s column.
+- Mark the first frame showing the gesture and the first frame showing the whole change on each peer. Use `100:102` when frame 100 clearly lacks the change, frame 102 clearly shows it and 101 is ambiguous.
+- If a change never becomes visible, enter `timeout`, `disconnected`, `suspended` or `unclear` in that peer’s column. Keep incomplete edits in the run.
+
+```sh
+python3 scripts/camera-timing.py score --edits 3 --clip run.mp4 run.csv --margin-us 2000 --events
+```
+
+Repeat `--clip` for more recordings from the same run. Give the expected total with `--edits`. Choose `--margin-us` for the combined uncertainty beyond frame timing, such as the camera’s rolling shutter. The example allows an extra 2 ms.
+
+The report gives lower and upper bounds for the time to the last peer, in microseconds. Use `confirmed` to count edits definitely within a target. Check `possible_one_second_misses` against the recording. If an observation is missing, the upper bound for that edit is `null` and the command exits with status 1. Bad inputs exit with status 2. The viewer writes no video files. Keep recordings and notes private.
