@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,29 +58,84 @@ internal fun ComparisonScreen(
     }
     Column(modifier.background(p.wash).padding(horizontal = 6.dp).padding(bottom = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(8.dp))
-            Text(
+            val status =
                 when {
                     pair.separate -> "Independent"
                     notice != null -> "Input paused"
                     ready -> "Linked input"
                     else -> "Checking pages…"
-                },
-                Modifier.weight(1f),
-                fontSize = 15.sp,
-                color = p.ink,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!pair.separate)
-                TextButton(onClick = pair::useSeparately) {
-                    Text("Use separately", fontSize = 13.sp)
                 }
-            if (pair.reason != null)
-                TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
-                    Text("Link", fontSize = 13.sp)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
+                    var choosing by remember(pair, pair.reason) { mutableStateOf(false) }
+                    Row(
+                        Modifier.clickable(
+                                enabled = pair.inspection == null,
+                                role = Role.Button,
+                                onClickLabel = "Input options",
+                            ) {
+                                choosing = true
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            status,
+                            Modifier.weight(1f, fill = false),
+                            fontSize = 15.sp,
+                            color = p.ink,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Glyph(R.drawable.ic_chevron_down, size = 16.dp, color = p.sub)
+                    }
+                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        if (pair.reason != null)
+                            DropdownMenuItem(
+                                text = { Text("Link") },
+                                enabled = ready,
+                                onClick = {
+                                    choosing = false
+                                    pair.link(pair.leader)
+                                },
+                            )
+                        if (!pair.separate)
+                            DropdownMenuItem(
+                                text = { Text("Use separately") },
+                                onClick = {
+                                    choosing = false
+                                    pair.useSeparately()
+                                },
+                            )
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            status,
+                            Modifier.weight(1f),
+                            fontSize = 15.sp,
+                            color = p.ink,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!pair.separate)
+                            TextButton(onClick = pair::useSeparately) {
+                                Text("Use separately", fontSize = 13.sp)
+                            }
+                        if (pair.reason != null)
+                            TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
+                                Text("Link", fontSize = 13.sp)
+                            }
+                    }
                 }
+            }
             if (stores != null)
                 Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
             Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }

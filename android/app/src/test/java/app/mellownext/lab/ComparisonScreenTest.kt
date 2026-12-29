@@ -90,11 +90,16 @@ class ComparisonScreenTest {
                 compose.runOnIdle { pair.interrupt(1, ComparisonPause.CONTROL) }
                 compose.onNodeWithText("Input paused").assertIsDisplayed()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
-                compose.onNodeWithText("Use separately").performClick()
+                fun option(label: String, status: String) {
+                    if (compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty())
+                        compose.onNodeWithText(status).performClick()
+                    compose.onNodeWithText(label).assertIsDisplayed().performClick()
+                }
+                option("Use separately", "Input paused")
                 compose.onNodeWithText("Independent").assertIsDisplayed()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.runOnIdle { pair.pages[1].userInput() }
-                compose.onNodeWithText("Link").performClick()
+                option("Link", "Independent")
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Cancel").performClick()
                 compose.runOnIdle { assertSame(pair, state.comparing) }
