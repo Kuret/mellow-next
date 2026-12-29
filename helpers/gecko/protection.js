@@ -1,5 +1,4 @@
-// Install only the pinned, Mozilla-signed extension in this disposable
-// profile. Every view uses the same verified extension in this partition.
+// Every view in this profile uses the same pinned, Mozilla-signed extension.
 async function installBlocker() {
   const { AddonManager } = ChromeUtils.importESModule(
     "resource://gre/modules/AddonManager.sys.mjs",
@@ -28,11 +27,35 @@ async function installBlocker() {
       "The signed copy of uBlock Origin is missing or incompatible.",
     );
   }
-  const addon = await install.install();
+  // A saved profile may have started its copy before this window opened.
+  // Never reuse an extension outside this profile, even with the same ID.
+  const path = Services.dirsvc.get("ProfD", Ci.nsIFile);
+  path.append("extensions");
+  path.append(id + ".xpi");
+  const root = "jar:" + Services.io.newFileURI(path).spec + "!/";
+  function current(addon) {
+    return (
+      addon?.isActive &&
+      addon.scope === AddonManager.SCOPE_PROFILE &&
+      !addon.temporarilyInstalled &&
+      addon.id === id &&
+      addon.version === install.addon.version &&
+      Number.isInteger(addon.signedState) &&
+      addon.signedState >= AddonManager.SIGNEDSTATE_SIGNED &&
+      addon.getResourceURI(null).spec === root
+    );
+  }
+  const saved = await AddonManager.getAddonByID(id);
+  const addon = current(saved) ? saved : await install.install();
   const policy = WebExtensionPolicy.getByID(id);
   await policy?.readyPromise;
   const extension = WebExtensionPolicy.getByID(id)?.extension;
-  if (!addon.isActive || !extension)
+  if (
+    !current(addon) ||
+    !extension ||
+    extension.rootURI.spec !== root ||
+    (await IOUtils.computeHexDigest(path.path, "sha256")) !== sha256
+  )
     throw new Error("uBlock Origin could not start.");
   const action =
     ExtensionParent.apiManager.global.browserActionFor(extension).action;

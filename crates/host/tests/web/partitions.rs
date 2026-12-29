@@ -438,6 +438,51 @@ pub(super) fn saved_profile(
 }
 #[test]
 #[ignore = "requires Gecko with the signed extension"]
+fn gecko_reuses_the_verified_blocker_on_restart() -> Result<()> {
+    let a = Site::new(String::new())?;
+    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
+    let dir = tempfile::Builder::new()
+        .prefix("saved browser #1 ")
+        .tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let check = || -> Result<()> {
+        let mut profile = SiteData::saved(store.clone());
+        let host = profile.gecko(
+            env::var("MELLOW_GECKO")?.into(),
+            format!("{origin}/protection"),
+            Size::new(720, 460),
+        )?;
+        let mut tab = Tab { host, seen: vec![] };
+        tab.title("blocked hidden")?;
+        tab.wait(|e| {
+            matches!(e, E::Protection { enabled: true, badge, .. }
+            if badge.parse::<u32>().is_ok_and(|n| n >= 1))
+        })
+    };
+    check()?;
+    // Keep the installed file open so a reinstall cannot reuse its inode.
+    // On Windows a sharing violation could itself affect the second launch.
+    #[cfg(unix)]
+    let installed = || -> Result<std::fs::File> {
+        let lease = store.claim(mellow_sites::Engine::Gecko)?;
+        Ok(std::fs::File::open(
+            lease.path().join("extensions/uBlock0@raymondhill.net.xpi"),
+        )?)
+    };
+    #[cfg(unix)]
+    let first = installed()?;
+    check()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(first.metadata()?.ino(), installed()?.metadata()?.ino());
+    }
+    store.erase()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Gecko with the signed extension"]
 fn gecko_saved_filter() -> Result<()> {
     saved_filter(|owner, url, size| owner.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
