@@ -211,6 +211,10 @@ In the same private Sway WebGL 2 test as Chromium, GPUI imported 58.2, 58.2, 57.
 
 ### Windows graphics on Linux
 
+The [full-screen playback test](BUILD.md#check-full-screen-playback) ran the Windows build under Wine at 1080p with software rendering. Chromium and Gecko both played 30 and 60 fps clips. The longest gap between distinct frames on the display was 97 ms. Escape restored the original window in all four runs.
+
+On GE-Proton 11 with DXVK, one of six Chromium runs with hardware acceleration on showed the same frame for 968 ms after entering full screen. The player’s clock kept advancing. Tracing showed that CEF’s message loop ran while paint callbacks stopped. Mellow now waits for the full-screen window size before resizing the page, which removes an intermediate resize. Disabling DirectComposition in a test helper still left two stalls in six runs. Keep software rendering as the default until native Windows tests cover cold starts, full screen from a split and monitor changes.
+
 After enabling hardware acceleration in Settings and restarting, Chromium shared Direct3D textures at 150% in GE-Proton 11 with DXVK. The [graphics test](BUILD.md#test-the-saved-graphics-setting) terminated the helper, reloaded the animation and switched to a still page and back three times. In system Wine, the same saved choice triggered the software fallback. The draft, Preview and close confirmation checks passed there.
 
 Opening a form in GE-Proton 11 triggered an access violation in `uiautomationcore.dll` when the field received focus. The shell received three frames for that tab but stopped displaying updates. [GPUI now defers foreground tasks](../vendor/gpui_platform_windows/src/draw_coordinator.rs) during presentation to avoid a nested application update. The Proton form still stalls. Native Windows testing remains open.
