@@ -30,7 +30,7 @@ pub struct Inbox {
     sender: Sender,
     receiver: Receiver<Destination>,
     server: Option<Server>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     default_profile: bool,
 }
 
@@ -41,14 +41,14 @@ impl Default for Inbox {
             sender: Sender(sender),
             receiver,
             server: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             default_profile: false,
         }
     }
 }
 
 impl Inbox {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn handles_default_profile(&self) -> bool {
         self.default_profile && self.server.is_some()
     }
@@ -64,7 +64,7 @@ impl Inbox {
         ensure!(self.server.is_none());
         let path = endpoint(data, profile)?;
         self.server = Some(transport::listen(path, self.sender())?);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.default_profile = profile.is_none()
                 && option_env!("MELLOW_TRIAL").is_none()

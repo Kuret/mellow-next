@@ -17,7 +17,7 @@ pub(super) enum Sheet {
 pub(super) enum Panel {
     App,
     Settings,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     WebLinks(web_links::Review),
     Appearance,
     Provider,
@@ -71,7 +71,7 @@ pub(super) enum Op {
     StartChecks,
     CancelChecks,
     SignIn(mellow_desktop::page::LoginTarget),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     ConfigureLinks(web_links::Action),
     Sheet(Sheet),
     Select(String),
@@ -445,7 +445,7 @@ impl Browser {
                 }
                 self.popup(Panel::EngineChecks, at);
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Op::ConfigureLinks(action) => self.configure_links(action, at),
             Op::Select(id) => self.select(id, cx),
             Op::Switch(space, id) => {

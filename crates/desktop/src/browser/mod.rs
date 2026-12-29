@@ -38,8 +38,9 @@ mod transfer;
 mod updates;
 mod upload;
 mod vault;
-#[cfg(windows)]
-#[path = "windows_links.rs"]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "windows_links.rs")]
+#[cfg_attr(target_os = "linux", path = "linux_links.rs")]
 mod web_links;
 mod workspaces;
 
@@ -263,7 +264,7 @@ impl Browser {
         this
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn can_register_links(&self) -> bool {
         self.inbox.handles_default_profile() && !self.core.is_isolated()
     }

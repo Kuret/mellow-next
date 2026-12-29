@@ -242,7 +242,7 @@ impl Browser {
                         "Temporary"
                     },
                 ));
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 if self.can_register_links() {
                     v.push(Item::new(
                         "globe",
@@ -268,7 +268,7 @@ impl Browser {
                 }
                 v.push(Item::new("info", "About Mellow Next", Menu(About)).gap());
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             WebLinks(review) => v.extend(review.items()),
             Appearance => {
                 for (value, glyph) in [
@@ -1076,7 +1076,7 @@ impl Browser {
             Settings => ("Settings", ""),
             EngineChecks => return ("Engine checks".into(), self.checks.summary()),
             Updates => return self.updates.header(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
             Passwords(target) => ("Password manager", login::help(&target.origin)),
@@ -1359,7 +1359,7 @@ impl Browser {
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
             | DiscardComparison(_) => 336.,
             Media(_) | Passwords(_) => 370.,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,
             _ => 278.,
         };
