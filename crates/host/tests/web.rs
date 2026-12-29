@@ -163,15 +163,7 @@ impl Site {
                               movie.requestFullscreen().catch(e=>{document.title=e.name});
                             document.onfullscreenchange=()=>document.title=document.fullscreenElement?'Full screen':'Windowed';
                             </script>"#.to_vec(),
-                        "/wheel" => br#"<!doctype html><title>Trail</title>
-                            <style>body{margin:0;height:400vh;background:#1470d0}
-                            aside{position:fixed;right:0;top:0;width:25vw;height:100vh;overflow:auto}
-                            div{width:400vw;height:400vh}</style>
-                            <aside id=tree><div></div></aside>
-                            <script>
-                            onscroll=()=>document.title=scrollY>0?'Down':'Top';
-                            tree.onscroll=()=>document.title=tree.scrollLeft>0?'Over':tree.scrollTop>0?'Nested':'Reset';
-                            </script>"#.to_vec(),
+                        "/wheel" => mellow_probe::WHEEL.as_bytes().to_vec(),
                         "/" => r#"<!doctype html><meta charset=utf-8><title>Seabirds</title>
                             <link rel=icon href=/icon.png>
                             <style>body{margin:0;background:#1470d0}input,button,a{display:block;width:200px;height:50px;box-sizing:border-box}</style>
@@ -1696,6 +1688,12 @@ fn check_fullscreen(
 fn gecko_wheel() -> Result<()> {
     check_wheel(|p, url, size| p.gecko(env::var("MELLOW_GECKO")?.into(), url, size))
 }
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_wheel() -> Result<()> {
+    check_wheel(|p, url, size| p.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true))
+}
+
 fn check_wheel(
     open: impl FnOnce(&mut mellow_host::SiteData, String, Size) -> Result<Box<dyn Host>>,
 ) -> Result<()> {
@@ -1724,5 +1722,11 @@ fn check_wheel(
         tab.host.send(Input::Scroll(dx, dy));
         tab.title(title)?;
     }
+    tab.host.web(A::Focus(true));
+    tab.click_at(100., 250., Button::Left);
+    tab.title("Field")?;
+    tab.host.web(A::Text("Café".into()));
+    tab.title("Typed")?;
+    tab.paint(|f| f.pixels[128..132] == [0x6c, 0xab, 0x13, 0xff])?;
     Ok(())
 }

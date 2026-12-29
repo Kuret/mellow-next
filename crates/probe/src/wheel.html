@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Trail</title>
+<style>
+  body { margin: 0; height: 400vh; background: #1470d0 }
+  aside { position: fixed; right: 0; top: 0; width: 25vw; height: 100vh; overflow: auto }
+  div { width: 400vw; height: 400vh }
+  input { position: fixed; left: 36px; top: 232px; width: 230px; height: 48px; }
+</style>
+<aside id="tree"><div></div></aside>
+<input id="field" aria-label="Test input" autocomplete="off">
+<script>
+  const field = document.getElementById("field")
+  const tree = document.getElementById("tree")
+  function observed(state) {
+    if (document.activeElement !== field) document.title = state
+  }
+  onscroll = () => observed(scrollY > 0 ? "Down" : "Top")
+  tree.onscroll = () => observed(tree.scrollLeft > 0 ? "Over" : tree.scrollTop > 0 ? "Nested" : "Reset")
+  field.onfocus = () => document.title = "Field"
+  field.oninput = () => {
+    if (field.value === "Café") {
+      document.title = "Typed"
+      document.body.style.background = "#13ab6c"
+    }
+  }
+</script>

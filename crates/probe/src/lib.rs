@@ -69,6 +69,8 @@ impl Visits {
     }
 }
 
+pub const WHEEL: &str = include_str!("wheel.html");
+
 pub struct Probe {
     base: String,
     visits: Visits,
@@ -89,6 +91,10 @@ impl Probe {
 
     pub fn open(&self, isolated: bool) -> (Uuid, String) {
         self.case(if isolated { "isolated" } else { "ordinary" })
+    }
+
+    pub fn wheel(&self) -> String {
+        self.case("wheel").1
     }
 
     /// Give each expected storage partition a fixed synthetic label. Two
@@ -176,6 +182,9 @@ async fn page(
     }
     if space != expected && !(expected == "guard" && space == "ordinary") {
         return Err(StatusCode::NOT_FOUND);
+    }
+    if space == "wheel" {
+        return Ok(Html(WHEEL.to_owned()));
     }
     let version = headers
         .get(header::USER_AGENT)
