@@ -31,9 +31,11 @@ from wayland_test import (
     ROOT,
     checked,
     close_window,
+    default_engine,
     focus_window,
     has_pointer,
     headless_display,
+    key,
     private_display,
     renderer_children,
     test_directory_prefix,
@@ -527,19 +529,6 @@ def wait(label, check):
         raise TimeoutError(label, [w["name"] for w in windows(APP_ID)]) from error
 
 
-def key(command, shift=False, value=None):
-    args = ["wtype", "-s", "55", "-M", "ctrl"]
-    if shift:
-        args += ["-M", "shift"]
-    args += ["-k", command]
-    if shift:
-        args += ["-m", "shift"]
-    args += ["-m", "ctrl"]
-    if value is not None:
-        args += ["-s", "90", "-d", "6", value, "-s", "60", "-k", "Return"]
-    checked(*args)
-
-
 class Window:
     def __init__(self, process, width=WIDTH):
         self.pid = process.pid
@@ -589,12 +578,6 @@ def choose_engine(gecko):
     key("e")
     steps = ["-k", "Down", "-s", "75"] * (2 if gecko else 1)
     checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "80")
-
-
-def default_engine(gecko, *, webkit=False):
-    key("t", value="> default engine")
-    steps = ["-k", "Down", "-s", "75"] * (3 if webkit else 2 if gecko else 1)
-    checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
 
 
 QUIT_TITLE = "Close this window? · Mellow Next"

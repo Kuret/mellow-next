@@ -19,6 +19,25 @@ def checked(*args):
     return sp.check_output(args, timeout=6)
 
 
+def key(command, shift=False, value=None):
+    args = ["wtype", "-s", "55", "-M", "ctrl"]
+    if shift:
+        args += ["-M", "shift"]
+    args += ["-k", command]
+    if shift:
+        args += ["-m", "shift"]
+    args += ["-m", "ctrl"]
+    if value is not None:
+        args += ["-s", "90", "-d", "6", value, "-s", "60", "-k", "Return"]
+    checked(*args)
+
+
+def default_engine(gecko, *, webkit=False):
+    key("t", value="> default engine")
+    steps = ["-k", "Down", "-s", "75"] * (3 if webkit else 2 if gecko else 1)
+    checked("wtype", "-s", "100", *steps, "-k", "Return", "-s", "400")
+
+
 def renderer_children(browser, binary):
     result = set()
     for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):
