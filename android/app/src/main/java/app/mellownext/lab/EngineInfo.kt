@@ -20,3 +20,19 @@ internal fun Engine.runtimeLabel(version: String?) =
         Engine.Gecko -> if (version == null) "GeckoView" else "GeckoView $version"
         Engine.Chromium -> if (version == null) "Chromium" else "Chromium (WebView $version)"
     }
+
+internal fun tabEngineStatus(
+    requested: String,
+    next: Engine,
+    active: Engine?,
+    version: String?,
+): String {
+    val current = (active ?: next).runtimeLabel(version)
+    return buildList {
+            add(if (active == null) "Opens in $current" else "Using $current")
+            if (requested != "Inherit" && requested != next.name)
+                add("Requested engine · $requested")
+            if (active != null && active != next) add("On reload · ${next.name}")
+        }
+        .joinToString("\n")
+}

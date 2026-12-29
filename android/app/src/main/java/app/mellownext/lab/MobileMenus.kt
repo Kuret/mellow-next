@@ -905,6 +905,13 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
                 if (state.side.essentials.any { it.id == sheet.id }) "Use global default"
                 else "Use Space default"
         }
+    if (action == Action.TAB_ENGINE && row != null) {
+        val active = state.tabs[sheet.id]?.engine
+        val next = state.localEngine(row.requested)
+        val engine = active ?: next
+        val version = remember(engine) { engine.runtimeVersion() }
+        Note(tabEngineStatus(row.requested, next, active, version))
+    }
     if (action == Action.GLOBAL_ENGINE)
         Note(
             "This sets the default for all Spaces on every device. Tab and Space overrides still take priority."
@@ -950,9 +957,8 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
                     }
             }
         }
-        val active = state.tabs[sheet.id]?.engine ?: state.localEngine(row.requested)
         Note(
-            "This device uses $active. Switching engines reopens the address. Sign-ins and page history stay with the original engine."
+            "Switching engines reopens the address. Sign-ins and page history stay with the original engine."
         )
     }
     Note(
@@ -1035,15 +1041,14 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    if (encrypted) "HTTPS" else "Unencrypted HTTP",
-                    color = if (encrypted) shades.sub else shades.error,
-                    fontSize = 13.sp,
-                )
-                Text(tab.engine.name, color = shades.sub, fontSize = 13.sp)
-            }
+            Text(
+                if (encrypted) "HTTPS" else "Unencrypted HTTP",
+                color = if (encrypted) shades.sub else shades.error,
+                fontSize = 13.sp,
+            )
             Text(origin, color = shades.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            val version = remember(tab.engine) { tab.engine.runtimeVersion() }
+            Text(tab.engine.runtimeLabel(version), color = shades.sub, fontSize = 13.sp)
         }
         if (!state.separate) {
             DeviceSetup(state, tab)

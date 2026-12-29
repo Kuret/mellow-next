@@ -651,6 +651,43 @@ class MobileWindowTest {
         }
 
     @Test
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    fun aChangedDefaultDoesNotMislabelTheLiveEngine() =
+        window(factory = { Surface() }) {
+            val label = "GeckoView " + org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION
+            compose.runOnIdle {
+                open("https://lake.test")
+                runBlocking { drain() }
+            }
+            val live = compose.runOnIdle {
+                val tab = requireNotNull(current)
+                tab.started()
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                action(Action.GLOBAL_ENGINE, "", "Chromium")
+                runBlocking { drain() }
+                show(Card.TabEngine)
+                tab
+            }
+            compose.onNodeWithText("Using $label\nOn reload · Chromium").assertIsDisplayed()
+            compose.onRoot().saveScreen("engine-next")
+            compose.runOnIdle {
+                action(Action.GLOBAL_ENGINE, "", "WebKit")
+                runBlocking { drain() }
+                show(Card.TabEngine)
+            }
+            compose.onNodeWithText("Using $label\nRequested engine · WebKit").assertIsDisplayed()
+            compose.runOnIdle { show(Card.Shield) }
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.runOnIdle {
+                assertSame(live, current)
+                assertEquals(Engine.Gecko, live.engine)
+                assertEquals("WebKit", side.globalEngine)
+                assertNull(replacement)
+            }
+        }
+
+    @Test
     fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
         window(factory = { Surface() }) {
             compose.runOnIdle {
