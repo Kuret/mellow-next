@@ -184,7 +184,7 @@ impl Reader {
         ensure!(
             manager.register_script_message_handler_with_reply("reader", Some(WORLD))
                 && manager.register_script_message_handler("reading", Some(WORLD)),
-            "WebKit could not connect to the screen reader."
+            "WebKit could not register the screen reader handlers."
         );
         manager.add_script(&UserScript::for_world(
             include_str!("reader.js"),
