@@ -1,5 +1,6 @@
 pub use mellow_session::document;
 pub mod editor;
+pub mod engine_check;
 #[cfg(target_os = "linux")]
 pub mod graphics;
 #[cfg(target_os = "windows")]

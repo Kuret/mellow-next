@@ -115,6 +115,13 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().skip(1).any(|s| s == "--check-engines") {
+        if !std::env::args_os().skip(1).eq(["--check-engines"]) {
+            eprintln!("Run --check-engines on its own.");
+            return std::process::ExitCode::FAILURE;
+        }
+        return mellow_desktop::engine_check::command();
+    }
     if let Err(error) = run() {
         let message = format!("Could not open Mellow Next. {error:#}");
         eprintln!("{message}");
