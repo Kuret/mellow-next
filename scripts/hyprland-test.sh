@@ -28,7 +28,10 @@ if [[ -x "$bin/webkit/mellow-webkit" ]]; then
 fi
 test_case=(scripts/browser-smoke.py)
 launcher=(bwrap --die-with-parent --new-session --unshare-all)
-if [[ ${1:-} == --timing ]]; then
+if [[ ${1:-} == --registration ]]; then
+    shift
+    test_case=(scripts/linux-links.py)
+elif [[ ${1:-} == --timing ]]; then
     shift
     trace=${1:?Choose a new JSONL file for the timing trace.}
     shift
