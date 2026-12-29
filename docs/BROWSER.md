@@ -137,7 +137,7 @@ Mellow creates three temporary profiles on disk for each engine. It opens only l
 
 Mellow checks that tabs in the same profile share cookies, local storage and IndexedDB. Session storage must survive a reload and stay in the original tab. Mellow then restarts the engine. Persistent cookies, local storage and IndexedDB must still be there, and session cookies must be gone. Clearing one isolated Space must leave the other two profiles intact. Mellow removes the test profiles when the checks finish or you cancel.
 
-**Copy results** copies the operating system, CPU architecture, engine versions when available and each result. A failure includes the step that failed. The report omits addresses, file paths and account details. The checks keep the report on this device.
+**Copy results** copies the operating system, CPU architecture, engine versions when available and each result. A failure includes the step that failed. If a site data check times out, recent builds show where it stopped, such as waiting for the page helper or for the page to confirm a write. The report omits addresses, file paths and account details. The checks keep the report on this device.
 
 On Linux and Windows the report also lists the restrictions the operating system applied to the processes that drew the test page. **Passed** covers page behavior and site data. If **Check engines** shows **Review**, Mellow couldn’t confirm the expected restrictions. Keep the report and use only disposable test data. The restriction check covers one page and can’t establish that the entire browser is safe.
 
