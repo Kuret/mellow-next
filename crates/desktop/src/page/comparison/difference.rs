@@ -46,6 +46,10 @@ impl Inspection {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        Self::from_stills(stills, reference, exact)
+    }
+
+    fn from_stills(stills: Vec<Still>, reference: usize, exact: bool) -> Option<Self> {
         let mut captured = Self {
             stills,
             reference,
