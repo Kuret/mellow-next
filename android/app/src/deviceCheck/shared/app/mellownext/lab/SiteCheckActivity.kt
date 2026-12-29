@@ -153,7 +153,7 @@ internal fun CheckScreen(
                 )
             } else {
                 Text(
-                    "Check that taps and swipes reach both engines and that linked input pauses before a touch reaches a text field.",
+                    "Check that taps and swipes reach both engines, that the two buttons show distinct colors and that linked input pauses before a touch reaches a text field.",
                     color = p.sub,
                 )
                 val run = checks.gestures

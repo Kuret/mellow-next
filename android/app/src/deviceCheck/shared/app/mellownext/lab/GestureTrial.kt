@@ -12,7 +12,7 @@ internal enum class GestureStage(val task: String) {
     Down("Scrolling down in Chromium"),
     FirstField("Checking that Chromium pauses at a text field"),
     SecondTap("Tapping in GeckoView"),
-    Frames("Comparing the colors of the two buttons"),
+    Frames("Comparing the button and field colors"),
     Up("Scrolling up in GeckoView"),
     SecondField("Checking that GeckoView pauses at a text field"),
 }
@@ -25,7 +25,7 @@ internal enum class GestureIssue(val explanation: String) {
     Stopped("Linked input paused too early."),
     Tap("A tap was missed or counted more than once."),
     Scroll("The lists didn’t reach the expected end."),
-    Frames("The capture didn’t show both buttons in the expected colors."),
+    Frames("The capture didn’t show the expected button and field colors."),
     Guard("Input reached the text field or didn’t pause before it."),
 }
 

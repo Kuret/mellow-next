@@ -164,7 +164,9 @@ internal fun CapturedFrames(
                 FilterChip(
                     selected = showing == i,
                     onClick = { showing = i },
-                    label = { Text(if (i < 0) "Changes" else engines[i].name, fontSize = 13.sp) },
+                    label = {
+                        Text(if (i < 0) "Differences" else engines[i].name, fontSize = 13.sp)
+                    },
                 )
             }
         }
