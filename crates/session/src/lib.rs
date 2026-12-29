@@ -2,7 +2,8 @@
 //! a page. Updating the sidebar never starts an engine or fetches a remote URL.
 mod comparison;
 pub use comparison::{
-    ComparisonAction, ComparisonBatch, ComparisonInput, ComparisonPause, ComparisonStep,
+    ComparisonAction, ComparisonBatch, ComparisonInput, ComparisonPause, ComparisonStep, FrameBand,
+    PixelCounts, compare_pixels,
 };
 mod dialog;
 pub mod document;

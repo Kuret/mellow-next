@@ -1,5 +1,8 @@
 //! Local-only mobile input. No Session handle, shared edits, credentials
 //! or renderer handles cross this boundary.
+mod pixels;
+pub use pixels::{FrameBand, PixelCounts, compare_pixels};
+
 use mellow_compare::{Action, Command, Gesture, Instruction, Key, Point, Reason, Replay, Reply};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -163,6 +166,10 @@ impl ComparisonInput {
             start: Instant::now(),
             replay: Mutex::new(Replay::new(2, gecko_leads as usize).unwrap()),
         }
+    }
+
+    pub fn settled(&self) -> bool {
+        self.replay.lock().unwrap().settled()
     }
 
     pub fn gesture(
