@@ -4,11 +4,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Linked input</title>
 <style>
+:root{color-scheme:only light}
 *{box-sizing:border-box}
 body{margin:0;background:#f4f4f1;color:#293330;font:14px/1.3 system-ui,sans-serif;overflow:hidden}
 header{height:40vh;display:flex}
 button,input{appearance:none;min-width:0;width:50%;border:4px solid #f4f4f1;border-radius:12px;font:inherit;text-align:center;padding:0}
 button{color:white;background:#23554d;touch-action:manipulation}
+/* Two known colors make a repeated or blank pane detectable in a window capture. */
+@supports (-moz-appearance:none){button{background:#63468a}}
 button:active{background:#19362f}
 input{color:#484f50;background:#e1e4e0}
 section{height:60vh;overflow-y:auto;overscroll-behavior:contain}

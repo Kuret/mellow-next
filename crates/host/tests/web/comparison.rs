@@ -11,10 +11,10 @@ struct Pair {
 
 impl Pair {
     fn new(url: &str) -> Result<Self> {
-        Self::with_corner(url, [0xd0, 0x70, 0x14, 0xff])
+        Self::with_samples(url, 0, [[0xd0, 0x70, 0x14, 0xff]; 2])
     }
 
-    fn with_corner(url: &str, bgra: [u8; 4]) -> Result<Self> {
+    fn with_samples(url: &str, pixel: usize, colors: [[u8; 4]; 2]) -> Result<Self> {
         let chromium = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
         assert!(!chromium.can_inspect());
         assert!(!chromium.can_request_capture());
@@ -25,9 +25,9 @@ impl Pair {
             },
             Tab::gecko(url)?,
         ];
-        for tab in &mut tabs {
+        for (tab, bgra) in tabs.iter_mut().zip(colors) {
             tab.address(url, true)?;
-            tab.paint(|f| f.pixels[0..4] == bgra)?;
+            tab.paint(|f| f.pixels.get(pixel * 4..pixel * 4 + 4) == Some(bgra.as_slice()))?;
             tab.host.web(A::Focus(true));
         }
         Ok(Self {
@@ -150,7 +150,11 @@ impl Pair {
 async fn mobile_linked_input() -> Result<()> {
     let site = mellow_probe::Probe::start().await?;
     let (_, url) = site.linked();
-    let mut pair = Pair::with_corner(&url, [0xf1, 0xf4, 0xf4, 0xff])?;
+    let mut pair = Pair::with_samples(
+        &url,
+        46 * 720 + 180,
+        [[0x4d, 0x55, 0x23, 0xff], [0x8a, 0x46, 0x63, 0xff]],
+    )?;
     pair.title("Linked 0 top")?;
     for (leader, taps, before, dy, after) in
         [(0, 1, "top", 600, "bottom"), (1, 2, "bottom", -600, "top")]
