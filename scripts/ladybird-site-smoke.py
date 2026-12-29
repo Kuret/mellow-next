@@ -473,6 +473,27 @@ def replay(root, command, site):
         """)
     run("mismatch", actions, [press, "key Right"], "27404e", stopped="step 1 in Gecko")
 
+    # All four helpers must understand the same checkbox state, even in a
+    # fresh copy of the kit. Differ only in checkedness, never in the label.
+    with (actions / "index.html").open("a") as page:
+        page.write("""
+          <script>
+            const box = document.createElement('input')
+            box.type = 'checkbox'
+            box.id = 'route'
+            box.setAttribute('aria-label', 'Lake')
+            box.style.cssText = 'appearance:none;inset:50px 50px auto;height:140px;width:230px'
+            box.checked = true
+            box.onpointerdown = () => document.body.style.background = '#f50000'
+            box.onchange = () => document.body.style.background = box.checked ? '#f50000' : '#127f49'
+            canvas.replaceWith(box)
+          </script>
+        """)
+    run("matching toggles", actions, [press], "127f49")
+    with (actions / "index.html").open("a") as page:
+        page.write("""<script>box.checked = !navigator.userAgent.includes("Firefox")</script>""")
+    run("different toggles", actions, [press, "key Right"], "27404e", stopped="step 1 in Gecko")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
