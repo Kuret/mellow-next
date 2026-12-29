@@ -1,6 +1,6 @@
 // Also embedded in the CEF renderer and the Gecko content actor. Keep the
 // input numeric and the result free of page text, URLs and DOM references.
-function mellowTarget(doc, query, builtInGuide = false) {
+function mellowTarget(doc, query, guidePort) {
   const { id, purpose, at, expected } = query;
   const fail = (Err) => ({ id, result: { Err } });
   try {
@@ -11,9 +11,13 @@ function mellowTarget(doc, query, builtInGuide = false) {
       doc.readyState === "loading" ||
       // Only the native Ladybird test helper supplies this third argument.
       // Its entire document is compiled into the binary.
-      (builtInGuide === true
-        ? doc.URL !== "about:srcdoc"
-        : !/^https?:/.test(doc.URL))
+      (guidePort === undefined
+        ? !/^https?:/.test(doc.URL)
+        : doc.URL !== "about:srcdoc" ||
+          !Number.isInteger(guidePort) ||
+          guidePort < 1 ||
+          guidePort === 80 ||
+          guidePort > 65535)
     )
       return fail("Page");
 
@@ -42,7 +46,13 @@ function mellowTarget(doc, query, builtInGuide = false) {
       return [a >>> 0, b >>> 0];
     }
     const equal = (a, b) => a[0] === b[0] && a[1] === b[1];
-    const page = fingerprint(doc.URL);
+    // The local guide in the other engines has this exact URL. Keep
+    // different runs, ports and paths distinct even on a compiled page.
+    const page = fingerprint(
+      guidePort === undefined
+        ? doc.URL
+        : "http://127.0.0.1:" + guidePort + "/case/guide",
+    );
     if (expected && !equal(page, expected.page)) return fail("Page");
 
     const keyboard = purpose === "Keyboard";

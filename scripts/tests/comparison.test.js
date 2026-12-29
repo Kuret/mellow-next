@@ -309,18 +309,39 @@ test("viewport reports the layout size without a hit test", () => {
   doc.readyState = "loading";
   assert.deepEqual(measure(), { id: 8, result: { Err: "Page" } });
 });
-test("the native guide accepts only its top-level compiled document", () => {
-  const { doc } = page();
-  const probe = { id: 8, purpose: "Viewport", builtInGuide: true };
+
+test("the native guide only matches the same run of the bundled page", () => {
+  const { doc, make } = page();
+  const probe = { id: 8, purpose: "Viewport", guidePort: 9922 };
   const measure = (guide) => JSON.parse(evaluate(doc, probe, guide));
-  assert.equal(measure(true).result.Err, "Page");
+  assert.equal(measure(9922).result.Err, "Page");
   doc.URL = "about:srcdoc";
-  assert.equal(measure().result.Err, "Page");
-  assert.equal(measure(1).result.Err, "Page");
-  assert.equal(measure(true).viewport.width, 1000);
+  for (const invalid of [undefined, true, "9922", 0, 80, 9922.5, 65536]) {
+    assert.equal(measure(invalid).result.Err, "Page");
+  }
+  assert.equal(measure(9922).viewport.width, 1000);
+
+  const peer = page();
+  peer.doc.URL = "http://127.0.0.1:9922/case/guide";
+  make("button", "walk");
+  peer.make("button", "walk");
+  const press = (port) =>
+    JSON.parse(
+      evaluate(doc, {
+        id: 9,
+        purpose: "Press",
+        at: { x: 6554, y: 19661 },
+        expected: peer.sample("Press").Ok.target,
+      }, port),
+    ).result;
+  assert.ok(press(9922).Ok);
+  assert.equal(press(9923).Err, "Page");
+  peer.doc.URL += "#part";
+  assert.equal(press(9922).Err, "Page");
+
   doc.URL = "about:blank";
-  assert.equal(measure(true).result.Err, "Page");
+  assert.equal(measure(9922).result.Err, "Page");
   doc.URL = "about:srcdoc";
   doc.defaultView.top = {};
-  assert.equal(measure(true).result.Err, "Page");
+  assert.equal(measure(9922).result.Err, "Page");
 });
