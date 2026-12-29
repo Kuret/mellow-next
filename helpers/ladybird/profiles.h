@@ -15,6 +15,7 @@
 #include "graphics.h"
 #include "file_picker.h"
 #include "download.h"
+#include "accessibility.h"
 
 // A separate executable mode for the offline profile tests. It accepts a
 // subset of Mellow's ProfileCommand and writes normal ProfileReply packets.
@@ -36,7 +37,8 @@ bool profile_fixture(URL::URL const& url)
         || path == "/write-state"sv || path == "/write-saved"sv || path == "/read-state"sv || path == "/crash-view"sv
         || path == "/dynamic"sv || path == "/picker"sv || path == "/write-filter"sv || path == "/read-filter"sv || path == "/permissions"sv || path == "/observe"sv
         || path == "/screen"sv || path == "/ime"sv || path == "/busy"sv || path == "/animation"sv
-        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv || path == "/uploads"sv || path == "/files"sv;
+        || path == "/cinema"sv || path == "/movie"sv || path == "/lookout"sv || path == "/preedit"sv || path == "/uploads"sv || path == "/files"sv
+        || path == "/reader"sv;
 }
 
 struct ProfilePane {
@@ -58,6 +60,7 @@ public:
     Optional<HistoryProbe> history;
     Optional<PickerProbe> picker;
     Optional<DownloadProbe> download;
+    Optional<AccessiblePage> reader;
     Optional<ToolbarProbe> toolbar;
 };
 
@@ -251,6 +254,8 @@ struct ProfileTest {
         auto pane = make<ProfilePane>(move(view));
         pane->bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
+        if (url->serialize_path() == "/reader"sv)
+            pane->reader.emplace(page, stream, id);
         if (url->serialize_path() == "/files"sv)
             pane->download.emplace(page, stream, id, *url);
         if (url->serialize_path() == "/uploads"sv) {
@@ -260,7 +265,7 @@ struct ProfileTest {
         }
         if (pane->form)
             pane->composition.watch(stream, id);
-        if (url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
+        if (url->serialize_path() == "/reader"sv || url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
             || url->serialize_path() == "/write-filter"sv || url->serialize_path() == "/dynamic"sv)
             pane->history.emplace(page, loop, stream, id, *url);
         if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
@@ -309,6 +314,8 @@ struct ProfileTest {
                 pane.picker->hide(*hidden);
             if (pane.download.has_value())
                 pane.download->hide(*hidden);
+            if (pane.reader.has_value())
+                pane.reader->hide(*hidden);
             if (*hidden) {
                 pane.composition.cancel();
                 if (pane.toolbar.has_value()) {
@@ -362,6 +369,15 @@ struct ProfileTest {
             return true;
         }
         if (auto event = command->get_object("Web"sv); event.has_value()) {
+            if (auto generation = event->get_u32("Accessibility"sv); generation.has_value() && pane.reader.has_value()) {
+                pane.reader->subscribe(*generation);
+                return true;
+            }
+            if (auto request = event->get_object("Assist"sv); request.has_value() && pane.reader.has_value()) {
+                if (focused && selected == id)
+                    pane.reader->assist(*request);
+                return true;
+            }
             if (auto panel = event->get_string("Blocker"sv); panel.has_value() && pane.toolbar.has_value()) {
                 if (*panel != "Closed"sv && (!focused || selected != id))
                     return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);

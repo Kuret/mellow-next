@@ -14,7 +14,10 @@ inline bool emit(FILE* output, StringView name, JsonValue data, u32 view_id = 0)
     JsonObject event;
     event.set(name, move(data));
     auto packet = event.serialized();
-    if (packet.bytes().size() > 4096)
+    // PageSemantics reserves up to 28 KiB of labels for 384 nodes.
+    // The Rust receiver also checks each node and the total event size.
+    auto limit = view_id && name == "Accessibility"sv ? 96 * 1024u : 4096u;
+    if (packet.bytes().size() > limit)
         return false;
     if (view_id && fwrite(&view_id, sizeof(view_id), 1, output) != 1)
         return false;

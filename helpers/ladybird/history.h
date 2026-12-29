@@ -5,7 +5,7 @@
 
 namespace {
 
-// Only the address-bar test accepts a new URL from the shell. The editor
+// Only the address-bar and reader tests accept a new URL. The editor
 // can submit its form, while the picker must stay on the original page.
 class HistoryProbe {
 public:
@@ -44,7 +44,7 @@ public:
     bool load(StringView address)
     {
         auto url = URL::Parser::basic_parse(address);
-        if (allows_browser_traversal() && url.has_value() && allowed(*url) && url->serialize() == address) {
+        if ((allows_browser_traversal() || m_start.serialize_path() == "/reader"sv) && url.has_value() && allowed(*url) && url->serialize() == address) {
             m_page.load_from_browser_ui(*url);
             return true;
         }
@@ -73,6 +73,9 @@ private:
         if (m_mode == Mode::StaticSite)
             return url.port() == m_start.port() && url.serialize().bytes().size() <= 2048;
         auto path = url.serialize_path();
+        if (m_start.serialize_path() == "/reader"sv)
+            return url.port() == m_start.port() && !url.query().has_value() && !url.fragment().has_value()
+                && (path == "/reader"sv || path == "/long-reader"sv);
         if (m_start.serialize_path() == "/picker"sv || m_start.serialize_path() == "/write-filter"sv
             || m_start.serialize_path() == "/dynamic"sv)
             return url == m_start;

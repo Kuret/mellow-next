@@ -12,6 +12,16 @@ fn launch(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Hos
 
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_accessibility() -> Result<()> {
+    let mut profile = SiteData::default();
+    accessibility::check(|url| {
+        let host = launch(&mut profile, url.into(), Size::new(720, 460))?;
+        Ok(Tab { host, seen: vec![] })
+    })
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_downloads() -> Result<()> {
     downloads::exercise(launch)
 }

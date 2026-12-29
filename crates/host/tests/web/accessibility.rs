@@ -15,7 +15,7 @@ fn gecko_accessibility() -> Result<()> {
     check(Tab::gecko)
 }
 
-fn check(open: fn(&str) -> Result<Tab>) -> Result<()> {
+pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     let site = Site::new(String::new())?;
     let mut tab = open(&format!("{}/reader", site.origin))?;
     tab.title("Field notes")?;
