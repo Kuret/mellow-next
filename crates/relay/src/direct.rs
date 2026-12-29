@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     time::{sleep, timeout},
@@ -126,22 +127,49 @@ pub async fn serve_direct_until(
     identity: Identity,
     stop: impl Future<Output = Result<()>>,
 ) -> Result<()> {
+    run(listener, db, identity, stop, std::convert::identity).await
+}
+
+/// The lab counts encrypted TCP bytes. Keep the TLS session and the
+/// authenticated peer inside the same upgrade path as a normal relay.
+#[cfg(feature = "lab")]
+pub async fn serve_direct_local<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    listener: TcpListener,
+    db: Log,
+    identity: Identity,
+    measure: impl Fn(TcpStream) -> T,
+) -> Result<()> {
+    ensure!(
+        listener.local_addr()?.ip().is_loopback(),
+        "Use a loopback listener for the timing test."
+    );
+    run(&listener, db, identity, std::future::pending(), measure).await
+}
+
+async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    listener: &TcpListener,
+    db: Log,
+    identity: Identity,
+    stop: impl Future<Output = Result<()>>,
+    wrap: impl Fn(TcpStream) -> T,
+) -> Result<()> {
     let (retire, live) = watch::channel(false);
     let result = tokio::select! {
         biased;
         result = stop => result,
-        result = listen(listener,db,identity,Generation(Some(live))) => result,
+        result = listen(listener,db,identity,Generation(Some(live)),wrap) => result,
     };
     retire.send_replace(true);
     retire.closed().await;
     result
 }
 
-async fn listen(
+async fn listen<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     listener: &TcpListener,
     db: Log,
     identity: Identity,
     generation: Generation,
+    wrap: impl Fn(TcpStream) -> T,
 ) -> Result<()> {
     ensure!(
         db.is_personal() && db.transport()? == Transport::Direct(identity.fingerprint()),
@@ -171,6 +199,10 @@ async fn listen(
         let Some(lease) = budget.admit(addr.ip(), Instant::now()) else {
             continue;
         };
+        if socket.set_nodelay(true).is_err() {
+            continue;
+        }
+        let socket = wrap(socket);
         let accept = accept.clone();
         let routes = routes.clone();
         let live = generation.clone();
@@ -187,12 +219,11 @@ async fn listen(
 }
 
 async fn upgrade(
-    socket: TcpStream,
+    socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     lease: Lease,
     accept: TlsAcceptor,
     routes: Router,
 ) -> Result<()> {
-    socket.set_nodelay(true)?;
     let tls = accept.accept(socket).await?;
     let Some(digest) = device(tls.get_ref().1) else {
         return Ok(());

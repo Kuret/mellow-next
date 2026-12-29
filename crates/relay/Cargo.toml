@@ -6,6 +6,7 @@ publish.workspace = true
 
 [features]
 restore = []
+lab = []
 
 [dependencies]
 anyhow.workspace = true

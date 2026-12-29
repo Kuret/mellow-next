@@ -2,6 +2,8 @@ mod admission;
 mod checkpoint;
 mod direct;
 use direct::Generation;
+#[cfg(feature = "lab")]
+pub use direct::serve_direct_local;
 pub use direct::{serve_direct, serve_direct_until};
 #[cfg(target_os = "linux")]
 pub mod installation;
