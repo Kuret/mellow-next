@@ -337,7 +337,6 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn chromium(&self, process: &mut Command) -> Result<Connection> {
-        use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
         if std::env::var("MELLOW_ACCELERATED").as_deref() != Ok("shared")
             || !process
                 .get_args()
@@ -346,6 +345,12 @@ impl Hub {
         {
             return Connection::piped(process);
         }
+        self.graphics_connection(process)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn graphics_connection(&self, process: &mut Command) -> Result<Connection> {
+        use std::{os::fd::OwnedFd, os::unix::net::UnixStream};
         // Reuse the reverse direction of the private command socket. A
         // small kernel queue bounds the number of GPU allocations in flight.
         // No filesystem address, inherited side channel or listener is needed.
@@ -362,7 +367,7 @@ impl Hub {
             .child
             .stdout
             .take()
-            .context("Missing CEF output pipe.")?;
+            .context("Missing graphics output pipe.")?;
         Ok(Connection {
             child,
             output: Box::new(output),
