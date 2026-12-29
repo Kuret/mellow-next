@@ -377,6 +377,8 @@ def check_window(options, start, env, root):
     scale = options.scale
     profile = [] if options.registration else ["--data", DATA]
     log = root / "peer-1"
+    if options.sound:
+        env["PULSE_SERVER"] = "unix:/run/sound/pulse/native"
     process, wait_closed = browser_process(start, env, profile, "peer-1")
 
     def alive():
@@ -416,6 +418,15 @@ def check_window(options, start, env, root):
             and matches(center(image), (64, None, 191))
             and not covered(image)
         )
+
+    if options.sound:
+        sound = runpy.run_path(ROOT / "scripts/audio-window.py")
+        sound["wine_sound"](
+            options.sound, key, window, left, top, width, height, snapshot
+        )
+        key("alt+F4")
+        wait_closed(12)
+        return
 
     if options.fullscreen:
         check_fullscreen(
@@ -684,6 +695,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device-sites", choices=["Chromium", "Gecko"])
     mode.add_argument("--fullscreen", choices=("Chromium", "Gecko"))
+    mode.add_argument("--sound", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--engine-checks", action="store_true")
@@ -697,6 +709,12 @@ if __name__ == "__main__":
     parser.add_argument("--proton", type=Path, help="Proton files directory with DXVK.")
     parser.add_argument("--scale", type=float, choices=[1, 1.25, 1.5, 2], default=1)
     args = parser.parse_args()
+    if args.sound and (
+        os.environ.get("MELLOW_NULL_SINK") != "check"
+        or not Path("/run/sound/pulse/native").is_socket()
+        or Path("/dev/snd").exists()
+    ):
+        parser.error("Run the sound test through scripts/test-audio.sh.")
     if args.system_wine and not (
         args.proton and (args.wheel or args.login or args.linked or args.device_sites)
     ):

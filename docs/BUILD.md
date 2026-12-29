@@ -266,6 +266,13 @@ To run the Windows engine tests on Linux, install Wine with Wayland support, Swa
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip
 ```
 
+Use the desktop ZIP with `mellow-desktop.exe` to check playback under Wine. Install the [Linux sound test dependencies](#linux-page-audio), Xvfb, xauth, xdotool, xprop, Openbox and Pillow with XCB support. Install Wine’s PulseAudio driver. The test plays a local video in full screen, then mutes and unmutes the tab. It checks for silence after closing the tab.
+
+```sh
+scripts/test-audio.sh target/dist/Mellow-Next-Windows.zip --windows Chromium
+scripts/test-audio.sh target/dist/Mellow-Next-Windows.zip --windows Gecko
+```
+
 To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. By default, odd launches use temporary site data and even launches use a new saved profile. To reuse one fresh saved profile for all launches, add `--reopen` to `windows-smoke.py` or set `MELLOW_TEST_REOPEN=1` for the Cargo test. The test removes the profile when it finishes.
 
 To check the dedicated helpers used for linked comparisons, add `--dedicated` to `windows-smoke.py` or set `MELLOW_TEST_DEDICATED=1` for the Cargo test. Each helper starts with temporary site data and opens a single page. The profile preparation and dispatch times appear as `None`.

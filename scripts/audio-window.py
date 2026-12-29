@@ -31,6 +31,7 @@ def expect_sound(expected):
     with sp.Popen(
         [
             "parec",
+            "--server=unix:/run/sound/pulse/native",
             "--device=check.monitor",
             "--format=s16le",
             "--channels=1",
@@ -55,9 +56,87 @@ def expect_sound(expected):
                         return
                 else:
                     duration = 0
-            raise RuntimeError(f"Expected playback = {expected}")
+            raise RuntimeError(
+                "Expected playback." if expected else "Expected silence."
+            )
         finally:
             capture.terminate()
+
+
+def page():
+    if (
+        os.environ.get("MELLOW_NULL_SINK") != "check"
+        or not Path("/run/sound/pulse/native").is_socket()
+        or Path("/dev/snd").exists()
+    ):
+        raise RuntimeError("Run the sound test through scripts/test-audio.sh.")
+    folder = Path("/tmp/page")
+    folder.mkdir()
+    Path("/tmp/tone-a.webm").replace(folder / "check.webm")
+    (folder / "index.html").write_text("""
+        <!doctype html><meta charset="utf-8"><title>Field recording</title>
+        <body style="margin:0;background:#1470d0">
+        <video playsinline loop src="check.webm" style="width:100%;height:100vh;object-fit:fill"></video>
+        <script>
+        const film=document.querySelector("video")
+        document.title = navigator.userAgent.includes("Gecko/") ?
+            "Field recording Gecko" : "Field recording Chromium"
+        film.onclick=()=>{film.play();film.requestFullscreen()}
+        </script>
+    """)
+    serve = partial(SimpleHTTPRequestHandler, directory=folder)
+
+    return ThreadingHTTPServer(("127.0.0.1", 0), serve)
+
+
+def wine_sound(engine, key, window, left, top, width, height, snapshot):
+    def enter(value):
+        key("ctrl+t")
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    def video(full=False):
+        image = snapshot()
+        x, y = (48, 96) if full else (left + width // 2, top + height // 2)
+        return all(abs(c - 128) < 8 for c in image.getpixel((x, y)))
+
+    def title():
+        return checked("xdotool", "getwindowname", window).decode().strip()
+
+    with page() as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        if engine == "Gecko":
+            enter("> default engine")
+            key("Down")
+            key("Down")
+            key("Return")
+        enter(f"http://127.0.0.1:{server.server_port}/")
+        wait_for(lambda: f"Field recording {engine}" in title(), 25)
+        wait_for(video)
+        checked(
+            "xdotool",
+            "mousemove",
+            str(left + width // 2),
+            str(top + height // 2),
+            "sleep",
+            "0.12",
+            "click",
+            "1",
+        )
+        wait_for(lambda: video(True), 15)
+        expect_sound(True)
+        print(engine, "played in full screen")
+        key("Escape")
+        wait_for(lambda: not video(True))
+        key("ctrl+m")
+        expect_sound(False)
+        key("ctrl+m")
+        expect_sound(True)
+        key("ctrl+w")
+        wait_for(lambda: "Field recording" not in title())
+        expect_sound(False)
+        server.shutdown()
+        print(engine, "muted, restored sound and stopped on tab close")
 
 
 def run(engine):
@@ -69,21 +148,8 @@ def run(engine):
     smoke = runpy.run_path(str(Path(__file__).with_name("browser-smoke.py")))
     width = smoke["WIDTH"]
     app = smoke["APP_ID"]
-    folder = Path("/tmp/page")
-    folder.mkdir()
-    Path("/tmp/tone-a.webm").replace(folder / "check.webm")
-    (folder / "index.html").write_text("""
-        <!doctype html><meta charset="utf-8"><title>Field recording</title>
-        <body style="margin:0;background:#1470d0">
-        <video playsinline loop src="check.webm" style="width:100%;height:100vh;object-fit:fill"></video>
-        <script>
-        const film=document.querySelector("video")
-        film.onclick=()=>{film.play();film.requestFullscreen()}
-        </script>
-    """)
-    serve = partial(SimpleHTTPRequestHandler, directory=folder)
     with (
-        ThreadingHTTPServer(("127.0.0.1", 0), serve) as pages,
+        page() as pages,
         private_display(root, 2, width) as (start, db),
     ):
         Thread(target=pages.serve_forever, daemon=True).start()
@@ -150,7 +216,7 @@ def run(engine):
         streams = checked("pactl", "--format=json", "list", "sink-inputs")
         assert json.loads(streams)
         assert b"Field recording" not in streams and b"127.0.0.1" not in streams
-        print(engine, "muted and resumed without publishing a title")
+        print(engine, "muted and restored sound without showing a page title")
         with smoke["suspended"](process, binary, pid):
             key("l", shift=True)
             wait_for(smoke["no_protected_view"])

@@ -4,33 +4,43 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bin=$(realpath "$1")
 shift
-test -x "$bin/cef/mellowcef"
-test -x "$bin/gecko/firefox"
-test -x "$bin/webkit/mellow-webkit"
-runner=$(cargo test --locked -p mellow-host --test web --features audio-tests \
-    --no-run --message-format=json | python3 -c '
+mounts=(--ro-bind "$bin" /kit)
+if [[ ${1:-} == --windows ]]; then
+    test -f "$bin"
+    mounts+=(--ro-bind "$PWD/scripts" /project/scripts)
+    if [[ -n ${MELLOW_TEST_X11:-} ]]; then
+        mounts+=(--ro-bind "$MELLOW_TEST_X11" /x11)
+    fi
+else
+    test -x "$bin/cef/mellowcef"
+    test -x "$bin/gecko/firefox"
+    test -x "$bin/webkit/mellow-webkit"
+    if [[ ${1:-} == --window ]]; then
+        cargo build --locked -p mellow-wayland --example smoke-pointer
+        mounts+=(--ro-bind "$PWD/scripts" /project/scripts
+            --ro-bind "$PWD/target/debug/examples/smoke-pointer" /project/target/debug/examples/smoke-pointer)
+    else
+        runner=$(cargo test --locked -p mellow-host --test web --features audio-tests \
+            --no-run --message-format=json | python3 -c '
 import json,sys
 print(next(obj["executable"] for obj in map(json.loads,sys.stdin)
     if obj.get("executable") and obj["target"]["name"] == "web"))
 ')
-window=()
-if [[ ${1:-} == --window ]]; then
-    cargo build --locked -p mellow-wayland --example smoke-pointer
-    window=(--ro-bind "$PWD/scripts" /project/scripts
-        --ro-bind "$PWD/target/debug/examples/smoke-pointer" /project/target/debug/examples/smoke-pointer)
-    if [[ -n ${MELLOW_TEST_SWRAST:-} ]]; then
-        window+=(--ro-bind "$MELLOW_TEST_SWRAST" /display)
+        mounts+=(--ro-bind "$runner" /test)
     fi
 fi
+if [[ -n ${MELLOW_TEST_SWRAST:-} ]]; then
+    mounts+=(--ro-bind "$MELLOW_TEST_SWRAST" /display)
+fi
 libs=()
-if [[ -n ${MELLOW_TEST_WEBKIT_LIBDIR:-} ]]; then
+if [[ ${1:-} != --windows && -n ${MELLOW_TEST_WEBKIT_LIBDIR:-} ]]; then
     libs=(--overlay-src /usr/lib --overlay-src "$MELLOW_TEST_WEBKIT_LIBDIR" --ro-overlay /usr/lib)
 fi
 bwrap --clearenv --unshare-net --unshare-pid --die-with-parent --unshare-ipc --new-session \
     --ro-bind /usr /usr "${libs[@]}" --ro-bind /sys /sys --ro-bind /etc /etc \
     --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run --perms 0700 --dir /run/sound \
     --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
-    --ro-bind "$bin" /kit --ro-bind "$runner" /test "${window[@]}" --chdir /tmp \
+    "${mounts[@]}" --chdir /tmp \
     --setenv XDG_RUNTIME_DIR /run/sound --setenv HOME /tmp/home --setenv PATH /usr/bin \
     --setenv LANG C.UTF-8 dbus-run-session -- bash -s -- "$@" <<'RUN'
 set -eu
@@ -64,12 +74,25 @@ done
 pactl list sources short
 export MELLOW_NULL_SINK=check MELLOW_CEF_OSR=/kit/cef/mellowcef
 export MELLOW_GECKO=/kit/gecko/firefox MELLOW_WEBKIT=/kit/webkit/mellow-webkit
-if [[ ${1:-} == --window ]]; then
-    export MELLOW_BIN=/kit
+if [[ ${1:-} == --window || ${1:-} == --windows ]]; then
     if [[ -d /display ]]; then
         export PATH="/display/bin:$PATH" LD_LIBRARY_PATH=/display/lib
         export VK_DRIVER_FILES=/display/share/vulkan/icd.d/lvp_icd.json
     fi
+    if [[ $1 == --windows ]]; then
+        if [[ -d /x11 ]]; then
+            export PATH="/x11/bin:$PATH" LD_LIBRARY_PATH="/x11/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            export XDG_DATA_DIRS=/x11/share:/usr/share
+        fi
+        # The private namespace has no DRM devices. Avoid loading GPU drivers
+        # that require device discovery to work during Xvfb startup.
+        mesa=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+        if [[ -f $mesa ]]; then export __EGL_VENDOR_LIBRARY_FILENAMES=$mesa; fi
+        export PULSE_SERVER=unix:/run/sound/pulse/native
+        python3 -Bu /project/scripts/windows-ui.py /kit --sound "${2:-Chromium}"
+        exit
+    fi
+    export MELLOW_BIN=/kit
     python3 -Bu /project/scripts/audio-window.py "${2:-chromium}"
     exit
 fi
