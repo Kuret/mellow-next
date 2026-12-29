@@ -116,12 +116,24 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
 
 fn main() -> std::process::ExitCode {
     // The portable comparison has no browser CLI, even if launched directly.
-    #[cfg(all(feature = "ladybird-site", not(feature = "ladybird-lab")))]
-    if !cfg!(target_os = "linux")
-        || std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--compare-fixture"))
+    #[cfg(all(
+        any(feature = "ladybird-site", feature = "ladybird-guide"),
+        not(feature = "ladybird-lab")
+    ))]
     {
-        eprintln!("Use Mellow-Ladybird --site DIR to compare a static site.");
-        return std::process::ExitCode::FAILURE;
+        let first = std::env::args_os().nth(1);
+        let mode = first.as_deref().and_then(|s| s.to_str());
+        let site = cfg!(all(target_os = "linux", feature = "ladybird-site"))
+            && mode == Some("--compare-fixture");
+        let guide = cfg!(feature = "ladybird-guide") && mode == Some("--compare-guide");
+        if !site && !guide {
+            if cfg!(feature = "ladybird-guide") {
+                eprintln!("Start this comparison with --compare-guide Ladybird,Chromium 100.");
+            } else {
+                eprintln!("Use Mellow-Ladybird --site DIR to compare a static site.");
+            }
+            return std::process::ExitCode::FAILURE;
+        }
     }
     if std::env::args_os().skip(1).any(|s| s == "--check-engines") {
         if !std::env::args_os().skip(1).eq(["--check-engines"]) {
@@ -161,6 +173,10 @@ fn start_session(options: &Options) -> Result<Session> {
 }
 
 fn run() -> Result<()> {
+    #[cfg(feature = "ladybird-guide")]
+    if std::env::args().nth(1).as_deref() == Some("--compare-guide") {
+        return browser::sample::guide(std::env::args().skip(2).collect());
+    }
     #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     if std::env::args().nth(1).as_deref() == Some("--compare-fixture") {
         return browser::sample::run(std::env::args().skip(2).collect());

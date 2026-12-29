@@ -5,7 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# Both targets run offline. Only the internal test driver can use saved profiles.
+# The native target accepts only a built-in guide. The Linux site lab
+# can use a developer's files inside a private network namespace.
+ladybird-guide = ["mellow-host/ladybird-guide", "mellow-probe/ladybird-guide"]
 ladybird-site = ["mellow-host/ladybird-comparison"]
 ladybird-lab = ["ladybird-site", "mellow-host/ladybird-profiles"]
 

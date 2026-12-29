@@ -208,13 +208,19 @@ impl Adapters {
     const CHROMIUM: u8 = 1;
     const GECKO: u8 = 2;
     const WEBKIT: u8 = 4;
-    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "ladybird-site"),
+        feature = "ladybird-guide"
+    ))]
     const LADYBIRD: u8 = 8;
     const NAMES: &'static [(u8, &'static str)] = &[
         (Self::CHROMIUM, "Chromium"),
         (Self::GECKO, "Gecko"),
         (Self::WEBKIT, "WebKit"),
-        #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+        #[cfg(any(
+            all(target_os = "linux", feature = "ladybird-site"),
+            feature = "ladybird-guide"
+        ))]
         (Self::LADYBIRD, "Ladybird"),
     ];
 
@@ -238,6 +244,13 @@ impl Adapters {
             return Self(self.0 | Self::LADYBIRD);
         }
         self
+    }
+
+    // Only the guide entry point opts in. A URL alone (including one
+    // received from another device) can never enable this helper.
+    #[cfg(feature = "ladybird-guide")]
+    pub fn for_guide(self) -> Self {
+        Self(self.0 | Self::LADYBIRD)
     }
 
     pub fn supports(self, name: &str) -> bool {
@@ -264,7 +277,10 @@ impl Adapters {
         choices
     }
 
-    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "ladybird-site"),
+        feature = "ladybird-guide"
+    ))]
     pub fn fixture_group(self, list: &str) -> Option<(Self, usize)> {
         let names = list.split(',').collect::<Vec<_>>();
         if !names.contains(&"Ladybird") {
@@ -1108,7 +1124,10 @@ mod tests {
         assert!(!eligible("https://127.0.0.1:7890/field-check?save#x"));
     }
 
-    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "ladybird-site"),
+        feature = "ladybird-guide"
+    ))]
     #[test]
     fn fixture_groups_require_named_peers_and_resolve_the_first_leader() {
         let all = Adapters(15);
@@ -1133,6 +1152,12 @@ mod tests {
     fn ladybird_never_appears_in_ordinary_or_remote_tab_choices() {
         let local = Adapters::installed();
         assert!(!local.supports("Ladybird"));
+        assert_eq!(
+            local.for_comparison("http://127.0.0.1:8080/case/guide"),
+            local
+        );
+        #[cfg(feature = "ladybird-guide")]
+        assert!(local.for_guide().supports("Ladybird"));
         assert_eq!(
             local.for_comparison("https://example.test/case/compare"),
             local

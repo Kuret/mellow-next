@@ -1,5 +1,5 @@
-//! Single-window comparison for a developer's offline site. This entry
-//! point has no path to a profile, incoming links, the keyring or a relay.
+//! Single-window comparison for the bundled guide or a developer's offline
+//! site. Neither entry point opens a saved profile or a relay connection.
 use super::Browser;
 use crate::{assets, open, window_options};
 use anyhow::{Context as _, Result, ensure};
@@ -10,8 +10,9 @@ use mellow_desktop::{
     page::{Adapters, comparison::Comparison},
 };
 use mellow_session::Session;
-use std::{io::Write, num::NonZeroU16, sync::Arc, time::Duration};
+use std::{io::Write, sync::Arc, time::Duration};
 
+#[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 fn local_only(interfaces: &str) -> bool {
     // Refuse to start even the other panes on a connected machine.
     interfaces
@@ -31,23 +32,42 @@ fn check_status(scene: &Comparison) -> &'static str {
     }
 }
 
+#[cfg(feature = "ladybird-guide")]
+pub(crate) fn guide(args: Vec<String>) -> Result<()> {
+    let [names, zoom] = args.as_slice() else {
+        anyhow::bail!("Start this comparison with --compare-guide Ladybird,Chromium 100.");
+    };
+    mellow_host::guide::helper().context("Build the Ladybird guide helper first.")?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let guide = runtime.block_on(mellow_probe::guide::Guide::start())?;
+    let url = format!("http://127.0.0.1:{}/case/guide", guide.port);
+    show(Adapters::installed().for_guide(), url, names, zoom)
+}
+
+#[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 pub(crate) fn run(args: Vec<String>) -> Result<()> {
     let [port, names, zoom] = args.as_slice() else {
         anyhow::bail!("Start the comparison with --site DIR in the lab launcher.");
     };
-    let port = port.parse::<NonZeroU16>()?;
-    let zoom = zoom.parse::<u16>()?;
-    ensure!(
-        (50..=200).contains(&zoom),
-        "Choose a zoom level from 50% to 200%."
-    );
+    let port = port.parse::<std::num::NonZeroU16>()?;
     ensure!(
         local_only(&std::fs::read_to_string("/proc/net/dev")?),
         "The comparison needs an isolated network with only the loopback interface."
     );
     let url = format!("http://127.0.0.1:{port}/case/compare");
-    let (engines, leader) = Adapters::installed()
-        .for_comparison(&url)
+    show(Adapters::installed().for_comparison(&url), url, names, zoom)
+}
+
+fn show(available: Adapters, url: String, names: &str, zoom: &str) -> Result<()> {
+    let zoom = zoom.parse::<u16>()?;
+    ensure!(
+        (50..=200).contains(&zoom),
+        "Choose a zoom level from 50% to 200%."
+    );
+    let (engines, leader) = available
         .fixture_group(names)
         .context("Choose Ladybird and at least one other installed engine.")?;
     let root = tempfile::tempdir()?;
@@ -131,7 +151,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", feature = "ladybird-site"))]
 mod tests {
     use super::*;
     #[test]
