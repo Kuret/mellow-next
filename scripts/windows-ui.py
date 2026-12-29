@@ -4,7 +4,6 @@
 import argparse
 import os
 import runpy
-import secrets
 import shutil
 import subprocess as sp
 import tempfile
@@ -17,6 +16,7 @@ from PIL import ImageGrab
 from typing_test import PRACTICE
 from wayland_test import ROOT, checked, headless_display, wait_for
 from webgl_test import PAGE, matches, site
+from x11_test import check_linked, check_site_data, check_wheel, locate, start_x
 
 SOFTWARE = b"""<!doctype html>
 <title>Software fallback</title>
@@ -29,19 +29,6 @@ div{position:fixed;width:95px;height:95px}
 
 APP = r"C:\Mellow\mellow-desktop.exe"
 DATA = "C:\\" + "browser-profile-" * 8
-
-WHEEL = b"""<!doctype html>
-<title>Cliff trail</title>
-<style>body{margin:0;height:400vh}
-aside{position:fixed;right:0;top:0;width:25vw;height:100vh;overflow:auto;background:#375b80}
-div{height:400vh}</style>
-<aside id=tree><div></div></aside>
-<script>
-const start = navigator.userAgent.includes("Gecko/") ? '#9536cf' : '#3050db';
-document.body.style.background = start;
-onscroll = () => document.body.style.background = scrollY > 1 ? '#3d825c' : start;
-tree.onscroll = () => tree.style.background = tree.scrollTop > 1 ? '#e5306e' : '#375b80';
-</script>"""
 
 DRAFT = b"""<!doctype html>
 <title>Lake journal</title>
@@ -58,53 +45,6 @@ INCOMING = b"""<!doctype html>
 if (!document.cookie.includes('mellow=ordinary'))
     document.body.style.background = '#eeaf36';
 </script>"""
-
-
-def start_x(root, start, gpu, width, height):
-    # Both the X server and the outer Wayland display belong to this run.
-    auth = root / "auth"
-    auth.touch(0o600)
-    cookie = secrets.token_hex(16)
-
-    def authorize(display):
-        sp.run(
-            ["xauth", "-f", auth, "source", "-"],
-            input=f"add {display} . {cookie}\n".encode(),
-            check=True,
-            timeout=3,
-        )
-
-    authorize(":0")
-    geometry = f"{width}x{height}"
-    server = (
-        ["Xwayland", "-fullscreen", "-output", "HEADLESS-1", "-geometry", geometry]
-        if gpu
-        else ["Xvfb", "-screen", "0", f"{geometry}x24"]
-    )
-    x = start(
-        "xserver",
-        *server,
-        "-nolisten",
-        "tcp",
-        "-noreset",
-        "-auth",
-        auth,
-        "-displayfd",
-        "1",
-    )
-
-    def ready():
-        if x.poll() is not None:
-            raise RuntimeError("The private X server stopped.")
-        for line in (root / "xserver").read_bytes().splitlines():
-            if line.isdigit():
-                return ":" + line.decode("ascii")
-
-    display = wait_for(ready)
-    authorize(display)
-    os.environ.update(DISPLAY=display, XAUTHORITY=str(auth), HOME=str(root / "home"))
-    start("openbox", "openbox", "--sm-disable")
-    wait_for(lambda: b"0x" in checked("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
 
 
 @contextmanager
@@ -316,242 +256,6 @@ def check_registration(root, env, key):
     )
 
 
-def check_linked(key, left, top, width, height, scale, wait_page, read_title):
-    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
-    w = (width / scale - 232 - 7 - 6) // 2
-    h = height / scale - 14 - 26  # outer insets and the engine caption
-
-    def move(x, y):
-        checked(
-            "xdotool",
-            "mousemove",
-            str(round(left + scale * x)),
-            str(round(top + scale * y)),
-        )
-        time.sleep(0.08)
-
-    def point(pane, x, y):
-        move(232 + pane * (w + 6) + x * w, 7 + y * h)
-
-    def separate():
-        # Font metrics change the height of the warning. Locate the
-        # highlighted 34 px "Use separately" row underneath it. Sample
-        # inside the sidebar, away from both the labels and window border.
-        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
-        start = 265
-        shades = [
-            image.getpixel((round(left + 196 * scale), round(top + y * scale)))[0]
-            for y in range(start, 402)
-        ]
-        background = sorted(shades)[len(shades) // 3]
-        run = 0
-        for y, shade in enumerate(shades, start):
-            run = run + 1 if shade - background >= 15 else 0
-            if run == 28:
-                return y - 11
-
-    def click():
-        checked("xdotool", "click", "1")
-        time.sleep(0.12)
-
-    def choose(n):
-        for _ in range(n):
-            key("Down")
-        key("Return")
-
-    with checks["site"]() as (base, visits, _):
-
-        def both(label):
-            wait_for(lambda: all(visits[f"/observe/{i}/{label}"] for i in [0, 1]), 12)
-
-        key("ctrl+t")
-        checked("xdotool", "type", "--delay", "18", base + "/compare")
-        key("Return")
-        wait_page()
-        time.sleep(0.5)
-        title = read_title()
-        try:
-            key("ctrl+e")
-            choose(5)
-            assert visits["/compare"] == 1
-            choose(1)
-            wait_for(lambda: read_title().startswith(b"Compare engines"), 12)
-            wait_for(lambda: visits["/compare"] == 3, 25)
-            wait_page()
-            time.sleep(0.75)
-            point(0, 0.19, 0.15)
-            both("hover")
-            click()
-            both("click")
-            move(232 + 6 + 1.5 * w, 7 + h + 13)
-            click()
-            point(1, 0.17, 0.36)
-            checked("xdotool", "mousedown", "1")
-            point(1, 0.65, 0.36)
-            checked("xdotool", "mouseup", "1")
-            both("drag")
-            point(1, 0.46, 0.66)
-            checked("xdotool", "click", "--repeat", "3", "--delay", "100", "5")
-            both("scroll")
-            down = checks["check_nested_scroll"](visits)
-            checked("xdotool", "click", "4")
-            assert checks["check_nested_scroll"](visits) < down
-            for i in [0, 1]:
-                for label in ["click", "drag"]:
-                    assert visits[f"/observe/{i}/{label}"] == 1
-            # The button says Remove on the left and Keep on the right.
-            point(1, 0.52, 0.9)
-            click()
-            time.sleep(0.36)
-            click()
-            time.sleep(0.15)
-            assert not any("wrong" in path for path in visits)
-            move(95, wait_for(separate))
-            click()
-            point(1, 0.52, 0.9)
-            click()
-            wait_for(lambda: visits["/observe/1/wrong"] == 1)
-            point(1, 0.23, 0.9)
-            click()
-            checked("xdotool", "type", "--delay", "25", "x")
-            wait_for(lambda: visits["/observe/1/typed"] == 1)
-            time.sleep(0.3)
-            assert not visits["/observe/0/typed"] and not visits["/observe/0/wrong"]
-            key("Escape")
-            choose(1)
-            wait_for(lambda: read_title() == title)
-            print(
-                "Compared both Windows engines through a hover, click, drag, scroll, mismatch and independent input."
-            )
-        except Exception:
-            print("Window size", width, height, "title", read_title(), "events", visits)
-            raise
-
-
-def check_site_data(engine, key, title, pixel, restart, owners):
-    # Reuse the same Field checks page as the private Wayland tests.
-    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
-
-    def enter(value):
-        checked("xdotool", "type", "--delay", "19", value)
-        key("Return")
-
-    def new(value):
-        key("ctrl+t")
-        enter(value)
-
-    def shown(expected):
-        wait_for(lambda: matches(pixel(), expected), 25)
-
-    def orchard():
-        wait_for(lambda: "Orchard" in title())
-
-    def back():
-        key("ctrl+shift+l")
-        wait_for(lambda: "Loose stone" in title())
-        shown(green)
-
-    initial, green, purple = (
-        tuple(bytes.fromhex(checks[color]))
-        for color in ("GECKO" if engine == "Gecko" else "BLUE", "GREEN", "PLUM")
-    )
-    with checks["site"]() as (base, visits, requests):
-
-        def remember():
-            new(base + "/field-check?save")
-            shown(initial)
-            new(base + "/field-check")
-            shown(green)
-
-        try:
-            if engine == "Gecko":
-                new("> default engine")
-                key("Down")
-                key("Down")
-                key("Return")
-            remember()
-            key("ctrl+shift+n")
-            enter("Camera club")
-            wait_for(lambda: title() == "Mellow Next")
-            new(base + "/field-check")
-            shown(green)
-            assert requests["cookie"] == 2
-            assert checks["marker_counts"](requests) == [2]
-            print(f"{engine} kept the same sign-in across two ordinary Spaces.")
-            new("> new isolated")
-            enter("Orchard")
-            orchard()
-            remember()
-            assert requests["cookie"] == 3
-            back()
-            new("> new isolated")
-            enter("River")
-            wait_for(lambda: "River" in title())
-            new(base + "/field-check")
-            shown(purple)
-            assert requests["cookie"] == 3
-            back()
-            new("> orchard")
-            orchard()
-            key("ctrl+2")
-            shown(green)
-            assert requests["cookie"] == 4
-            assert checks["marker_counts"](requests) == [2, 2]
-            back()
-            before = visits.copy()
-            restart()
-            assert visits == before
-            key("ctrl+1")
-            shown(green)
-            new("> orchard")
-            orchard()
-            key("ctrl+2")
-            shown(green)
-            print(f"{engine} reopened the isolated sign-in after lock and restart.")
-            assert requests["cookie"] == 6
-            assert checks["marker_counts"](requests) == [3, 3]
-            before_clear = owners()
-            assert len(before_clear) == 3
-            new("> site data")
-            key("Down")
-            key("Return")
-            key("Down")
-            key("Return")
-
-            def rotated():
-                now = owners()
-                return len(now) == 3 and len(now & before_clear) == 2
-
-            wait_for(rotated, 15)
-            time.sleep(0.25)
-            key("ctrl+2")
-            shown(purple)
-            assert requests["cookie"] == 6
-            new(base + "/field-check?save")
-            shown(initial)
-            key("ctrl+2")
-            key("ctrl+r")
-            shown(green)
-            assert requests["cookie"] == 7
-            new("> site data")
-            key("Return")
-            key("Down")
-            key("Return")
-            wait_for(lambda: len(owners()) == 2, 15)
-            time.sleep(0.25)
-            key("ctrl+2")
-            shown(purple)
-            back()
-            key("ctrl+r")
-            wait_for(lambda: requests["cookie"] == 8)
-            shown(green)
-            assert checks["marker_counts"](requests) == [1, 3, 4]
-            print("Clearing the isolated Space left both ordinary Spaces signed in.")
-        except Exception:
-            print("Site data check failed", visits, requests, owners())
-            raise
-
-
 def browser_process(start, env, profile, name):
     # Under Wine the Unix launcher can die after Win32 has already
     # reported the app's exit. A batch file waits on the actual window
@@ -611,37 +315,11 @@ def check_window(options, start, env, root):
         if process.poll() is not None:
             raise RuntimeError("The browser exited during the display test.")
 
-    def find():
-        alive()
-        result = sp.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "Mellow Next$"],
-            check=False,
-            capture_output=True,
-            timeout=3,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip().decode("ascii")
-
     def snapshot():
         alive()
         return ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
 
-    def locate():
-        window = wait_for(find, 30)
-        checked("xdotool", "windowactivate", "--sync", window)
-        time.sleep(0.5)
-        geometry = dict(
-            line.split("=", 1)
-            for line in checked("xdotool", "getwindowgeometry", "--shell", window)
-            .decode()
-            .splitlines()
-        )
-        left, top, width, height = (
-            int(geometry[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")
-        )
-        return window, left, top, width, height
-
-    window, left, top, width, height = locate()
+    window, left, top, width, height = locate(alive)
 
     def pixel(image, x, y):
         return image.getpixel((left + round(x), top + round(y)))
@@ -678,7 +356,7 @@ def check_window(options, start, env, root):
             key("alt+F4")
             wait_closed(18)
             process, wait_closed = browser_process(start, env, profile, "peer-restored")
-            window, left, top, width, height = locate()
+            window, left, top, width, height = locate(alive)
 
         drive = Path(env["WINEPREFIX"]) / "drive_c"
         check_site_data(
@@ -776,67 +454,9 @@ def check_window(options, start, env, root):
         return
 
     if options.wheel:
-        with site(WHEEL) as url:
-            key("ctrl+t")
-            checked("xdotool", "type", "--delay", "18", url)
-            key("Return")
-            for engine, initial in [
-                ("Chromium", (48, 80, 219)),
-                ("Gecko", (149, 54, 207)),
-            ]:
-                if engine == "Gecko":
-                    key("ctrl+e")
-                    key("Down")
-                    key("Down")
-                    key("Return")
-
-                def check_color(expected, x=0.6, seconds=10, engine=engine):
-                    def sample():
-                        return pixel(snapshot(), width * x, height * 0.5)
-
-                    try:
-                        wait_for(lambda: matches(sample(), expected), seconds)
-                    except Exception:
-                        print(f"{engine} expected {expected}, saw {sample()}")
-                        print(
-                            checked("xdotool", "getwindowname", window).decode().strip()
-                        )
-                        raise
-
-                def wheel(button, x):
-                    checked(
-                        "xdotool",
-                        "mousemove",
-                        str(left + round(width * x)),
-                        str(top + round(height * 0.5)),
-                        "sleep",
-                        "0.1",
-                        "click",
-                        "--repeat",
-                        "3",
-                        "--delay",
-                        "85",
-                        str(button),
-                    )
-
-                check_color(initial, seconds=25)
-                print(f"{engine} loaded.")
-                wheel(5, 0.6)
-                check_color((61, 130, 92))
-                wheel(4, 0.6)
-                check_color(initial)
-                # Let the previous wheel transaction end before retargeting.
-                time.sleep(1.7)
-                wheel(5, 0.9)
-                check_color((229, 48, 110), x=0.9)
-                check_color(initial)
-                wheel(4, 0.9)
-                check_color((55, 91, 128), x=0.9)
-                print(
-                    f"{engine} scrolled the page and a nested region in both directions."
-                )
-            key("alt+F4")
-            wait_closed(12)
+        check_wheel(key, left, top, width, height, window, snapshot, pixel)
+        key("alt+F4")
+        wait_closed(12)
         return
     if options.registration:
         check_registration(root, env, key)
