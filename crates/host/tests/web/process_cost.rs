@@ -27,7 +27,7 @@ impl Processes {
             let stat = fs::read_to_string(entry.path().join("stat"))?;
             let mut fields = stat
                 .rsplit_once(')')
-                .context("No process name")?
+                .context("Could not parse /proc/pid/stat")?
                 .1
                 .split_whitespace();
             let user: u64 = fields.nth(11).context("No user CPU time")?.parse()?;

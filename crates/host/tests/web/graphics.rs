@@ -74,7 +74,7 @@ fn gecko_animation() -> Result<()> {
 
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[test]
-#[ignore = "Requires the isolated Ladybird profile lab"]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_animation() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
