@@ -124,6 +124,7 @@ pub struct Page {
     dropdown: crate::dropdown::Dropdown,
     ime: crate::input::Input,
     order: crate::input_order::InputOrder,
+    inspector: Option<Rc<crate::inspector::Inspector>>,
     window: gtk::Window,
     web: WebView,
     pub transfers: Rc<crate::download::Transfers>,
@@ -243,8 +244,13 @@ impl Page {
             .resizable(true)
             .default_width(width)
             .default_height(height)
-            .child(&layer)
             .build();
+        let inspector = files
+            .then(|| crate::inspector::Inspector::install(&web, &settings, &layer, &window, out))
+            .flatten();
+        if inspector.is_none() {
+            window.set_child(Some(&layer));
+        }
         window.present();
         web.grab_focus();
         Ok(Self {
@@ -253,6 +259,7 @@ impl Page {
             dropdown,
             ime,
             order,
+            inspector,
             window,
             transfers: crate::download::Transfers::new(&web, out, files),
             picker: crate::upload::Picker::install(&web, &manager, navigation.clone(), out, files),
@@ -316,11 +323,21 @@ impl Page {
             && !self.dropdown.visible()
     }
 
+    fn tools_focused(&self) -> bool {
+        self.inspector.as_ref().is_some_and(|tools| tools.focused())
+    }
+
+    fn close_tools(&self) {
+        if let Some(tools) = &self.inspector {
+            tools.close();
+        }
+    }
+
     pub async fn settle_native(&self) {
         // The native option menu handles its own keyboard navigation.
         let ready = if self.frozen {
             false
-        } else if self.dropdown.visible() {
+        } else if self.dropdown.visible() || self.tools_focused() {
             true
         } else {
             // The click may itself open a select while we wait.
@@ -352,6 +369,18 @@ impl Page {
                 },
             ),
             Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
+            Control::Inspector(id, command) => {
+                if let Some(tools) = &self.inspector
+                    && !self.frozen
+                {
+                    tools.command(id, command);
+                } else {
+                    out.send(Event::Inspector(
+                        id,
+                        mellow_surface::InspectorEvent::Unavailable,
+                    ));
+                }
+            }
             Control::Upload(reply) => self.picker.answer(web, reply),
             Control::Download(reply) => self.transfers.answer(reply),
             Control::Freeze(hidden) => {
@@ -360,6 +389,7 @@ impl Page {
                 self.picker.hide(hidden);
                 self.apply_sound();
                 if hidden {
+                    self.close_tools();
                     self.ime.end(None, true);
                     self.dropdown.dismiss();
                     self.exit_fullscreen();
@@ -374,7 +404,11 @@ impl Page {
                 let edit = command.edits_selection();
                 let ready = !edit
                     || matches!(command, Action::Focus(false))
-                    || (!self.dropdown.visible() && self.settle_input().await);
+                    || (self.tools_focused() && matches!(command, Action::CancelComposition))
+                    || (!self.dropdown.visible()
+                        && !self.tools_focused()
+                        && self.settle_input().await
+                        && !self.tools_focused());
                 if ready {
                     self.action(command)
                 } else {
@@ -432,7 +466,7 @@ impl Page {
                 self.apply_scale();
             }
             Action::ExitFullscreen => self.exit_fullscreen(),
-            Action::Focus(true) if self.dropdown.visible() => {}
+            Action::Focus(true) if self.dropdown.visible() || self.tools_focused() => {}
             Action::Focus(true) => {
                 web.grab_focus();
             }
@@ -513,6 +547,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.close_tools();
         self.navigation.borrow_mut().disconnect();
         self.transfers.close();
         self.picker.hide(true);

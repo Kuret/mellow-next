@@ -5,6 +5,7 @@ mod dropdown;
 mod find;
 mod input;
 mod input_order;
+mod inspector;
 mod page;
 mod policy;
 mod session;

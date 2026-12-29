@@ -869,7 +869,9 @@ impl Pool {
             worker: Some(worker),
             wake,
             next: 0,
-            inspectable: backend.inspectable(),
+            // The GTK helper hosts a native inspector on its private display.
+            // Only the ordinary, file-capable profile receives that permission.
+            inspectable: backend.inspectable() || (engine == Engine::WebKit && !restricted),
         })
     }
 

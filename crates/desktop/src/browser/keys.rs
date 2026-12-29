@@ -173,7 +173,7 @@ impl Browser {
     }
     pub(super) fn tools_clipboard_blocked(&mut self) -> bool {
         if self.page().is_some_and(Page::tools_focused) {
-            self.tell("Clipboard shortcuts aren’t available in Gecko’s Developer Tools.");
+            self.tell("Clipboard shortcuts aren’t available in the docked Developer Tools.");
             return true;
         }
         false

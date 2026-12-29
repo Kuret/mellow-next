@@ -4,7 +4,7 @@ use mellow_host::SiteData;
 fn launch(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Host>> {
     let host = profile.webkit(env::var("MELLOW_WEBKIT")?.into(), url, size, true)?;
     assert!(!host.can_request_capture());
-    assert!(!host.can_inspect());
+    assert_eq!(host.can_inspect(), !profile.is_restricted());
     Ok(host)
 }
 
@@ -766,5 +766,93 @@ fn webkit_native_guide_scroll() -> Result<()> {
         tab.address(&url, true)?;
         tab.title("Guide scroll passed")?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_tools() -> Result<()> {
+    use mellow_host::{InspectorCommand as I, InspectorEvent as W};
+    let site = Site::new(String::new())?;
+    let url = format!("{}/tools-focus", site.origin);
+    let mut profile = SiteData::default();
+    let mut tab = Tab {
+        host: profile.webkit(
+            env::var("MELLOW_WEBKIT")?.into(),
+            url.clone(),
+            Size::new(900, 660),
+            true,
+        )?,
+        seen: Vec::new(),
+    };
+    let base = [0xd0, 0x70, 0x14, 0xff];
+    tab.title("Viewport 660")?;
+    tab.address(&url, true)?;
+    tab.painted(base)?;
+    assert!(tab.host.can_inspect());
+    let ready = |id| move |ev: &E| matches!(ev, E::Inspector(n, W::Ready) if *n == id);
+    let closed = |id| move |ev: &E| matches!(ev, E::Inspector(n, W::Closed) if *n == id);
+    for id in 1..=2 {
+        assert!(tab.host.inspect(id, I::Open { at: None }));
+        tab.wait(ready(id))?;
+        tab.wait(|event| {
+            matches!(event, E::Title { title, .. }
+                if title.starts_with("Viewport ") && title != "Viewport 660")
+        })?;
+        tab.paint(|f| {
+            let at = (220 * 900 + 400) * 4;
+            let row = f.pixels.as_chunks::<{ 900 * 4 }>().0;
+            let ink = row[350..620]
+                .iter()
+                .flat_map(|line| line.as_chunks::<4>().0)
+                .filter(|px| px[0] < 120 && px[1] < 120 && px[2] < 120)
+                .count();
+            &f.pixels[at..at + 4] == base.as_slice() && !f.pixels.ends_with(&base) && ink > 450
+        })?;
+        if id == 1 {
+            // The console belongs to a different WebKit view. Keyboard
+            // input in it must never reach the page or its focused field.
+            tab.click_at(130., 645., Button::Left);
+            tab.wait(|e| matches!(e, E::Inspector(1, W::Focused(true))))?;
+            tab.type_key(80, 0, "p");
+            tab.host.web(A::Paste("never".into()));
+            tab.click_at(765., 240., Button::Left);
+            tab.wait(|e| matches!(e, E::Inspector(1, W::Focused(false))))?;
+            tab.type_key(88, 0, "x");
+            tab.title("Page x")?;
+            assert!(tab.host.inspect(id, I::Close));
+        } else {
+            // Closing the previous inspector can't affect this one.
+            tab.host.inspect(1, I::Close);
+            tab.host.freeze(true);
+        }
+        tab.wait(closed(id))?;
+        tab.host.freeze(false);
+        tab.title("Viewport 660")?;
+        tab.painted(base)?;
+    }
+    // A quick double F12 can close the inspector before GTK supplies a
+    // widget. The next open must be independent, even when too narrow
+    // for WebKit's default attached window.
+    assert!(tab.host.inspect(3, I::Open { at: None }));
+    assert!(tab.host.inspect(3, I::Close));
+    tab.wait(closed(3))?;
+    tab.host.send(Input::Resize(Size::new(560, 490)));
+    tab.title("Viewport 490")?;
+    tab.painted(base)?;
+    assert!(tab.host.inspect(4, I::Open { at: None }));
+    tab.wait(ready(4))?;
+    tab.paint(|f| f.size == Size::new(560, 490) && !f.pixels.ends_with(&base))?;
+    tab.host
+        .send(Input::Resize(Size::new(560, 490).scaled(1.5)));
+    tab.paint(|f| f.size == Size::new(840, 735) && !f.pixels.ends_with(&base))?;
+    assert!(tab.host.inspect(4, I::Close));
+    tab.wait(closed(4))?;
+    tab.painted(base)?;
+    assert!(tab.seen.iter().all(|e| match e {
+        E::Title { url: u, title } => u == &url && title.starts_with("Viewport "),
+        E::Address { .. } | E::Open { .. } | E::Edited => false,
+        _ => true,
+    }));
     Ok(())
 }

@@ -232,6 +232,15 @@ impl Site {
                               if (document.hidden) location.replace("/second");
                             });
                           </script>"#.to_vec(),
+                        "/tools-focus" => br#"<!doctype html><meta charset=utf-8>
+                          <style>body{margin:0;background:#1470d0}</style>
+                          <input autofocus oninput="document.title='Field '+this.value">
+                          <script>
+                            const report=()=>document.title="Viewport "+innerHeight;
+                            report();addEventListener("resize",report);
+                            let keys="";
+                            onkeydown=e=>document.title="Page "+(keys+=e.key);
+                          </script>"#.to_vec(),
                         "/tools" => br#"<!doctype html><meta charset=utf-8>
                           <style>body{margin:0;background:#1470d0}
                           #target{position:absolute;background:#d06a10;left:30px;top:50px;width:312px;height:135px}</style>

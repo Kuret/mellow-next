@@ -9,11 +9,11 @@ use std::io::{Read, Write};
 /// exact marker in the release binaries before it distributes them.
 pub const WEB_PROTOCOL: &str = "MellowNext-Web-v21";
 
-/// WebKit uses an extra handshake for the GTK edit receipts and the
-/// download-enabled network session. Older helpers cannot run this mode.
+/// WebKit has a separate handshake for the GTK seat, site data and
+/// in-pane Web Inspector. Do not send these requests to an old helper.
 #[cfg(target_os = "linux")]
 pub fn webkit_protocol() -> String {
-    format!("{WEB_PROTOCOL}-webkit-v4")
+    format!("{WEB_PROTOCOL}-webkit-v5")
 }
 
 /// Leave room for Chromium's Default directory, its subdirectories and

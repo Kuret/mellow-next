@@ -6,6 +6,15 @@ use Panel::*;
 fn marked(yes: bool, glyph: &'static str) -> &'static str {
     if yes { "check" } else { glyph }
 }
+fn developer_tools(page: &super::Page) -> Entry {
+    let label = if page.inspecting() {
+        "Close Developer Tools"
+    } else {
+        "Developer Tools"
+    };
+    Item::new("square-terminal", label, Op::Inspect(None)).hint("F12")
+}
+
 impl Browser {
     fn sound_item(&self, id: &str) -> Entry {
         let muted = self.muted.contains(id);
@@ -135,12 +144,7 @@ impl Browser {
                         );
                     }
                     if let Some(page) = self.page().filter(|p| p.can_inspect()) {
-                        let label = if page.inspecting() {
-                            "Close Developer Tools"
-                        } else {
-                            "Developer Tools"
-                        };
-                        v.push(Item::new("square-terminal", label, Op::Inspect(None)).hint("F12"));
+                        v.push(developer_tools(page));
                     }
                     if self.recovered_here(active)
                         && let Some(url) = self.page().and_then(|page| page.detached_address())
@@ -871,8 +875,14 @@ impl Browser {
                 v.push(Item::new("minus", "Zoom out", Op::Zoom(-10)).hint("Ctrl −"));
                 v.push(Item::new("plus", "Zoom in", Op::Zoom(10)).hint("Ctrl +"));
                 v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
-                if self.page().is_some_and(|p| p.can_inspect()) {
-                    v.push(Item::new("mouse-pointer-2", "Inspect", Op::Inspect(Some(*at))).gap());
+                if let Some(page) = self.page().filter(|p| p.can_inspect()) {
+                    // GTK exposes the inspector's picker inside its frontend,
+                    // but has no public API to select a node at a point.
+                    v.push(if page.engine == "WebKit" {
+                        developer_tools(page).gap()
+                    } else {
+                        Item::new("mouse-pointer-2", "Inspect", Op::Inspect(Some(*at))).gap()
+                    });
                 }
             }
             Media(state) => return state.entries(),
