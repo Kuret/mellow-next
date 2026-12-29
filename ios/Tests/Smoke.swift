@@ -38,6 +38,89 @@ struct BindingSmoke {
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
   }
 
+  // Three Kotlin peers and two Swift peers share one disposable relay.
+  // Wait on state, not delays, and put no URLs or credentials on the pipe.
+  static func exerciseSpaces(directory: String, profile: String, offline: Bool) throws {
+    let owner = try Session.open(directory: directory, profile: profile)
+    func meet(_ event: String) throws {
+      try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
+      guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
+    }
+    func waitFor(_ step: String, _ check: () -> Bool) {
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      repeat {
+        if check() { return }
+        Thread.sleep(forTimeInterval: 0.01)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      fatalError("Timed out during the Space sync test (\(step)).")
+    }
+    func synced(_ session: Session, _ path: String) -> Bool {
+      let state = session.sidebar()
+      return state.connected && state.pending == 0 && state.conflicts == 0
+        && state.rows.contains { $0.url == "https://\(path)" }
+    }
+    waitFor("directory") {
+      owner.protectedSpaces().count == 1 && owner.isolatedSpaces().count == 1
+        && synced(owner, "shared.test/one")
+    }
+    let entry = owner.protectedSpaces()[0]
+    precondition(entry.label == "Protected Space 1")
+    let isolated = try owner.openIsolated(space: owner.isolatedSpaces()[0].id)
+    func unlock() throws -> Session {
+      try owner.openProtected(
+        ticket: owner.beginProtected(), space: entry.id, password: "the morning ferry goes east")
+    }
+    // Returning releases the old Swift handle before a fresh unlock.
+    func lockFirstTab() throws {
+      let secret = try unlock()
+      waitFor("initial tabs") {
+        synced(isolated, "cabin.test/one") && synced(secret, "ferry.test/one")
+      }
+      if offline {
+        owner.setOnline(online: false)
+        waitFor("offline") {
+          !owner.sidebar().connected && !secret.sidebar().connected && !isolated.sidebar().connected
+        }
+        let tab = secret.sidebar().rows[0]
+        _ = try secret.perform(action: .rename, selected: tab.id, value: "Ferry at dawn")
+        precondition(secret.sidebar().pending == 1)
+      }
+      try owner.lockProtectedSpaces()
+      precondition(secret.sidebar().locked && secret.sidebar().rows.isEmpty)
+      precondition(!secret.protectedActive() && !isolated.sidebar().locked)
+    }
+    try lockFirstTab()
+    try meet("locked")
+    owner.networkChanged()
+    owner.resumeSync()
+    if offline {
+      precondition(owner.sidebar().status == "Offline")
+      owner.setOnline(online: true)
+    }
+    waitFor("other Spaces while locked") {
+      synced(owner, "shared.test/two") && synced(isolated, "cabin.test/two")
+    }
+    precondition(owner.findTabs(space: "", query: "ferry", limit: 10).isEmpty)
+    precondition(isolated.findTabs(space: "", query: "ferry", limit: 10).isEmpty)
+    let secret = try unlock()
+    waitFor("offline rename and remote navigation") {
+      synced(secret, "ferry.test/two") && secret.sidebar().rows.first?.title == "Ferry at dawn"
+    }
+    precondition(secret.recent().isEmpty)
+    if !offline {
+      _ = try secret.openUrl(space: "", url: "https://ferry.test/return")
+    }
+    waitFor("Swift open") { synced(secret, "ferry.test/return") }
+    try meet("open")
+    waitFor("Kotlin close") {
+      synced(secret, "ferry.test/two") && secret.sidebar().rows.count == 1
+    }
+    try secret.lock()
+    try isolated.lock()
+    precondition(secret.sidebar().rows.isEmpty && isolated.sidebar().rows.isEmpty)
+    precondition(owner.sidebar().rows.count == 2)
+  }
+
   #if MELLOW_SITE_CHECK
     @MainActor
     private static func checkSiteRestart(_ directory: URL, reopen: Bool) async throws {
@@ -173,6 +256,12 @@ struct BindingSmoke {
         return
       }
     #endif
+    if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--spaces" {
+      try exerciseSpaces(
+        directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],
+        offline: CommandLine.arguments[4] == "offline")
+      return
+    }
     if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--link" {
       try await exercisePersonalLink(directory: CommandLine.arguments[2])
       return

@@ -4,5 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/test-swift.sh
 android/gradlew -p android :app:testDebugUnitTest \
-    --tests app.mellownext.lab.SessionTest -PmellowSwiftPeer="$PWD/target/swift-smoke/smoke" \
+    --tests app.mellownext.lab.SessionTest --tests app.mellownext.lab.SpaceInteropTest \
+    -PmellowSwiftPeer="$PWD/target/swift-smoke/smoke" \
     --rerun
