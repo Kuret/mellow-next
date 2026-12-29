@@ -94,10 +94,18 @@ fn main() -> Result<()> {
     // it spawns. Exec preserves both pipes without modifying the process
     // environment in place after shared library initialization.
     const ALLOW_PLAYBACK: &str = "WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS";
-    if (a, b, c) == (2, 54, 6) && env::var(ALLOW_PLAYBACK).as_deref() != Ok("1") {
+    // Legacy playbin can also stay in PAUSED at the first keyframe
+    // after receiving a complete VP9 download. Use the same pipeline
+    // as Media Source Extensions for progressive playback here.
+    const PLAYBIN: &str = "WEBKIT_GST_USE_PLAYBIN3";
+    if (a, b, c) == (2, 54, 6)
+        && (env::var(ALLOW_PLAYBACK).as_deref() != Ok("1")
+            || env::var(PLAYBIN).as_deref() != Ok("1"))
+    {
         use std::{os::unix::process::CommandExt, process::Command};
         return Err(Command::new("/proc/self/exe")
             .env(ALLOW_PLAYBACK, "1")
+            .env(PLAYBIN, "1")
             .exec()
             .into());
     }
