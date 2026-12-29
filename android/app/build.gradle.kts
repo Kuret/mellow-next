@@ -37,7 +37,7 @@ if (deviceTests) layout.buildDirectory.set(file("build/checks"))
 // compares the whole heading, never a URL substring in a site's message.
 val gecko = "org.mozilla.geckoview:geckoview-omni:162.0.20261218144139"
 val promptTemplates = generated.resolve("prompts")
-val geckoArchive by configurations.creating {
+val geckoArchive = configurations.create("geckoArchive") {
     isCanBeConsumed = false
     isTransitive = false
 }
