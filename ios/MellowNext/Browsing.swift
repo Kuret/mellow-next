@@ -784,17 +784,19 @@ final class Browsing {
 
   #if os(iOS)
     func clearOldWebKitStores() async {
-      await clearRetiredSites { old in
-        // Never call a global clear. Even a failed deletion must leave a
-        // sibling Space's cookies, history and service workers alone.
-        for delay in [0, 150, 650] {
-          if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
-          do {
-            try await WKWebsiteDataStore.remove(forIdentifier: old)
-            return
-          } catch {
-            if delay == 650 { throw error }
-          }
+      await clearRetiredSites { old in try await Self.removeWebKitStore(old) }
+    }
+
+    static func removeWebKitStore(_ old: UUID) async throws {
+      // Never call a global clear. Even a failed deletion must leave a
+      // sibling Space's cookies, history and service workers alone.
+      for delay in [0, 150, 650] {
+        if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+        do {
+          try await WKWebsiteDataStore.remove(forIdentifier: old)
+          return
+        } catch {
+          if delay == 650 { throw error }
         }
       }
     }
