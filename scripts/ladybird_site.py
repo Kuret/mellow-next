@@ -340,6 +340,8 @@ def steps_for_capture(steps, engines):
                     "Home",
                     "End",
                 )
+            case ["differences"] | ["differences", "exact"]:
+                valid = index == len(steps)
             case ["lead", engine]:
                 valid = engine in engines
             case ["zoom", percent]:
@@ -380,9 +382,33 @@ def sample_status(line, count):
     return None
 
 
-def first_frame(child, compositor, delay, count=0):
+def difference_report(line, count, engines):
+    """Only print results for the selected engines and bounded pixel counts."""
+    leader = re.fullmatch(
+        rb"MELLOW_SAMPLE differences ([0-9]{1,2}) ([A-Za-z]+)((?: [A-Za-z]+ [0-9]{1,8} [0-9]{1,8}){1,3})\n",
+        line,
+    )
+    if not leader or int(leader[1]) != count:
+        return None
+    reference = leader[2].decode("ascii")
+    if reference not in engines:
+        return None
+    pending = set(engines) - {reference}
+    values = iter(leader[3].decode("ascii").split())
+    report = []
+    for name in values:
+        changed, total = int(next(values)), int(next(values))
+        if name not in pending or not (1 <= total <= 4096 * 2560 and changed <= total):
+            return None
+        pending.remove(name)
+        report.append(f"{name} vs {reference} · {changed} of {total} pixels differ")
+    return None if pending else report
+
+
+def first_frame(child, compositor, delay, count=0, compare=()):
     until = time.monotonic() + (90 if count else 45)
     ready = status = None
+    report = None
     with selectors.DefaultSelector() as selector:
         selector.register(child.stdout, selectors.EVENT_READ)
         while (
@@ -396,11 +422,14 @@ def first_frame(child, compositor, delay, count=0):
                     break
                 if line.startswith(b"MELLOW_SAMPLE "):
                     status = sample_status(line, count)
+                    if compare and not status:
+                        report = difference_report(line, count, compare)
+                        status = "" if report else None
                     ready = time.monotonic() if status is not None else None
             if ready is not None and time.monotonic() >= ready + (
                 0.3 if status else delay
             ):
-                return status
+                return status, report if not status else None
     raise RuntimeError(
         "The comparison didn’t finish. Use --verbose to see the engine logs."
     )
@@ -442,8 +471,10 @@ def run(args, sandbox):
                 bufsize=0,
                 stderr=None if args.verbose else sp.DEVNULL,
             ) as browser:
-                stopped = first_frame(
-                    browser, compositor, args.delay if args.save else 0, len(args.step)
+                differences = args.step and args.step[-1].split()[0] == "differences"
+                stopped, report = first_frame(
+                    browser, compositor, args.delay if args.save else 0, len(args.step),
+                    args.engines if differences else (),
                 )
                 if args.save:
                     frame = sp.check_output(
@@ -456,6 +487,8 @@ def run(args, sandbox):
                         raise RuntimeError("Could not capture the comparison.")
                     with args.save.open("xb") as output:
                         output.write(frame)
+                    for summary in report or ():
+                        print(summary)
                     print(f"Saved {', '.join(args.engines)} to {args.save}")
                     if stopped:
                         print(stopped, file=sys.stderr)
@@ -481,7 +514,9 @@ Use CSS pixels from the top left of the page in the leading pane.
   key NAME        Tab, BackTab, Left, Right, Up, Down, Home or End
   lead ENGINE     Choose one of the selected engines.
   zoom PERCENT    50 to 200
-  wait MS         1 to 5000 milliseconds, up to 15 seconds in total""",
+  wait MS         1 to 5000 milliseconds, up to 15 seconds in total
+  differences     Highlight differences from the leader. Use this last.
+  differences exact   Include even the smallest color changes.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(

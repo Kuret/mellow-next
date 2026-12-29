@@ -32,7 +32,7 @@ fn pixels(image: &RenderImage) -> Option<Pixels<'_>> {
 }
 
 impl Inspection {
-    fn capture(panes: &[Pane], reference: usize) -> Option<Self> {
+    fn capture(panes: &[Pane], reference: usize, exact: bool) -> Option<Self> {
         let stills = panes
             .iter()
             .map(|pane| {
@@ -52,7 +52,7 @@ impl Inspection {
             exact: false,
             originals: false,
         };
-        captured.mark(reference, false, |_| {})?;
+        captured.mark(reference, exact, |_| {})?;
         Some(captured)
     }
 
@@ -130,11 +130,11 @@ impl Comparison {
             && self.panes.iter().all(|p| p.ready() && p.image.is_some())
     }
 
-    pub fn inspect(&mut self) -> bool {
+    pub fn inspect(&mut self, exact: bool) -> bool {
         if !self.can_inspect() {
             return false;
         }
-        let Some(snapshot) = Inspection::capture(&self.panes, self.leader()) else {
+        let Some(snapshot) = Inspection::capture(&self.panes, self.leader(), exact) else {
             return false;
         };
         self.inspection = Some(snapshot);
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn changing_the_reference_uses_the_captured_frames() {
         let mut pages = [pane(24), pane(21), pane(130)];
-        let mut review = Inspection::capture(&pages, 1).unwrap();
+        let mut review = Inspection::capture(&pages, 1, false).unwrap();
         assert_eq!(review.counts(0), Some((0, 1)));
         assert_eq!(review.counts(1), None);
         assert_eq!(review.counts(2), Some((1, 1)));
@@ -230,12 +230,12 @@ mod tests {
     fn missing_private_or_outdated_images_prevent_inspection() {
         let mut pages = [pane(24), pane(21)];
         pages[0].shared = false;
-        assert!(Inspection::capture(&pages, 1).is_none());
+        assert!(Inspection::capture(&pages, 1, false).is_none());
         pages[0].shared = true;
         pages[1].awaiting_frame = true;
-        assert!(Inspection::capture(&pages, 1).is_none());
+        assert!(Inspection::capture(&pages, 1, false).is_none());
         pages[1].awaiting_frame = false;
         pages[0].image = None;
-        assert!(Inspection::capture(&pages, 1).is_none());
+        assert!(Inspection::capture(&pages, 1, false).is_none());
     }
 }

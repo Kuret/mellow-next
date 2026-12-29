@@ -245,6 +245,7 @@ class Samples(unittest.TestCase):
             "drag 1 5 24 99",
             "scroll 1 5 -720",
             "wait 200",
+            "differences exact",
         ]
 
         def args(steps):
@@ -254,6 +255,9 @@ class Samples(unittest.TestCase):
             self.assertEqual(main([*capture, *args(steps), "--", "bwrap"]), steps)
             for bad in [
                 ["lead Chromium"],
+                ["differences", "click 125 40"],
+                ["differences raw"],
+                ["differences", "differences"],
                 ["key Enter"],
                 ["key Ctrl+C"],
                 ["key V"],
@@ -281,6 +285,25 @@ class Samples(unittest.TestCase):
                     main([*capture, *args(bad), "--", "bwrap"])
             with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 main(["--site", str(self.site), "--step", "key", "Up", "--", "bwrap"])
+
+    def test_pixel_counts_are_bounded_and_cover_each_follower_once(self):
+        parse = driver["difference_report"]
+        engines = ("Ladybird", "Gecko", "Chromium")
+        prefix = b"MELLOW_SAMPLE differences 3 Gecko "
+        self.assertEqual(
+            parse(prefix + b"Chromium 2 45 Ladybird 0 42\n", 3, engines),
+            ["Chromium vs Gecko · 2 of 45 pixels differ", "Ladybird vs Gecko · 0 of 42 pixels differ"],
+        )
+        self.assertIsNone(parse(prefix + b"Chromium 2 45 Ladybird 0 42\n", 2, engines))
+        for bad in [
+            b"Chromium 2 45", b"Chromium 2 45 Chromium 0 42",
+            b"WebKit 2 45 Ladybird 0 42", b"Gecko 2 45 Ladybird 0 42",
+            b"Chromium 2 45 Ladybird 0 0", b"Chromium 12 10 Ladybird 0 42",
+            b"Chromium 2 10485761 Ladybird 0 42", b"Chromium 2 45 Ladybird 0 42 private",
+            b"Chromium 2 45 Ladybird 0 42\r", b"Chromium 2 45 Ladybird 0 42\nextra",
+        ]:
+            with self.subTest(bad=bad):
+                self.assertIsNone(parse(prefix + bad + b"\n", 3, engines))
 
     def test_wait_for_the_whole_run_and_only_report_known_reasons(self):
         status = driver["sample_status"]

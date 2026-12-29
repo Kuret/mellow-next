@@ -36,6 +36,7 @@ enum Step {
     Lead(usize),
     Zoom(u16),
     Wait(u64),
+    Differences { exact: bool },
 }
 
 impl Step {
@@ -74,6 +75,8 @@ impl Step {
                     .contains(&percent)
                     .then_some(Self::Zoom(percent))?
             }
+            ["differences"] => Self::Differences { exact: false },
+            ["differences", "exact"] => Self::Differences { exact: true },
             ["wait", value] => {
                 let ms = value.parse().ok()?;
                 (1..=5000).contains(&ms).then_some(Self::Wait(ms))?
@@ -108,6 +111,7 @@ impl Step {
             Self::Lead(next) => scene.resume(next),
             Self::Zoom(zoom) => scene.set_zoom(zoom),
             Self::Wait(ms) => return Some(Duration::from_millis(ms)),
+            Self::Differences { exact } => scene.inspect(exact).then_some(())?,
         }
         Some(Duration::ZERO)
     }
@@ -150,8 +154,12 @@ impl SiteSteps {
         let mut wait = 0;
         lines
             .iter()
-            .map(|line| {
+            .enumerate()
+            .map(|(index, line)| {
                 let step = Step::parse(line, engines)?;
+                if matches!(step, Step::Differences { .. }) && index + 1 != lines.len() {
+                    return None;
+                }
                 if let Step::Wait(ms) = step {
                     wait += ms;
                 }
@@ -163,6 +171,25 @@ impl SiteSteps {
     pub fn advance(&mut self, scene: &mut Comparison) -> String {
         if !scene.site_input {
             return "failed".into();
+        }
+        // Report only the local engine names and counts. Keep page text,
+        // addresses and untrusted engine version strings out of the protocol.
+        if self.sent == self.steps.len()
+            && matches!(self.steps.last(), Some(Step::Differences { .. }))
+            && let Some(view) = scene.inspection()
+        {
+            use std::fmt::Write as _;
+            let mut line = format!(
+                "differences {} {}",
+                self.sent,
+                scene.panes[view.reference()].engine
+            );
+            for (i, pane) in scene.panes.iter().enumerate() {
+                if let Some((changed, total)) = view.counts(i) {
+                    let _ = write!(line, " {} {changed} {total}", pane.engine);
+                }
+            }
+            return line;
         }
         if let Some(stop) = scene.stopped() {
             return format!(
@@ -237,6 +264,18 @@ mod tests {
         assert_eq!(parse("lead Ladybird"), Some(Step::Lead(1)));
         assert_eq!(parse("key Tab"), Some(Step::Key(Key::Tab)));
         assert_eq!(
+            parse("differences"),
+            Some(Step::Differences { exact: false })
+        );
+        assert_eq!(
+            parse("differences exact"),
+            Some(Step::Differences { exact: true })
+        );
+        assert!(SiteSteps::parse(&["differences".into(), "click 1 5".into()], engines).is_none());
+        assert!(
+            SiteSteps::parse(&["click 1 5".into(), "differences exact".into()], engines).is_some()
+        );
+        assert_eq!(
             parse("scroll 0 250 -720"),
             Some(Step::Scroll(Pixel(0, 250), -720))
         );
@@ -246,6 +285,7 @@ mod tests {
         );
         for bad in [
             "lead Chromium",
+            "differences raw",
             "key Enter",
             "key X",
             "key Ctrl+V",

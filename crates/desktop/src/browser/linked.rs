@@ -144,7 +144,7 @@ impl Browser {
         }
         match control {
             Control::Inspect => {
-                scene.inspect();
+                scene.inspect(false);
             }
             Control::Originals => scene.toggle_originals(),
             Control::Reference(i) => {
@@ -675,7 +675,7 @@ impl Browser {
                 if scene.inspection().is_some() {
                     scene.exit_inspection(cx);
                 } else {
-                    scene.inspect();
+                    scene.inspect(false);
                 }
             }
             cx.stop_propagation();
