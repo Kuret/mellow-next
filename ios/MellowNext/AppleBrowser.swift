@@ -132,7 +132,7 @@ struct AppleBrowser: View {
   private func keyboard(_ browser: Browsing) -> some View {
     Group {
       Button("Address") {
-        browser.shortcut { $0.sheet = $0.row == nil ? .newTab : .location }
+        browser.shortcut { $0.sheet = $0.addressPanel }
       }.keyboardShortcut("l")
       Button("Find on page") { browser.shortcut { $0.sheet = .find } }.keyboardShortcut("f")
       Button("Close tab") { browser.shortcut { $0.close($0.selected) } }.keyboardShortcut("w")

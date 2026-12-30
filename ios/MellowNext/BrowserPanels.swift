@@ -81,6 +81,11 @@ private struct Finder: View {
   @FocusState private var focus: Bool
   @Environment(\.look) private var look
 
+  private var original: String? {
+    if case .location(let tab) = panel { return tab }
+    return nil
+  }
+
   var commands: [Panel] {
     var values: [Panel] = [.newTab, .newFolder, .history, .sync, .settings]
     if !browser.separate { values.insert(contentsOf: [.createSpace, .createIsolated], at: 2) }
@@ -97,7 +102,7 @@ private struct Finder: View {
     if input.hasPrefix(">") {
       if let first = commands.first { browser.sheet = first }
     } else {
-      browser.submit(input, replace: panel == .location)
+      browser.submit(input, in: original)
     }
   }
 
@@ -175,7 +180,7 @@ private struct Finder: View {
             Section("Recent on this device") {
               ForEach(visits.prefix(6), id: \.url) { visit in
                 Button {
-                  browser.submit(visit.url, replace: panel == .location)
+                  browser.submit(visit.url, in: original)
                 } label: {
                   result(title: visit.title, hint: visit.url, host: visit.host)
                 }
@@ -192,7 +197,9 @@ private struct Finder: View {
       }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
     }
     .onAppear {
-      if panel == .location { input = browser.active?.url ?? browser.row?.url ?? "" }
+      if let original {
+        input = browser.pages[original]?.url ?? browser.side.item(original)?.url ?? ""
+      }
       recent = browser.session.recent()
       focus = true
     }

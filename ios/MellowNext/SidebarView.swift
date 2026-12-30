@@ -479,7 +479,7 @@ struct SidebarView: View {
         .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       }
       Button {
-        browser.sheet = browser.row == nil ? .newTab : .location
+        browser.sheet = browser.addressPanel
       } label: {
         HStack(spacing: 9) {
           if insecure && browser.active == nil {

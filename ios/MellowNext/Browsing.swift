@@ -6,7 +6,8 @@ import Observation
 #endif
 
 enum Panel: Hashable, Identifiable {
-  case newTab, location, newFolder, createSpace, createIsolated, renameSpace
+  case newTab, newFolder, createSpace, createIsolated, renameSpace
+  case location(String)
   case subfolder(String)
   case group(TabPickup)
   case position(TabPickup, Bool)
@@ -347,6 +348,8 @@ final class Browsing {
 
   var row: Row? { side.item(selected) }
   var active: BrowserPage? { pages[selected] }
+  // The editor keeps this tab ID. A peer can move the focus while it is open.
+  var addressPanel: Panel { row.map { Panel.location($0.id) } ?? .newTab }
   var panes: [String] {
     if selected.isEmpty { return [] }
     return layout?.project(selected, wide: wide) ?? [selected]
@@ -628,7 +631,9 @@ final class Browsing {
     pages[key]?.lastUse = counter
   }
 
-  func submit(_ input: String, replace: Bool = false) {
+  /// Replaces `tab` only while it is still selected and open. Otherwise the
+  /// address opens in a new tab, so a neighbor keeps its page and draft.
+  func submit(_ input: String, in tab: String? = nil) {
     guard let dest = address(input: input, provider: prefs.search) else {
       message = "Enter a web address or search term."
       return
@@ -636,7 +641,9 @@ final class Browsing {
     sheet = nil
     reveal = false
     let space = side.spaceId
-    let row = replace ? self.row : nil
+    let row = self.row.flatMap { row in
+      row.id == tab && session.currentVisit(tab: row.id) != nil ? row : nil
+    }
     if row != nil, let page = active, page.failure == nil, let driver = page.driver {
       page.document?.localAction()
       driver.load(dest.url)

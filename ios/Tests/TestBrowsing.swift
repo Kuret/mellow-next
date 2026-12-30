@@ -434,6 +434,7 @@ func exerciseBrowser() async throws {
   try await exerciseInactivePanes()
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
+  try await exerciseAddressTarget()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -920,6 +921,118 @@ private func exerciseSplitFocus() async throws {
   }
 }
 
+// The address editor stays open while a peer changes the tab it was opened for.
+@MainActor
+private func exerciseAddressTarget() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let next = "https://lake.test/next"
+  browser.wide = true
+  precondition(browser.addressPanel == .newTab)
+
+  func load(_ id: String) -> (BrowserPage, TestDriver) {
+    let page = browser.pages[id]!
+    browser.commit(page, url: page.url, share: true)
+    browser.finished(page, title: "Pane", success: true)
+    return (page, mount(page, in: browser))
+  }
+  func edit() async throws -> (a: String, b: String) {
+    let a = try session.openUrl(space: home, url: "https://lake.test/a").id
+    let b = try session.openUrl(space: home, url: "https://lake.test/b").id
+    try session.splitTabs(first: a, second: b, stacked: false)
+    browser.refresh()
+    browser.select(a)
+    await browser.drain()
+    precondition(browser.panes == [a, b] && browser.addressPanel == .location(a))
+    browser.sheet = browser.addressPanel
+    browser.message = nil
+    return (a, b)
+  }
+  func openedFresh(besides tabs: [String]) {
+    precondition(browser.row?.url == next && !tabs.contains(browser.selected))
+    precondition(browser.side.spaceId == home && browser.sheet == nil)
+  }
+
+  // Focus moves to the neighbor, with or without a web view. It keeps its
+  // address, page and draft. The entered address opens in a new tab.
+  for mounted in [true, false] {
+    let (a, b) = try await edit()
+    let kept = browser.pages[b]!
+    let view = mounted ? load(b).1 : nil
+    await browser.drain()
+    kept.input()
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.selected == b && browser.sheet == .location(a))
+    browser.submit(next, in: a)
+    await browser.drain()
+    openedFresh(besides: [a, b])
+    precondition(browser.pages[b] === kept && kept.edited && !kept.closed && !kept.local)
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+    precondition(view?.requests ?? 0 == 0 && view?.destroyed != true && browser.message == nil)
+  }
+
+  // The peer's close is saved, but this window has not refreshed yet.
+  do {
+    let (a, b) = try await edit()
+    let (page, view) = load(a)
+    await browser.drain()
+    try session.closeTab(tab: a)
+    browser.submit(next, in: a)
+    await browser.drain()
+    openedFresh(besides: [a, b])
+    precondition(view.requests == 0 && page.closed && browser.message == nil)
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+  }
+
+  // A draft in the original tab stays in Recovered on this device.
+  do {
+    let (a, b) = try await edit()
+    let (draft, view) = load(a)
+    await browser.drain()
+    draft.input()
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.active === draft && draft.local && browser.addressPanel == .newTab)
+    browser.submit(next, in: a)
+    await browser.drain()
+    openedFresh(besides: [a, b])
+    precondition(draft.edited && !draft.closed && view.requests == 0 && !view.destroyed)
+    precondition(browser.recovered.contains { browser.pages[$0] === draft })
+  }
+
+  // The original tab is still open. A web view loads the address in place.
+  // Without one, the same tab gets a new page.
+  for mounted in [true, false] {
+    let (a, b) = try await edit()
+    let old = browser.pages[a]!
+    let view = mounted ? load(a).1 : nil
+    await browser.drain()
+    let count = browser.side.rows.count
+    browser.submit(next, in: a)
+    await browser.drain()
+    precondition(browser.selected == a && browser.panes == [a, b] && browser.sheet == nil)
+    precondition(browser.side.rows.count == count)
+    if let view {
+      precondition(view.requests == 1 && browser.active === old && !old.closed)
+    } else {
+      precondition(old.closed && browser.active !== old && browser.row?.url == next)
+    }
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+  }
+
+  // Without a target, the address always opens in a new tab.
+  let (a, b) = try await edit()
+  browser.submit(next)
+  await browser.drain()
+  openedFresh(besides: [a, b])
+  precondition(session.currentVisit(tab: a)?.url == "https://lake.test/a")
+}
+
 @MainActor
 private func exerciseCoveredPanes() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -985,13 +1098,13 @@ private func exerciseCoveredPanes() async throws {
   // Keyboard shortcuts wait for the other pane’s player to close.
   rightVideo.fullScreen = true
   browser.shortcut { $0.sheet = .find }
-  browser.shortcut { $0.sheet = .location }
+  browser.shortcut { $0.sheet = $0.addressPanel }
   precondition(rightVideo.fullScreenExits == 1 && browser.sheet == nil)
   rightVideo.finishExit()
   precondition(browser.sheet == .find)
   browser.sheet = nil
   rightVideo.fullScreen = true
-  browser.shortcut { $0.sheet = .location }
+  browser.shortcut { $0.sheet = $0.addressPanel }
   browser.present(false)
   rightVideo.finishExit()
   precondition(browser.sheet == nil)
