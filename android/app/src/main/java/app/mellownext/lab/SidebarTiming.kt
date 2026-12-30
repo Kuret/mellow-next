@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -37,6 +38,18 @@ internal fun SidebarTimingMenu(state: BrowserState) {
     Option(R.drawable.ic_cloud_sync, check.action) {
         state.watchSidebar(!check.active)
         state.dismiss()
+    }
+    if (check.hasReadings) {
+        val context = LocalContext.current
+        Option(R.drawable.ic_copy, "Copy timing report") {
+            val report = core.sidebarReport()
+            if (report != null) {
+                context.copySensitive(report)
+            } else {
+                state.message = "This sync check has ended."
+            }
+            state.dismiss()
+        }
     }
 }
 

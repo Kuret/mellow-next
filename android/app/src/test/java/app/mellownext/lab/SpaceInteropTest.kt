@@ -207,6 +207,9 @@ class SpaceInteropTest {
         apple.proceed()
         apple.expect("drawn")
         waitFor("later reply") { writer.sidebarCheck()?.result?.contains("2 replies") == true }
+        val text = checkNotNull(writer.sidebarReport())
+        assertTrue(text.contains("\n2\t2\t") && text.contains("V1 ") && text.contains("V2 "))
+        assertTrue(!text.contains("East quay") && !text.contains("Ferry"))
         apple.proceed()
         for (peer in peers) report(peer, "Ferry")
         apple.complete()

@@ -130,8 +130,26 @@ class BrowserActivityTest {
             compose.runOnIdle { state.revealing = true }
             draw()
             waitForCore { replied() }
+            val observations = checkNotNull(peer.sidebarReport())
+            assertTrue(observations.contains("3 of 3"))
+            assertFalse(observations.contains("North pier"))
+            assertFalse(observations.contains("ferry.test"))
+            assertNull(phone.sidebarReport())
+            phone.perform(Action.RENAME, tab.id, "Return sailing")
+            waitForCore { peer.sidebar().rows.single().title == "Return sailing" }
+            val mark = checkNotNull(peer.sidebarMark(peer.sidebar().sequence))
+            peer.sidebarDrawn(mark.revision, checkNotNull(mark.ticket))
+            waitForCore { phone.sidebarCheck()?.result?.contains("1 reply") == true }
+            compose.onNode(label).performClick()
+            button("Copy timing report")
+            val app = org.robolectric.RuntimeEnvironment.getApplication()
+            val clip = checkNotNull(app.clipboard().primaryClip)
+            assertEquals(phone.sidebarReport(), clip.getItemAt(0).text.toString())
+            assertFalse(clip.getItemAt(0).text.toString().contains("Return sailing"))
+            app.clipboard().clearPrimaryClip()
             compose.onNode(label).performClick()
             button("Stop check")
+            assertNull(phone.sidebarReport())
             compose.onNode(label).assertDoesNotExist()
             assertEquals(false, phone.sidebarCheck()?.active)
             assertTrue(state.tabs.isEmpty())
