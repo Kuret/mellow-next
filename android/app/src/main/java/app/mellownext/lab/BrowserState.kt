@@ -484,6 +484,7 @@ internal class BrowserState(
         revision = now
         val follow = mutableSetOf<String>()
         val switching = replacement?.id
+        val saving = downloads.active?.takeIf { it.phase != SavePhase.Review }
         val visible = panes.toSet()
         val neighbor =
             if (visible.size == 2 && fullscreen == null) visible.singleOrNull { it != selected }
@@ -524,6 +525,8 @@ internal class BrowserState(
         if (side.locked) {
             clearPages()
             sitePartition?.close()
+        } else if (saving != null && downloads.active !== saving && message == null) {
+            message = "The tab closed or changed before the file was saved."
         } else if (switching != null && replacement == null) {
             switchInterrupted(switching)
         }

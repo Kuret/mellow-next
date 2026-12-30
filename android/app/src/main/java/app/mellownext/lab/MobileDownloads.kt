@@ -219,7 +219,9 @@ internal class MobileDownloads(
 
     suspend fun save(file: OfferedFile, write: suspend (OfferedFile) -> Unit) {
         if (active !== file || file.phase != SavePhase.Choosing) return
-        if (!owns(file.page)) {
+        // The picker can return before the first foreground sidebar refresh.
+        state.observe()
+        if (active !== file || !owns(file.page)) {
             cancel(file)
             return
         }

@@ -169,8 +169,8 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
     ) {
         state.back()
     }
-    LaunchedEffect(message) {
-        if (message != null) {
+    LaunchedEffect(message, state.foreground) {
+        if (message != null && state.foreground) {
             delay(4100)
             if (state.message == message) state.message = null
         }

@@ -268,6 +268,96 @@ class MobileWindowTest {
         }
     }
 
+    /** The Files app. Opening the chosen document is what creates it on disk. */
+    @Test
+    fun aPickerGrantSavesNothingAfterAPeerClosesTheTab() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = screen.get()
+        val app = activity.applicationContext
+        val shadow = org.robolectric.Shadows.shadowOf(activity)
+        val saved = java.io.File(folder.newFolder(), "Weather notes.txt")
+        val grant = android.content.Intent().setData(documentDestination(app, saved, "text/plain"))
+        assertTrue(android.provider.DocumentsContract.isDocumentUri(app, grant.data))
+        Session.open(folder.newFolder().path, null).use { core ->
+            val source = core.openUrl("", "https://water.example")
+            val other = core.openUrl("", "https://lake.test")
+            val state = BrowserState(core)
+            val weather = "mountain weather observations".byteInputStream()
+            val trail = "A lake in the mountains".byteInputStream()
+            fun offer(name: String, body: java.io.InputStream) =
+                state.downloads.offer(
+                    state.current!!,
+                    org.mozilla.geckoview.WebResponse.Builder("https://files.test/map")
+                        .statusCode(200)
+                        .header("Content-Disposition", "attachment; filename=\"$name\"")
+                        .header("Content-Length", body.available().toString())
+                        .body(body)
+                        .build(),
+                )
+            try {
+                state.select(source.id)
+                runBlocking { state.drain() }
+                val actions = MobileActions(factory = { Surface() })
+                activity.setContent {
+                    MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
+                }
+                compose.waitForIdle()
+                compose.runOnIdle { offer("Weather notes.txt", weather) }
+                compose.onNodeWithText("Choose location…").performClick()
+                val intent = shadow.nextStartedActivityForResult.intent
+                // The system picker covers the app, as BrowserActivity.onPause reports it.
+                val file = compose.runOnIdle {
+                    requireNotNull(state.downloads.active).also {
+                        assertEquals(SavePhase.Choosing, it.phase)
+                        state.foreground = false
+                        it.page.lifecycle(false, false)
+                    }
+                }
+                compose.waitForIdle()
+                // A second device closes the tab. Android then delivers the
+                // picker result and resumes the activity in one main-thread turn.
+                compose.runOnIdle {
+                    core.closeTab(source.id)
+                    shadow.receiveResult(intent, android.app.Activity.RESULT_OK, grant)
+                    state.foreground = true
+                }
+                compose.waitForIdle()
+                compose
+                    .onNodeWithText("The tab closed or changed before the file was saved.")
+                    .assertIsDisplayed()
+                compose.onNodeWithText("Weather notes.txt").assertDoesNotExist()
+                assertNull(state.downloads.active)
+                assertFalse(file.page.alive)
+                assertNull(core.currentVisit(source.id))
+                assertEquals(29, weather.available())
+                assertFalse(saved.exists())
+
+                // The next file starts its own review on a surviving tab.
+                compose.runOnIdle { state.select(other.id) }
+                compose.waitForIdle()
+                compose.runOnIdle { offer("Trail notes.txt", trail) }
+                compose.onNodeWithText("Trail notes.txt").assertIsDisplayed()
+                // A repeated delivery of the old grant has no authority over it.
+                compose.runOnIdle {
+                    shadow.receiveResult(intent, android.app.Activity.RESULT_OK, grant)
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText("Choose location…").assertIsEnabled()
+                assertEquals(SavePhase.Review, state.downloads.active?.phase)
+                assertNull(shadow.nextStartedActivityForResult)
+                assertEquals(23, trail.available())
+                assertFalse(saved.exists())
+
+                // Control: the grant was usable all along.
+                app.contentResolver.openFileDescriptor(grant.data!!, "rw")!!.close()
+                assertTrue(saved.exists())
+            } finally {
+                screen.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
     @Test
     fun pageRepliesNeverEnterFinderOrHistory() =
         window(factory = { Surface() }) {

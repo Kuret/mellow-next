@@ -44,7 +44,10 @@ class MobileDownloadsTest {
         return builder.build()
     }
 
-    private fun windows(test: suspend BrowserState.(MobileTab) -> Unit) = runBlocking {
+    private fun windows(
+        closedByPeer: Boolean = false,
+        test: suspend BrowserState.(MobileTab) -> Unit,
+    ) = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             val source = core.openUrl("", "https://water.example")
             val state = BrowserState(core, io = Dispatchers.Unconfined)
@@ -55,7 +58,7 @@ class MobileDownloadsTest {
                 tab.lifecycle(true, true)
                 state.test(tab)
                 state.drain()
-                assertEquals(source, core.currentVisit(source.id))
+                assertEquals(if (closedByPeer) null else source, core.currentVisit(source.id))
             } finally {
                 state.close()
             }
@@ -173,6 +176,38 @@ class MobileDownloadsTest {
         assertTrue(body.closed)
         assertEquals(payload.size, body.available())
     }
+
+    @Test
+    fun aPeerCloseWhileChoosingAFileReportsTheCancelledDownload() =
+        windows(closedByPeer = true) { tab ->
+            val body = Body(payload)
+            downloads.offer(tab, response(body))
+            val file = requireNotNull(downloads.active)
+            assertTrue(downloads.choose(file))
+            foreground = false
+            core.closeTab(tab.id)
+            // The result can arrive on the UI thread before the first resumed frame.
+            var wrote = false
+            downloads.save(file) { wrote = true }
+            assertFalse(wrote)
+            assertTrue(body.closed)
+            assertNull(downloads.active)
+            assertEquals("The tab closed or changed before the file was saved.", message)
+            observe()
+            assertFalse(tab.alive)
+        }
+
+    @Test
+    fun aPeerCloseDuringReviewDoesNotReportAnInterruptedSave() =
+        windows(closedByPeer = true) { tab ->
+            val body = Body(payload)
+            downloads.offer(tab, response(body))
+            core.closeTab(tab.id)
+            observe()
+            assertTrue(body.closed)
+            assertNull(downloads.active)
+            assertNull(message)
+        }
 
     @Test
     fun cannotReuseAnOldPickerGrantForTheNextResponse() = windows { tab ->
