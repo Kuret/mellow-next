@@ -14,6 +14,40 @@ check = signing["check_contents"]
 lab = signing["release_ladybird"]
 
 
+class RelayArchive(unittest.TestCase):
+    def examine(self, *, extra=None, skip="", mode=0o700, empty=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / signing["NAMES"]["relay-linux-x64"]
+            with tarfile.open(package, "w:gz") as archive:
+                for name in ("mellow-sync", "mellow-relay", "mellow-rescue",
+                             "mellow-relay-update", "PERSONAL-SYNC.md"):
+                    if name == skip:
+                        continue
+                    item = tarfile.TarInfo(f"Mellow-Next-Relay/{name}")
+                    item.mode = 0o600 if name.endswith(".md") else mode
+                    item.size = int(not empty)
+                    archive.addfile(item, io.BytesIO(b"x"))
+                if extra:
+                    archive.addfile(extra)
+            check(package, "relay-linux-x64", 1)
+
+    def test_only_the_five_private_release_files_are_accepted(self):
+        self.examine()
+        folder = tarfile.TarInfo("profile")
+        folder.type = tarfile.DIRTYPE
+        for kwargs in (
+            {"extra": folder},
+            {"extra": tarfile.TarInfo("Mellow-Next-Relay/session.key")},
+            {"extra": tarfile.TarInfo("Mellow-Next-Relay/mellow-sync")},
+            {"skip": "mellow-relay-update"},
+            {"mode": 0o600},
+            {"mode": 0o777},
+            {"empty": True},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.examine(**kwargs)
+
+
 class BrowserArchive(unittest.TestCase):
     def examine(self, additional=(), content=None):
         with tempfile.TemporaryDirectory() as tmp:

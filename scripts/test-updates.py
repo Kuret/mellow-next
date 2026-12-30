@@ -34,9 +34,11 @@ def package(directory, marker):
             "mellow-sync",
             "mellow-rescue",
             "mellow-relay",
+            "mellow-relay-update",
             "PERSONAL-SYNC.md",
         ):
             info = tarfile.TarInfo(f"Mellow-Next-Relay/{name}")
+            info.mode = 0o600 if name.endswith(".md") else 0o700
             data = (name + marker).encode()
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))

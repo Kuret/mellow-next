@@ -64,11 +64,43 @@ def check_optional_chromium(files, contents):
         raise ValueError("Check the Chromium helper and uBlock Origin files before signing.")
 
 
+def check_relay_archive(path):
+    # The Linux updater activates only a complete release. Reject extra
+    # profiles, scripts, links, duplicate members and unusable file modes.
+    base = "Mellow-Next-Relay"
+    files = {
+        f"{base}/{name}": 0o700
+        for name in ("mellow-sync", "mellow-rescue", "mellow-relay", "mellow-relay-update")
+    }
+    files[f"{base}/PERSONAL-SYNC.md"] = 0o600
+    directory = False
+    with tarfile.open(path, "r|gz") as archive:
+        for item in archive:
+            if (
+                item.name == base and item.isdir() and item.mode == 0o700
+                and not directory and item.size == 0
+            ):
+                directory = True
+                continue
+            if (
+                item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                or item.mode != files.pop(item.name, None)
+                or not 0 < item.size <= 128 * 1024 * 1024
+                or item.sparse is not None
+            ):
+                raise ValueError(f"Unexpected relay archive entry in {path.name}.")
+    if files:
+        raise ValueError(f"Incomplete Linux relay package in {path.name}.")
+
+
 def check_contents(path, product, build):
     # This is an extra check against accidentally including a paired test
     # package or a local profile. Build and verify the archive first.
     if product == release_ladybird.PRODUCT:
         release_ladybird.check_lab(path)
+        return
+    if product.startswith("relay-linux-"):
+        check_relay_archive(path)
         return
     if product.startswith(("linux-", "relay-")):
         with tarfile.open(path, "r|gz") as archive:
@@ -97,16 +129,6 @@ def check_contents(path, product, build):
             check_optional_chromium(files, contents)
         if product.startswith("relay-docker-"):
             required = {"oci-layout", "index.json", "manifest.json"}
-        elif product.startswith("relay-linux-"):
-            required = {
-                f"Mellow-Next-Relay/{tool}"
-                for tool in (
-                    "mellow-sync",
-                    "mellow-rescue",
-                    "mellow-relay",
-                    "PERSONAL-SYNC.md",
-                )
-            }
         else:
             required = {
                 f"Mellow-Next/{tool}"
