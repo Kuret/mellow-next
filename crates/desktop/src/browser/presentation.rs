@@ -132,7 +132,7 @@ impl Browser {
                 && page.stalled().is_none()
                 && !page.document.detached()
                 && page.switching().is_none()
-                && page.site_origin().is_some()
+                && page.fullscreen_origin().is_some()
                 && (self.presentation.page == Some(token) || w.is_window_active())
             {
                 requested = Some(token);
@@ -170,7 +170,7 @@ impl Browser {
 
     pub(super) fn fullscreen_notice(&self, cx: &mut Cx) -> Option<Div> {
         self.presentation.notice?;
-        let site = self.page()?.site_origin()?;
+        let site = self.page()?.fullscreen_origin()?;
         let caption = format!("{site} · Press Esc to exit full screen");
         Some(
             center().absolute().top(px(18.)).w_full().child(

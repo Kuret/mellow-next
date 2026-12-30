@@ -607,8 +607,22 @@ impl Page {
     /// An unloaded sidebar row, an error screen or a provisional navigation
     /// cannot speak for the origin of a live document.
     pub fn site_origin(&self) -> Option<String> {
+        if self.loading {
+            return None;
+        }
+        self.committed_origin()
+    }
+
+    /// The loading indicator can reflect a subframe or late resource.
+    /// Fullscreen belongs to the committed top-level document until its
+    /// replacement commits, fails, or the renderer exits fullscreen.
+    pub fn fullscreen_origin(&self) -> Option<String> {
+        self.fullscreen?;
+        self.committed_origin()
+    }
+
+    fn committed_origin(&self) -> Option<String> {
         (self.document.has_committed()
-            && !self.loading
             && self.failure.is_none()
             && self.host.is_some()
             && self.panel == BlockerPanel::Closed)

@@ -218,17 +218,23 @@ def site_icon():
 
 
 @contextmanager
-def movie_site(*, leave_page=None, webkit=False, players=1):
+def movie_site(*, leave_page=None, webkit=False, players=1, finish_video_frame=None):
     # Reload the same URL with the player on a second origin, as an
     # embedded video would be on a news site. Keep the two counts separate.
     with site() as (media, loads, _):
-        with site(leave_page=leave_page, webkit=webkit, player=media) as main:
+        with site(
+            leave_page=leave_page, webkit=webkit, player=media,
+            finish_video_frame=finish_video_frame,
+        ) as main:
             yield main
         assert loads == {"/lookout": players}, loads
 
 
 @contextmanager
-def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, player=None, slow_comparison=None):
+def site(
+    *, leave_page=None, finish_download=None, webkit=False, secure=False,
+    player=None, slow_comparison=None, finish_video_frame=None,
+):
     visits = Counter()
     requests = Counter()
 
@@ -261,6 +267,31 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
             if self.path == "/wait-for-review" and leave_page is not None:
                 self.send_response(204 if leave_page.wait(timeout=12) else 408)
                 self.end_headers()
+                return
+            if self.path in {"/fullscreen-frame/started", "/fullscreen-frame/loaded"}:
+                self.send_response(204)
+                self.end_headers()
+                return
+            if self.path == "/fullscreen-frame" and finish_video_frame is not None:
+                # The child reports parsing this chunk before we finish its document.
+                start = (
+                    b'<!doctype html><meta charset=utf-8>'
+                    b'<script>fetch("/fullscreen-frame/started")</script>'
+                    + b" " * 2048
+                )
+                end = b'''<script>addEventListener("load", () =>
+                    fetch("/fullscreen-frame/loaded"))</script>'''
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(start) + len(end)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(start)
+                self.wfile.flush()
+                if finish_video_frame.wait(timeout=25):
+                    self.wfile.write(end)
+                else:
+                    requests["fullscreen-frame-timeout"] += 1
                 return
             if self.path == "/report":
                 if self.headers.get("Cookie") != "trail=lake":
@@ -604,6 +635,18 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                   <script>
                   document.onfullscreenchange = () => document.title =
                     document.fullscreenElement ? 'At the cinema' : 'Balcony';
+                  </script>"""
+            elif self.path == "/lookout" and finish_video_frame is not None:
+                body += """
+                  <script>
+                  addEventListener("keydown", function addFrame(event) {
+                    if (event.key !== "b") return;
+                    removeEventListener("keydown", addFrame);
+                    const frame = document.createElement("iframe");
+                    frame.hidden = true;
+                    frame.src = "/fullscreen-frame";
+                    document.body.append(frame);
+                  });
                   </script>"""
             if not body:
                 self.send_error(404)
@@ -1729,7 +1772,9 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     print("Changing the document address closed its old link menu.")
 
 
-def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit):
+def exercise_fullscreen(
+    left, right, send, base, visits, requests, clients, mixed, webkit, finish_video_frame,
+):
     docked = mixed or webkit
 
     def tap(x):
@@ -1780,6 +1825,11 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
         wait("inspector below the video", inspector)
     tap(390)
     verify()
+    if finish_video_frame is not None:
+        checked("wtype", "-k", "b")
+        wait("fullscreen iframe started", lambda: requests["/fullscreen-frame/started"])
+        verify()
+        assert not requests["fullscreen-frame-timeout"], requests
     checked("wtype", "-k", "Escape")
     native(False)
     split()
@@ -1788,6 +1838,11 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
     print("Esc restored the split and sidebar after video filled the display.")
     tap(390)
     verify()
+    if finish_video_frame is not None:
+        # The same load stays pending across Escape and the second entry.
+        assert not requests["fullscreen-frame-timeout"], requests
+        finish_video_frame.set()
+        wait("fullscreen iframe loaded", lambda: requests["/fullscreen-frame/loaded"])
     tap(560)
     native(False)
     split()
@@ -2797,9 +2852,13 @@ def exercise_pointer(
         )
     change = Event()
     gate = Event() if history else None
-    server = partial(movie_site, players=2) if fullscreen else partial(site, slow_comparison=gate)
+    finish_video_frame = Event() if fullscreen and not (webkit or ladybird) else None
+    server = (
+        partial(movie_site, players=2, finish_video_frame=finish_video_frame)
+        if fullscreen else partial(site, slow_comparison=gate)
+    )
     with (
-        server(leave_page=change, webkit=webkit) as (base, visits, _),
+        server(leave_page=change, webkit=webkit) as (base, visits, requests),
         private_display(root, 2, width) as (start, db),
     ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
@@ -2856,7 +2915,9 @@ def exercise_pointer(
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
         if fullscreen:
-            exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
+            exercise_fullscreen(
+                left, right, send, base, visits, requests, clients, mixed, webkit, finish_video_frame,
+            )
             if ladybird:
                 binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
                 assert len(renderer_children(clients[0], binary)) == 1
