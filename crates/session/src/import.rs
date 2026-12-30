@@ -330,6 +330,7 @@ fn import_error(error: Error) -> LabError {
         Error::Size => LabError::ZenSize,
         Error::Format | Error::Compression => LabError::ZenFormat,
         Error::Limit => LabError::ZenLimit,
+        Error::MissingSidebar | Error::Mismatch | Error::CombinedSize => LabError::ZenFiles(error),
     }
 }
 

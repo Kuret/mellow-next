@@ -39,6 +39,7 @@ struct Catalog {
     locked: Vec<String>,
     boards: BTreeMap<Source, Board>,
     collected: Option<u64>,
+    open_tabs: Option<OpenTabs>,
     commands: usize,
 }
 
@@ -76,6 +77,7 @@ impl Catalog {
             locked,
             boards: BTreeMap::new(),
             collected: rows.summary.collected_ms,
+            open_tabs: rows.summary.open_tabs,
             commands: 0,
         }
     }
@@ -126,6 +128,7 @@ impl Catalog {
         let board = self.boards.entry(source).or_insert_with(|| {
             let mut board = Board::new(Summary {
                 collected_ms: self.collected,
+                open_tabs: self.open_tabs,
                 only_pins: true,
                 ..Summary::default()
             });
@@ -146,14 +149,14 @@ impl Catalog {
 /// candidate plans. The caller must enforce the destination's access grant
 /// before requesting locked entries and again when committing a choice.
 pub fn isolated(
-    bytes: Vec<u8>,
+    files: impl Into<Files>,
     namespace: Id,
     model: &Model,
     protected: bool,
 ) -> Result<Vec<Selection>, Error> {
-    let buffer = decode(bytes)?;
+    let files = files.into().unpack()?;
     let mut dir = Directory::new(namespace, model);
-    let rows = index(&buffer, &mut dir)?;
+    let rows = index(&files, &mut dir)?;
     let mut catalog = Catalog::new(&rows, &mut dir, protected);
     for mut tab in rows.tabs {
         // Zen's empty-folder placeholders have context zero even when the

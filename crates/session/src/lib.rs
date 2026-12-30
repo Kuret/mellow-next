@@ -140,6 +140,8 @@ pub enum LabError {
     LocalSave,
     #[error("Choose a copy of zen-sessions.jsonlz4 or a Zen session backup.")]
     ZenFormat,
+    #[error("{0}")]
+    ZenFiles(mellow_zen::Error),
     #[error("Choose a Zen snapshot up to 32 MB.")]
     ZenSize,
     #[error("This snapshot contains too many items.")]

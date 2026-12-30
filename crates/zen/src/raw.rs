@@ -155,6 +155,10 @@ pub struct Previous {
 #[serde(rename_all = "camelCase")]
 pub struct Tab<'a> {
     pub zen_sync_id: Option<String>,
+    #[serde(rename = "_zenIsActiveTab")]
+    pub active: Option<Flag>,
+    #[serde(skip)]
+    pub from_session: bool,
     pub zen_workspace: Option<String>,
     pub group_id: Option<String>,
     pub user_context_id: Option<Container>,
@@ -208,4 +212,45 @@ pub struct Split<'a> {
 
 pub fn parse<'a, T: Deserialize<'a>>(raw: &'a RawValue) -> Option<T> {
     serde_json::from_str(raw.get()).ok()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFile<'a> {
+    #[serde(borrow)]
+    pub windows: List<'a, 128>,
+    pub is_private: Option<Flag>,
+    pub session: Option<SessionInfo>,
+    // A snapshot can itself contain a windows field. Never accept two
+    // sidebar snapshots as a pair.
+    #[serde(borrow)]
+    pub spaces: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub last_update: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Window<'a> {
+    pub is_private: Option<Flag>,
+    pub is_popup: Option<Flag>,
+    pub is_taskbar_tab: Option<Flag>,
+    pub is_mini_window: Option<Flag>,
+    pub is_zen_unsynced: Option<Flag>,
+    #[serde(borrow)]
+    pub spaces: List<'a, 512>,
+    #[serde(borrow)]
+    pub tabs: List<'a, 10000>,
+    #[serde(borrow)]
+    pub split_view_data: Option<List<'a, 2048>>,
+}
+
+#[derive(Deserialize)]
+pub struct TabKey {
+    #[serde(rename = "zenSyncId")]
+    pub id: String,
 }

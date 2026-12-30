@@ -1,7 +1,8 @@
 mod isolated;
+mod open_tabs;
 mod review;
 use super::{
-    Error, decode, id,
+    Error, Files, id,
     raw::{self, context, parse, set},
     tree,
 };
@@ -11,8 +12,15 @@ use mellow_model::{Command, HOME, Id, Item, Model, Parent, Placement};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenTabs {
+    pub collected_ms: Option<u64>,
+    pub tabs: u32,
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
+    pub open_tabs: Option<OpenTabs>,
     pub collected_ms: Option<u64>,
     pub spaces: u32,
     pub folders: u32,
@@ -465,6 +473,11 @@ impl Board {
                 return;
             };
             plan.summary.tabs += 1;
+            if row.from_session
+                && let Some(open) = &mut plan.summary.open_tabs
+            {
+                open.tabs += 1;
+            }
             if !pinned {
                 plan.summary.only_pins = false;
             }
@@ -560,8 +573,8 @@ struct Rows<'a> {
     summary: Summary,
 }
 
-fn index<'a>(buffer: &'a [u8], dir: &mut Directory<'_>) -> Result<Rows<'a>, Error> {
-    let raw: raw::Sidebar<'_> = serde_json::from_slice(buffer).map_err(|_| Error::Format)?;
+fn index<'a>(files: &'a Files, dir: &mut Directory<'_>) -> Result<Rows<'a>, Error> {
+    let (raw, session) = open_tabs::sources(files)?;
     if set(&raw.is_private) || raw.spaces.0.is_empty() {
         return Err(Error::Format);
     }
@@ -598,31 +611,40 @@ fn index<'a>(buffer: &'a [u8], dir: &mut Directory<'_>) -> Result<Rows<'a>, Erro
         }
     }
     let mut tabs = Vec::new();
+    let mut malformed = BTreeSet::new();
     for row in raw.tabs.0 {
         if let Some(tab) = parse::<raw::Tab>(row) {
             tabs.push(tab);
         } else {
             summary.skipped_tabs += 1;
+            if let Some(key) = parse::<raw::TabKey>(row) {
+                malformed.insert(key.id);
+            }
         }
     }
 
-    let ambiguous = duplicates(tabs.iter().filter_map(|tab| tab.zen_sync_id.as_deref()));
-    Ok(Rows {
+    let mut ambiguous = duplicates(tabs.iter().filter_map(|tab| tab.zen_sync_id.as_deref()));
+    ambiguous.extend(malformed);
+    let mut rows = Rows {
         spaces,
         tabs,
         splits,
         ambiguous,
         summary,
-    })
+    };
+    if let Some(session) = session {
+        open_tabs::supplement(&mut rows, dir, session)?;
+    }
+    Ok(rows)
 }
 
 /// Prepare additions against an immutable snapshot. The caller must recheck
 /// the plan before commit. No profile is opened or modified by this crate.
-pub fn prepare(bytes: Vec<u8>, namespace: Id, model: &Model) -> Result<Plan, Error> {
-    let buffer = decode(bytes)?;
+pub fn prepare(files: impl Into<Files>, namespace: Id, model: &Model) -> Result<Plan, Error> {
+    let files = files.into().unpack()?;
 
     let mut dir = Directory::new(namespace, model);
-    let rows = index(&buffer, &mut dir)?;
+    let rows = index(&files, &mut dir)?;
     let mut board = Board::new(rows.summary);
     dir.spaces(rows.spaces, &mut board.plan);
     for tab in rows.tabs {
