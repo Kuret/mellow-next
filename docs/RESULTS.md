@@ -189,6 +189,10 @@ The [Android UI tests](../android/app/src/test/java/app/mellownext/lab/Compariso
 
 ### Linked scrolling
 
+In a [test with different row heights](../crates/host/tests/web/comparison.rs), Chromium and Gecko kept the same part of a row in view even when the scroll positions differed by more than 12 percentage points. Each engine took a turn leading. Each pane received one wheel event per gesture. The test passed on Linux and on Windows under Wine.
+
+The [comparison script](../crates/compare/src/target.js) checks for a unique `id` or `data-testid` near the center of the scroll area. Only a checksum and two relative positions pass between panes. For large lists, ambiguous matches and transformed content, the script can fall back to matching scroll percentages.
+
 Under Wine at 150% scaling, the two lists once stopped at 10.93% and 7.29% after a wheel gesture. In a [repeatable test](../crates/host/tests/web/comparison.rs), the leading list kept moving for 340 ms. Without a later check, the two lists stopped at 10% and 40%. Mellow now rechecks both list positions after the initial correction. Both lists reached 40% with one wheel event each in Chromium and Gecko on Linux and under Wine. A new click, a navigation, a different target or pausing the comparison cancels the extra check.
 
 At 125% display scale, the [WebKitGTK test](../crates/host/tests/web/webkit.rs) reached the last stop in the trail guide. WebKit reported a scroll position of 124 CSS pixels in a 125-pixel range. [Browsers round `scrollHeight` and `clientHeight` separately](https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollHeight#problems_and_solutions). That one-pixel difference would leave another pane with a 40,000-pixel range 320 pixels short of the end. The [comparison](../crates/compare/src/target.js) now treats the list as fully scrolled when at most one CSS pixel remains. For ranges shorter than 100 CSS pixels, the tolerance is 1% of the range. The WebKit test passed at 100%, 125% and 200% display scale. A [separate test](../scripts/tests/comparison.test.js) covers a 40,000-pixel range and right-to-left scrolling.

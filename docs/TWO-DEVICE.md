@@ -44,7 +44,7 @@ At low volume, play the low tone in one pane and the high tone in the other. In 
 
 Open **Lake trail** from the download page in an ordinary Space. On the PC press **Ctrl+E**, choose **Compare with linked input…** and select **Lead with Gecko**. On Android, press and hold the tab, choose **Tab engine**, then **Compare with linked input…** and **Lead with Gecko**. The [comparison controls](BROWSER.md#compare-with-linked-input) operate on this device only.
 
-Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll inside the trail list and compare the two percentages. Select Chromium to lead and try again. Choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text), then tap or click the empty **Trail note** field. Check that the same text appears once in each pane.
+Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll to the middle of the trail list. After scrolling stops, check that both panes highlight the same stop. The percentages can differ. Select Chromium to lead and try again. Choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text), then tap or click the empty **Trail note** field. Check that the same text appears once in each pane.
 
 Finally, try the ferry or bridge button. The labels differ between engines. Look for an orange ring in the leading pane. The browser should pause before either page records a choice. The other device should still have only the original tab.
 
