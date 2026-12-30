@@ -1,0 +1,175 @@
+use crate::{Session, layout::Layout};
+
+fn tabs<const N: usize>(s: &Session) -> [String; N] {
+    std::array::from_fn(|n| {
+        s.open_url(String::new(), format!("https://pane{n}.test/"))
+            .unwrap()
+            .id
+    })
+}
+
+fn order(s: &Session) -> Vec<String> {
+    s.sidebar().rows.into_iter().map(|row| row.id).collect()
+}
+
+fn resize(s: &Session, tab: &str, divider: usize, percent: u8, stacked: bool) {
+    let l = s.layout(tab.into()).unwrap();
+    let id = l.dividers[divider].id.clone();
+    s.set_divider(l.grid_id, l.revision, id, percent, stacked)
+        .unwrap();
+}
+
+/// Where each pane is and which tab it shows, with `old` read as `new`.
+fn shape(l: &Layout, old: &str, new: &str) -> Vec<String> {
+    let panes = l.panes.iter().map(|p| {
+        let tab = if p.tab == old { new } else { &p.tab };
+        format!("{tab} {} {} {} {}", p.left, p.top, p.width, p.height)
+    });
+    let dividers = l
+        .dividers
+        .iter()
+        .map(|d| format!("{} {}", d.first_percent, d.vertical));
+    panes.chain(dividers).collect()
+}
+
+fn ids(l: &Layout, skip: &str) -> Vec<String> {
+    l.panes
+        .iter()
+        .filter(|p| p.tab != skip)
+        .map(|p| p.id.clone())
+        .collect()
+}
+
+#[test]
+fn undo_returns_a_tab_to_its_pane_of_three_after_a_lock_and_restart() {
+    let d = tempfile::tempdir().unwrap();
+    let open = || Session::desktop(d.path(), None).unwrap();
+    let s = open();
+    let [a, b, c] = tabs(&s);
+    s.split_tabs(a.clone(), b.clone(), false).unwrap();
+    s.split_tabs(b.clone(), c.clone(), true).unwrap();
+    resize(&s, &a, 0, 65, false);
+    resize(&s, &a, 1, 30, true);
+    let before = s.layout(a.clone()).unwrap();
+    let listed = order(&s);
+    s.close_tab(b.clone()).unwrap();
+    let left = s.layout(a.clone()).unwrap();
+    assert_eq!(left.panes.len(), 2);
+    drop(s);
+    let s = open();
+    s.lock().unwrap();
+    assert!(s.reopen(String::new()).is_err());
+    s.unlock().unwrap();
+    let back = s.reopen(String::new()).unwrap();
+    assert_ne!(back.id, b);
+    let after = s.layout(a.clone()).unwrap();
+    assert_eq!(after.grid_id, before.grid_id);
+    assert_eq!(shape(&after, &back.id, &b), shape(&before, "", ""));
+    // The panes and the divider that stayed keep their IDs. Only the pane
+    // that closed and the divider that collapsed with it are new.
+    assert_eq!(ids(&after, &back.id), ids(&left, ""));
+    assert_eq!(ids(&after, &back.id), ids(&before, &b));
+    assert_eq!(after.dividers[0].id, before.dividers[0].id);
+    assert_ne!(after.dividers[1].id, before.dividers[1].id);
+    assert_eq!(order(&s), [a.clone(), back.id, c.clone()]);
+    assert_eq!(listed, [a, b, c]);
+    assert!(s.reopen(String::new()).is_err());
+    assert_eq!(s.sidebar().rows.len(), 3);
+    assert_eq!(s.sidebar().conflicts, 0);
+}
+
+#[test]
+fn undo_rebuilds_a_pair_that_ended_with_its_tab() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Session::desktop(d.path(), None).unwrap();
+    let [a, b, other] = tabs(&s);
+    s.split_tabs(a.clone(), b.clone(), true).unwrap();
+    resize(&s, &a, 0, 35, true);
+    let before = s.layout(a.clone()).unwrap();
+    s.close_tab(b.clone()).unwrap();
+    assert!(s.layout(a.clone()).is_none());
+    let back = s.reopen(String::new()).unwrap();
+    let after = s.layout(a.clone()).unwrap();
+    // The old grid ended with the close, and its ID never returns.
+    assert_ne!(after.grid_id, before.grid_id);
+    assert_eq!(shape(&after, &back.id, &b), shape(&before, "", ""));
+    assert_eq!(ids(&after, &back.id), ids(&before, &b));
+    assert_eq!(order(&s), [a.clone(), back.id.clone(), other.clone()]);
+    assert!(s.reopen(String::new()).is_err());
+    // A second round starts from the restored tab and gets its own IDs.
+    s.close_tab(back.id.clone()).unwrap();
+    let again = s.reopen(String::new()).unwrap();
+    let last = s.layout(a.clone()).unwrap();
+    assert_ne!(last.grid_id, after.grid_id);
+    assert_eq!(shape(&last, &again.id, &b), shape(&before, "", ""));
+    assert_eq!(ids(&last, &again.id), ids(&before, &b));
+    assert_eq!(order(&s), [a.clone(), again.id, other.clone()]);
+    assert!(s.layout(other).is_none());
+    assert_eq!(s.sidebar().conflicts, 0);
+}
+
+#[test]
+fn a_changed_split_gets_the_tab_back_without_a_pane() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Session::desktop(d.path(), None).unwrap();
+    let [a, b, c, e, f, g] = tabs(&s);
+    // Three panes, and the divider that stayed moves before the undo.
+    s.split_tabs(a.clone(), b.clone(), false).unwrap();
+    s.split_tabs(b.clone(), c.clone(), true).unwrap();
+    s.close_tab(b.clone()).unwrap();
+    resize(&s, &a, 0, 70, false);
+    let moved = s.layout(a.clone()).unwrap();
+    let back = s.reopen(String::new()).unwrap();
+    assert!(s.layout(back.id.clone()).is_none());
+    let kept = s.layout(a.clone()).unwrap();
+    assert_eq!(kept.revision, moved.revision);
+    assert_eq!(kept.panes.len(), 2);
+    assert_eq!(order(&s)[..3], [a.clone(), back.id, c.clone()]);
+    // A pair whose sibling joined another split in the meantime, even when
+    // that split has ended too.
+    s.split_tabs(e.clone(), f.clone(), false).unwrap();
+    s.close_tab(f.clone()).unwrap();
+    s.split_tabs(e.clone(), g.clone(), true).unwrap();
+    let l = s.layout(e.clone()).unwrap();
+    s.remove_split(l.grid_id, l.revision).unwrap();
+    let back = s.reopen(String::new()).unwrap();
+    assert!(s.layout(back.id.clone()).is_none() && s.layout(e.clone()).is_none());
+    // Any other close leaves the same doubt about a pair, so it is treated
+    // the same way.
+    s.split_tabs(e.clone(), back.id.clone(), false).unwrap();
+    s.close_tab(back.id).unwrap();
+    s.close_tab(g.clone()).unwrap();
+    assert_ne!(s.reopen(String::new()).unwrap().id, g);
+    let back = s.reopen(String::new()).unwrap();
+    assert!(s.layout(back.id).is_none() && s.layout(e).is_none());
+    assert!(s.reopen(String::new()).is_err());
+    assert_eq!(s.layout(a).unwrap().revision, moved.revision);
+    assert_eq!(s.sidebar().rows.len(), 6);
+    assert_eq!(s.sidebar().conflicts, 0);
+}
+
+#[test]
+fn history_and_a_tab_outside_the_split_reopen_as_plain_tabs() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Session::desktop(d.path(), None).unwrap();
+    let [a, b, c, other] = tabs(&s);
+    s.split_tabs(a.clone(), b.clone(), false).unwrap();
+    s.split_tabs(b.clone(), c.clone(), true).unwrap();
+    let full = s.layout(a.clone()).unwrap();
+    s.close_tab(other.clone()).unwrap();
+    let back = s.reopen(String::new()).unwrap();
+    assert!(s.layout(back.id).is_none());
+    assert_eq!(s.layout(a.clone()).unwrap().revision, full.revision);
+    s.close_tab(b).unwrap();
+    let left = s.layout(a.clone()).unwrap();
+    let saved = s.saved_tabs(String::new());
+    assert_eq!(saved.len(), 1);
+    let back = s
+        .restore_tab(String::new(), saved[0].token.clone())
+        .unwrap();
+    assert!(s.layout(back.id.clone()).is_none());
+    assert_eq!(s.layout(a).unwrap().revision, left.revision);
+    assert_eq!(order(&s)[..3], [full.panes[0].tab.clone(), back.id, c]);
+    assert!(s.reopen(String::new()).is_err());
+    assert_eq!(s.sidebar().rows.len(), 4);
+}

@@ -124,6 +124,7 @@ impl Session {
                 ClosedTab::retain_unrestored(m, list);
                 ClosedTab::from_model(m, id)
                     .context("This tab is missing.")?
+                    .seated(m)
                     .push(list);
                 Ok(Command::close(id))
             })
@@ -319,12 +320,17 @@ fn restore_group(
             remain.push(entry);
             continue;
         }
+        let id = entry.restored_id().unwrap_or_else(Id::new_v4);
+        let mut seat = None;
         if !model.spaces.contains_key(&at.space)
             || matches!(at.parent, Parent::Folder(folder) if model.space_of(folder) != Some(space))
         {
             at = Placement::end(space);
+        } else if token.is_none() && group.is_none() {
+            // Only the plain undo of one close returns to its pane. A choice
+            // from History and a tab that lost its place open as tabs.
+            seat = entry.reseat(model, id);
         }
-        let id = entry.restored_id().unwrap_or_else(Id::new_v4);
         if let Some(old) = entry.original {
             fresh.insert(old, id);
             if member {
@@ -345,6 +351,16 @@ fn restore_group(
             engine: entry.engine,
             renamed: entry.renamed,
         });
+        // A layout the model would refuse must never stop the tab itself.
+        if let Some(layout) = seat {
+            let mut trial = model.clone();
+            if [&commands[commands.len() - 1], &layout]
+                .into_iter()
+                .all(|command| trial.apply(Id::new_v4(), command).is_ok())
+            {
+                commands.push(layout);
+            }
+        }
     }
     ClosedTab::update_neighbors(&mut remain, &fresh);
     for (space, mut tree) in splits {
@@ -386,6 +402,9 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod seat_tests;
 
 #[cfg(test)]
 mod tests {
