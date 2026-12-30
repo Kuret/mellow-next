@@ -49,9 +49,11 @@ fn run() -> Result<()> {
 
     let check = Check::fresh().map_err(|_| "Couldn’t reserve a local port.")?;
     let stores = Stores::unused(check, mtm)?;
-    let mut command = Command::new(std::env::current_exe().map_err(|_| "Can’t find Mellow Next.")?);
+    let mut command = Command::new(
+        std::env::current_exe().map_err(|_| "Can’t find the Mellow Next executable.")?,
+    );
     command.arg("--check-webkit-sites");
-    eprintln!("WebKit · Checking separate Spaces, new tabs, reloads and Preview…");
+    eprintln!("WebKit · Checking ordinary and isolated Spaces, new tabs, reloads and Preview…");
     let result = check
         .launch(command, Duration::from_secs(180), pump)
         .map_err(|_| "WebKit failed the first round of site data checks.")
@@ -218,7 +220,7 @@ fn reopen(stores: &Stores, port: u16) -> Result<()> {
     open(&ordinary, 0, Visit::Reopened)?;
     autoreleasepool(|_| open(&*stores.open(1)?, 1, Visit::Reopened))?;
     open(&other, 2, Visit::Reopened)?;
-    eprintln!("WebKit · Clearing just one isolated Space…");
+    eprintln!("WebKit · Clearing one isolated Space…");
     stores.remove(1)?;
     stores.expect([true, false, true])?;
     // Reuse the identifier. A different one would not detect failed erasure.
@@ -269,7 +271,7 @@ fn visit(
                 &config,
             );
             if !std::ptr::eq(&*view.configuration().websiteDataStore(), store) {
-                return Err("The WebKit view switched test stores.");
+                return Err("The WebKit view used a different test store.");
             }
             view
         };

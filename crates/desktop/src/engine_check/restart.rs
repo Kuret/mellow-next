@@ -32,7 +32,7 @@ impl Check {
             .map(|s| {
                 s.to_str()
                     .and_then(Self::parse)
-                    .ok_or("invalid test settings")
+                    .ok_or("Invalid test settings.")
             })
             .transpose()
     }
