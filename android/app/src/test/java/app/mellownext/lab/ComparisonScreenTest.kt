@@ -123,6 +123,18 @@ class ComparisonScreenTest {
                     assertNull(pair.fieldChoice)
                     assertTrue(mounts.values.all { it.touches.isEmpty() })
                 }
+                fun sizes() = pair.pages.map { mounts.getValue(it).viewport }
+                val views = compose.runOnIdle { sizes() }
+                assertTrue(views.all { it.first > 0 && it.second > 0 })
+                compose.runOnIdle { pair.interrupt(1, ComparisonPause.SENSITIVE) }
+                compose
+                    .onNodeWithText("Use each pane separately", substring = true)
+                    .assertIsDisplayed()
+                compose.onRoot().saveScreen("$screen-sensitive")
+                compose.runOnIdle {
+                    assertEquals(views, sizes())
+                    pair.link(1)
+                }
                 // Each pane walks its own history. Back never reaches the other engine.
                 val (chromium, gecko) = pair.pages.map { mounts.getValue(it) }
                 fun systemBack() = compose.runOnIdle {
@@ -151,7 +163,15 @@ class ComparisonScreenTest {
                     pair.pages[1].forward = true
                 }
                 compose.onRoot().saveScreen("$screen-history")
-                compose.mainClock.advanceTimeBy(4200)
+                if (screen == "compare-fold") {
+                    compose
+                        .onNodeWithText("Only Gecko went back.", substring = true)
+                        .performTouchInput { click() }
+                    compose.runOnIdle {
+                        assertNull(pair.historyNote)
+                        assertTrue(chromium.touches.isEmpty() && gecko.touches.isEmpty())
+                    }
+                } else compose.mainClock.advanceTimeBy(4200)
                 compose.onNodeWithText("went back", substring = true).assertDoesNotExist()
                 val header = compose.onNodeWithText("Chromium").fetchSemanticsNode().boundsInRoot
                 compose.onRoot().performTouchInput {
@@ -300,6 +320,9 @@ class ComparisonScreenTest {
                 compose
                     .onNodeWithText("Input stays separate.", substring = true)
                     .assertIsDisplayed()
+                compose.runOnIdle {
+                    assertEquals(views[1 - dead], mounts.getValue(survivor).viewport)
+                }
                 compose.onNodeWithText("Retry ${stopped.engine}").assertIsDisplayed()
                 compose.onRoot().saveScreen("$screen-retry")
                 compose.onNodeWithText("Retry ${stopped.engine}").performClick()

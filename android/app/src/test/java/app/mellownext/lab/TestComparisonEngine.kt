@@ -10,9 +10,15 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
     val travels = mutableListOf<Boolean>()
     var released = false
     var closed = false
+    var viewport = 0 to 0
+        private set
 
     override fun attach(context: Context): View =
         object : View(context) {
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                viewport = w to h
+            }
+
             override fun onDraw(canvas: android.graphics.Canvas) {
                 val paint = android.graphics.Paint()
                 canvas.drawRGB(20, 112, if (mark) 209 else 208)

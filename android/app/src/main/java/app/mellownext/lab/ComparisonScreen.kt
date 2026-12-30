@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,10 +32,7 @@ import kotlinx.coroutines.delay
 
 private fun MobileComparison.notice() =
     when (reason) {
-        ComparisonPause.PAGE ->
-            if (problem?.let { pages.getOrNull(it) }?.let(::canRetry) == true)
-                "Retry opens the starting address in a fresh profile. Input stays separate."
-            else "The engines opened different pages or one page didn’t load."
+        ComparisonPause.PAGE -> "The engines opened different pages or one page didn’t load."
         ComparisonPause.FOCUS -> "The engines focused different controls."
         ComparisonPause.LAYOUT -> "The layout changed during an action."
         ComparisonPause.CONTROL -> "The controls at that point don’t match."
@@ -199,18 +197,6 @@ internal fun ComparisonScreen(
                     Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
                 Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
             }
-        // A new line above the panes would resize the viewports and
-        // invalidate the very point we are trying to show.
-        if (notice != null && pair.mismatchPoint == null)
-            Text(
-                notice,
-                Modifier.padding(horizontal = 9.dp).padding(bottom = 8.dp).semantics {
-                    liveRegion = LiveRegionMode.Polite
-                },
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                color = p.ink,
-            )
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             if (maxWidth > maxHeight || maxWidth >= 680.dp)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -236,13 +222,18 @@ internal fun ComparisonScreen(
                         Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
-            pair.historyNote?.let { note ->
-                LaunchedEffect(note) {
-                    delay(4100)
-                    pair.forget(note)
+            // Inserting status text above the panes changes both viewports.
+            // Keep retry guidance with the button inside the stopped pane.
+            val retrying = stores != null && pair.pages.any(pair::canRetry)
+            if (notice != null && pair.mismatchPoint == null && !retrying) BrowserNotice(notice)
+            else if (notice == null)
+                pair.historyNote?.let { note ->
+                    LaunchedEffect(note) {
+                        delay(4100)
+                        pair.forget(note)
+                    }
+                    BrowserNotice(pair.historyText(note)) { pair.forget(note) }
                 }
-                BrowserNotice(pair.historyText(note))
-            }
         }
     }
     pair.inspection?.let { request ->
@@ -463,10 +454,21 @@ private fun ComparisonPane(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(failure, fontSize = 14.sp, color = p.error)
-                        if (retry != null && pair.canRetry(page))
+                        if (retry != null && pair.canRetry(page)) {
+                            Text(
+                                "Retry opens the starting address in a fresh profile. Input stays separate.",
+                                Modifier.padding(top = 6.dp).semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                color = p.ink,
+                                textAlign = TextAlign.Center,
+                            )
                             TextButton(enabled = working, onClick = { retry(page) }) {
                                 Text("Retry ${page.engine}")
                             }
+                        }
                     }
                 driver == null ->
                     LaunchedEffect(page, working) {

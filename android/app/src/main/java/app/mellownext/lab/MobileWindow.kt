@@ -282,13 +282,21 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
 }
 
 @Composable
-internal fun BoxScope.BrowserNotice(message: String, above: Boolean = false) {
+internal fun BoxScope.BrowserNotice(
+    message: String,
+    above: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
+) {
     Box(
         Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter)
             .padding(20.dp)
             .widthIn(max = 430.dp)
             .shadow(7.dp, RoundedCornerShape(16.dp))
             .background(Color(0xff242735))
+            .then(
+                if (onDismiss == null) Modifier
+                else Modifier.clickable(onClickLabel = "Dismiss", onClick = onDismiss)
+            )
     ) {
         Text(
             message,
