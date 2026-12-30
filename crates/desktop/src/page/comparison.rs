@@ -1525,4 +1525,121 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn a_same_document_navigation_under_a_held_drag_lifts_each_button_once() {
+        use mellow_host::compare::{Probe, Reply, Sample, Target};
+
+        fn probe(host: &RecordedHost) -> Probe {
+            match host.take_web().as_slice() {
+                [Web::Compare(probe)] => *probe,
+                other => panic!("expected one probe, got {other:?}"),
+            }
+        }
+        // The page confirms the same control at the requested point.
+        fn answer(scene: &mut Comparison, pane: usize, probe: Probe) -> bool {
+            let target = Target {
+                page: [1, 2],
+                node: [3, 4],
+                focus: [5, 6],
+                within: probe.at,
+                offset: 0,
+                anchor: None,
+                outer: None,
+            };
+            let reply = Reply::Hit {
+                id: probe.id,
+                result: Ok(Sample {
+                    at: probe.at,
+                    target,
+                }),
+            };
+            let now = scene.now();
+            let commands = scene.replay.answer(now, pane, reply);
+            let acted = !commands.is_empty();
+            scene.apply(commands);
+            acted
+        }
+
+        // The physical mouse-up arrives after the navigation, or is
+        // already queued behind the drag when the navigation arrives.
+        for queued in [false, true] {
+            let (mut scene, hosts) = test_scene(true);
+            let start = scene.panes[0].bounds.center();
+            let end = gpui::point(start.x + gpui::px(40.), start.y);
+            let other = scene.panes[1].bounds.center();
+
+            scene.press(0, start);
+            assert!(answer(&mut scene, 0, probe(&hosts[0])));
+            assert!(answer(&mut scene, 1, probe(&hosts[1])));
+            for host in &hosts {
+                assert!(matches!(
+                    host.take_web().as_slice(),
+                    [Web::Click { down: true, .. }]
+                ));
+                host.take_inputs();
+            }
+
+            // The leader confirms the drag. The other pane has not answered.
+            scene.motion(end);
+            assert!(answer(&mut scene, 0, probe(&hosts[0])));
+            let late = probe(&hosts[1]);
+            if queued {
+                scene.release(end);
+            }
+
+            // What poll() does for Address { same_document: true } in pane 1.
+            scene.invalidate(1, Reason::Page);
+            scene.panes[1].port.reset();
+            scene.panes[1].entry += 1;
+            scene.panes[1].url = "https://example.test/#ship1".into();
+            assert_eq!(
+                scene.stopped(),
+                Some(Stopped {
+                    pane: 1,
+                    reason: Reason::Page,
+                })
+            );
+            assert_eq!(scene.pressed, None);
+            // Each engine gets one button-up, outside the page.
+            for host in &hosts {
+                assert!(matches!(
+                    host.take_web().as_slice(),
+                    [Web::Click { down: false, .. }, Web::Leave]
+                ));
+                assert_eq!(host.take_inputs(), [Input::Motion(-20., -20.)]);
+            }
+
+            // Neither the late answer nor the mouse-up adds a second one.
+            assert!(!answer(&mut scene, 1, late));
+            scene.motion(other);
+            scene.release(end);
+            scene.release(other);
+            for host in &hosts {
+                assert!(host.take_web().is_empty());
+                assert!(host.take_inputs().is_empty());
+            }
+
+            // The leader reaches the same address and pane 1 takes over.
+            // The old release still reaches neither page.
+            scene.panes[0].url = scene.panes[1].url.clone();
+            scene.resume(1);
+            assert!(scene.linked());
+            assert_eq!(scene.leader(), 1);
+            for host in &hosts {
+                assert!(
+                    host.take_web()
+                        .iter()
+                        .all(|action| matches!(action, Web::Focus(true)))
+                );
+            }
+            scene.release(other);
+            assert!(scene.linked());
+            assert!(scene.replay.settled());
+            for host in &hosts {
+                assert!(host.take_web().is_empty());
+                assert!(host.take_inputs().is_empty());
+            }
+        }
+    }
 }
