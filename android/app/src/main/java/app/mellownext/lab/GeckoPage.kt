@@ -260,7 +260,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         // extension check. Preview and engine comparisons have no owner.
         page.partition?.keepGecko { keepPrivateContext(blocker.runtime, it) }
         session.open(blocker.runtime)
-        if (privateContext == null) blocker.attach(session)
+        if (privateContext == null) blocker.attach(session, page)
         screen?.setSession(session)
         session.setActive(active)
         muteOutput(!page.visible || page.muted)

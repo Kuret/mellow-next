@@ -1190,15 +1190,15 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
         else if (addon == null && blocker.inspected && !blocker.inspectionFailed) {
             Option(R.drawable.ic_shield, "Install uBlock Origin") { consent = true }
         } else if (addon != null) {
-            if (blocker.running && tab != null) {
-                Option(R.drawable.ic_shield, "Open uBlock Origin", blocker.badge.orEmpty()) {
+            if (blocker.running && tab != null && blocker.canControl(tab)) {
+                Option(R.drawable.ic_shield, "Open uBlock Origin", blocker.badge(tab).orEmpty()) {
                     state.dismiss()
                     state.revealing = false
-                    blocker.show()
+                    if (state.current === tab) blocker.show(tab)
                 }
                 Option(R.drawable.ic_settings, "uBlock Origin settings") {
                     state.dismiss()
-                    blocker.options()
+                    if (state.current === tab) blocker.options(tab)
                 }
             }
             if (blocker.stopped)

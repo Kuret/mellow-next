@@ -31,9 +31,12 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         )
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var active by mutableStateOf<GeckoSession?>(null)
+    private val tabs = BlockerTabs<GeckoSession>({ it.isOpen }, controller::setTabActive, ::dismiss)
+    private val active
+        get() = tabs.active
+
+    private var requested: WebExtension.Action? = null
     private var defaults by mutableStateOf<WebExtension.Action?>(null)
-    private val tabs = linkedSetOf<GeckoSession>()
     private val actions = mutableStateMapOf<GeckoSession, WebExtension.Action>()
     private var installing = false
     var extension by mutableStateOf<WebExtension?>(null)
@@ -60,8 +63,9 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
     var stopped by mutableStateOf(false)
         private set
 
-    val badge: String?
-        get() = active?.let { actions[it]?.badgeText }
+    fun canControl(page: MobileTab) = tabs.target(page) != null
+
+    fun badge(page: MobileTab) = tabs.target(page)?.let { actions[it]?.badgeText }
 
     val running: Boolean
         get() =
@@ -109,7 +113,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         }
         addon.setActionDelegate(this)
         addon.setTabDelegate(this)
-        tabs.forEach { bind(it, addon) }
+        tabs.sessions.forEach { bind(it, addon) }
         useProtection()
     }
 
@@ -119,7 +123,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
     }
 
     private fun useProtection() {
-        tabs
+        tabs.sessions
             .filter { it.isOpen }
             .forEach { it.settings.useTrackingProtection = !(running && ready) }
     }
@@ -162,29 +166,17 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         complete(permitted)
     }
 
-    fun attach(tab: GeckoSession) {
+    fun attach(tab: GeckoSession, page: MobileTab? = null) {
         tab.settings.useTrackingProtection = !(running && ready)
-        tabs.add(tab)
+        tabs.attach(tab, page)
         if (running) extension?.let { bind(tab, it) }
-        if (active == null) activate(tab)
     }
 
-    fun activate(tab: GeckoSession) {
-        if (tab !in tabs || tab === active) return
-        dismiss()
-        active?.takeIf { it.isOpen }?.let { controller.setTabActive(it, false) }
-        active = tab
-        controller.setTabActive(tab, true)
-    }
+    fun activate(tab: GeckoSession) = tabs.activate(tab)
 
     fun detach(tab: GeckoSession) {
-        tabs.remove(tab)
         actions.remove(tab)
-        if (active !== tab) return
-        active = null
-        dismiss()
-        if (tab.isOpen) controller.setTabActive(tab, false)
-        tabs.firstOrNull { it.isOpen }?.let(::activate)
+        tabs.detach(tab)
     }
 
     fun install() {
@@ -293,16 +285,18 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
             )
     }
 
-    fun show() {
-        val tab = active ?: return
+    fun show(page: MobileTab? = null) {
         if (!running) return
-        controller.setTabActive(tab, true)
+        val tab = tabs.select(page) ?: return
         val global = defaults
         val specific = actions[tab]
         val action = if (global == null) specific else specific?.withDefault(global) ?: global
         if (action == null || action.enabled == false)
             message = "uBlock Origin isn’t available on this tab."
-        else action.click()
+        else {
+            requested = action
+            action.click()
+        }
     }
 
     override fun onBrowserAction(
@@ -311,10 +305,12 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         action: WebExtension.Action,
     ) {
         if (extension.id != UBO) return
-        if (session == null) defaults = action else if (session in tabs) actions[session] = action
+        if (session == null) defaults = action
+        else if (session in tabs.sessions) actions[session] = action
     }
 
     fun dismiss() {
+        requested = null
         val old = popup
         popup = null
         if (old?.isOpen == true) old.close()
@@ -322,7 +318,7 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
     }
 
     private fun createPopup(open: Boolean): GeckoResult<GeckoSession>? {
-        if (active == null || !running) return null
+        if (!running || active?.let(tabs::available) != true) return null
         dismiss()
         val window = GeckoSession()
         extension?.let { window.webExtensionController.setTabDelegate(it, this) }
@@ -355,8 +351,8 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
             link?.startsWith(base.trimEnd('/') + "/") == true
     }
 
-    fun options() {
-        extension?.let(::onOpenOptionsPage)
+    fun options(page: MobileTab) {
+        if (running && tabs.select(page) != null) extension?.let(::onOpenOptionsPage)
     }
 
     override fun onOpenOptionsPage(extension: WebExtension) {
@@ -375,7 +371,9 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
             extension.trusted() &&
                 running &&
                 (session === popup && (url == null || ownPage(url)) ||
-                    session === active && (url == null || webAddress(url) != null))
+                    session === active &&
+                        tabs.available(session) &&
+                        (url == null || webAddress(url) != null))
         if (allowed && session === active && details.active == true) {
             dismiss()
             controller.setTabActive(session, true)
@@ -393,11 +391,18 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
         return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
     }
 
-    override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action) =
-        createPopup(true)
+    override fun onTogglePopup(
+        extension: WebExtension,
+        action: WebExtension.Action,
+    ): GeckoResult<GeckoSession>? {
+        // Gecko resolves the popup URL asynchronously after action.click().
+        if (action !== requested || !extension.trusted()) return null
+        requested = null
+        return createPopup(true)
+    }
 
     override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action) =
-        createPopup(true)
+        if (extension.trusted()) createPopup(true) else null
 
     override fun onNewTab(
         source: WebExtension,
@@ -417,7 +422,7 @@ internal fun BlockerButtons(blocker: Blocker) {
             Text("Install uBO")
         }
     } else {
-        TextButton(onClick = blocker::show, enabled = !blocker.busy) {
+        TextButton(onClick = { blocker.show() }, enabled = !blocker.busy) {
             Text("uBO ${addon.metaData.version}")
         }
         TextButton(onClick = blocker::update, enabled = !blocker.busy) { Text("Update") }
