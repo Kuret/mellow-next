@@ -51,6 +51,41 @@ fn menu_key(k: &Keystroke) -> bool {
     !m.control && !m.alt && !m.platform && (k.key == "menu" || k.key == "f10" && m.shift)
 }
 
+/// Enter and Space presses that a focused caption button took as its click.
+/// GPUI clicks on the release, so the page must see neither half.
+#[derive(Default)]
+pub(super) struct CaptionKeys(u8);
+
+impl CaptionKeys {
+    fn bit(k: &Keystroke) -> u8 {
+        match k.key.as_str() {
+            "enter" => 1,
+            "space" => 2,
+            _ => 0,
+        }
+    }
+    /// A caption has focus. It takes the presses GPUI clicks with.
+    pub(super) fn press(&mut self, k: &Keystroke) -> bool {
+        let bit = if k.modifiers.modified() {
+            0
+        } else {
+            Self::bit(k)
+        };
+        self.0 |= bit;
+        bit != 0
+    }
+    /// The press reached the window, so its release goes there as well.
+    pub(super) fn pass(&mut self, k: &Keystroke) {
+        self.0 &= !Self::bit(k);
+    }
+    /// Whether this release ends a press that a caption took.
+    pub(super) fn release(&mut self, k: &Keystroke) -> bool {
+        let taken = self.0 & Self::bit(k) != 0;
+        self.pass(k);
+        taken
+    }
+}
+
 // GPUI may fold Shift into a punctuation name. The ASCII value of '%'
 // happens to be VK_LEFT. CEF needs the key position plus the Shift flag.
 fn shifted_digit(key: &str) -> Option<u16> {
@@ -274,6 +309,7 @@ impl Browser {
         }
     }
     pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        self.caption_keys.pass(&e.keystroke);
         if self.core.is_protected() && !self.core.protected_input() {
             self.close_partition(cx);
             cx.stop_propagation();
@@ -671,6 +707,9 @@ impl Browser {
         cx.notify();
     }
     pub(super) fn keyup(&mut self, e: &KeyUpEvent, w: &mut Window, _: &mut Cx) {
+        if self.caption_keys.release(&e.keystroke) {
+            return;
+        }
         if self.accepts_typing(w)
             && !self.composition.pending()
             && (self.typing.is_none() || !quick_access_key(&e.keystroke))
@@ -697,6 +736,26 @@ impl Browser {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_caption_press_keeps_both_halves_from_the_page() {
+        let key = |name: &'static str| gpui::Keystroke::parse(name).unwrap();
+        let mut keys = super::CaptionKeys::default();
+        assert!(keys.press(&key("enter")) && keys.press(&key("space")));
+        // Shift added before the release cancels GPUI's click. The release
+        // still belongs to the caption, once.
+        assert!(keys.release(&key("shift-enter")) && keys.release(&key("space")));
+        assert!(!keys.release(&key("enter")) && !keys.release(&key("space")));
+        // Tab and accelerators keep going to the window.
+        for name in ["tab", "a", "shift-enter", "ctrl-enter", "alt-space"] {
+            assert!(!keys.press(&key(name)), "{name}");
+            assert!(!keys.release(&key(name)), "{name}");
+        }
+        // A click moves focus to the window before its release can bubble.
+        // The next press there gets its own release back.
+        assert!(keys.press(&key("enter")));
+        keys.pass(&key("enter"));
+        assert!(!keys.release(&key("enter")));
+    }
     #[test]
     fn native_browser_shortcuts_leave_standard_text_editing_with_appkit() {
         let keys = super::NATIVE_SHORTCUTS;

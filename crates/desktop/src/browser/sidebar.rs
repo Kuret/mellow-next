@@ -69,6 +69,13 @@ impl Browser {
             .role(Role::Button)
             .aria_label(label)
             .tab_index(0)
+            // GPUI clicks a focused caption when Enter or Space is released.
+            // The press stops here, so the page never sees the same key.
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.caption_keys.press(&e.keystroke) {
+                    cx.stop_propagation();
+                }
+            }))
             .when(self.menu.is_none() && self.editing.is_none(), |el| {
                 el.tooltip(hint(label))
             })

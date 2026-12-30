@@ -646,6 +646,19 @@ def site(
                 }});
                 </script>""",
                 "/memo": MEMO,
+                "/caption": JOURNAL + """<script>
+                    let watching = false, delivered = 0;
+                    for (const kind of ["keydown", "keyup"]) addEventListener(kind, e => {
+                        if (watching && (e.key === " " || e.key === "Enter")) delivered++;
+                        if (kind === "keyup" && e.key === "q") {
+                            watching = true;
+                            document.title = "Caption check";
+                        }
+                        if (kind === "keyup" && e.key === "x") {
+                            document.title = "Page keys " + delivered;
+                        }
+                    });
+                </script>""",
                 "/reader": (ROOT / "crates/host/tests/web/reader.html").read_text(),
                 "/preedit": PREEDIT,
                 "/practice": PRACTICE,
@@ -4191,6 +4204,30 @@ def exercise_sidebar_reader(reader, left, right, base):
     checked("wtype", "-k", "Return")
     left.pixel(GREEN)
 
+    # A floating Sway window can draw client-side caption buttons.
+    if not os.getenv("SWAYSOCK"):
+        return
+    from wayland_test import sway
+
+    assert sway(f"[pid={left.pid}] floating enable")[0]["success"]
+    left.focus()
+    # A page with an edit makes Close window open the confirmation instead
+    # of quitting. Neither half of either activation may reach the textarea.
+    key("t", value=base + "/caption")
+    left.title("Lake journal · Mellow Next")
+    checked("wtype", "-k", "q")
+    left.title("Caption check · Mellow Next")
+    for press in ("space", "Return"):
+        reader.control("Close window", role.BUTTON)
+        reader.grab_focus("Close window")
+        button("Close window")
+        checked("wtype", "-k", press)
+        button("Keep browsing")
+        checked("wtype", "-k", "Escape")
+        left.title("Caption check · Mellow Next")
+    checked("wtype", "-k", "x")
+    left.title("Page keys 0 · Mellow Next")
+
 
 def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader
@@ -4198,6 +4235,9 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     with site(webkit=webkit) as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
         reader = ScreenReader(start, root)
         shell = shell_environment(base, ladybird)
+        if not (webkit or ladybird):
+            # Exercise the client-side controls normally hidden on tiling desktops.
+            shell["XDG_CURRENT_DESKTOP"] = "Openbox"
         clients = []
         for i in (1, 2):
             process = start(
