@@ -1,0 +1,163 @@
+package app.mellownext.lab
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.runtime.*
+import app.mellownext.core.FormStatus
+import app.mellownext.core.Session
+import app.mellownext.core.Visit
+import java.io.File
+import kotlinx.coroutines.*
+
+internal data class FormLine(
+    val engine: Engine,
+    val status: CheckStatus = CheckStatus.Idle,
+    val stage: FormStatus = FormStatus.LOADING,
+) {
+    val title
+        get() = if (engine == Engine.Gecko) "GeckoView" else "Chromium"
+
+    val detail
+        get() =
+            when (status) {
+                CheckStatus.Idle -> "Ready to submit a test form."
+                CheckStatus.Passed ->
+                    "The receipt stayed on this device. The tab updated when the next link opened."
+                CheckStatus.Unavailable -> "This WebView can’t keep a separate test profile."
+                CheckStatus.Stopped -> "The check stopped before it finished."
+                CheckStatus.Failed ->
+                    when (stage) {
+                        FormStatus.SHARED_RESULT ->
+                            "The engine marked a form result for sharing or the shared address changed too soon."
+                        FormStatus.FOLLOWING -> "The next link didn’t update the shared tab."
+                        FormStatus.REVIEWING -> "Couldn’t confirm the receipt’s second address."
+                        else -> "Couldn’t complete the form check."
+                    }
+                CheckStatus.Running ->
+                    when (stage) {
+                        FormStatus.LOADING -> "Opening the test form"
+                        FormStatus.SUBMITTING -> "Checking the receipt after a redirect"
+                        FormStatus.REVIEWING -> "Checking the receipt’s second address"
+                        FormStatus.FOLLOWING -> "Following an ordinary link"
+                        else -> "Clearing the test profile"
+                    }
+            }
+}
+
+internal class FormChecks {
+    var running by mutableStateOf(false)
+        private set
+
+    var rows by mutableStateOf(Engine.entries.map(::FormLine))
+        private set
+
+    val hasReport
+        get() = !running && rows.none { it.status == CheckStatus.Idle }
+
+    fun report(sdk: Int): String {
+        check(hasReport)
+        return buildList {
+                add("Mellow Checks · Android API $sdk · Form privacy")
+                for (row in rows) add("${row.title} · ${row.status.label}\n${row.detail}")
+            }
+            .joinToString("\n\n")
+    }
+
+    suspend fun run(
+        available: (Engine) -> Boolean,
+        exercise: suspend (Engine, (FormStatus) -> Unit) -> Unit,
+    ) {
+        if (running) return
+        rows = Engine.entries.map(::FormLine)
+        running = true
+        try {
+            for (engine in Engine.entries) {
+                currentCoroutineContext().ensureActive()
+                fun change(update: (FormLine) -> FormLine) {
+                    rows = rows.map { if (it.engine == engine) update(it) else it }
+                }
+                try {
+                    if (!available(engine)) {
+                        change { it.copy(status = CheckStatus.Unavailable) }
+                        continue
+                    }
+                    change { it.copy(status = CheckStatus.Running) }
+                    exercise(engine) { next -> change { it.copy(stage = next) } }
+                    currentCoroutineContext().ensureActive()
+                    change {
+                        val passed = it.stage == FormStatus.PASSED
+                        it.copy(status = if (passed) CheckStatus.Passed else CheckStatus.Failed)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: LinkageError) {
+                    change { it.copy(status = CheckStatus.Failed) }
+                } catch (_: Exception) {
+                    change { it.copy(status = CheckStatus.Failed) }
+                }
+            }
+        } finally {
+            rows = rows.map {
+                if (it.status == CheckStatus.Idle || it.status == CheckStatus.Running)
+                    it.copy(status = CheckStatus.Stopped)
+                else it
+            }
+            running = false
+        }
+    }
+}
+
+internal suspend fun checkFormPrivacy(
+    frame: FrameLayout,
+    engine: Engine,
+    progress: (FormStatus) -> Unit,
+) =
+    withCheckSession(frame) { session, app ->
+        val records = StorageRecords(File(app.noBackupFilesDir, "form-profiles"))
+        records.use(app::eraseSites) {
+            checkVisit(session, engine, false, records, Session::formPage) { state, tab, id, initial
+                ->
+                val driver =
+                    when (engine) {
+                        Engine.Chromium -> ChromiumPage(tab)
+                        Engine.Gecko -> GeckoPage(tab, app.blocker)
+                    }
+                tab.driver = driver
+                val view = driver.attach(frame.context)
+                try {
+                    frame.addView(view)
+                    tab.lifecycle(true, true)
+                    withTimeoutOrNull(45_000) {
+                        observeSubmission(state, tab, id, initial, progress)
+                    }
+                } finally {
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    driver.release(view)
+                }
+            }
+        }
+    }
+
+private suspend fun observeSubmission(
+    state: BrowserState,
+    tab: MobileTab,
+    id: String,
+    initial: Visit,
+    progress: (FormStatus) -> Unit,
+) {
+    do {
+        state.drain()
+        check(state.current === tab && tab.alive && tab.failure == null)
+        if (tab.hasCommit && !tab.loading) {
+            val result = state.core.formProgress(id, initial, tab.url, !tab.localResult)
+            progress(result)
+            if (
+                result == FormStatus.PASSED ||
+                    result == FormStatus.INVALID ||
+                    result == FormStatus.SHARED_RESULT
+            )
+                return
+        }
+        delay(35)
+    } while (true)
+}

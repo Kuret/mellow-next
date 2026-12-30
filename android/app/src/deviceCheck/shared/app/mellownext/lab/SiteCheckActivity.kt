@@ -206,6 +206,10 @@ internal fun CheckScreen(
                 for (sample in run.samples) {
                     CheckCard(sample.step.label, sample.status, sample.summary, null, 0f)
                 }
+            } else if (checks.selected == CheckKind.Forms) {
+                for (line in checks.forms.rows) {
+                    CheckCard(line.title, line.status, line.detail, null, null)
+                }
             } else if (checks.selected == CheckKind.WebView) {
                 val run = checks.webView
                 CheckCard(run.version, run.status, run.detail, null, null)
@@ -274,7 +278,9 @@ internal fun CheckScreen(
                         )
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
-                        if (checks.selected == CheckKind.WebView)
+                        if (checks.selected == CheckKind.Forms)
+                            "Each engine submits an empty form on this device. Only the next link should change the shared tab. The check never contacts a sync server."
+                        else if (checks.selected == CheckKind.WebView)
                             "Mellow checks Chromium’s built-in blocking in an ordinary Space and an isolated Space, each with its own test profile."
                         else if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."

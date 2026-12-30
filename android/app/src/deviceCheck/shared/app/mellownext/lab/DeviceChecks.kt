@@ -10,6 +10,7 @@ internal enum class CheckKind(val title: String) {
     Restart("Restart"),
     Filters("uBlock Origin"),
     WebView("WebView blocking"),
+    Forms("Form privacy"),
 }
 
 internal class GestureChecks {
@@ -90,6 +91,7 @@ internal class DeviceChecks(
     val restart = RestartChecks(phase)
     val filters = FilterChecks(filter)
     val webView = WebViewChecks()
+    val forms = FormChecks()
     val sites = SiteChecks()
     val gestures = GestureChecks()
     var selected by
@@ -108,6 +110,7 @@ internal class DeviceChecks(
                 gestures.status == CheckStatus.Running ||
                 restart.running ||
                 filters.running ||
+                forms.running ||
                 webView.status == CheckStatus.Running
 
     val closingTest
@@ -119,6 +122,7 @@ internal class DeviceChecks(
         get() =
             !running &&
                 when (selected) {
+                    CheckKind.Forms -> forms.hasReport
                     CheckKind.WebView -> webView.status != CheckStatus.Idle
                     CheckKind.Filters -> filters.hasReport
                     CheckKind.Restart -> restart.hasReport
@@ -136,6 +140,8 @@ internal class DeviceChecks(
     suspend fun run(host: FrameLayout) {
         if (running) return
         when (selected) {
+            CheckKind.Forms ->
+                forms.run(::canCheck) { engine, next -> checkFormPrivacy(host, engine, next) }
             CheckKind.WebView -> webView.start(host)
             CheckKind.Filters -> {
                 val trial = (host.context.applicationContext as LabApplication).filterTrial
@@ -157,6 +163,7 @@ internal class DeviceChecks(
     fun report(sdk: Int): String {
         check(hasReport)
         return when (selected) {
+            CheckKind.Forms -> forms.report(sdk)
             CheckKind.WebView -> webView.report(sdk)
             CheckKind.Filters -> filters.report(sdk)
             CheckKind.Restart -> restart.report(sdk)
