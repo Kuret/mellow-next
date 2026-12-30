@@ -142,14 +142,22 @@ struct BindingSmoke {
     let mark = peer.sidebarMark(revision: revision)!
     precondition(mark.ticket != nil)
     browser.reveal = false
-    browser.sidebarDrew(mark)
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    // The label can draw before a reveal or rotation finishes.
+    browser.reveal = true
+    precondition(!browser.sidebarRefreshed(mark, visible: false))
+    browser.reveal = false
     browser.wide = true
+    precondition(browser.docked && !browser.sidebarRefreshed(mark, visible: false))
     browser.sheet = .sync
-    browser.sidebarDrew(mark)
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
     precondition(peer.sidebarMark(revision: revision)?.ticket != nil)
     try meet("covered")
     browser.sheet = nil
-    browser.sidebarDrew(mark)
+    // UIKit still presents the sheet during its closing animation.
+    precondition(!browser.sidebarRefreshed(mark, visible: false))
+    precondition(peer.sidebarMark(revision: revision)?.ticket != nil)
+    precondition(browser.sidebarRefreshed(mark, visible: true))
     precondition(peer.sidebarMark(revision: revision)?.ticket == nil)
     try meet("drawn")
     _ = try peer.perform(action: .rename, selected: browser.side.rows[0].id, value: "Ferry")

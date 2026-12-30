@@ -316,18 +316,22 @@ private struct SpaceList: View {
   }
 }
 
-// Use a real label draw and the next display refresh. Constructing the
+// Use a real label draw and the first refresh that shows it. Constructing the
 // SwiftUI hierarchy is not enough. It also contains an offscreen sidebar.
 private final class TimingLabel: UILabel {
   weak var browser: Browsing?
   var mark: SidebarMark?
   private var tick: CADisplayLink?
+  private var retryUntil: CFTimeInterval = 0
 
   override func drawText(in rect: CGRect) {
     super.drawText(in: rect)
     guard mark?.ticket != nil, tick == nil, window != nil else { return }
     let timer = CADisplayLink(target: self, selector: #selector(rendered(_:)))
     tick = timer
+    // Cover a reveal or sheet animation. A permanently obscured label must
+    // not keep the display link running between one-second marker updates.
+    retryUntil = CACurrentMediaTime() + 0.6
     timer.add(to: .main, forMode: .common)
   }
 
@@ -343,23 +347,31 @@ private final class TimingLabel: UILabel {
 
   @objc private func rendered(_ sender: CADisplayLink) {
     guard sender === tick else { return }
-    stop()
+    guard let mark, let browser else {
+      stop()
+      return
+    }
+    if browser.sidebarRefreshed(mark, visible: onScreen) || sender.timestamp >= retryUntil {
+      stop()
+    }
+  }
+
+  private var onScreen: Bool {
     guard let window, window.windowScene?.activationState == .foregroundActive,
-      window.rootViewController?.presentedViewController == nil,
-      let mark, let browser, browser.timingVisible, !bounds.isEmpty,
+      window.rootViewController?.presentedViewController == nil, !bounds.isEmpty,
       window.bounds.contains(convert(bounds, to: window))
-    else { return }
+    else { return false }
     if let visible = layer.presentation(), let screen = window.layer.presentation(),
       !screen.bounds.contains(visible.convert(visible.bounds, to: screen))
     {
-      return
+      return false
     }
     var ancestor: UIView? = self
     while let view = ancestor {
-      guard !view.isHidden, view.alpha > 0 else { return }
+      guard !view.isHidden, view.alpha > 0 else { return false }
       ancestor = view.superview
     }
-    browser.sidebarDrew(mark)
+    return true
   }
 }
 

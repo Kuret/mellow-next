@@ -419,9 +419,15 @@ final class Browsing {
       && question == nil && upload == nil && !capture.busy
   }
 
-  func sidebarDrew(_ mark: SidebarMark) {
-    guard timingVisible, mark.revision == side.sequence, let ticket = mark.ticket else { return }
+  // Returns whether the label can stop watching display refreshes. A reveal,
+  // rotation or closing sheet can cover the label after its only draw.
+  func sidebarRefreshed(_ mark: SidebarMark, visible: Bool) -> Bool {
+    guard live, checkingSidebar, mark.revision == side.sequence, let ticket = mark.ticket else {
+      return true
+    }
+    guard visible, timingVisible else { return false }
     session.sidebarDrawn(revision: mark.revision, ticket: ticket)
+    return true
   }
 
   func write<T: Sendable>(
