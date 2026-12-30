@@ -423,6 +423,64 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_offline_undo_recreates_the_split_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, desk, phone) = peers::paired(dir.path());
+        let rows = setup(&desk, 5);
+        let id = |n: usize| rows[n].id.clone();
+        let order_before = order(&desk);
+        desk.split_tabs(id(1), id(2), false).unwrap();
+        desk.split_tabs(id(1), id(3), true).unwrap();
+        let old = desk.layout(id(1)).unwrap();
+        desk.set_divider(
+            old.grid_id.clone(),
+            old.revision,
+            old.dividers[0].id.clone(),
+            63,
+            false,
+        )
+        .unwrap();
+        peers::wait_for("the resized grid", || {
+            phone
+                .layout(id(1))
+                .is_some_and(|grid| grid.dividers[0].first_percent == 63)
+        });
+        desk.close_selected(review(&desk, &rows, &[1, 2, 3]))
+            .unwrap();
+        peers::wait_for("the closed grid", || {
+            phone.saved_tabs(String::new()).len() == 3 && desk.sidebar().pending == 0
+        });
+        phone.set_online(false);
+        peers::wait_for("the phone to go offline", || !phone.sidebar().connected);
+        let remote = phone.reopen(String::new()).unwrap();
+        let local = desk.reopen(String::new()).unwrap();
+        assert_eq!(remote.id, local.id);
+        let first = desk.layout(local.id.clone()).unwrap();
+        let offline = phone.layout(remote.id.clone()).unwrap();
+        assert_ne!(first.grid_id, old.grid_id);
+        assert_ne!(first.revision, offline.revision);
+        peers::wait_for("the desktop to publish the restoration", || {
+            desk.sidebar().pending == 0
+        });
+        phone.set_online(true);
+        peers::wait_for("the phone to finish replaying", || {
+            phone.sidebar().connected && phone.sidebar().pending == 0
+        });
+        assert_eq!(first.grid_id, offline.grid_id);
+        for s in [&desk, &phone] {
+            assert_eq!(order(s), order_before);
+            let restored = s.layout(local.id.clone()).unwrap();
+            assert_eq!(restored.grid_id, first.grid_id);
+            assert_eq!(restored.revision, first.revision);
+            assert_eq!(restored.dividers[0].first_percent, 63);
+            assert_eq!(restored.panes.len(), 3);
+            assert_eq!(s.sidebar().conflicts, 0);
+            assert!(s.saved_tabs(String::new()).is_empty());
+        }
+        task.abort();
+    }
+
+    #[test]
     fn grouping_undo_preserves_names_folders_and_engine_overrides_across_sync() {
         restore_on_linked_device(false);
         restore_on_linked_device(true);

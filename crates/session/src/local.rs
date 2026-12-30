@@ -237,15 +237,15 @@ impl Session {
 
 /// A split is safe to restore only when every pane belongs to this undo.
 /// Never take back a tab a user has already restored separately.
-fn rebind_split(tree: &mut Pane, fresh: &BTreeMap<Id, Id>) -> bool {
+fn rebind_split(tree: &mut Pane, fresh: &BTreeMap<Id, Id>) -> Option<Id> {
+    // Use the restored tab IDs to name this new tree. Concurrent undos
+    // have different operation revisions but agree on every pane and
+    // divider. Closing these tabs again yields a wholly new set of IDs.
     match tree {
         Pane::Tab { pane, tab } => {
-            let Some(&id) = fresh.get(tab) else {
-                return false;
-            };
-            *tab = id;
-            *pane = Id::new_v4();
-            true
+            *tab = *fresh.get(tab)?;
+            *pane = Id::new_v5(tab, b"restored-pane-v1");
+            Some(*pane)
         }
         Pane::Split {
             divider,
@@ -253,8 +253,10 @@ fn rebind_split(tree: &mut Pane, fresh: &BTreeMap<Id, Id>) -> bool {
             second,
             ..
         } => {
-            *divider = Id::new_v4();
-            rebind_split(first, fresh) && rebind_split(second, fresh)
+            let left = rebind_split(first, fresh)?;
+            let right = rebind_split(second, fresh)?;
+            *divider = Id::new_v5(&left, right.as_bytes());
+            Some(*divider)
         }
     }
 }
@@ -346,9 +348,9 @@ fn restore_group(
     }
     ClosedTab::update_neighbors(&mut remain, &fresh);
     for (space, mut tree) in splits {
-        if rebind_split(&mut tree, &fresh) {
+        if let Some(root) = rebind_split(&mut tree, &fresh) {
             commands.push(Command::Grid {
-                id: Id::new_v4(),
+                id: Id::new_v5(&root, b"restored-grid-v1"),
                 space,
                 prior: None,
                 tree: Some(tree),
