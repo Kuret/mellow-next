@@ -271,6 +271,8 @@ def link_parameters(rtt_ms):
     fields = {"rtt_ms": rtt_ms}
     if os.environ.get("MELLOW_TEST_NETEM") == "1":
         fields["netem"] = True
+    elif os.environ.get("MELLOW_TEST_NETEM") == "shared":
+        fields.update(shared_mbit_s=10, delay_ms=45)
     return fields
 
 

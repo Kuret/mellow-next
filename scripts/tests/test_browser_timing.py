@@ -215,6 +215,13 @@ class TestBrowserTiming(unittest.TestCase):
             self.assertEqual(parameters(None), {"rtt_ms": None, "netem": True})
             self.assertEqual(parameters(150), {"rtt_ms": 150, "netem": True})
 
+    def test_shared_rate_has_no_random_packet_loss(self):
+        with patch.dict(os.environ, {"MELLOW_TEST_NETEM": "shared"}, clear=True):
+            self.assertEqual(
+                timing["link_parameters"](None),
+                {"rtt_ms": None, "shared_mbit_s": 10, "delay_ms": 45},
+            )
+
     def test_only_a_complete_row_can_count(self):
         visible = timing["visible"]
         for transition in [

@@ -36,13 +36,19 @@ elif [[ ${1:-} == --timing ]]; then
     trace=${1:?Choose a new JSONL file for the timing trace.}
     shift
     mode=${1:-}
-    if [[ $mode == --netem ]]; then
+    if [[ $mode == --netem || $mode == --shared-10mbit ]]; then
         shift
         # The outer command creates a new network namespace and checks it
         # has only loopback. Keep that network while dropping its privileges
         # before creating the remaining namespaces for the display.
-        launcher=(scripts/with-netem.sh setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "${launcher[@]}" --share-net)
-        runtime+=(--setenv MELLOW_TEST_NETEM 1)
+        network=(scripts/with-netem.sh)
+        if [[ $mode == --shared-10mbit ]]; then
+            network+=("$mode")
+            runtime+=(--setenv MELLOW_TEST_NETEM shared)
+        else
+            runtime+=(--setenv MELLOW_TEST_NETEM 1)
+        fi
+        launcher=("${network[@]}" setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all "${launcher[@]}" --share-net)
     fi
     if [[ -e "$trace" || -L "$trace" ]]; then
         printf 'Choose a new file for the timing trace.\n' >&2
