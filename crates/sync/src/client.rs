@@ -389,20 +389,22 @@ impl Client {
         &self,
         edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,
     ) -> Result<Id> {
+        // Waiting behind an incoming batch is part of the local save.
+        let start = self.shared.frames.start_write();
         let mut db = self
             .shared
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
-        self.commit_locked(&mut db, edit)
+        self.commit_locked(&mut db, start, edit)
     }
 
     fn commit_locked(
         &self,
         db: &mut Replica,
+        start: Option<(Id, Instant)>,
         edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,
     ) -> Result<Id> {
-        let start = self.shared.frames.start_write();
         let envelope = edit(db)?;
         let op = envelope.header.op;
         if let Some((id, at)) = start {
@@ -505,6 +507,7 @@ impl Client {
         slot: u32,
         resolve: impl FnOnce(&Model, &[crate::LostEdit], &mut T) -> Result<Option<Command>>,
     ) -> Result<()> {
+        let start = self.shared.frames.start_write();
         let mut db = self
             .shared
             .db
@@ -517,7 +520,7 @@ impl Client {
             &mut record,
         )?;
         if let Some(command) = command {
-            self.commit_locked(&mut db, |db| {
+            self.commit_locked(&mut db, start, |db| {
                 db.local_group_with(slot, |_| Ok((vec![command], record)))
             })?;
         } else {
