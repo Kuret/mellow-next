@@ -203,4 +203,64 @@ class MobileFinderTest {
             }
         }
     }
+
+    private fun movedFromWork(remove: Boolean, check: (BrowserState, String, String) -> Unit) {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val home = core.sidebar().spaceId
+            val work = core.createSpace("Work")
+            val moved = core.openUrl(work, "https://report.test/").id
+            val state =
+                BrowserState(core).apply {
+                    changeSpace(work)
+                    select(moved)
+                    runBlocking { drain() }
+                    show(Card.New)
+                }
+            try {
+                activity.get().setContent {
+                    MellowTheme("Mist") {
+                        Surface { state.sheet?.let { MobileFinder(state, it) } }
+                    }
+                }
+                val field = compose.onNode(hasSetTextAction())
+                field.performTextInput("fresh.test")
+                compose.runOnIdle {
+                    core.relocate(moved, DropTarget.SPACE, home)
+                    if (remove) core.removeSpace(work)
+                    state.observe()
+                    assertEquals(home, state.side.spaceId)
+                }
+                field.assertTextContains("fresh.test")
+                field.performImeAction()
+                compose.runOnIdle { runBlocking { state.drain() } }
+                check(state, work, moved)
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun typedAddressStaysInTheOriginalSpaceAfterAPeerMove() =
+        movedFromWork(remove = false) { state, work, moved ->
+            compose.runOnIdle {
+                assertNull(state.sheet)
+                assertEquals(work, state.side.spaceId)
+                assertEquals("fresh.test", state.row?.host)
+                assertFalse(state.side.rows.any { it.id == moved })
+            }
+        }
+
+    @Test
+    fun typedAddressStaysInTheFieldWhenTheOriginalSpaceIsRemoved() =
+        movedFromWork(remove = true) { state, _, moved ->
+            compose.onNode(hasSetTextAction()).assertTextContains("fresh.test")
+            compose.runOnIdle {
+                assertEquals("This Space is no longer available.", state.message)
+                assertEquals(listOf(moved), state.side.rows.map { it.id })
+                assertEquals(moved, state.selected)
+            }
+        }
 }

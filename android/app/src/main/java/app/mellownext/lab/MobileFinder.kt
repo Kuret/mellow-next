@@ -63,6 +63,12 @@ internal fun BrowserState.suggestions(
     actions: MobileActions = MobileActions(),
 ): List<Suggestion> = buildList {
     val query = raw.trim()
+    fun visit(address: String) =
+        when (sheet.card) {
+            Card.New -> openNew(address, sheet)
+            Card.Address -> open(address, sheet.id)
+            else -> open(address)
+        }
     if (sheet.card == Card.Find) return@buildList
     val current = side.item(sheet.id)
     if (sheet.card == Card.NewIsolated) {
@@ -176,14 +182,14 @@ internal fun BrowserState.suggestions(
                     if (dest.search) R.drawable.ic_search else R.drawable.ic_arrow_up_right,
                     key = "address:${dest.search}:${dest.url}",
                 ) {
-                    open(query, if (sheet.card == Card.Address) sheet.id else "")
+                    visit(query)
                 }
             )
         }
     }
     val seen = mutableSetOf<String>()
     if (sheet.card != Card.History) {
-        val found = core.findTabs(side.spaceId, query, 8u)
+        val found = core.findTabs(sheet.space ?: side.spaceId, query, 8u)
         for (hit in found) {
             if (hit.id == sheet.id && sheet.card == Card.Address) continue
             seen += hit.url
@@ -214,7 +220,7 @@ internal fun BrowserState.suggestions(
                 R.drawable.ic_history,
                 key = "recent:${entry.url}",
             ) {
-                open(entry.url, if (sheet.card == Card.Address) sheet.id else "")
+                visit(entry.url)
             }
         )
         if (sheet.card != Card.History && size >= 12) break

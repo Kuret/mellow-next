@@ -1168,4 +1168,167 @@ class BrowserStateTest {
         assertEquals("peer.test", side.item(id)?.host)
         assertSame(live, tabs[recovered.single()])
     }
+
+    /** Opens a loaded page in a new Space called Work and leaves it selected. */
+    private suspend fun BrowserState.openWork(): Pair<String, String> {
+        val work = core.createSpace("Work")
+        observe()
+        changeSpace(work)
+        val tab = openTab("report.test")
+        val page = requireNotNull(current)
+        page.committed(page.url, true)
+        page.finished(true)
+        drain()
+        assertEquals(work, side.spaceId)
+        return work to tab
+    }
+
+    @Test
+    fun newTabOpensInItsSpaceAfterAPeerMovesThePageBehindIt() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        val page = requireNotNull(current)
+        show(Card.New)
+        val request = requireNotNull(sheet)
+        assertEquals(work, request.space)
+
+        core.relocate(moved, DropTarget.SPACE, home)
+        observe()
+        assertEquals(home, side.spaceId)
+        assertSame(request, sheet)
+        // Pressing the shortcut again keeps the sheet and its input.
+        show(Card.New)
+        assertEquals(request, sheet)
+
+        openNew("fresh.test", request)
+        assertNull(sheet)
+        drain()
+        assertEquals(work, side.spaceId)
+        assertEquals("fresh.test", row?.host)
+        assertEquals(listOf(selected), side.rows.map { it.id })
+        assertEquals(listOf(moved), core.workspace(home).rows.map { it.id })
+        assertEquals(work, core.preferences().spaceId)
+        assertEquals(selected, core.preferences().selectedTab)
+
+        changeSpace(home)
+        assertEquals(moved, selected)
+        assertSame(page, current)
+        assertTrue(page.alive && !page.recovered)
+    }
+
+    @Test
+    fun newTabReturnsToItsSpaceWhenThePageMovesDuringTheSave() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        show(Card.New)
+        openNew("fresh.test", requireNotNull(sheet))
+        core.relocate(moved, DropTarget.SPACE, home)
+        drain()
+        assertEquals(work, side.spaceId)
+        assertEquals("fresh.test", row?.host)
+        assertEquals(listOf(moved), core.workspace(home).rows.map { it.id })
+    }
+
+    @Test
+    fun aDeliberateSpaceChangeDuringTheSaveStaysInFront() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        show(Card.New)
+        openNew("fresh.test", requireNotNull(sheet))
+        changeSpace(home)
+        drain()
+        assertEquals(home, side.spaceId)
+        assertEquals("", selected)
+        val rows = core.workspace(work).rows
+        assertEquals(2, rows.size)
+        assertEquals(moved, rows.first().id)
+        assertEquals("fresh.test", rows.last().host)
+    }
+
+    @Test
+    fun newTabNeverMovesToAnotherSpaceWhenItsOwnIsRemoved() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        show(Card.New)
+        val request = requireNotNull(sheet)
+        core.relocate(moved, DropTarget.SPACE, home)
+        core.removeSpace(work)
+        observe()
+        drain()
+        val revision = core.revision()
+
+        openNew("fresh.test", request)
+        assertSame(request, sheet)
+        assertEquals("This Space is no longer available.", message)
+        drain()
+        assertEquals(revision, core.revision())
+        assertEquals(home, side.spaceId)
+        assertEquals(moved, selected)
+        assertEquals(listOf(moved), side.rows.map { it.id })
+    }
+
+    @Test
+    fun newTabReturnsTheInputWhenItsSpaceDisappearsDuringTheSave() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        show(Card.New)
+        val request = requireNotNull(sheet)
+        openNew("fresh.test", request)
+        assertNull(sheet)
+        core.relocate(moved, DropTarget.SPACE, home)
+        core.removeSpace(work)
+        drain()
+        assertEquals(request.copy(hint = "fresh.test"), sheet)
+        assertEquals("This Space is no longer available.", message)
+        assertEquals(listOf(moved), core.workspace(home).rows.map { it.id })
+    }
+
+    @Test
+    fun finderKeepsRankingByTheSpaceWhereNewTabWasOpened() = runBrowser {
+        fun page(space: String, title: String, url: String): String {
+            val visit = core.openUrl(space, url)
+            core.describe(visit.id, visit.navigationId, title)
+            return visit.id
+        }
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        page(home, "Docs Alpha", "https://alpha.test/")
+        page(work, "Docs Zulu", "https://zulu.test/")
+        observe()
+        show(Card.New)
+        val request = requireNotNull(sheet)
+        fun tabs() =
+            suggestions(request, "docs", emptyList())
+                .filter { it.detail.startsWith("Switch to tab") }
+                .map { it.label }
+        assertEquals(listOf("Docs Zulu", "Docs Alpha"), tabs())
+        core.relocate(moved, DropTarget.SPACE, home)
+        observe()
+        assertEquals(home, side.spaceId)
+        assertEquals(listOf("Docs Zulu", "Docs Alpha"), tabs())
+
+        // An explicit tab result still goes to that tab's own Space.
+        suggestions(request, "docs", emptyList()).single { it.label == "Docs Alpha" }.click()
+        assertEquals(home, side.spaceId)
+        assertEquals("alpha.test", row?.host)
+    }
+
+    @Test
+    fun onlyOrdinaryNewTabSheetsKeepTheirSpace() = runBrowser {
+        openWork()
+        for (card in listOf(Card.Address, Card.History, Card.NewFolder)) {
+            show(card)
+            assertNull(sheet?.space)
+        }
+        core.createIsolated("Studio").use { studio ->
+            val isolated = BrowserState(studio)
+            try {
+                isolated.show(Card.New)
+                assertEquals(Card.New, isolated.sheet?.card)
+                assertNull(isolated.sheet?.space)
+            } finally {
+                isolated.close()
+            }
+        }
+    }
 }

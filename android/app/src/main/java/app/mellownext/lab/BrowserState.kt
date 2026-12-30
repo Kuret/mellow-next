@@ -63,6 +63,9 @@ internal data class Sheet(
     val placement: DropTarget? = null,
     val close: CloseReview? = null,
     val review: EditReview? = null,
+    // The ordinary Space where New tab was opened. The page behind the sheet
+    // can take the sidebar to another Space before the address is submitted.
+    val space: String? = null,
 )
 
 internal data class EngineRequest(
@@ -211,6 +214,9 @@ internal class BrowserState(
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var generation = 0L
+
+    // Counts deliberate Space changes. Following a moved page is not one.
+    private var spaceChanges = 0L
     private var active = true
     val downloads = MobileDownloads(this, io)
     val imports = MobileImports(this, io, ::queue)
@@ -645,8 +651,14 @@ internal class BrowserState(
         if (!reviewing) {
             current?.links?.reset()
             if (kind == Card.Tab && id in selection.ids) showSelection()
-            else sheet = Sheet(kind, id, hint)
+            else sheet = Sheet(kind, id, hint, space = newTabSpace(kind))
         }
+    }
+
+    // Repeating the shortcut must not move an open New tab sheet along with the page behind it.
+    private fun newTabSpace(kind: Card): String? {
+        if (kind != Card.New || separate) return null
+        return sheet?.takeIf { it.card == Card.New }?.space ?: side.spaceId
     }
 
     fun dismiss() {
@@ -934,6 +946,7 @@ internal class BrowserState(
         abortSwitch()
         dismiss()
         selection.clear()
+        spaceChanges++
         choices[side.spaceId] = selected
         side = core.readSidebar(id)
         followEnginePreferences()
@@ -1032,6 +1045,38 @@ internal class BrowserState(
                 }
             if (entry != null) discard(entry.id)
             update()
+            if (side.spaceId == space) select(visit.id)
+        }
+    }
+
+    /** Open an address from New tab in the Space where that sheet was opened. */
+    fun openNew(value: String, request: Sheet) {
+        val space = request.space ?: return open(value)
+        val dest = address(value, prefs.search)?.url
+        if (dest == null) {
+            message = "Enter a web address or search term."
+            return
+        }
+        if (side.spaces.none { it.id == space }) {
+            message = "This Space is no longer available."
+            return
+        }
+        unobstruct()
+        val changes = spaceChanges
+        queue {
+            val visit =
+                try {
+                    withContext(io) { core.openUrl(space, dest) }
+                } catch (e: LabException.Space) {
+                    // The Space went away after the check above. Give the input back.
+                    if (sheet == null && !side.locked) sheet = request.copy(hint = value)
+                    throw e
+                }
+            update()
+            if (side.locked) return@queue
+            // The page behind the sheet may have taken the sidebar elsewhere.
+            // Return for the new tab, unless the person chose another Space.
+            if (side.spaceId != space && changes == spaceChanges) changeSpace(space)
             if (side.spaceId == space) select(visit.id)
         }
     }
