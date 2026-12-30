@@ -164,7 +164,7 @@ internal class MobileDownloads(
         if (!eligible(page)) return
         page.finished(false)
         state.message =
-            "Android WebView can’t pass this file to Mellow Next. Switch to Gecko and open the link again."
+            "Chromium can’t save this download. Press and hold the link, then choose “Open link in Gecko”."
     }
 
     fun offer(page: MobileTab, response: WebResponse) {
