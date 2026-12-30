@@ -184,3 +184,55 @@ fn longer_local_addresses_do_not_let_a_remote_group_block_sync() {
             .all(|item| item.group.is_none() && item.url.contains(&path))
     );
 }
+#[test]
+fn restored_ids_identify_the_closed_tab_version_not_its_address() {
+    let ids = [Id::new_v4(), Id::new_v4()];
+    let (phone, desk, _) = setup(&ids);
+    let mut model = desk.view().unwrap().clone();
+    let closed = |model: &Model, id| ClosedTab::from_model(model, id).unwrap();
+    let mut entry = closed(&model, ids[0]);
+    let restored = entry.restored_id().unwrap();
+    assert_ne!(ids[0], restored);
+    assert_ne!(entry.token, Some(restored));
+    assert_ne!(Some(restored), closed(&model, ids[1]).restored_id());
+    assert_eq!(
+        closed(phone.view().unwrap(), ids[0]).restored_id(),
+        Some(restored)
+    );
+    let before = model.tab(ids[0]).unwrap().url.revision;
+    model
+        .apply(
+            Id::new_v4(),
+            &Command::DocumentTitle {
+                id: ids[0],
+                navigation: before,
+                title: "Phone title".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(closed(&model, ids[0]).restored_id(), Some(restored));
+    for command in [
+        navigate(ids[0], before, "other"),
+        Command::Rename {
+            id: ids[0],
+            prior: before,
+            title: "Work".into(),
+        },
+        Command::Engine {
+            target: mellow_model::Target::Tab(ids[0]),
+            prior: before,
+            requested: Some(mellow_model::Engine::Gecko),
+        },
+    ] {
+        let mut changed = model.clone();
+        changed.apply(Id::new_v4(), &command).unwrap();
+        assert_ne!(closed(&changed, ids[0]).restored_id(), Some(restored));
+    }
+    entry.displaced = true;
+    assert_eq!(entry.restored_id(), None);
+    entry.displaced = false;
+    entry.token = Some(Id::new_v4());
+    assert_eq!(entry.restored_id(), None);
+    entry.token = None;
+    assert_eq!(entry.restored_id(), None);
+}

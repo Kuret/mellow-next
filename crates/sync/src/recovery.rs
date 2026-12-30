@@ -41,8 +41,9 @@ pub struct ClosedTab {
 
 impl ClosedTab {
     pub fn from_model(model: &Model, id: Id) -> Option<Self> {
-        let tab = model.tab(id)?;
-        let parent = model.nodes.get(&id)?.parent.value;
+        let node = model.nodes.get(&id)?;
+        let tab = node.tab()?;
+        let parent = node.parent.value;
         let siblings = model.children(parent);
         let i = siblings.iter().position(|v| *v == id)?;
         Some(Self {
@@ -53,7 +54,18 @@ impl ClosedTab {
                 after: i.checked_sub(1).map(|p| siblings[p]),
             },
             engine: tab.engine.value,
-            token: Some(Id::new_v4()),
+            // The same version of a closed tab has one undo identity, even
+            // when two clients were offline. Use revisions, never URL bytes
+            // or automatic page titles. Keep different local edits recoverable.
+            token: Some(uuid::Uuid::new_v5(
+                &id,
+                [
+                    *tab.url.revision.as_bytes(),
+                    *tab.engine.revision.as_bytes(),
+                    *node.title.revision.as_bytes(),
+                ]
+                .as_flattened(),
+            )),
             displaced: false,
             group: None,
             original: None,
@@ -63,6 +75,14 @@ impl ClosedTab {
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
         })
+    }
+
+    /// A restored tab must never reuse the original ID. Offline addresses
+    /// and legacy entries are independent local copies, with fresh IDs.
+    pub fn restored_id(&self) -> Option<Id> {
+        let token = self.token?;
+        (!self.displaced && token.get_version_num() == 5)
+            .then(|| uuid::Uuid::new_v5(&token, b"restored-tab-v1"))
     }
 
     pub fn push(self, list: &mut Vec<Self>) {
