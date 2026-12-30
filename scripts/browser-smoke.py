@@ -309,6 +309,23 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                     stop.addEventListener("pointerenter",()=>signal("trailhover"));
                     stop.addEventListener("click",()=>signal("trailclick"));
                     light.addEventListener("input",()=>signal("traillight"));
+                    const trail=document.getElementById("trail");
+                    let reading=0;
+                    function position() {
+                      const row=trail.querySelector("[aria-current]");
+                      if (!row) return;
+                      const box=row.getBoundingClientRect();
+                      const list=trail.getBoundingClientRect();
+                      const middle=list.top + list.height / 2;
+                      const offset=(middle-box.top) / box.height;
+                      const index=Array.from(trail.children).indexOf(row);
+                      const scaled=Math.round((index+offset)*1000);
+                      const percent=Math.round(1000*trail.scrollTop/(trail.scrollHeight-trail.clientHeight));
+                      signal("trailpos/"+(++reading)+"/"+Math.round(middle)+"/"+scaled+"/"+percent);
+                    }
+                    window.addEventListener("scroll",position);
+                    trail.addEventListener("scroll",position);
+                    position();
                     function size() {
                       const label=document.getElementById("viewport").textContent;
                       const w=Math.round(window.innerWidth);
@@ -2248,6 +2265,33 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
         both("traillight")
         time.sleep(0.3)
         capture("light")
+
+        def stop_in_view(pane):
+            prefix = f"/observe/{pane}/trailpos/"
+            return max(
+                tuple(map(int, path.removeprefix(prefix).split("/")))
+                for path in visits.copy()
+                if path.startswith(prefix)
+            )
+
+        # Reach the practice list through the page, then use a real wheel
+        # gesture in it. The first five stops are taller in Gecko.
+        move(x + 170, 432)
+        send("wheel 7")
+        time.sleep(0.9)
+        capture("trail-view")
+        marker = stop_in_view(int(mixed))[1] + 7
+        assert 90 < marker < 640, marker
+        move(x + 170, marker)
+        time.sleep(0.15)
+        send("wheel 4")
+        time.sleep(0.9)
+        capture("trail-anchor")
+        positions = [stop_in_view(i) for i in [0, 1]]
+        print("Trail markers", positions)
+        assert all(0 < values[3] < 1000 for values in positions)
+        assert abs(positions[0][2] - positions[1][2]) <= 35
+        assert abs(positions[0][3] - positions[1][3]) >= 15
         if mixed:
             for dimensions in ("390/844", "844/390"):
                 key("m", shift=True)
