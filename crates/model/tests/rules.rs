@@ -385,3 +385,36 @@ fn preview_positions_match_the_move_even_when_an_anchor_disappears() {
         }
     }
 }
+#[test]
+fn an_undo_hint_does_not_change_what_a_close_removes() {
+    #[derive(serde::Deserialize)]
+    enum EarlierCommand {
+        Close { id: Id },
+    }
+    let tab = id(101);
+    let bare = Command::close(tab);
+    let json = serde_json::json!({"Close": {"id": tab}});
+    assert_eq!(serde_json::to_value(&bare).unwrap(), json);
+    assert_eq!(serde_json::from_value::<Command>(json).unwrap(), bare);
+    let member = Command::Close {
+        id: tab,
+        group: Some(CloseGroup {
+            first: id(3),
+            index: 0,
+            count: 2,
+        }),
+    };
+    let encoded = serde_json::to_vec(&member).unwrap();
+    let EarlierCommand::Close { id: old } = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(old, tab);
+    assert_eq!(serde_json::from_slice::<Command>(&encoded).unwrap(), member);
+
+    let mut left = Model::default();
+    edit(&mut left, 1, new(101));
+    edit(&mut left, 2, new(102));
+    let mut right = left.clone();
+    edit(&mut left, 3, bare);
+    edit(&mut right, 3, member);
+    assert_eq!(left, right);
+    assert!(left.tab(id(102)).is_some());
+}

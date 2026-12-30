@@ -199,6 +199,16 @@ impl ProtectedSpace {
     }
 }
 
+/// Optional undo hint, carried only inside an encrypted Close. An older
+/// reader still applies each close independently. These bounds never grant
+/// permission to remove another object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CloseGroup {
+    pub first: Id,
+    pub index: u32,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     Protect(ProtectedSpace),
@@ -259,6 +269,8 @@ pub enum Command {
     },
     Close {
         id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<CloseGroup>,
     },
     Engine {
         target: Target,
@@ -276,7 +288,7 @@ pub enum Command {
 
 impl Command {
     pub fn close(id: Id) -> Self {
-        Self::Close { id }
+        Self::Close { id, group: None }
     }
 }
 
@@ -676,7 +688,7 @@ impl Model {
                     tab.page_title = Some(title.clone());
                 }
             }
-            Command::Close { id } => self.close(id, rev)?,
+            Command::Close { id, .. } => self.close(id, rev)?,
             Command::Engine {
                 target,
                 prior,

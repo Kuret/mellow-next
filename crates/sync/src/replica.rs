@@ -68,7 +68,7 @@ impl Base {
     fn apply(&mut self, h: Header, command: Command, me: Id) {
         self.last_edit = Some(h.op);
         let closed = match &command {
-            Command::Close { id } if self.model.tab(*id).is_some() => Some(*id),
+            Command::Close { id, .. } if self.model.tab(*id).is_some() => Some(*id),
             _ => None,
         };
         let result = Arc::make_mut(&mut self.model).apply(h.op, &command);
@@ -584,13 +584,13 @@ impl Replica {
                 // An importer or a layout action must never turn a stale
                 // list into a batch of deletes. Only pre-existing items count.
                 let removes = match command {
-                    Command::Close { id } => state.view().nodes.contains_key(&id),
+                    Command::Close { id, .. } => state.view().nodes.contains_key(&id),
                     Command::RemoveEmptySpace { id, .. } => state.view().spaces.contains_key(&id),
                     _ => false,
                 };
                 if let Some(approved) = reviewed {
                     ensure!(
-                        matches!(command, Command::Close { id } if approved.get(pending.len()) == Some(&id))
+                        matches!(command, Command::Close { id, .. } if approved.get(pending.len()) == Some(&id))
                     );
                 } else {
                     ensure!(

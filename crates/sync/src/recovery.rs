@@ -157,7 +157,7 @@ pub(super) struct PeerChanges {
 impl PeerChanges {
     fn observe(&mut self, cmd: &Command) {
         match cmd {
-            Command::Close { id } => self.closes.push(*id),
+            Command::Close { id, .. } => self.closes.push(*id),
             Command::Navigate { id, .. } => {
                 self.navigated.insert(*id);
             }
